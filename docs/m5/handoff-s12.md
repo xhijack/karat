@@ -14,8 +14,10 @@ S12 mengerjakan schema sync MariaDB ([plan.md](plan.md) bagian 3.2 S12, M5-D10 a
 | Badan: `describe` (`get_table_columns_description`, `get_column_index` termasuk index gabungan, `has_index`, `get_column_type`, `get_row_size` tanpa filter skema), `DbColumn::default_changed*` dan `default_changed_for_time`, `table` (`DBTable.validate`, `build_for_alter_table`, `MariaDBTable.alter` empat ALTER, `alter_primary_key`, `run_alter` 1062/1292, `drop_columns`, `rename_column`); `karat_meta::schema::{column_spec, table_spec, updatedb, trim_table, delete_table_columns}`; baris S-META-10 (`DbTable.create` D-4) | selesai | (commit ini) |
 | Uji DB `karat_meta::schema::tests` (`updatedb_kt_customize_db`: Custom Field setiap fieldtype bernilai di KT Customize, tiga ALTER masing-masing didahului Commit+Begin, Commit di akhir, panggilan kedua tanpa DDL, Int unique 1062 dengan Custom Field yatim ter-commit, Single dilewati, `Wrong doctype`; `trim_table_kolom_yatim_db`), prefix Redis dan epoch sendiri (A9), serial; alias kolom `information_schema` di `describe` (MariaDB mengembalikan nama kolom huruf besar); generator golden `oracle/scripts/gen_get_definition.py` (mode `unit` dan `ddl`) | selesai | `d678503` |
 | Uji grep syarat selesai: `karat_db::schema::ddl::tests::tidak_ada_ddl_di_luar_sql_ddl` (pola `ALTER/CREATE/DROP/RENAME TABLE|INDEX|SEQUENCE|...` dan `` truncate ` `` di `crates/*/src` sebelum `#[cfg(test)]`, kecuali modul `karat_db::schema` dan `karat-difftest`) dan uji negatif pola; satu pengecualian sementara baris persis S9 (bagian Permintaan) | selesai | `19171ec` |
-| schema-noop (syarat selesai) atas skema buatan Karat: `schema::tests::sisakan_skema_untuk_schema_noop` (manual, `--ignored`) menyisakan 34 kolom Custom Field `custom_s12_*` (setiap fieldtype `type_map`, termasuk Link UUID, Int length 15, Currency precision 2, Check default 1, Data unique, Select ber-index, JSON) di `tabKT Customize`, lalu `ROUNDTRIP_STAGE=S12 scripts/roundtrip.sh karat_m5s12 --copy` (14 Des 21.09-21.15 WIB, log `target/roundtrip/s12-noop/`): `schema-noop.json` = `noop_checked` 335, `ddl` 0, `errors` 0 (**lulus**); migrate di salinan juga tanpa perubahan skema (7.493 baris). Status keseluruhan skrip GAGAL hanya karena langkah 1 membandingkan dengan skema DB oracle hidup yang tidak memuat kolom uji (beda = tepat 34 kolom `custom_s12_*`, `schema-base.diff`), bukan bagian syarat ini. Sesudahnya DB pribadi dibersihkan (`updatedb_kt_customize_db`), skema `tabKT Customize`/`tabCustom Field` = pristine (md5 information_schema sama) | selesai | `7e1f7d3` |
-| Golden Frappe dan uji `crates/karat-db/tests/schema_db.rs`: `get_definition.v16.63.1.json` (matriks 1.480 kasus, 12 kasus Link ber-`options` termasuk `kt uuid`, 71 `DbColumn.get_definition`, 15 `escape`, 32 `default_changed`, 11 `validate_column_name`) dan `get_definition.ddl.v16.63.1.json` (create dua tabel probe; fase p1 tambah 49 field setiap fieldtype + virtual + break, p2 ubah tipe/default/unique/index/nullability/panjang + `sort_field` modified, p3 unique kolom yang hilang dari meta + index plain bernama sama + index gabungan, p4 idempoten (tetap `MODIFY` default ber-kutip dan `%`, bug upstream ditiru), e0-e7 galat 1062, 1292 "Incompatible Values", revert panjang varchar, fieldname 64, panjang 1001, `InvalidColumnName`, Int unique pada tabel berisi). Dibangkitkan di container sekali pakai dari image oracle atas DB pribadi `karat_m5s12` + Redis sementara 19812 (kedua slot OE dipegang S9/S14 selama >30 menit; dua kali `serve` menunggu, satu kode 3). Semua 9 uji lulus percobaan pertama kecuali satu (pesan `throw` tanpa Ctx dibandingkan lewat `pending_message`); uji mutasi (escape `%` tidak digandakan) membuat `ddl_fase_sama_dengan_frappe` gagal 8 beda | selesai | (commit ini) |
+| schema-noop (syarat selesai) atas skema buatan Karat: `schema::tests::sisakan_skema_untuk_schema_noop` (manual, `--ignored`) menyisakan 34 kolom Custom Field `custom_s12_*` (setiap fieldtype `type_map`, termasuk Link UUID, Int length 15, Currency precision 2, Check default 1, Data unique, Select ber-index, JSON) di `tabKT Customize`, lalu `ROUNDTRIP_STAGE=S12 scripts/roundtrip.sh karat_m5s12 --copy` (14 Des 21.09-21.15 WIB, log `target/roundtrip/s12-noop/`): `schema-noop.json` = `noop_checked` 335, `ddl` 0, `errors` 0 (**lulus**); migrate di salinan juga tanpa perubahan skema (7.493 baris). Status keseluruhan skrip GAGAL hanya karena langkah 1 membandingkan dengan skema DB oracle hidup yang tidak memuat kolom uji (beda = tepat 34 kolom `custom_s12_*`, `schema-base.diff`), bukan bagian syarat ini. Sesudahnya DB pribadi dibersihkan (`updatedb_kt_customize_db`), skema `tabKT Customize`/`tabCustom Field` = pristine (md5 information_schema sama) | selesai | `8cf79ad` |
+| Golden Frappe dan uji `crates/karat-db/tests/schema_db.rs`: `get_definition.v16.63.1.json` (matriks 1.480 kasus, 12 kasus Link ber-`options` termasuk `kt uuid`, 71 `DbColumn.get_definition`, 15 `escape`, 32 `default_changed`, 11 `validate_column_name`) dan `get_definition.ddl.v16.63.1.json` (create dua tabel probe; fase p1 tambah 49 field setiap fieldtype + virtual + break, p2 ubah tipe/default/unique/index/nullability/panjang + `sort_field` modified, p3 unique kolom yang hilang dari meta + index plain bernama sama + index gabungan, p4 idempoten (tetap `MODIFY` default ber-kutip dan `%`, bug upstream ditiru), e0-e7 galat 1062, 1292 "Incompatible Values", revert panjang varchar, fieldname 64, panjang 1001, `InvalidColumnName`, Int unique pada tabel berisi). Dibangkitkan di container sekali pakai dari image oracle atas DB pribadi `karat_m5s12` + Redis sementara 19812 (kedua slot OE dipegang S9/S14 selama >30 menit; dua kali `serve` menunggu, satu kode 3). Semua 9 uji lulus percobaan pertama kecuali satu (pesan `throw` tanpa Ctx dibandingkan lewat `pending_message`); uji mutasi (escape `%` tidak digandakan) membuat `ddl_fase_sama_dengan_frappe` gagal 8 beda | selesai | `0cc928b` |
+
+| Handoff bagian Registri, Notice, Upstream map, Beda kecil, Ukuran, Permintaan 2-4 | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -26,6 +28,16 @@ S12 mengerjakan schema sync MariaDB ([plan.md](plan.md) bagian 3.2 S12, M5-D10 a
    sesudahnya tetap transaksional seperti mysqlclient `autocommit=False` (sesudah `TRUNCATE`, koneksi sqlx tanpa
    `BEGIN` ulang berjalan autocommit). Sesudah itu hapus entri `pending` di
    `crates/karat-db/src/schema/ddl.rs:tidak_ada_ddl_di_luar_sql_ddl` (path S12; boleh lewat G2).
+2. **ORCH (interfaces.md bagian 10)**: catat bahwa `get_definition(fieldtype, precision, length, options)` tidak
+   meresolusi Link ke DocType UUID (`karat-db` tanpa meta, M5-D10 a); resolusi lewat `ColumnSpec::link_is_uuid` yang
+   diisi `karat_meta::schema::table_spec`, dengan `get_definition_resolved` sebagai fungsi tingkat rendah. Signature
+   terkunci tidak berubah; tambahan aditif di bagian 1 di atas.
+3. **S13 / G2 (K-M5-27)**: begitu `karat_core::pystr::py_word_char` (tabel CPython) ada, ganti
+   `crates/karat-db/src/schema/column.rs:is_word_char_ascii` dengan predikat itu (`[\W]` `re.UNICODE`) dan ubah
+   `golden_validate_column_name` menjadi perbandingan persis untuk semua nama (golden sudah memuat `câmpo` dan `名前`
+   yang diterima Frappe). Path S12; boleh dikerjakan G2 bila S12 sudah selesai.
+4. **S3b / G2 (M5-D4)**: `crates/karat-db/tests/schema_db.rs` (uji DB ±2 detik di host bersama) dan
+   `karat_meta::schema::tests` (±1 detik) ringan; tidak perlu dipindah ke tahap latar O8 kecuali proyeksi berkata lain.
 
 ## 1. Antarmuka nyata
 
@@ -95,3 +107,69 @@ KARAT_TEST_SITES=$PWD/var/sites-karat_m5s12 cargo test -p karat-meta --lib schem
 Tidak ada skenario difftest baru: `updatedb`/`sql_ddl` tidak punya endpoint HTTP sendiri sampai S16 (Custom Field,
 Property Setter, Customize Form; skenario `write/customize/*` milik S16, `isolation: reset`). Bukti paritas S12 =
 golden Python Frappe (OE) + uji DB + schema-noop (plan bagian 3.2 S12 "Syarat selesai").
+
+## Registri
+
+- **S-META-10** (baris milik S12, ditambahkan langsung, commit `163ac7a`): `crates/karat-meta/src/schema.rs:updatedb`,
+  `MariaDBTable.create` untuk DocType non-Single yang tabelnya belum ada dijawab D-4 sesudah `validate`, tanpa DDL dan
+  tanpa commit; M6 (FR-DESK-10 `SPEC.md:358`). Komentar `STUB S-META-10` di tempat itu.
+- Tidak ada baris multi-tahap yang berubah dan tidak ada DEV baru (S12 tidak punya alokasi DEV di plan bagian 6).
+- `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` di working tree bersama (14 Des ±20.55 WIB): 11
+  lulus, 2 gagal, keduanya dari perubahan tahap lain yang belum ter-commit saat itu (S-DOC-19 dihapus tanpa penanda di
+  tabel ADR 0003; `STUB S-JOB-03` di `notification_log.rs` tanpa baris; `STUB S-HTTP-02` di `linked_with.rs` di luar
+  kolom Lokasi). Tidak ada pelanggaran untuk S-META-10.
+
+## Notice
+
+Tidak ada pustaka atau data pihak ketiga baru. Golden `crates/karat-db/tests/data/get_definition*.json` adalah keluaran
+Frappe (MIT, sudah di `THIRD_PARTY_NOTICES.md`) atas data uji Karat.
+
+## Upstream map
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.setup_type_map`, `MAX_ROW_SIZE_LIMIT`; `frappe/database/database.py:Database` (konstanta kolom); `frappe/utils/defaults.py:get_not_null_defaults` | `karat_db::schema::type_map` |
+| `frappe/database/schema.py:get_definition` | `karat_db::schema::{get_definition, get_definition_resolved}` |
+| `frappe/database/schema.py:DbColumn.get_definition`, `default_changed`, `default_changed_for_decimal`, `default_changed_for_time`, `validate_column_name` | `karat_db::schema::column::{ColumnSpec::definition, default_changed, default_changed_for_decimal, default_changed_for_time, validate_column_name}` |
+| `frappe/database/mariadb/mysqlclient.py:MariaDBDatabase.escape` | `karat_db::schema::escape_default` |
+| `frappe/database/database.py:Database.sql_ddl` (+ `commit`) | `karat_db::schema::{sql_ddl, sql_ddl_raw}` |
+| `frappe/database/mariadb/mysqlclient.py:get_table_columns_description`, `get_column_type`, `has_index`, `get_column_index`, `get_row_size` | `karat_db::schema::describe::{table_columns_description, column_type, has_index, column_index, row_size}` |
+| `frappe/database/schema.py:DBTable.__init__`, `get_columns_from_docfields`, `validate`, `setup_table_columns`, `DbColumn.build_for_alter_table` | `karat_db::schema::DbTable::{new, validate, build_for_alter_table}` |
+| `frappe/database/mariadb/schema.py:MariaDBTable.alter`, `run_alter`, `alter_primary_key` | `karat_db::schema::DbTable::{alter, run_alter, alter_primary_key}` |
+| `frappe/database/database.py:drop_columns`; `frappe/database/mariadb/mysqlclient.py:rename_column`; `frappe/utils/__init__.py:get_table_name` | `karat_db::schema::{drop_columns, rename_column, get_table_name}` |
+| `frappe/database/mariadb/mysqlclient.py:updatedb`; `frappe/database/schema.py:DBTable.sync` | `karat_meta::schema::updatedb` |
+| `frappe/model/meta.py:trim_table` | `karat_meta::schema::trim_table` |
+| `frappe/database/mariadb/schema.py:MariaDBTable.create` | D-4 S-META-10 (`karat_meta::schema::updatedb`) |
+
+## Beda kecil yang perlu diketahui gerbang
+
+1. **`validate_column_name` versi ASCII** (plan bagian 3.2 S12): karakter non-ASCII selalu dianggap `\W`, jadi
+   fieldname berhuruf/berdigit Unicode yang diterima Frappe (`câmpo`, `名前`) ditolak `InvalidColumnName` sebelum DDL
+   (fail-closed; golden mencatat Frappe menerimanya). Pengganti: `karat_core::pystr::py_word_char` dari tabel CPython
+   S13 (belum ada di HEAD saat S12 selesai; handoff S13 belum ada). Satu baris di
+   `crates/karat-db/src/schema/column.rs:is_word_char_ascii`; konsolidasi dinilai G2 (K-M5-27). Uji
+   `golden_validate_column_name` saat itu harus diubah menjadi perbandingan persis untuk semua nama.
+2. **Urutan klausa `MODIFY` dan `DROP INDEX`**: upstream menyusunnya dari `set` objek Python (urutan per proses
+   berbeda); Karat memakai urutan kolom meta lalu kolom DB. Skema akhir sama (uji fase membandingkan klausa sebagai
+   himpunan dan skema persis). `trim_table` mengembalikan kolom dalam urutan tabel (upstream urutan `set`).
+3. **`SHOW INDEX ... WHERE` berinterpolasi** upstream diganti `information_schema.STATISTICS` dengan parameter binding
+   (FR-DB-4); baris dan urutan sama (golden index gabungan, bentrok nama index plain, dan drop unique lulus).
+4. **`sql_ddl`** mengirim `BEGIN` lagi sesudah DDL (tidak dihitung query, tidak direkam `TxEvent`) supaya statement
+   sesudah DDL tetap transaksional seperti mysqlclient `autocommit=False`. Karat tidak punya antrean `before_commit`
+   dan konsep transaksi baca-saja `in_read_only_transaction` (commit menjadi rollback); S16 `get_orphaned_columns`
+   (`frappe.db.begin(read_only=True)` + `trim_table(dry_run=True)`) tidak menjalankan DDL, jadi tidak terdampak.
+5. **`updatedb` mengumumkan perubahan skema** sesudah commit akhir (epoch `Meta` naik dan pesan bus
+   `<db>|karat:invalidate`), selain membuang `table_columns::tab<dt>` L1 sebelum `alter` seperti upstream: L1 skema
+   Karat tanpa TTL, jadi proses lain tidak boleh menahan daftar kolom lama. Hanya berarti dimuat ulang.
+6. **`default_changed_for_time`**: format `strptime` hanya dengan digit ASCII (regex `\d` Python juga menerima digit
+   Unicode; tidak dipakai default Time nyata).
+7. **Bug upstream ditiru** (golden p4): default Data yang memuat `'` atau `%` membuat setiap `updatedb` berikutnya
+   menjalankan `MODIFY` lagi (`default_changed` membandingkan `'10%%'`/`'it''s'` dari `information_schema` dengan nilai
+   meta). schema-noop atas DocType nyata tidak terdampak selama default tidak memuat karakter itu.
+8. `run_alter` mencetak "Failed to alter schema using query" ke stdout upstream; Karat `tracing::warn!`.
+
+## Ukuran dibanding plan bagian 8
+
+Produksi ±1.670 baris (`karat-db/src/schema` 1.454 tanpa modul uji, tambahan `karat-meta/src/schema.rs` ±214) dalam
+rentang plan 1.400-1.900. Uji ±1.280 baris (modul uji 707 + `tests/schema_db.rs` 576) sedikit di atas 900-1.200, plus
+generator 505 baris dan golden 16.096 baris JSON.
