@@ -12,7 +12,7 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff; pengukuran `rust` vs `e2e-oracle` dari `history.tsv` G1 (syarat pemindahan uji DB berat terpenuhi) | selesai | (commit ini) |
-| O4 di runner: request, login, reset (koneksi admin per sisi), snapshot dbdiff, `dbdiff_end`, logout teardown serentak; `Options::serial_sides`, `--serial-sides`/`DIFFTEST_SERIAL_SIDES`; uji unit dan `tests/runner_o4.rs` | berjalan | |
+| O4 di runner: request dan langkah realtime, login, reset (koneksi admin per sisi), snapshot dbdiff, `dbdiff_end`, logout teardown, sesi property serentak; `Options::serial_sides`, `--serial-sides`/`DIFFTEST_SERIAL_SIDES`; ringkasan `sides_mode`/`concurrent_steps`; uji unit runner (`o4_*`) dan `tests/runner_o4.rs` (`cargo test -p karat-difftest` 273+6+5+... lulus di worktree HEAD `92b41d4` + berkas S3b) | selesai | (commit ini) |
 | `scripts/ci.sh`: mode sisi di `history.tsv`, `ROUNDTRIP_SCHEMA_BASE` (G1B-5), tahap latar uji DB berat (O8), durasi sendiri tahap latar; hunk `DIFFTEST_SERIAL_SIDES` di `scripts/difftest.sh` | belum | |
 | `docs/difftest.md` bagian O4 | belum | |
 | OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | belum | |

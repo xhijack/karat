@@ -30,6 +30,15 @@
 //!   ([`ResetSetup`]). Tanpa izin pemulihan (oracle hidup) skenario dilaporkan `TIDAK-DIJALANKAN`, tidak pernah lulus.
 //!   Self-check berjalan berurutan: reset, semua langkah sisi A, reset, semua langkah sisi B (direkam), lalu
 //!   perbandingan per langkah atas rekaman (`Replay`).
+//!
+//! O4 M5 (tahap S3b, docs/m5/plan.md M5-D4, docs/m5/ci.md 6.1 butir 9 dan 7.5): di oracle vs Karat isi setiap tahap
+//! per skenario dijalankan serentak di kedua sisi (`tokio::join!`): reset (koneksi admin per sisi, sesudah antrean job
+//! kedua sisi idle), login setup, snapshot dbdiff, request dan langkah realtime, akhir dbdiff, dan logout teardown.
+//! Batas antartahap dan antarlangkah tetap serial, jadi urutan request per sisi, atribusi log H5 per langkah, dan memo
+//! antrean O3 tidak berubah; perbandingan dimulai sesudah kedua sisi selesai. Kegagalan satu sisi tidak menutupi sisi
+//! lain (keduanya dilaporkan). Self-check tetap berurutan (satu oracle melayani kedua sisi; login paralel Administrator
+//! ke oracle yang sama bisa 500). [`Options::serial_sides`] (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`) kembali ke
+//! perilaku berurutan lama. dbdiff akhir skenario `ddl: true` tetap berurutan (jarang; snapshot skema dan pristine).
 
 use crate::db::{self, DbError, DumpRow};
 use crate::dbdiff::{self, Delta, Snapshot};
@@ -482,6 +491,40 @@ pub struct Options {
     pub inside_window: fn() -> bool,
     /// Antrean job sisi Karat (W5, `jobs_karat::select`, dipasang `main.rs`), ditunggu serentak dengan antrean oracle.
     pub karat_jobs: Arc<dyn crate::jobs_karat::KaratJobsProbe>,
+    /// O4 (S3b): `false` (bawaan) = sisi A dan B serentak di oracle vs Karat; `true` = berurutan seperti sebelum O4
+    /// (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`; jalan kembali). Self-check selalu berurutan.
+    pub serial_sides: bool,
+}
+
+/// Nilai env flag bergaya `clap` (`FalseyValueParser`, sama dengan `--serial-sides` di `main.rs`): kosong, `0`,
+/// `false`, `no`, `off`, `n`, `f` (tanpa beda huruf) = salah; selain itu benar.
+pub fn env_flag(value: Option<&str>) -> bool {
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        None => false,
+        Some(v) => !matches!(v.as_str(), "" | "0" | "false" | "no" | "off" | "n" | "f"),
+    }
+}
+
+/// Mode eksekusi sisi run ini (O4), untuk log dan ringkasan TSV (`sides_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidesMode {
+    /// Oracle vs Karat, kedua sisi serentak (O4, bawaan).
+    Concurrent,
+    /// Oracle vs Karat berurutan (`DIFFTEST_SERIAL_SIDES=1`).
+    Serial,
+    /// Self-check: selalu berurutan.
+    SelfCheck,
+}
+
+impl SidesMode {
+    /// Kata kunci ringkasan TSV dan `history.tsv`: `serentak`, `berurutan`, `self-check`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Concurrent => "serentak",
+            Self::Serial => "berurutan",
+            Self::SelfCheck => "self-check",
+        }
+    }
 }
 
 /// Rincian waktu harness satu run selain tunggu job (W7, docs/m5/ci.md 7.7): reset `isolation: reset` dan jeda
@@ -498,6 +541,9 @@ pub struct HarnessStats {
     /// dilaporkan (`difftest:myisam laporan`), tidak menggagalkan.
     pub myisam_report_scenarios: u64,
     pub myisam_report_lines: u64,
+    /// O4 (S3b): langkah yang request kedua sisinya dikirim serentak (0 pada self-check dan `serial_sides`), bukti
+    /// mode yang benar-benar berjalan untuk ringkasan TSV (`concurrent_steps`).
+    pub concurrent_steps: u64,
 }
 
 /// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
@@ -518,8 +564,8 @@ pub struct JobsStats {
 
 impl Options {
     /// Dari env: `DIFFTEST_ORACLE_JOBS` (`off`, `docker` = probe lama per pembacaan, bawaan probe persisten O3), `DIFFTEST_ORACLE_COMPOSE` (bawaan `karat-oracle`),
-    /// `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`), `DIFFTEST_DBDIFF` (`off`/`all`). Aturan dbdiff dan
-    /// reset dipasang `main.rs`.
+    /// `DIFFTEST_ENCRYPTION_KEY`, `DIFFTEST_VOLATILE` (`always`), `DIFFTEST_DBDIFF` (`off`/`all`), `DIFFTEST_SERIAL_SIDES`
+    /// (O4, [`env_flag`]). Aturan dbdiff dan reset dipasang `main.rs`.
     pub fn from_env(run_id: &str) -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         Self {
@@ -552,6 +598,7 @@ impl Options {
             schema: Arc::new(SchemaDumpDiff),
             inside_window: crate::fsrestore::inside_oracle_window,
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
+            serial_sides: env_flag(std::env::var("DIFFTEST_SERIAL_SIDES").ok().as_deref()),
         }
     }
 }
@@ -816,8 +863,9 @@ pub struct Runner {
     seq: u64,
     /// `encryption_key` hasil pencarian pertama (`decrypt`).
     key: Option<Result<String, String>>,
-    /// Koneksi admin reset dan keadaan DB pristine (dibaca sekali).
-    admin: Option<MySqlConnection>,
+    /// Koneksi admin reset per sisi (O4: reset kedua sisi serentak; berurutan dan self-check memakai slot 0) dan
+    /// keadaan DB pristine (dibaca sekali).
+    admin: [Option<MySqlConnection>; 2],
     pristine: Option<dbdiff::Pristine>,
     /// Rekaman fase sisi saat self-check berurutan sedang dibandingkan.
     replay: Option<Replay>,
@@ -898,7 +946,7 @@ impl Runner {
             conns: [None, None],
             seq: 0,
             key: None,
-            admin: None,
+            admin: [None, None],
             pristine: None,
             replay: None,
             client_ips: [None, None],
@@ -932,6 +980,23 @@ impl Runner {
     /// Batalkan memo idle O3: dipanggil sebelum setiap interaksi dengan server (request, login/logout, reset, realtime).
     fn touch(&mut self) {
         self.jobs_idle_valid = false;
+    }
+
+    /// O4: sisi A dan B dijalankan serentak? Hanya oracle vs Karat tanpa [`Options::serial_sides`], dan tidak saat
+    /// membandingkan rekaman self-check berurutan.
+    pub fn concurrent_sides(&self) -> bool {
+        !self.cfg.self_check && !self.opts.serial_sides && self.replay.is_none()
+    }
+
+    /// Mode eksekusi sisi run ini (O4), untuk log dan ringkasan.
+    pub fn sides_mode(&self) -> SidesMode {
+        if self.cfg.self_check {
+            SidesMode::SelfCheck
+        } else if self.opts.serial_sides {
+            SidesMode::Serial
+        } else {
+            SidesMode::Concurrent
+        }
     }
 
     /// Masker `secret` per sisi sejak reset terakhir, untuk dbdiff penuh (lihat field `secrets`).
@@ -1082,29 +1147,19 @@ impl Runner {
             self.run_sequential(l, sides, dbdiff, &mut report).await;
             return report;
         }
-        if reset {
-            for i in 0..2 {
-                if let Err(e) = self.reset_side(i).await {
-                    report.setup_error = Some(format!(
-                        "reset {}: {e}",
-                        if i == 0 {
-                            &self.cfg.a.label
-                        } else {
-                            &self.cfg.b.label
-                        }
-                    ));
-                    return report;
-                }
-            }
+        if reset && let Err(e) = self.reset_pair().await {
+            report.setup_error = Some(e);
+            return report;
         }
         if sc.user() != "Guest" {
             self.touch();
-            let mut errs = Vec::new();
-            for side in &mut sides {
-                if let Err(e) = login(side, sc.user(), self.cfg.timeout).await {
-                    errs.push(format!("login {} di {}: {e}", sc.user(), side.target.label));
-                }
-            }
+            let errs = login_sides(
+                &mut sides,
+                sc.user(),
+                self.cfg.timeout,
+                self.concurrent_sides(),
+            )
+            .await;
             if !errs.is_empty() {
                 report.setup_error = Some(errs.join("; "));
                 return report;
@@ -1116,8 +1171,14 @@ impl Runner {
         }
         let mut snaps: [Option<Result<Option<Snap>, String>>; 2] = [None, None];
         if dbdiff {
-            for (i, slot) in snaps.iter_mut().enumerate() {
-                *slot = Some(self.dbdiff_begin(i).await);
+            if self.concurrent_sides() {
+                // O4: snapshot "sebelum" kedua sisi serentak (koneksi baru per sisi).
+                let (a, b) = tokio::join!(self.dbdiff_begin(0), self.dbdiff_begin(1));
+                snaps = [Some(a), Some(b)];
+            } else {
+                for (i, slot) in snaps.iter_mut().enumerate() {
+                    *slot = Some(self.dbdiff_begin(i).await);
+                }
             }
         }
         for (i, step) in sc.steps.iter().enumerate() {
@@ -1128,14 +1189,7 @@ impl Runner {
         // menulis tabSessions/tabActivity Log/tabUser di luar skenario).
         let mut deltas = Vec::with_capacity(2);
         if dbdiff {
-            for (i, slot) in snaps.into_iter().enumerate() {
-                let d = match slot {
-                    Some(Ok(snap)) => self.dbdiff_end(i, snap).await,
-                    Some(Err(e)) => Err(e),
-                    None => Err("snapshot tidak dibuat".to_owned()),
-                };
-                deltas.push(d);
-            }
+            deltas.extend(self.dbdiff_end_pair(snaps).await);
         }
         // Skema dibaca sebelum logout teardown, sesudah antrean job oracle idle (dbdiff_end atau di sini).
         let schemas = if self.ddl_run {
@@ -1153,9 +1207,7 @@ impl Runner {
         };
         // Juga skenario Guest: langkah login-nya membuat sesi (review G3 E-1); tanpa sesi teardown tidak mengirim apa pun.
         self.touch();
-        for side in &mut sides {
-            teardown_logout(side, self.cfg.timeout).await;
-        }
+        teardown_sides(&mut sides, self.cfg.timeout, self.concurrent_sides()).await;
         if dbdiff {
             let rb = deltas.pop().unwrap_or_else(|| Err("-".into()));
             let ra = deltas.pop().unwrap_or_else(|| Err("-".into()));
@@ -1266,6 +1318,92 @@ impl Runner {
         Ok(())
     }
 
+    /// Label sisi `i` (`oracle`, `karat`, `oracle#2`) untuk pesan galat.
+    fn side_label(&self, i: usize) -> &str {
+        if i == 0 {
+            &self.cfg.a.label
+        } else {
+            &self.cfg.b.label
+        }
+    }
+
+    /// Reset kedua sisi sebelum login skenario `isolation: reset` oracle vs Karat (H8); galat `reset <label>: <pesan>`.
+    /// Berurutan (`serial_sides`): sisi A lalu sisi B, berhenti di kegagalan pertama (perilaku sebelum O4). O4:
+    /// [`Runner::reset_pair_concurrent`]. Rincian W7: dua reset, detik dinding pasangan.
+    async fn reset_pair(&mut self) -> Result<(), String> {
+        if !self.concurrent_sides() {
+            for i in 0..2 {
+                if let Err(e) = self.reset_side(i).await {
+                    return Err(format!("reset {}: {e}", self.side_label(i)));
+                }
+            }
+            return Ok(());
+        }
+        let start = Instant::now();
+        let r = self.reset_pair_concurrent().await;
+        self.harness_stats.reset_count += 2;
+        self.harness_stats.reset_seconds += start.elapsed().as_secs_f64();
+        r
+    }
+
+    /// O4: reset kedua sisi serentak. Pemeriksaan tanpa efek kedua sisi lebih dulu (konfigurasi sisi, pagar oracle
+    /// hidup M5-D18 h): bila salah satu gagal, tidak ada sisi yang direset dan semua galat dilaporkan. Lalu antrean job
+    /// ditunggu idle sekali (sama dengan jalur berurutan: tunggu di reset sisi A mencakup antrean oracle dan Karat, W5,
+    /// sebelum sisi A dan sisi B direset), DB pristine dibaca sekali, dan pemulihan DB, cache, serta berkas tiap sisi
+    /// berjalan serentak lewat koneksi admin sendiri. Kegagalan satu sisi tidak membatalkan sisi lain; keduanya
+    /// dilaporkan.
+    async fn reset_pair_concurrent(&mut self) -> Result<(), String> {
+        let Some(r) = self.opts.reset.clone() else {
+            return Err(format!(
+                "reset {}: reset tidak dikonfigurasi",
+                self.side_label(0)
+            ));
+        };
+        let inside = (self.opts.inside_window)();
+        let mut errs = Vec::new();
+        let mut cfgs: [Option<ResetSide>; 2] = [None, None];
+        for (i, cfg) in cfgs.iter_mut().enumerate() {
+            match r.sides[i]
+                .clone()
+                .and_then(|side| live_oracle_fence(&side, inside).map(|()| side))
+            {
+                Ok(side) => *cfg = Some(side),
+                Err(e) => errs.push(format!("reset {}: {e}", self.side_label(i))),
+            }
+        }
+        let [Some(sa), Some(sb)] = cfgs else {
+            return Err(errs.join("; "));
+        };
+        // Job oracle (dan Karat) yang masih jalan bisa menulis setelah reset (gaps V12).
+        let deadline = Instant::now() + self.opts.reset_jobs_settle;
+        if let Err(e) = self.wait_oracle_jobs(deadline).await {
+            return Err(format!("reset {}: {e}", self.side_label(0)));
+        }
+        if let Err(e) = self.ensure_pristine(&r).await {
+            return Err(format!("reset {}: {e}", self.side_label(0)));
+        }
+        let [slot_a, slot_b] = &mut self.admin;
+        let pristine = self.pristine.as_ref();
+        let (ra, rb) = tokio::join!(
+            reset_exec(&r.admin, slot_a, pristine, &sa, 0),
+            reset_exec(&r.admin, slot_b, pristine, &sb, 1),
+        );
+        // O3: reset (DB, cache, berkas) membatalkan memo antrean idle.
+        self.touch();
+        for (i, res) in [ra, rb].into_iter().enumerate() {
+            match res {
+                // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
+                Ok(_) => self.secrets[i].clear(),
+                Err(e) => errs.push(format!("reset {}: {e}", self.side_label(i))),
+            }
+        }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("; "))
+        }
+    }
+
     /// [`Runner::reset_side_inner`] dengan rincian waktu W7.
     async fn reset_side(&mut self, i: usize) -> Result<String, String> {
         let start = Instant::now();
@@ -1275,7 +1413,8 @@ impl Runner {
         r
     }
 
-    /// H8: tunggu job oracle, pulihkan tabel sisi `i` dari pristine, lalu kosongkan cache sisi itu.
+    /// H8: tunggu job oracle, pulihkan tabel sisi `i` dari pristine, lalu kosongkan cache sisi itu (jalur berurutan dan
+    /// self-check; satu koneksi admin, slot 0, seperti sebelum O4).
     async fn reset_side_inner(&mut self, i: usize) -> Result<String, String> {
         let Some(r) = self.opts.reset.clone() else {
             return Err("reset tidak dikonfigurasi".to_owned());
@@ -1288,56 +1427,15 @@ impl Runner {
             self.wait_oracle_jobs(Instant::now() + self.opts.reset_jobs_settle)
                 .await?;
         }
-        let summary = match &r.admin {
-            ResetDb::Fake(f) => {
-                f(i)?;
-                format!("{}: tiruan", side.db)
-            }
-            ResetDb::Mysql(opts) => {
-                if self.admin.is_none() {
-                    self.admin = Some(db::connect(opts).await.map_err(|e| e.to_string())?);
-                }
-                let Some(conn) = self.admin.as_mut() else {
-                    return Err("koneksi admin tidak ada".to_owned());
-                };
-                if self.pristine.is_none() {
-                    let p = dbdiff::load_pristine(conn, &r.pristine)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    self.pristine = Some(p);
-                }
-                let Some(p) = self.pristine.as_ref() else {
-                    return Err("DB pristine tidak terbaca".to_owned());
-                };
-                match dbdiff::reset_db(conn, &side.db, p).await {
-                    Ok(st) => format!(
-                        "{}: {} tabel, {} sequence",
-                        side.db,
-                        st.tables.len(),
-                        st.sequences.len()
-                    ),
-                    Err(e) => {
-                        self.admin = None;
-                        return Err(e.to_string());
-                    }
-                }
-            }
-        };
-        match &side.flush {
-            CacheFlush::OracleCompose(project) => oracle_jobs::flush_oracle_cache(project).await?,
-            CacheFlush::OeRedis(addr) => {
-                oracle_jobs::flush_oe_cache(addr).await?;
-            }
-            CacheFlush::KaratRedis { addr, db } => {
-                dbdiff::flush_karat_redis(addr, db).await?;
-            }
-            CacheFlush::Fake(f) => f(i)?,
-        }
-        // H3: berkas site ikut kembali ke isi snapshot (M4-D1, `fsrestore::reset_files` milik S2).
-        let summary = match &side.files {
-            Some(files) => format!("{summary}; {}", reset_files(files).await?),
-            None => summary,
-        };
+        self.ensure_pristine(&r).await?;
+        let summary = reset_exec(
+            &r.admin,
+            &mut self.admin[0],
+            self.pristine.as_ref(),
+            &side,
+            i,
+        )
+        .await?;
         // DB sisi ini kembali pristine: nilai `secret` skenario sebelumnya tidak ada lagi di DB.
         self.secrets[i].clear();
         // O3: reset (DB, cache, berkas) membatalkan memo antrean idle.
@@ -1345,13 +1443,30 @@ impl Runner {
         Ok(summary)
     }
 
+    /// Keadaan DB pristine (dibaca sekali per run lewat koneksi admin slot 0); tiruan tidak butuh.
+    async fn ensure_pristine(&mut self, r: &ResetSetup) -> Result<(), String> {
+        let ResetDb::Mysql(opts) = &r.admin else {
+            return Ok(());
+        };
+        if self.pristine.is_some() {
+            return Ok(());
+        }
+        let conn = open_admin(&mut self.admin[0], opts).await?;
+        let p = dbdiff::load_pristine(conn, &r.pristine)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.pristine = Some(p);
+        Ok(())
+    }
+
     /// Sisi `i` adalah oracle (job asinkron RQ): sisi A, atau kedua sisi pada self-check.
     fn is_oracle_side(&self, i: usize) -> bool {
         i == 0 || self.cfg.self_check
     }
 
-    /// Snapshot "sebelum" dbdiff sisi `i` (`None` bila sumber selisih tiruan).
-    async fn dbdiff_begin(&mut self, i: usize) -> Result<Option<Snap>, String> {
+    /// Snapshot "sebelum" dbdiff sisi `i` (`None` bila sumber selisih tiruan). Hanya membaca `self`, jadi O4 bisa
+    /// membuat snapshot kedua sisi serentak.
+    async fn dbdiff_begin(&self, i: usize) -> Result<Option<Snap>, String> {
         if self.opts.fake_delta.is_some() {
             return Ok(None);
         }
@@ -1376,6 +1491,55 @@ impl Runner {
             .await
             .map(|s| Some(Snap::Plain(s)))
             .map_err(|e| e.to_string())
+    }
+
+    /// Selisih kedua sisi sejak [`Runner::dbdiff_begin`] (akhir skenario). Berurutan: [`Runner::dbdiff_end`] sisi A
+    /// (menunggu antrean job oracle dan Karat idle) lalu sisi B. O4: antrean ditunggu sekali bila ada sisi yang punya
+    /// snapshot (jalur berurutan menunggu sebelum sisi A, jadi sisi B selesai sesudah antrean idle juga), lalu
+    /// `Snapshot::finish` kedua sisi serentak lewat koneksi DB masing-masing; galat tunggu menjadi galat sisi A seperti
+    /// di jalur berurutan. Skenario `ddl: true` dan selisih tiruan tetap lewat jalur berurutan.
+    async fn dbdiff_end_pair(
+        &mut self,
+        snaps: [Option<Result<Option<Snap>, String>>; 2],
+    ) -> [Result<Delta, String>; 2] {
+        let plain = |s: &Option<Result<Option<Snap>, String>>| {
+            !matches!(s, Some(Ok(Some(Snap::Ddl(_)))) | Some(Ok(None)))
+        };
+        if !self.concurrent_sides() || self.opts.fake_delta.is_some() || !snaps.iter().all(plain) {
+            let mut out = Vec::with_capacity(2);
+            for (i, slot) in snaps.into_iter().enumerate() {
+                out.push(match slot {
+                    Some(Ok(snap)) => self.dbdiff_end(i, snap).await,
+                    Some(Err(e)) => Err(e),
+                    None => Err("snapshot tidak dibuat".to_owned()),
+                });
+            }
+            let b = out.pop().unwrap_or_else(|| Err("-".into()));
+            let a = out.pop().unwrap_or_else(|| Err("-".into()));
+            return [a, b];
+        }
+        let [sa, sb] = snaps;
+        let take = |s: Option<Result<Option<Snap>, String>>| -> Result<Snapshot, String> {
+            match s {
+                Some(Ok(Some(Snap::Plain(snap)))) => Ok(snap),
+                Some(Err(e)) => Err(e),
+                Some(Ok(_)) => Err("snapshot tidak ada".to_owned()),
+                None => Err("snapshot tidak dibuat".to_owned()),
+            }
+        };
+        let (mut sa, sb) = (take(sa), take(sb));
+        if sa.is_ok() || sb.is_ok() {
+            let deadline = Instant::now() + self.opts.jobs_settle;
+            if let Err(e) = self.wait_oracle_jobs(deadline).await {
+                sa = Err(e);
+            }
+        }
+        let [ca, cb] = &mut self.conns;
+        let (ra, rb) = tokio::join!(
+            finish_plain(ca, self.cfg.a_db.as_ref(), sa),
+            finish_plain(cb, self.cfg.b_db.as_ref(), sb),
+        );
+        [ra, rb]
     }
 
     /// Selisih sisi `i` sejak [`Runner::dbdiff_begin`], setelah antrean job oracle idle.
@@ -1687,10 +1851,15 @@ impl Runner {
         let mut sides = self.new_sides(sc)?;
         self.touch();
         if sc.user() != "Guest" {
-            for side in &mut sides {
-                login(side, sc.user(), self.cfg.timeout)
-                    .await
-                    .map_err(|e| format!("login {} di {}: {e}", sc.user(), side.target.label))?;
+            let errs = login_sides(
+                &mut sides,
+                sc.user(),
+                self.cfg.timeout,
+                self.concurrent_sides(),
+            )
+            .await;
+            if let Some(e) = errs.into_iter().next() {
+                return Err(e);
             }
         }
         Ok(Session { loaded, sides })
@@ -1713,9 +1882,12 @@ impl Runner {
     /// Logout kedua sisi (hasilnya diabaikan).
     pub async fn close_session(&mut self, mut session: Session) {
         self.touch();
-        for side in &mut session.sides {
-            teardown_logout(side, self.cfg.timeout).await;
-        }
+        teardown_sides(
+            &mut session.sides,
+            self.cfg.timeout,
+            self.concurrent_sides(),
+        )
+        .await;
     }
 
     async fn run_step(
@@ -1773,7 +1945,48 @@ impl Runner {
         let mut resps = Vec::with_capacity(2);
         // Event socket per sisi (langkah `realtime`), menjadi akar `realtime` dokumen respons.
         let mut events: [Option<Vec<Value>>; 2] = [None, None];
-        for (si, side) in sides.iter().enumerate() {
+        let concurrent = self.concurrent_sides();
+        if concurrent {
+            // O4: request kedua sisi dibangun dulu (galat bangun dilaporkan per sisi, tanpa mengirim apa pun), lalu
+            // dikirim serentak; langkah realtime juga (socket, subscribe, pemicu, dan jeda per sisi berjalan
+            // bersamaan). Galat kirim kedua sisi dilaporkan (kegagalan satu sisi tidak menutupi sisi lain).
+            let mut reqs = Vec::with_capacity(2);
+            for side in sides.iter() {
+                match build_request(sc, step, side) {
+                    Ok(r) => reqs.push(Some(r)),
+                    Err(e) => {
+                        rep.lines.push(format!(
+                            "{}: request tidak bisa dibuat: {e}",
+                            side.target.label
+                        ));
+                        reqs.push(None);
+                    }
+                }
+            }
+            let (Some(Some(rb)), Some(Some(ra))) = (reqs.pop(), reqs.pop()) else {
+                return rep;
+            };
+            let timeout = self.cfg.timeout;
+            let (xa, xb) = tokio::join!(
+                exchange(sc, step, &sides[0], ra, timeout),
+                exchange(sc, step, &sides[1], rb, timeout),
+            );
+            self.harness_stats.concurrent_steps += 1;
+            for (si, res) in [xa, xb].into_iter().enumerate() {
+                match res {
+                    Ok(x) => {
+                        resps.push(x.resp);
+                        events[si] = x.events;
+                    }
+                    Err(e) => rep.lines.push(format!("{}: {e}", sides[si].target.label)),
+                }
+            }
+            if !rep.lines.is_empty() {
+                return rep;
+            }
+        }
+        // Berurutan (self-check, rekaman self-check, `serial_sides`): sisi A dikirim dan dijawab dulu, lalu sisi B.
+        for (si, side) in sides.iter().enumerate().filter(|_| !concurrent) {
             let req = match build_request(sc, step, side) {
                 Ok(r) => r,
                 Err(e) => {
@@ -2273,19 +2486,7 @@ impl Runner {
         } else {
             &self.cfg.b_db
         };
-        let Some(opts) = opts.clone() else {
-            return Err(DbError::SiteConfig {
-                path: "-".into(),
-                msg: "database sisi ini tidak dikonfigurasi (--oracle-db / --karat-db / --karat-sites)"
-                    .into(),
-            });
-        };
-        let slot = &mut self.conns[side];
-        if slot.is_none() {
-            *slot = Some(db::connect(&opts).await?);
-        }
-        slot.as_mut()
-            .ok_or_else(|| DbError::NoTable("(koneksi)".to_owned()))
+        open_conn(&mut self.conns[side], opts.as_ref()).await
     }
 
     /// H2: IP klien tiap sisi dari `tabUser.last_ip` user skenario (ditulis login setup:
@@ -2458,6 +2659,142 @@ fn decrypt_rows(rows: &mut [DumpRow], cols: &[String], key: &str, mut note: impl
                 Some(_) => {}
             }
         }
+    }
+}
+
+/// Koneksi autocommit di `slot` ke DB `opts` (dibuka sekali, dibuka ulang setelah error; [`Runner::conn`]).
+async fn open_conn<'c>(
+    slot: &'c mut Option<MySqlConnection>,
+    opts: Option<&MySqlConnectOptions>,
+) -> Result<&'c mut MySqlConnection, DbError> {
+    let Some(opts) = opts else {
+        return Err(DbError::SiteConfig {
+            path: "-".into(),
+            msg: "database sisi ini tidak dikonfigurasi (--oracle-db / --karat-db / --karat-sites)"
+                .into(),
+        });
+    };
+    if slot.is_none() {
+        *slot = Some(db::connect(opts).await?);
+    }
+    slot.as_mut()
+        .ok_or_else(|| DbError::NoTable("(koneksi)".to_owned()))
+}
+
+/// Koneksi admin reset di `slot` (dibuka sekali; dibuang [`reset_exec`] bila reset DB gagal).
+async fn open_admin<'c>(
+    slot: &'c mut Option<MySqlConnection>,
+    opts: &MySqlConnectOptions,
+) -> Result<&'c mut MySqlConnection, String> {
+    if slot.is_none() {
+        *slot = Some(db::connect(opts).await.map_err(|e| e.to_string())?);
+    }
+    slot.as_mut()
+        .ok_or_else(|| "koneksi admin tidak ada".to_owned())
+}
+
+/// Pemulihan satu sisi (H8) sesudah antrean job idle: tabel dari DB pristine lewat koneksi admin `slot`
+/// (`dbdiff::reset_db`, koneksi dibuang bila gagal), cache sisi, lalu berkas site (H3, `fsrestore::reset_files`). Dipakai
+/// jalur berurutan ([`Runner::reset_side_inner`]) dan O4 ([`Runner::reset_pair_concurrent`]).
+async fn reset_exec(
+    admin: &ResetDb,
+    slot: &mut Option<MySqlConnection>,
+    pristine: Option<&dbdiff::Pristine>,
+    side: &ResetSide,
+    i: usize,
+) -> Result<String, String> {
+    let summary = match admin {
+        ResetDb::Fake(f) => {
+            f(i)?;
+            format!("{}: tiruan", side.db)
+        }
+        ResetDb::Mysql(opts) => {
+            let Some(p) = pristine else {
+                return Err("DB pristine tidak terbaca".to_owned());
+            };
+            let conn = open_admin(slot, opts).await?;
+            match dbdiff::reset_db(conn, &side.db, p).await {
+                Ok(st) => format!(
+                    "{}: {} tabel, {} sequence",
+                    side.db,
+                    st.tables.len(),
+                    st.sequences.len()
+                ),
+                Err(e) => {
+                    *slot = None;
+                    return Err(e.to_string());
+                }
+            }
+        }
+    };
+    match &side.flush {
+        CacheFlush::OracleCompose(project) => oracle_jobs::flush_oracle_cache(project).await?,
+        CacheFlush::OeRedis(addr) => {
+            oracle_jobs::flush_oe_cache(addr).await?;
+        }
+        CacheFlush::KaratRedis { addr, db } => {
+            dbdiff::flush_karat_redis(addr, db).await?;
+        }
+        CacheFlush::Fake(f) => f(i)?,
+    }
+    // H3: berkas site ikut kembali ke isi snapshot (M4-D1, `fsrestore::reset_files` milik S2).
+    Ok(match &side.files {
+        Some(files) => format!("{summary}; {}", reset_files(files).await?),
+        None => summary,
+    })
+}
+
+/// O4: `Snapshot::finish` satu sisi lewat koneksi `slot` (dibuang bila gagal), atau galat snapshot/tunggu sisi itu.
+async fn finish_plain(
+    slot: &mut Option<MySqlConnection>,
+    opts: Option<&MySqlConnectOptions>,
+    snap: Result<Snapshot, String>,
+) -> Result<Delta, String> {
+    let snap = snap?;
+    let conn = open_conn(slot, opts).await.map_err(|e| e.to_string())?;
+    let r = snap.finish(conn).await.map_err(|e| e.to_string());
+    if r.is_err() {
+        *slot = None;
+    }
+    r
+}
+
+/// Login setup kedua sisi (O4: serentak; berurutan bila `concurrent` salah). Galat per sisi berurutan A lalu B, format
+/// `login <user> di <label>: <pesan>`; kedua sisi selalu dicoba.
+async fn login_sides(
+    sides: &mut [Side; 2],
+    user: &str,
+    timeout: Duration,
+    concurrent: bool,
+) -> Vec<String> {
+    let results = if concurrent {
+        let [a, b] = sides_mut(sides);
+        let (ra, rb) = tokio::join!(login(a, user, timeout), login(b, user, timeout));
+        [ra, rb]
+    } else {
+        let [a, b] = sides_mut(sides);
+        let ra = login(a, user, timeout).await;
+        let rb = login(b, user, timeout).await;
+        [ra, rb]
+    };
+    results
+        .into_iter()
+        .zip(sides.iter())
+        .filter_map(|(r, side)| {
+            r.err()
+                .map(|e| format!("login {user} di {}: {e}", side.target.label))
+        })
+        .collect()
+}
+
+/// Logout teardown kedua sisi ([`teardown_logout`]; O4: serentak).
+async fn teardown_sides(sides: &mut [Side; 2], timeout: Duration, concurrent: bool) {
+    let [a, b] = sides_mut(sides);
+    if concurrent {
+        tokio::join!(teardown_logout(a, timeout), teardown_logout(b, timeout));
+    } else {
+        teardown_logout(a, timeout).await;
+        teardown_logout(b, timeout).await;
     }
 }
 
@@ -3100,6 +3437,8 @@ steps:
             // Tanpa token jendela: pagar oracle hidup M5-D18 h aktif di semua uji.
             inside_window: || false,
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
+            // O4 bawaan (oracle vs Karat serentak); uji yang menguji jalur berurutan memasang `true`.
+            serial_sides: false,
         }
     }
 
@@ -4570,6 +4909,9 @@ steps:
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut opts = test_opts(None, None);
         opts.reset = Some(reset_setup(&n, &log, Ok(())));
+        // Urutan antarsisi A lalu B (counter bersama berselang-seling) hanya pasti di jalur berurutan; O4 diuji di
+        // `o4_reset_dulu_lalu_urutan_per_sisi` dan tests/runner_o4.rs.
+        opts.serial_sides = true;
         let (_, r) = run_with(
             counter_server("A", n.clone(), log.clone()),
             counter_server("B", n.clone(), log.clone()),
@@ -4588,6 +4930,162 @@ steps:
         );
         assert_eq!(log[4..], ["A POST 1", "B POST 2", "A POST 3", "B POST 4"]);
         assert_eq!(statuses(&r), [StepStatus::Fail, StepStatus::Fail]);
+    }
+
+    /// O4 (S3b): reset kedua sisi selesai sebelum request pertama; sesudahnya urutan request per sisi tetap (A1 sebelum
+    /// A2, B1 sebelum B2), sedangkan urutan antarsisi bebas (counter bersama server uji tidak lagi pasti berselang-seling).
+    #[tokio::test]
+    async fn o4_reset_dulu_lalu_urutan_per_sisi() {
+        let n = Arc::new(AtomicU64::new(5));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut opts = test_opts(None, None);
+        opts.reset = Some(reset_setup(&n, &log, Ok(())));
+        let (runner, r) = run_with(
+            counter_server("A", n.clone(), log.clone()),
+            counter_server("B", n.clone(), log.clone()),
+            "write/naming/x",
+            RESET_YAML,
+            false,
+            opts,
+        )
+        .await;
+        assert!(r.setup_error.is_none(), "{:?}", r.setup_error);
+        assert_eq!(runner.sides_mode(), SidesMode::Concurrent);
+        assert_eq!(runner.harness_stats().concurrent_steps, 2);
+        assert_eq!(runner.harness_stats().reset_count, 2);
+        let log = log.lock().unwrap().clone();
+        let mut resets = log[..4].to_vec();
+        resets.sort();
+        assert_eq!(
+            resets,
+            ["reset-cache 0", "reset-cache 1", "reset-db 0", "reset-db 1"]
+        );
+        for side in ["A", "B"] {
+            let seen: Vec<&String> = log[4..].iter().filter(|l| l.starts_with(side)).collect();
+            assert_eq!(seen.len(), 2, "{log:?}");
+        }
+        assert_eq!(log.len(), 8, "{log:?}");
+    }
+
+    /// Kunci laporan untuk membandingkan mode O4 dan berurutan: galat setup dan per langkah (nama, status, HTTP,
+    /// baris).
+    fn report_key(r: &ScenarioReport) -> Vec<String> {
+        let mut out = vec![format!("setup {:?}", r.setup_error)];
+        for s in &r.steps {
+            out.push(format!(
+                "{} {:?} {:?} {:?}",
+                s.name, s.status, s.http, s.lines
+            ));
+        }
+        out
+    }
+
+    /// O4 (S3b, docs/m5/ci.md 7.5 "korpus replay"): korpus skenario terhadap server tiruan deterministik (tanpa keadaan
+    /// bersama antarsisi) menghasilkan laporan identik dalam mode serentak dan berurutan, termasuk langkah yang lulus,
+    /// gagal, `deviation`, `ignore`, `unordered`, capture berantai, `HEAD`, dan galat bentuk.
+    #[tokio::test]
+    async fn o4_korpus_identik_serentak_dan_berurutan() {
+        use StepStatus::{Deviation as D, Fail as F, Pass as P};
+        let corpus: Vec<(Respond, Respond, &str, Vec<StepStatus>)> = vec![
+            (
+                echo(),
+                echo(),
+                r#"
+name: read/o4/echo
+as: Guest
+steps:
+  - name: a
+    request: { method: GET, path: "/api/method/ping", query: { u: "${uniq}" } }
+    capture: { t: body.target }
+    expect_same: [status, body]
+  - name: b
+    request: { method: GET, path: "/api/method/x", query: { prev: "${t}" } }
+    expect_same: [status, body]
+"#,
+                vec![P, P],
+            ),
+            (
+                fixed(200, r#"{"message":{"a":1,"b":[3,1,2]}}"#, &[]),
+                fixed(200, r#"{"message":{"a":2,"b":[1,2,3]}}"#, &[]),
+                r#"
+name: read/o4/beda
+as: Guest
+steps:
+  - name: beda
+    request: { method: GET, path: /api/method/x }
+    expect_same: [status, body]
+  - name: urut
+    request: { method: GET, path: /api/method/x }
+    unordered: [body.message.b]
+    expect_same: [body.message.b]
+  - name: abaikan
+    request: { method: GET, path: /api/method/x }
+    ignore: [{ path: body.message.a, deviation: DEV-1 }]
+    expect_same: [body.message.a]
+"#,
+                vec![F, P, P],
+            ),
+            (
+                fixed(
+                    417,
+                    r#"{"exc_type":"ValidationError","_server_messages":"[\"a\"]"}"#,
+                    &[],
+                ),
+                fixed(
+                    417,
+                    r#"{"exc_type":"ValidationError","_server_messages":"[\"b\"]"}"#,
+                    &[],
+                ),
+                r#"
+name: read/o4/dev
+as: Guest
+steps:
+  - name: dev
+    request: { method: GET, path: /api/method/x }
+    deviation: DEV-1
+    expect_same: [status, body]
+  - name: kepala
+    request: { method: HEAD, path: /api/method/x }
+    expect_same: [status]
+"#,
+                vec![D, P],
+            ),
+        ];
+        for (a, b, yaml, want) in corpus {
+            let mut keys = Vec::new();
+            for serial in [false, true] {
+                let mut opts = test_opts(None, None);
+                opts.serial_sides = serial;
+                let (runner, r) =
+                    run_with(a.clone(), b.clone(), "read/o4/x", yaml, false, opts).await;
+                assert_eq!(
+                    runner.harness_stats().concurrent_steps,
+                    if serial { 0 } else { r.steps.len() as u64 },
+                    "{yaml}"
+                );
+                assert_eq!(statuses(&r), want, "serial={serial} {yaml}: {:#?}", r.steps);
+                keys.push(report_key(&r));
+            }
+            assert_eq!(keys[0], keys[1], "{yaml}");
+        }
+    }
+
+    /// O4 (S3b): self-check tetap berurutan walau `serial_sides` salah (satu oracle melayani kedua sisi).
+    #[tokio::test]
+    async fn o4_self_check_tetap_berurutan() {
+        let (runner, r) = run_with(
+            echo(),
+            echo(),
+            "read/o4/x",
+            "name: read/o4/x\nas: Guest\nsteps:\n  - name: a\n    request: { method: GET, path: /api/method/x }\n    expect_same: [status, body]\n",
+            true,
+            test_opts(None, None),
+        )
+        .await;
+        assert_eq!(runner.sides_mode(), SidesMode::SelfCheck);
+        assert!(!runner.concurrent_sides());
+        assert_eq!(runner.harness_stats().concurrent_steps, 0);
+        assert_eq!(statuses(&r), [StepStatus::Pass]);
     }
 
     /// G2: reset menunggu antrean job oracle sampai `reset_jobs_settle`, bukan `jobs_settle` dbdiff. Antrean yang baru
@@ -5358,6 +5856,77 @@ steps:
         let r = run("M3", Some(3)).await;
         assert_eq!(statuses(&r), [StepStatus::Pass; 3]);
         assert_eq!(crate::logattr::count_lines(&r.steps), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// O4 (S3b, uji negatif atribusi H5): baris D-4 yang ditulis sisi Karat selama sisi oracle masih menjawab (oracle
+    /// ditahan 300 ms di langkah yang sama) tetap milik langkah itu, bukan langkah sesudahnya, karena batas langkah tetap
+    /// serial; laporan identik dengan mode berurutan. Runtime multi-thread supaya penahan server tiruan tidak menahan
+    /// sisi lain.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn o4_atribusi_log_d4_saat_sisi_lain_lambat() {
+        const D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: o4","path":"/api/method/stub"},"span":{"method":"GET","path":"/api/method/stub"}}"#;
+        let dir = std::env::temp_dir().join(format!(
+            "karat-runner-o4log-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("karat-serve.log");
+        std::fs::write(&log, "").unwrap();
+        let karat: Respond = {
+            let log = log.clone();
+            Arc::new(move |_: &str, target: &str| {
+                if target.starts_with("/api/method/stub") {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                    writeln!(f, "{D4}").unwrap();
+                }
+                json_resp(200, r#"{"message":"ok"}"#, &[])
+            })
+        };
+        let oracle: Respond = Arc::new(|_: &str, target: &str| {
+            if target.starts_with("/api/method/stub") {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            json_resp(200, r#"{"message":"ok"}"#, &[])
+        });
+        let yaml = "name: read/harness/o4log\nmilestone: M3\nsteps:\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: stub\n    request: { method: GET, path: /api/method/stub }\n    expect_same: [status, body]\n  - name: sesudah\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
+        let mut keys = Vec::new();
+        for serial in [false, true] {
+            let mut opts = test_opts(None, None);
+            opts.serial_sides = serial;
+            opts.karat_log = Some(KaratLog {
+                path: log.clone(),
+                gate: Some(4),
+            });
+            let (runner, r) = run_with(
+                oracle.clone(),
+                karat.clone(),
+                "read/harness/o4log",
+                yaml,
+                false,
+                opts,
+            )
+            .await;
+            assert_eq!(runner.concurrent_sides(), !serial);
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Pass, StepStatus::Fail, StepStatus::Pass],
+                "serial={serial}: {:#?}",
+                r.steps
+            );
+            assert_eq!(
+                r.steps[1].lines,
+                ["GAGAL D4-LOG: GET /api/method/stub: NotImplementedError: Karat M1: o4"]
+            );
+            assert!(r.steps[2].lines.is_empty(), "{:?}", r.steps[2].lines);
+            keys.push(report_key(&r));
+        }
+        assert_eq!(keys[0], keys[1]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

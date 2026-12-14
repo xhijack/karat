@@ -31,7 +31,7 @@ use karat_difftest::property::{self, LiveJudge, Spec};
 use karat_difftest::report::{DirDurations, ReadTally, is_gating};
 use karat_difftest::runner::{
     CacheFlush, Config, DbDiffPolicy, FilesReset, JobsProbe, Options, ResetDb, ResetSetup,
-    ResetSide, Runner, ScenarioReport,
+    ResetSide, Runner, ScenarioReport, SidesMode,
 };
 use karat_difftest::scenario::{
     GENERATED_MARK, Isolation, Loaded, PROPERTY_DIR, RISK_FROM_MILESTONE, Scenario, ValidateCtx,
@@ -122,6 +122,10 @@ struct Cli {
     /// tanpa kunci dan tanpa request: 0 = diizinkan, 2 = ditolak. Dipakai `scripts/difftest.sh` sebelum pemulihan.
     #[arg(long, hide = true)]
     fence_check: bool,
+    /// O4 (docs/m5/ci.md 7.5, tahap S3b): oracle vs Karat berurutan seperti sebelum O4 (sisi A dikirim dan dijawab
+    /// dulu, lalu sisi B). Bawaan: kedua sisi serentak. Self-check selalu berurutan. Env `DIFFTEST_SERIAL_SIDES=1`.
+    #[arg(long, env = "DIFFTEST_SERIAL_SIDES")]
+    serial_sides: bool,
 }
 
 /// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
@@ -690,6 +694,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         .build()?;
     let mut opts = Options::from_env(&cfg.run_id);
     opts.db_diff = cli.db_diff;
+    opts.serial_sides = cli.serial_sides;
     let opts_cfg = std::sync::Arc::new(dbdiff_cfg);
     opts.dbdiff_cfg = opts_cfg.clone();
     opts.reset = reset;
@@ -768,6 +773,17 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         opts.counter_refuse = deny_rep.legacy_rels.iter().cloned().collect();
     }
     let mut runner = Runner::with_options(cfg, opts);
+    println!(
+        "sisi A/B: {}",
+        match runner.sides_mode() {
+            SidesMode::Concurrent => {
+                "serentak (O4, docs/m5/ci.md 7.5; --serial-sides/DIFFTEST_SERIAL_SIDES=1 untuk berurutan)"
+            }
+            SidesMode::Serial =>
+                "berurutan (--serial-sides/DIFFTEST_SERIAL_SIDES, jalan kembali O4)",
+            SidesMode::SelfCheck => "berurutan (self-check: satu oracle melayani kedua sisi)",
+        }
+    );
     let mut ok = true;
     // M5-D14 (S6): `--property-password N` berjalan sendiri (tanpa skenario) di bawah kunci oracle yang sama.
     if cli.property_password > 0 {
@@ -932,6 +948,8 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         end_pause_seconds: harness.end_pause_seconds,
         full_dbdiff_seconds: exec.full_dbdiff_seconds,
         property_seconds,
+        sides_mode: exec.runner.sides_mode().key(),
+        concurrent_steps: harness.concurrent_steps,
     };
     println!(
         "rincian waktu (W7): reset {} kali {:.1} dtk, END_PAUSE {:.1} dtk, dbdiff penuh {:.1} dtk, property {:.1} dtk",
@@ -944,6 +962,10 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     println!(
         "difftest:myisam laporan (W4, S2): {} skenario, {} baris selisih tabel non-transaksional (tidak bergerbang)",
         times.myisam_report_scenarios, times.myisam_report_lines
+    );
+    println!(
+        "sisi A/B (O4): {}, {} langkah serentak",
+        times.sides_mode, times.concurrent_steps
     );
     if let Some((o, before)) = &live_guard {
         let now = rt.block_on(async {
@@ -1013,6 +1035,9 @@ struct RunTimes {
     end_pause_seconds: f64,
     full_dbdiff_seconds: f64,
     property_seconds: f64,
+    /// O4 (S3b): `runner::SidesMode::key` run ini dan jumlah langkah yang kedua sisinya dikirim serentak.
+    sides_mode: &'static str,
+    concurrent_steps: u64,
 }
 
 fn summary_tsv(
@@ -1063,6 +1088,9 @@ fn summary_tsv(
             times.myisam_report_scenarios.to_string(),
         ),
         ("myisam_report_lines", times.myisam_report_lines.to_string()),
+        // O4 (S3b): mode sisi yang benar-benar berjalan (`scripts/ci.sh` mencatatnya di history.tsv).
+        ("sides_mode", times.sides_mode.to_owned()),
+        ("concurrent_steps", times.concurrent_steps.to_string()),
     ] {
         out.push_str(&format!("{k}\t{v}\n"));
     }
