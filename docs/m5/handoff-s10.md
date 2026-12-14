@@ -1,0 +1,56 @@
+# Serah terima M5 tahap S10 (gelombang 2): Jobs II, antrean Redis, worker, `karat worker`, migrasi DEV-29
+
+S10 mengerjakan antrean Redis dan worker at-least-once M5 ([plan.md](plan.md) bagian 3.2 S10, M5-D9 a-c, e-g,
+FR-JOB-1, FR-JOB-2, FR-CLI-1 sebagian lewat U7; K-M5-22): `RedisJobQueue` dengan skrip Lua mentah (model kunci
+[jobs.md](jobs.md) 7.2), worker multi-site dengan lease/heartbeat/reaper (DEV-47), eksekusi job (retry deadlock,
+timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueue`, worker di harness
+(`difftest.sh`, `e2e-karat.sh`, `KaratJobsProbe`), dan satu commit peralihan `KARAT_JOBS_BACKEND=redis`. Port 19310
+(proses kedua 19410), DB `karat_m5s10`, OE 19710/19810/19910.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Kerangka handoff | selesai | (commit ini) |
+| Baris `owners.tsv` S10 untuk hunk `crates/karat-jobs/{Cargo.toml,src/lib.rs}`, `Cargo.lock`, `crates/karat-cli/src/serve.rs` (lewat `-s ORCH`, pola S5 `6029200`) | berjalan | |
+| `RedisJobQueue` + skrip Lua (`enqueue`, `dequeue`, `heartbeat`, `finish`, `reap`, `delete`) dan uji antrean Redis (dedup `test_auto_job_dedup`, `at_front`, after-commit commit vs rollback, uji semantik G1C-1 K-M5-22, `QueueOverloaded`, lease kedaluwarsa, token basi) | belum | |
+| Worker dan eksekusi (`worker.rs`, `execute.rs`, `karat-http/src/jobs_bridge.rs`): lease 60 detik, heartbeat, reaper DEV-47, timeout, retry deadlock, Error Log, `after_job`, shutdown hangat | belum | |
+| `karat worker` (`karat-cli/src/worker.rs`) | belum | |
+| Migrasi DEV-29: `delete_dynamic_links`, `delete_bulk`, `_bulk_action`, `update_last_synced_on`; `is_job_enqueued` nyata | belum | |
+| Harness: `karat_jobs_idle` (`jobs_karat.rs`), worker di `difftest.sh`/`e2e-karat.sh` | belum | |
+| **Peralihan `KARAT_JOBS_BACKEND=redis`** (satu commit, diumumkan di sini untuk S9 dan S14) | belum | |
+| Skenario `write/harness/settle_job_karat`, `write/bulk/submit_missing_doc_error_log`; skenario lama `write/delete/*`, `write/bulk/*`, `write/desk/workspace_widgets_admin` dengan worker | belum | |
+| `docs/deviations.md` DEV-29 dipersempit dan DEV-47; `docs/difftest.md` bagian worker | belum | |
+
+## 1. Antarmuka nyata
+
+(diisi sesudah kode masuk)
+
+## 2. Cara uji
+
+(diisi sesudah kode masuk)
+
+## 3. Skenario
+
+(diisi sesudah skenario masuk)
+
+## Registri
+
+(diisi)
+
+## Notice
+
+(diisi)
+
+## Upstream map
+
+(diisi)
+
+## Ukuran
+
+(diisi di akhir tahap)
+
+## Lingkungan
+
+- Mulai 14 Des 2026 malam, HEAD `02b67c7`, tree bersih; tidak ada proses `karat` atau container `karat-m5-s10-*` dari
+  percobaan sebelumnya; disk root 9,8 GB tersisa.
