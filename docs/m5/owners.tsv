@@ -129,6 +129,9 @@ S6	scripts/gen-zxcvbn-data.sh
 S6	scenarios/read/auth/password_strength.yaml
 S6	e2e/tests/desk-password.spec.ts
 S6	docs/m5/handoff-s06.md
+S6	crates/karat-auth/Cargo.toml	hunk: baris dependency path karat-zxcvbn untuk password_policy.rs (tanpa crate baru); ditambah S6 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
+S6	Cargo.lock	hunk: daftar dependency paket karat-zxcvbn dan karat-auth (path workspace dan dependency workspace yang sudah ada, tanpa crate baru); ditambah S6 dengan izin orchestrator (S1 selesai, perubahan kecil tak terhindarkan)
+S6	crates/karat-difftest/src/normalize.rs	hunk: masker calc_time zxcvbn (M5-D18 h "Normalisasi baru"); ditambah S6 dengan izin orchestrator (file tanpa pemilik gel. 1, perubahan kecil tak terhindarkan)
 
 # --- S7 Infrastruktur dokumen dan cache ---
 S7	crates/karat-doc/src/controller.rs	sesudah kerangka S1; termasuk baris registrasi View Log Plain
