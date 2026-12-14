@@ -22,6 +22,7 @@
 //! | [`query`] | `PermPlan`/`DocPlan`/`CondPlan` untuk mesin query, [`query::PermEnv`] | `database/query.py:1499–1886` |
 //! | [`hooks`] | port hook frappe User, Notification Log, Kanban Board, ToDo, Note; D-4 untuk path lain | `hooks.py` |
 //! | [`boot`] | `build_permissions` (17 list boot `user.can_*`) | `utils/user.py:95–202` |
+//! | [`perm_list`] | `get_all_perms`, `get_linked_doctypes`, `get_doctypes_with_custom_docperms`, `get_users_with_role` (M5 S15) | `permissions.py:536`, `601`, `765`; `utils/user.py:463` |
 //! | [`bridge`] | implementasi `karat_http::PermBridge` | |
 //!
 //! Cache: per request di `ctx.ext` ([`cache`], M2-D4; Redis `roles`/`user_permissions`/`masked_fields` menyusul
@@ -34,6 +35,7 @@ pub mod check;
 pub mod errors;
 pub mod fields;
 pub mod hooks;
+pub mod perm_list;
 pub mod query;
 pub mod rights;
 pub mod role;

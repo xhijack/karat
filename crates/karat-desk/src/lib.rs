@@ -30,6 +30,8 @@ pub mod nav;
 pub mod reportview;
 pub mod rest;
 pub mod search;
+pub mod timeline;
+pub mod user_admin;
 pub mod user_settings;
 pub mod www;
 
@@ -51,7 +53,9 @@ pub fn register(reg: &mut karat_http::Registry) {
     file_read::register(reg);
     rest::register(reg);
     search::register(reg);
+    timeline::register(reg);
     user_settings::register(reg);
+    user_admin::register(reg);
 }
 
 /// Route di luar siklus request Frappe.

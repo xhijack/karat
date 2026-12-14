@@ -1,0 +1,130 @@
+# Role Permission Manager: permission_manager.py:get_permissions (M5 S15, FR-DESK-9; docs/m5/users.md 2.5 dan
+# bagian 3): dengan role -> permissions.get_all_perms(role) (Custom DocPerm dulu, lalu DocPerm DocType tanpa Custom
+# DocPerm), disaring parent; tanpa role -> Custom DocPerm fields * order_by permlevel (non-Administrator tanpa role
+# is_custom), atau DocPerm bila kosong. Setiap baris + linked_doctypes (list(set(...)): urutan set Python ber-seed
+# hash per proses oracle, J22 -> unordered), is_submittable, in_create. Baris Custom DocPerm tanpa
+# parentfield/parenttype (role.js memakai ini untuk label Standard/Custom). Karat dulu 501 (S-HTTP-02). Baca saja.
+name: read/perm_manager/get_permissions
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: doctype KT Simple (DocPerm standar)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Simple }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: doctype KT Series (Custom DocPerm)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Series }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: doctype KT Types (Link berlapis, ignore_user_permissions)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Types }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: doctype KT Perm Target (hanya System Manager, permlevel 1)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { doctype: KT Perm Target }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: role KT User (semua DocType)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: KT User }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: role KT User dan doctype KT Simple
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: KT User, doctype: KT Simple }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: role System Manager dan doctype KT Series (Custom DocPerm)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: System Manager, doctype: KT Series }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: role tanpa aturan (KT Manager)
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      query: { role: KT Manager }
+    expect_same: [status, body]
+
+  - name: doctype tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      query: { doctype: Tidak Ada S15 }
+    expect_same: [status, body]
+
+  - name: tanpa argumen (parent None)
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+    expect_same: [status, body]
+
+  - name: user_sysmgr doctype KT Simple (filter role bukan is_custom)
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      query: { doctype: KT Simple }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: user_sysmgr doctype KT Series
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      query: { doctype: KT Series }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: user_limited ditolak only_for
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      query: { doctype: KT Simple }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: doctype bukan str
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      json: { doctype: 7 }
+    expect_same: [status, body]

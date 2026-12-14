@@ -1,0 +1,40 @@
+# Role Permission Manager: frappe/core/page/permission_manager/permission_manager.py:get_roles_and_doctypes (M5 S15,
+# FR-DESK-9; docs/m5/users.md 2.5): only_for System Manager; DocType istable=0 di luar DocType/Patch Log/Module Def,
+# role tanpa Administrator (non-Administrator juga tanpa AUTOMATIC_ROLES dan role User Type kustom), domain aktif,
+# urut label.casefold(); doctype_ptype_map dari Permission Type. Karat dulu 501 (S-HTTP-02). Baca saja.
+name: read/perm_manager/roles_and_doctypes
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: Administrator (POST frappe.call dari halaman)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_roles_and_doctypes
+      headers: { Origin: "${origin}" }
+      form: {}
+    expect_same: [status, body]
+
+  - name: user_sysmgr (tanpa AUTOMATIC_ROLES)
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_roles_and_doctypes
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited ditolak only_for
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_roles_and_doctypes
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: Guest ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_roles_and_doctypes
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, body]

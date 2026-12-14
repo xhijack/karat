@@ -1,0 +1,175 @@
+# Method baca modul frappe/core/doctype/user/user.py dan frappe/apps.py:get_apps (M5 S15, FR-DESK-9;
+# docs/m5/users.md 2.1 dan bagian 3): get_timezones (sorted(pytz.common_timezones), data terbangkit di Karat),
+# get_all_roles, get_current_user_roles, get_perm_info (permissions.get_all_perms, tanpa cek izin: U5 K5/J8 ditiru,
+# kandidat GHSA), has_email_account (frappe.get_list ber-izin), get_email_awaiting (has_permission User read untuk
+# user lain), get_module_profile (fixture tanpa Module Profile: hanya jalur izin dan tidak ditemukan), dan
+# frappe.apps.get_apps. Karat dulu 501 (S-HTTP-02). Token API (tanpa sesi) untuk user non-admin; baca saja, aman
+# di oracle hidup.
+name: read/user/user_methods
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  lim: "token ktlimitedkey001:ktlimitedsec001"
+  sys: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: get_timezones (GET, Administrator)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_timezones
+    expect_same: [status, body, raw]
+
+  - name: get_timezones sebagai Guest ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_timezones
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_all_roles (POST xcall, Administrator)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.get_all_roles
+      headers: { Origin: "${origin}" }
+      json: {}
+    expect_same: [status, body]
+
+  - name: get_all_roles sebagai user_limited (tanpa cek izin)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_all_roles
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_current_user_roles Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_current_user_roles
+    expect_same: [status, body]
+
+  - name: get_current_user_roles user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_current_user_roles
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_current_user_roles user_sysmgr
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_current_user_roles
+      headers: { Authorization: "${sys}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_perm_info KT User (Administrator; Custom DocPerm KT Series lalu DocPerm)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+      headers: { Origin: "${origin}" }
+      json: { role: KT User }
+    expect_same: [status, body]
+
+  - name: get_perm_info System Manager sebagai user_limited (U5 K5, tanpa cek izin)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+      query: { role: System Manager }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_perm_info KT Manager (tanpa aturan)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+      query: { role: KT Manager }
+    expect_same: [status, body]
+
+  - name: get_perm_info role tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+      query: { role: tidak-ada-s15 }
+    expect_same: [status, body]
+
+  - name: get_perm_info tanpa role
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+    expect_same: [status, body]
+
+  - name: get_perm_info role bukan str
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.get_perm_info
+      headers: { Origin: "${origin}" }
+      json: { role: 5 }
+    expect_same: [status, body]
+
+  - name: has_email_account Administrator (tanpa Email Account)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.has_email_account
+      query: { email: admin@example.com }
+    expect_same: [status, body]
+
+  - name: has_email_account user_limited (get_list ber-izin)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.has_email_account
+      query: { email: user_limited@example.com }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_email_awaiting user lain sebagai Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
+      query: { user: user_limited@example.com }
+    expect_same: [status, body]
+
+  - name: get_email_awaiting diri sendiri user_limited (tanpa cek izin)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
+      query: { user: user_limited@example.com }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_email_awaiting Administrator sebagai user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_email_awaiting
+      query: { user: Administrator }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_module_profile tidak ada (Administrator)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_module_profile
+      query: { module_profile: tidak-ada-s15 }
+    expect_same: [status, body]
+
+  - name: get_module_profile user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.get_module_profile
+      query: { module_profile: tidak-ada-s15 }
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: frappe.apps.get_apps Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_apps
+    expect_same: [status, body]
+
+  - name: frappe.apps.get_apps user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.apps.get_apps
+      headers: { Authorization: "${lim}", Cookie: "sid=Guest" }
+    expect_same: [status, body]
