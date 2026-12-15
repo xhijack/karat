@@ -149,6 +149,11 @@ S11	scenarios/write/jobs/skip_next_execution.yaml	reset
 S11	scenarios/write/jobs/execute_event.yaml	reset; worker di kedua sisi, diverifikasi di jendela G2
 S11	scenarios/desk/jobs_rq_job_list.yaml
 S11	scenarios/desk/jobs_scheduled_job_type_form.yaml
+S11	crates/karat-jobs/Cargo.toml	hunk: dependency workspace sha1 (sjt.rs maintenance_offset, scheduled_job_type.py:get_next_execution) dan time (datetime naive cron.rs/sjt.rs), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S11	crates/karat-doc/Cargo.toml	hunk: dependency path karat-jobs (controller Scheduled Job Type memakai karat_jobs::{cron, sjt}), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S11	Cargo.lock	hunk: daftar dependency paket karat-jobs (sha1, time) dan karat-doc (karat-jobs), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S11	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk sha1 dan time, tanpa dependency baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
+S11	crates/karat-doc/tests/d4_paths.rs	hunk: uji as_dict_field_virtual memakai field virtual yang tidak terdaftar (Scheduled Job Type.next_execution kini terdaftar, S-DOC-16); ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S11	docs/m5/handoff-s11.md
 
 # --- S12 Customize I: schema sync dan DDL (plan bagian 3.2 S12) ---
