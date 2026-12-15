@@ -5,7 +5,7 @@
 # - <tahap>: nama kanonis (S1..S26, S3b, G1..G5, G<n>-fix, G<n>-fix-<huruf>, ORCH), atau `*` untuk file bersama (boleh
 #   dipakai semua tahap, hanya hunk miliknya). `scripts/commit-own.sh -s` menormalkan S01 -> S1, S03B -> S3b,
 #   G01 -> G1, G02-FIX-C -> G2-fix-c. Tahap G<n>-fix memakai baris G<n> ditambah baris G<n>-fix bila ada; sesudah
-#   gerbang G<n> ditutup baris G<n> dihapus. Tahap G<n>-fix-<huruf> (mis. G2-fix-c untuk O4, M5-D6) memakai barisnya
+#   gerbang G<n> ditutup baris G<n> dihapus. Tahap G<n>-fix-<huruf> (mis. G2-fix-c untuk O2b, M5-D4) memakai barisnya
 #   sendiri ditambah baris G<n> bila ada, tidak pernah baris G<n>-fix. Tahap tanpa baris sendiri ditolak.
 # - <pola>: path relatif akar repo, dicocokkan dengan pola glob bash `[[ path == pola ]]`. `*` juga melewati `/`,
 #   jadi `dir/*` mencakup seluruh isi pohon `dir/` (plan menulisnya `dir/**`). Kurung kurawal tidak dikenal: satu file
@@ -16,279 +16,185 @@
 #   scenarios/write/dbdiff.yaml) tetap tanggung jawab tahap. Baris bercatatan "hunk" berarti hanya hunk yang disebut
 #   milik tahap itu (file bersama, `--patch`; plan bagian 9 "Satu penulis per file bersama"). Skrip yang mungkin
 #   sedang dijalankan agen lain disunting baca-ubah-`mv` di dalam `flock target/locks/<nama>.lock` (M5-D22 f).
-# - Isi tabel ini: gelombang 2 (M5-D22 c, K-M5-12; regenerasi ORCH sesudah G1, 14 Des 2026): ORCH, S3b dan S9..S15
-#   persis dari butir "Pemilik" plan bagian 3.2 masing-masing (kurung kurawal dipecah satu path per baris, `**`
-#   ditulis `*`, "skenario di atas" dan "spec di atas" diurai menjadi berkas yang disebut rincian tahap itu, path hunk
-#   bercatatan "hunk" menurut tabel bagian 9) ditambah handoff-sNN.md (S3b: handoff-s03b.md), hunk K-M5-8 S14, dan G2.
-#   Baris bercatatan "plan bagian 9" atau "plan bagian 5.1"/"bagian 6" adalah path yang tabel itu berikan ke tahap
-#   gelombang 2 di luar butir Pemilik (baris tambahan gelombang 1 bercatatan "gel. 2: S<n>" yang disebut plan). S13,
-#   lalu G1-fix, mengambil slot pertama yang kosong (plan bagian 3.1). Baris G1-fix dan G1-fix-b ditambahkan ORCH
-#   pra-gelombang 2 (K-M5-21, rute review-g1.md bagian 4.2 dan K-M5-6/8/17/19/26/27/28) tanpa path milik tahap
-#   gelombang 2 (M5-D22 c): berkas yang juga disentuh tahap gelombang 2 hanya sebagai hunk bercatatan "hunk". Reviewer
-#   G1 baca saja dan tidak punya baris. Di setiap gerbang ORCH meregenerasi tabel ini untuk gelombang berikutnya lewat commit `-s ORCH` (hanya
-#   tahap gelombang aktif ditambah G<n>). Path baru untuk suatu tahap juga lewat orchestrator.
+# - Isi tabel ini: gelombang 3 (M5-D22 c; regenerasi ORCH sesudah G2, 15 Des 2026): ORCH dan S16..S21 persis dari butir
+#   "Pemilik" plan bagian 3.2 masing-masing (kurung kurawal dipecah satu path per baris, `**` ditulis `*`, "skenario
+#   dan spec di atas" diurai menjadi berkas yang disebut rincian tahap itu, path hunk bercatatan "hunk" menurut tabel
+#   bagian 9, "baris <ID>" menjadi baris hunk docs/stubs.md atau docs/deviations.md) ditambah handoff-sNN.md,
+#   kewajiban M5-D11 d S16 (K-M5-24), dan G3. Baris bercatatan "plan bagian 9", "bagian 4.1", atau "bagian 5.1" adalah
+#   path yang tabel itu berikan ke tahap gelombang 3 di luar butir Pemilik. Baris bercatatan "tanpa nama di plan"
+#   memberi pola glob untuk berkas yang plan sebut tanpa nama (pola gen_common_timezones* S15 gelombang 2). Handoff
+#   gelombang 2 tidak mencatat permintaan path untuk S16..S21 di luar yang sudah disebut plan. Baris G2-fix belum ada:
+#   ORCH menambahkannya saat rute temuan review G2 diputuskan, tanpa path milik S16..S21 (M5-D22 c; berkas yang juga
+#   disentuh tahap gelombang 3 hanya sebagai hunk bercatatan "hunk"); G2-fix-c (O2b, bila M5-D4 memicunya) juga
+#   memakai barisnya sendiri. Reviewer G2 baca saja dan tidak punya baris. Di setiap gerbang ORCH meregenerasi tabel
+#   ini untuk gelombang berikutnya lewat commit `-s ORCH` (hanya tahap gelombang aktif ditambah G<n>). Path baru untuk
+#   suatu tahap juga lewat orchestrator.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
-*	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap, mis. varian Command `karat worker` di crates/karat-cli/src/lib.rs (S10)
-*	crates/*/src/*/mod.rs	hanya baris mod dan registrasi (register, registri method/controller, SUBMODULES hook) milik tahap, mis. crates/karat-desk/src/misc/mod.rs untuk error_log.rs (S9) dan scheduler.rs (S11), crates/karat-perm/src/hooks/mod.rs untuk collab.rs (S14)
-*	crates/karat-doc/src/controller.rs	hanya baris registrasi controller di ControllerRegistry::builtin milik tahap (plan bagian 9: sesudah S7 hanya baris registrasi controller dan handler)
-*	crates/karat-doc/src/virtuals.rs	hanya baris registrasi provider child/field virtual di VirtualRegistry::builtin milik tahap (plan bagian 9), mis. next_execution Scheduled Job Type (S11)
-*	crates/karat-doc/src/doc_events.rs	hanya baris registrasi handler doc_events milik tahap (plan bagian 9); hunk "Error Attaching File": S9
-*	docs/stubs.md	hanya baris ID stub milik tahap (plan bagian 4); baris multi-tahap (M5-D19 b: S-DOC-12, S-HTTP-02, S-HTTP-21, S-PERM-01, S-DOC-08, S-DOC-16, S-DESK-02, S-DESK-05, S-DOC-17, S-AUTH-13): agen gerbang dari bagian "Registri" handoff (M5-D22 a)
-*	docs/deviations.md	hanya baris DEV milik tahap (plan bagian 6); perluasan DEV-37 dari S10/S11/S17 lewat handoff ke gerbang
+*	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap, mis. varian Command `karat schedule`/`karat dev`/`karat scheduler` (S20) dan `karat backup`/`karat restore`/`karat partial-restore` (S21) di crates/karat-cli/src/lib.rs, registrasi method crates/karat-desk/src/customize.rs (S16)
+*	crates/*/src/*/mod.rs	hanya baris mod dan registrasi (register, registri method/controller, SUBMODULES hook) milik tahap, mis. crates/karat-perm/src/hooks/mod.rs untuk users.rs (S17), crates/karat-desk/src/user_admin/mod.rs untuk impersonate.rs (S17) dan account.rs (S18), crates/karat-desk/src/www/mod.rs untuk update_password.rs (S18), crates/karat-desk/src/search/mod.rs untuk mentions.rs dan crates/karat-desk/src/timeline/mod.rs untuk form_utils.rs/tag.rs/like.rs (S19)
+*	crates/karat-doc/src/controller.rs	hanya baris registrasi controller di ControllerRegistry::builtin milik tahap (plan bagian 9: sesudah S7 hanya baris registrasi controller dan handler), mis. Custom Field/Property Setter/Customize Form (S16), User/Role/Has Role/Contact (S17), User Permission (S18), Comment/Tag (S19), Submission Queue (S20)
+*	crates/karat-doc/src/virtuals.rs	hanya baris registrasi provider child/field virtual di VirtualRegistry::builtin milik tahap (plan bagian 9)
+*	crates/karat-doc/src/doc_events.rs	hanya baris registrasi handler doc_events milik tahap (plan bagian 9)
+*	docs/stubs.md	hanya baris ID stub milik tahap (plan bagian 4); baris multi-tahap (M5-D19 b: S-DOC-12, S-HTTP-02, S-HTTP-21, S-PERM-01, S-DOC-08, S-DOC-16, S-DESK-02, S-DESK-05, S-DOC-17, S-AUTH-13): agen gerbang dari bagian "Registri" handoff (M5-D22 a); AREA CLI (S-CLI-01) diterapkan G3 dari handoff S21 (plan bagian 4.2)
+*	docs/deviations.md	hanya baris DEV milik tahap (plan bagian 6); perluasan DEV-37 dari S17 lewat handoff ke gerbang
 
 # --- Orchestrator ---
 ORCH	*	orchestrator: perbaikan lintas tahap, perubahan tabel ini, handoff-keputusan.md, workflows.tsv, res-lock.sh, decisions.md dan interfaces.md (M5-D22 d), Cargo.toml/Cargo.lock/deny.toml/docs/deps.md (M5-D22 e)
 
 # Baris S1..S8 dan G1 (pra-gelombang dan gelombang 1, ditutup G1) dihapus; terakhir dimuat 906cabc (git show 906cabc:docs/m5/owners.tsv).
+# Baris S3b, S9..S15, G1-fix, G1-fix-b, dan G2 (gelombang 2, ditutup G2) dihapus; terakhir dimuat c9ad4c9 (git show c9ad4c9:docs/m5/owners.tsv).
 
-# --- S3b CI O4: konkurensi sisi A/B oracle vs Karat (plan bagian 3.2 S3b; gelombang 2, port 19327, karat_m5s27) ---
-S3b	crates/karat-difftest/src/runner.rs	gel. 2 (O4)
-S3b	crates/karat-difftest/tests/runner_o4.rs	baru
-S3b	scripts/ci.sh	gel. 2, hunk tahap dan history; baca-ubah-mv di bawah flock (M5-D22 f)
-S3b	scripts/difftest.sh	hunk: DIFFTEST_SERIAL_SIDES, baca-ubah-mv di bawah flock (M5-D22 f); pemilik berkas gel. 2: S10
-S3b	docs/difftest.md	hunk: bagian O4
-S3b	docs/m5/handoff-s03b.md
-S3b	crates/karat-difftest/src/main.rs	gel. 2, O4 (plan bagian 9 "Satu penulis per file bersama": runner.rs, main.rs, scenario.rs S3b; butir Pemilik hanya menyebut runner.rs)
-S3b	crates/karat-difftest/src/scenario.rs	gel. 2, O4 (plan bagian 9, idem)
-S3b	scripts/ci-parallel-test.sh	kasus 9 (O4 difftest:sisi, G1B-5, tahap latar rust-db O8, durasi latar) dan penyesuaian kasus 5f bersama hunk ci.sh S3b; baca-ubah-mv di bawah flock; ditambah S3b dengan izin orchestrator
+# --- S16 Customize III: Custom Field, Property Setter, Customize Form (plan bagian 3.2 S16; port 19316/19416, OE 19716/19816, karat_m5s16, karat_m5s16_oe) ---
+S16	crates/karat-doc/src/custom/*	controller Custom Field, Property Setter, Customize Form; baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
+S16	crates/karat-desk/src/customize.rs	baru; baris registrasi di crates/karat-desk/src/lib.rs lewat baris *
+S16	docs/deviations.md	hunk: baris DEV-48 dan DEV-49 (plan bagian 6)
+S16	docs/stubs.md	hunk: baris S-DESK-08 (plan bagian 4.2)
+S16	scenarios/read/customize/fetch_doctypes.yaml
+S16	scenarios/read/customize/fetch_errors.yaml
+S16	scenarios/read/customize/perm_limited.yaml
+S16	scenarios/read/customize/helpers.yaml
+S16	scenarios/read/customize/meta_merged.yaml
+S16	scenarios/desk/customize_form_open.yaml
+S16	scenarios/write/customize/*	11 berkas, ddl: true, reset; dbdiff memuat Permission Log Custom Field dan Property Setter
+S16	scenarios/write/custom_field/form.yaml
+S16	scenarios/write/custom_field/rename_fieldname.yaml
+S16	scenarios/write/property_setter/rest.yaml
+S16	e2e/tests/desk-customize.spec.ts	acceptance 1 (M5-D2 butir 1), @M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S16	e2e/tests/desk-custom-field.spec.ts	@M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S16	scenarios/write/dbdiff.yaml	hunk: bagian customize (--patch per bagian, plan bagian 5.1)
+S16	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus proses kedua melihat meta baru tanpa restart sesudah Custom Field/Property Setter/save_customization (kewajiban M5-D11 d, K-M5-24: pemanggil pertama clear_doctype_cache di jalur tulis, C14; --patch, plan bagian 3.2 S16 syarat selesai)
+S16	crates/karat-http/tests/customize_two_appstate*	baru: alternatif "uji S16 sendiri" kewajiban M5-D11 d (K-M5-24), tanpa nama di plan
+S16	docs/m5/handoff-s16.md
 
-# --- S9 Error Log, log_error, global search, Settings (plan bagian 3.2 S9) ---
-S9	crates/karat-doc/src/error_log.rs
-S9	crates/karat-doc/src/global_search.rs
-S9	crates/karat-doc/src/system_settings.rs
-S9	crates/karat-doc/src/website_settings.rs
-S9	crates/karat-doc/src/guard.rs	gel. 2
-S9	crates/karat-doc/src/lifecycle.rs	hunk: update_global_search (--patch; hunk follow_created_documents: S14)
-S9	crates/karat-http/src/pipeline.rs	gel. 2, hunk snapshot Error Log 5xx (S-HTTP-12)
-S9	crates/karat-desk/src/misc/error_log.rs	baru; baris registrasi di crates/karat-desk/src/misc/mod.rs lewat baris *
-S9	crates/karat-desk/src/misc/desk_page.rs	hunk: log_error "Workspace Missing" S-DESK-05 (a)
-S9	crates/karat-desk/src/nav/*	hunk: log_error S-DESK-05 (a) (hunk enqueue mark_as_completed S-DESK-05 c: S10)
-S9	crates/karat-doc/src/file/attach.rs	hunk: "Error Attaching File" S-DOC-17
-S9	crates/karat-doc/src/doc_events.rs	hunk: "Error Attaching File" S-DOC-17
-S9	docs/deviations.md	hunk: baris DEV-37 (perluasan S10/S11/S17 lewat handoff ke gerbang)
-S9	scenarios/write/guard/review_global_search_child.yaml	sudah ada
-S9	scenarios/write/global_search/sync.yaml	reset; worker di kedua sisi, diverifikasi di jendela G2
-S9	scenarios/write/file/settings_reset.yaml	reset (K-G2-7)
-S9	scenarios/write/www/login_footer_topbar.yaml	sudah ada, reset
-S9	scenarios/read/jobs/error_log_fingerprint.yaml
-S9	scenarios/write/jobs/error_log_seen.yaml	shared, dokumen e2e- dihapus beserta Deleted Document
-S9	scenarios/write/jobs/error_log_insert_limited.yaml
-S9	scenarios/write/jobs/error_log_clear.yaml	reset
-S9	scenarios/write/dbdiff.yaml	hunk: bagian aturan Error Log (--patch per bagian, plan bagian 5.1)
-S9	e2e/tests/error-log.spec.ts	@M5 (plan bagian 5.2; pemilik integrasi gel. 4: S24)
-S9	docs/m5/handoff-s09.md
-S9	crates/karat-core/src/cache.rs	hunk: CacheBackend::{lpush,rpop} + SiteCache::{lpush_raw,rpop_raw} (global_search.py:sync_value_in_queue, sync_global_search); ditambah S9 dengan izin orchestrator
-S9	crates/karat-db/src/cache/backend.rs	hunk: RedisBackend lpush/rpop; ditambah S9 dengan izin orchestrator
-S9	crates/karat-doc/src/validate.rs	hunk: uji global_search_child_fail_closed_db dihapus (pagar check_global_search dicabut, uji pengganti di global_search.rs); ditambah S9 dengan izin orchestrator
-S9	docs/adr/0003-stub-m1-melewati-m4.md	hunk: status "baris dihapus S9" baris S-HTTP-12 tabel Registri yang bertahan melewati M4 (aturan 7 stub_registry); ditambah S9 dengan izin orchestrator
-S9	crates/karat-doc/tests/d4_paths.rs	hunk: uji attach_gagal (S-DOC-17 "Error Attaching File" kini log_error nyata, file/utils.py:attach_files_to_document); ditambah S9 dengan izin orchestrator
-S9	crates/karat-difftest/src/fsrestore.rs	hunk: RESET_SCRIPT membuka izin direktori berkas milik host sesudah ekstrak tar (OE M5-D18: gunicorn container uid frappe menulis ke direktori host bermode 755) dan ujinya; ditambah S9 dengan izin orchestrator
-S9	crates/karat-doc/src/file/ops.rs	hunk: enforce_public_file_restrictions meniru upstream (except PermissionError builtin tidak menangkap frappe.PermissionError, jadi 403 tanpa pesan); ditambah S9 dengan izin orchestrator
-S9	crates/karat-difftest/src/dbdiff.rs	hunk: MyisamMode bawaan Gate (W4 dibalik ke bergerbang sesudah aturan Error Log S9, M5-D3, plan G2 "W4 MyISAM dibalik (S9)") dan ujinya; ditambah S9 dengan izin orchestrator
-S9	docs/difftest.md	hunk: paragraf "Tabel non-transaksional (W4)" (bawaan DIFFTEST_MYISAM); ditambah S9 dengan izin orchestrator
+# --- S17 Users II: controller User, Role, Has Role, Contact (plan bagian 3.2 S17; port 19317, OE 19717/19817, karat_m5s17, karat_m5s17_oe) ---
+S17	crates/karat-doc/src/user/*	controller User (users 2.2); baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
+S17	crates/karat-doc/src/role.rs
+S17	crates/karat-doc/src/has_role.rs
+S17	crates/karat-doc/src/contact.rs
+S17	crates/karat-doc/src/defaults.rs	gel. 3: set_default, add_default, clear_default (plan bagian 9)
+S17	crates/karat-auth/src/login.rs	gel. 3, hunk: logout_other (--patch; hunk S-AUTH-10: S20)
+S17	crates/karat-auth/src/session.rs	gel. 3, hunk: impersonate (--patch; hunk S-AUTH-10: S20)
+S17	crates/karat-desk/src/user_admin/impersonate.rs	baru; baris registrasi di crates/karat-desk/src/user_admin/mod.rs lewat baris *
+S17	crates/karat-perm/src/hooks/users.rs	baris registrasi (pub mod, SUBMODULES) di crates/karat-perm/src/hooks/mod.rs lewat baris *
+S17	docs/stubs.md	hunk: baris S-DOC-21 (plan bagian 4.2, U4 a)
+S17	scenarios/write/dbdiff.yaml	hunk: bagian User (masker reset_password_key, userid, Error Log; --patch per bagian, plan bagian 5.1)
+S17	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus role (simpan User yang menambah/mencabut Has Role dan Role.disabled di A, B benar di request pertama; --patch, plan bagian 9)
+S17	scenarios/read/user/getdoc_user_admin.yaml
+S17	scenarios/read/user/getdoc_user_self.yaml
+S17	scenarios/write/user/insert_minimal.yaml	reset
+S17	scenarios/write/user/insert_with_role.yaml	reset
+S17	scenarios/write/user/disable_user.yaml	reset
+S17	scenarios/write/user/user_type_change.yaml	reset
+S17	scenarios/write/user/username_collision.yaml	reset
+S17	scenarios/write/user/errors.yaml	reset
+S17	scenarios/write/role/insert_and_disable.yaml	reset
+S17	scenarios/write/role/desk_access_change.yaml	reset
+S17	scenarios/write/role/replicate_role.yaml	reset
+S17	scenarios/write/perm_manager/effect_immediate.yaml	reset
+S17	docs/m5/handoff-s17.md
 
-# --- S10 Jobs II: antrean Redis, worker, karat worker, migrasi DEV-29 (plan bagian 3.2 S10) ---
-S10	crates/karat-jobs/src/queue.rs
-S10	crates/karat-jobs/src/worker.rs
-S10	crates/karat-jobs/src/execute.rs
-S10	crates/karat-jobs/src/lua/*	skrip Lua EVAL/EVALSHA mentah
-S10	crates/karat-http/src/jobs_bridge.rs	baru
-S10	crates/karat-cli/src/worker.rs	baru; baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
-S10	crates/karat-cli/src/main.rs	hunk: baris registrasi perintah karat worker (plan bagian 9: sesudah S5 baris registrasi perintah S10, S20, S21, S22)
-S10	crates/karat-doc/src/delete.rs	gel. 2, hunk enqueue (migrasi DEV-29)
-S10	crates/karat-desk/src/delete_items.rs	hunk: enqueue (migrasi DEV-29)
-S10	crates/karat-desk/src/bulk.rs	hunk: enqueue _bulk_action (migrasi DEV-29)
-S10	crates/karat-desk/src/nav/widgets.rs	hunk: enqueue update_last_synced_on (migrasi DEV-29)
-S10	crates/karat-desk/src/boot/keys.rs	hunk: is_job_enqueued nyata
-S10	crates/karat-desk/src/nav/*	hunk: enqueue mark_as_completed S-DESK-05 (c) (hunk log_error S-DESK-05 a: S9)
-S10	scripts/difftest.sh	gel. 2, pemilik berkas (hunk DIFFTEST_SERIAL_SIDES: S3b); baca-ubah-mv di bawah flock (M5-D22 f)
-S10	scripts/e2e-karat.sh	gel. 2; baca-ubah-mv di bawah flock (M5-D22 f)
-S10	crates/karat-difftest/src/jobs_karat.rs	gel. 2; probe KaratJobsProbe didaftarkan di sini tanpa menyunting runner.rs (milik S3b)
-S10	scenarios/write/bulk/submit_missing_doc_error_log.yaml	baru, reset
-S10	scenarios/write/harness/settle_job_karat.yaml	baru
-S10	scenarios/write/delete/*	hunk: skenario lama dijalankan ulang, penanda deviation: DEV-29 dihapus di langkah yang kini sama (plan bagian 5.1)
-S10	scenarios/write/bulk/*	hunk: skenario lama, penanda deviation: DEV-29 (plan bagian 5.1)
-S10	scenarios/write/desk/workspace_widgets_admin.yaml	hunk: penanda deviation: DEV-29 (plan bagian 5.1)
-S10	docs/deviations.md	hunk: baris DEV-29 (dipersempit) dan DEV-47
-S10	docs/difftest.md	hunk: bagian worker
-S10	scenarios/write/dbdiff.yaml	hunk: bagian metadata job background_job (--patch per bagian, plan bagian 5.1 dan 9)
-S10	crates/karat-http/src/after_commit_jobs.rs	gel. 2: badan lengan AfterCommit::Enqueue (plan bagian 9; gel. 1: S5)
-S10	crates/karat-core/src/after_commit.rs	hunk: runner, hanya bila runner perlu berubah (plan bagian 9)
-S10	crates/karat-http/src/after_commit.rs	hunk: runner, hanya bila runner perlu berubah (plan bagian 9)
-S10	crates/karat-jobs/Cargo.toml	hunk: dependency workspace redis dan tokio (fitur sync, time) untuk antrean Redis dan worker, tanpa crate baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	Cargo.lock	hunk: daftar dependency paket karat-jobs (dependency workspace yang sudah ada, tanpa crate baru); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-jobs/src/lib.rs	hunk: bawaan JobsBackend dan cabang install Redis (peralihan M5-D9 g) di luar baris mod; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-cli/src/serve.rs	hunk: WARN sekali bila tidak ada heartbeat worker untuk site dalam 30 detik (M5-D9 g); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-doc/tests/delete_db.rs	hunk: uji job delete_dynamic_links lewat antrean (migrasi DEV-29); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-doc/Cargo.toml	hunk: dev-dependency path karat-jobs (uji DB jalur enqueue lewat karat_jobs::testing, migrasi DEV-29), tanpa crate baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-desk/Cargo.toml	hunk: dev-dependency path karat-jobs (uji DB jalur enqueue lewat karat_jobs::testing, migrasi DEV-29), tanpa crate baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-doc/tests/hook_order.rs	hunk: antrean uji karat_jobs::testing (delete_doc meng-enqueue delete_dynamic_links); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-doc/tests/doc_db.rs	hunk: antrean uji karat_jobs::testing (delete_doc meng-enqueue delete_dynamic_links); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-desk/tests/boot_db.rs	hunk: antrean uji karat_jobs::testing (boot is_job_enqueued nyata, legacy_gravatar_cleanup); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	crates/karat-desk/tests/pool_db.rs	hunk: antrean job di registri uji (boot is_job_enqueued nyata); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S10	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk redis dan axum (dev), tanpa dependency baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
-S10	docs/m5/handoff-s10.md
-S10	crates/karat-doc/src/module_onboarding.rs	baru: controller Module Onboarding Ported (on_update) untuk job mark_as_completed S-DESK-05 (c); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+# --- S18 Users III: User Permission, akun, /update-password, My Settings (plan bagian 3.2 S18; port 19318/19418, OE 19718/19818, karat_m5s18, karat_m5s18_oe) ---
+S18	crates/karat-doc/src/user_permission.rs	controller User Permission; baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
+S18	crates/karat-desk/src/misc/user_permission.rs	gel. 3 (plan bagian 9: S15 gel. 2, S18 gel. 3)
+S18	crates/karat-desk/src/user_admin/account.rs	baru; baris registrasi di crates/karat-desk/src/user_admin/mod.rs lewat baris *
+S18	crates/karat-desk/src/www/update_password.rs	baru, S-WWW-12 (a); baris registrasi di crates/karat-desk/src/www/mod.rs lewat baris *
+S18	crates/karat-desk/templates/*update?password*	template /update-password (plan "+ template"), tanpa nama di plan; pola override templates/web.html di crates/karat-desk/src/www/env.rs
+S18	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus User Permission (--patch, plan bagian 9)
+S18	docs/stubs.md	hunk: bagian (a) baris S-WWW-12 (plan bagian 4.1)
+S18	scenarios/write/user/add_role_then_login.yaml
+S18	scenarios/write/user/password_weak.yaml
+S18	scenarios/write/user/self_settings.yaml
+S18	scenarios/write/user/generate_keys.yaml
+S18	scenarios/write/user/clear_session_own.yaml
+S18	scenarios/write/auth/change_password.yaml	reset (plan bagian 5.1)
+S18	scenarios/write/auth/update_password_old.yaml	reset (plan bagian 5.1)
+S18	scenarios/write/auth/rate_limit_reset_password.yaml	reset (plan bagian 5.1)
+S18	scenarios/write/user_permission/insert_validate.yaml
+S18	scenarios/write/user_permission/list_dialog.yaml
+S18	scenarios/read/auth/update_password_guest.yaml
+S18	scenarios/read/auth/verify_password.yaml
+S18	scenarios/www/update_password_*
+S18	e2e/tests/desk-user-role.spec.ts	acceptance 2 (M5-D2 butir 2), @M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S18	e2e/tests/desk-my-settings.spec.ts	K-G2-8, @M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S18	docs/m5/handoff-s18.md
 
-# --- S11 Jobs III: cron, Scheduled Job Type, metode scheduler (plan bagian 3.2 S11) ---
-S11	crates/karat-jobs/src/cron.rs	port croniter 6.0.0
-S11	crates/karat-jobs/src/sjt.rs
-S11	crates/karat-jobs/tests/cron_golden.rs
-S11	crates/karat-jobs/tests/data/*	korpus emas croniter
-S11	oracle/scripts/gen_croniter_golden.py
-S11	crates/karat-doc/src/scheduled_job_type.rs
-S11	crates/karat-doc/src/scheduled_job_log.rs
-S11	crates/karat-desk/src/misc/scheduler.rs	baru; baris registrasi di crates/karat-desk/src/misc/mod.rs lewat baris *
-S11	scenarios/read/jobs/scheduler_status.yaml
-S11	scenarios/read/jobs/rq_permissions.yaml
-S11	scenarios/read/jobs/scheduled_job_type_getdoc.yaml
-S11	scenarios/read/jobs/scheduled_job_type_list.yaml
-S11	scenarios/read/jobs/scheduled_job_log_list.yaml
-S11	scenarios/write/jobs/scheduled_job_type_stop.yaml	reset
-S11	scenarios/write/jobs/skip_next_execution.yaml	reset
-S11	scenarios/write/jobs/execute_event.yaml	reset; worker di kedua sisi, diverifikasi di jendela G2
-S11	scenarios/desk/jobs_rq_job_list.yaml
-S11	scenarios/desk/jobs_scheduled_job_type_form.yaml
-S11	crates/karat-jobs/Cargo.toml	hunk: dependency workspace sha1 (sjt.rs maintenance_offset, scheduled_job_type.py:get_next_execution) dan time (datetime naive cron.rs/sjt.rs), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S11	crates/karat-doc/Cargo.toml	hunk: dependency path karat-jobs (controller Scheduled Job Type memakai karat_jobs::{cron, sjt}), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S11	Cargo.lock	hunk: daftar dependency paket karat-jobs (sha1, time) dan karat-doc (karat-jobs), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S11	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk sha1 dan time, tanpa dependency baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
-S11	crates/karat-doc/tests/d4_paths.rs	hunk: uji as_dict_field_virtual memakai field virtual yang tidak terdaftar (Scheduled Job Type.next_execution kini terdaftar, S-DOC-16); ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S11	crates/karat-core/src/error.rs	hunk: kelas exception croniter 6.0.0 (CroniterError, CroniterBadCronError, CroniterNotAlphaError, CroniterUnsupportedSyntaxError, CroniterBadDateError) untuk exc_type galat next_execution/validate Scheduled Job Type; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S13)
-S11	docs/m5/handoff-s11.md
+# --- S19 Timeline II: Comment penuh, markdown2, docinfo, Tag, Like (plan bagian 3.2 S19; port 19319/19419, karat_m5s19) ---
+S19	crates/karat-doc/src/comment.rs	gel. 3 (plan bagian 9: S14 gel. 2, S19 gel. 3)
+S19	crates/karat-doc/src/tags.rs
+S19	crates/karat-doc/src/like.rs
+S19	crates/karat-doc/src/collab/mentions.rs	baru; baris registrasi di crates/karat-doc/src/collab/mod.rs lewat baris *
+S19	crates/karat-doc/src/version.rs	hunk: onload (Version.onload no-op Internal(Load))
+S19	crates/karat-core/src/markdown/*	subset markdown2 2.5.5 dan frappe.utils.markdown
+S19	crates/karat-core/src/html/soup.rs	port BeautifulSoup dipindah ke karat_core::html::soup
+S19	crates/karat-core/src/html/*	gel. 3 (plan bagian 9: html/** S19)
+S19	crates/karat-desk/src/www/env.rs	hunk: pemindahan soup
+S19	crates/karat-desk/src/timeline/form_utils.rs
+S19	crates/karat-desk/src/timeline/tag.rs
+S19	crates/karat-desk/src/timeline/like.rs
+S19	crates/karat-desk/src/form/docinfo.rs
+S19	crates/karat-desk/src/search/mentions.rs	baru; baris registrasi di crates/karat-desk/src/search/mod.rs lewat baris *
+S19	crates/karat-desk/src/misc/notification_log.rs	gel. 3, termasuk set_seen_value
+S19	crates/karat-desk/src/rest/mod.rs	hunk: doc_attr (S-HTTP-21 a)
+S19	oracle/scripts/gen_markdown2_corpus.py
+S19	crates/karat-core/tests/data/markdown2_corpus.jsonl
+S19	docs/deviations.md	hunk: baris DEV-50 (plan bagian 6)
+S19	docs/stubs.md	hunk: baris S-DESK-09 (plan bagian 4.2); bagian docinfo S-DOC-10 (plan bagian 4.1: S7 gel. 1, S19 gel. 3)
+S19	scenarios/read/timeline/tags.yaml	langkah user_perm ber-deviation: DEV-50
+S19	scenarios/read/timeline/get_next.yaml
+S19	scenarios/read/timeline/docinfo_comments.yaml
+S19	scenarios/read/timeline/communications.yaml
+S19	scenarios/read/timeline/mentions_search.yaml
+S19	scenarios/write/timeline/comment.yaml
+S19	scenarios/write/timeline/comment_delete.yaml
+S19	scenarios/write/timeline/comment_mention.yaml
+S19	scenarios/write/timeline/comment_image.yaml
+S19	scenarios/write/timeline/like.yaml
+S19	scenarios/write/timeline/tag.yaml	reset
+S19	scenarios/write/timeline/notification_read.yaml	reset, memuat langkah set_seen_value
+S19	scenarios/desk/timeline_form.yaml
+S19	scenarios/desk/realtime/timeline_comment_events.yaml
+S19	e2e/tests/desk-timeline.spec.ts	acceptance 4 (M5-D2 butir 4), @M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S19	e2e/tests/desk-timeline-two.spec.ts	acceptance 4 dua proses, @M5; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S19	docs/m5/handoff-s19.md
 
-# --- S12 Customize I: schema sync dan DDL (plan bagian 3.2 S12) ---
-S12	crates/karat-db/src/schema/*	type_map.rs, column.rs, describe.rs, table.rs, ddl.rs (M5-D10)
-S12	crates/karat-db/tests/schema_db.rs
-S12	crates/karat-db/tests/data/get_definition*.json	golden get_definition dari container oracle
-S12	crates/karat-meta/src/schema.rs	gel. 2
-S12	oracle/scripts/gen_get_definition.py
-S12	docs/stubs.md	hunk: baris S-META-10
-S12	docs/m5/handoff-s12.md
+# --- S20 Jobs IV: scheduler, CLI scheduler, job terjadwal, Submission Queue, acceptance 3 (plan bagian 3.2 S20; port 19320 karat dev, karat_m5s20, karat_m5s20_sched) ---
+S20	crates/karat-jobs/src/scheduler.rs	M5-D9 d
+S20	crates/karat-jobs/src/manifest.rs
+S20	crates/karat-cli/src/schedule.rs	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
+S20	crates/karat-cli/src/dev.rs	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
+S20	crates/karat-cli/src/scheduler_cmd.rs	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
+S20	crates/karat-cli/src/main.rs	hunk: baris registrasi perintah karat schedule/dev/scheduler (plan bagian 9: sesudah S5 baris registrasi perintah S10, S20, S21, S22)
+S20	crates/karat-desk/src/deferred_insert.rs
+S20	crates/karat-meta/src/user_settings.rs	hunk: sync_user_settings
+S20	crates/karat-auth/src/session.rs	gel. 3, hunk: S-AUTH-10 (--patch; hunk impersonate: S17)
+S20	crates/karat-auth/src/login.rs	gel. 3, hunk: S-AUTH-10 (--patch; hunk logout_other: S17)
+S20	crates/karat-desk/src/boot/mod.rs	hunk: S-BOOT-18
+S20	crates/karat-doc/src/submission_queue.rs	baru; baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
+S20	crates/karat-doc/src/lifecycle.rs	gel. 3, hunk: S-DOC-18 (plan bagian 9: S20 gel. 3)
+S20	crates/karat-desk/src/form/save.rs	gel. 3
+S20	crates/karat-desk/src/bulk.rs	gel. 3
+S20	crates/karat-cli/tests/scheduler_two_procs.rs	acceptance 3 (M5-D2 butir 3); tahap latar O8 (S3b, M5-D4)
+S20	crates/karat-cli/tests/dev_smoke.rs	FR-CLI-5
+S20	scenarios/read/jobs/submission_queue_latest.yaml
+S20	docs/stubs.md	hunk: baris S-JOB-01 dan S-JOB-02 (plan bagian 4.2); baris yang dihapus S20 menurut bagian 4.1: S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04, S-DOC-18
+S20	docs/deviations.md	hunk: baris DEV-52 dan DEV-53 (plan bagian 6)
+S20	scripts/ci-acceptance-map.tsv	hunk: baris S20 (--patch, plan bagian 9)
+S20	e2e/tests/jobs-scheduler.spec.ts	@M5; langkah tulis hanya Karat, oracle hanya baca; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S20	docs/m5/handoff-s20.md
 
-# --- S13 Customize II: validasi DocType, predikat Unicode, manifest atribut (plan bagian 3.2 S13; slot pertama yang kosong) ---
-S13	crates/karat-doc/src/doctype_validate.rs
-S13	crates/karat-core/src/pystr.rs	gel. 2
-S13	crates/karat-core/data/unicode_*	tabel predikat CPython terbangkit
-S13	oracle/scripts/gen_unicode_tables.py
-S13	oracle/scripts/gen_core_controllers.py	diperluas dengan atribut kelas dir()
-S13	crates/karat-doc/data/core_controllers.v16.63.1.json	gel. 2, dibangkitkan ulang
-S13	crates/karat-core/src/error.rs	hunk: kelas exception core/doctype/doctype/doctype.py (InvalidFieldNameError, UniqueFieldnameError, IllegalMandatoryError, DoctypeLinkError, WrongOptionsDoctypeLinkError, HiddenAndMandatoryWithoutDefaultError, NonUniqueError, CannotIndexedError) untuk exc_type validate_fields; ditambah S13 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S13	docs/m5/handoff-s13.md
-
-# --- S14 Timeline I: DocShare, ToDo, Notification Log, follow (plan bagian 3.2 S14) ---
-S14	crates/karat-doc/src/docshare.rs
-S14	crates/karat-doc/src/share.rs
-S14	crates/karat-doc/src/todo.rs
-S14	crates/karat-doc/src/notification_log.rs
-S14	crates/karat-doc/src/collab/*
-S14	crates/karat-doc/src/comment.rs	gel. 2: add_comment generik dan notify_change (gel. 3: S19)
-S14	crates/karat-doc/src/lifecycle.rs	hunk: follow_created_documents (--patch; hunk update_global_search: S9)
-S14	crates/karat-desk/src/timeline/mod.rs
-S14	crates/karat-desk/src/timeline/assign_to.rs
-S14	crates/karat-desk/src/timeline/share.rs
-S14	crates/karat-desk/src/timeline/follow.rs
-S14	crates/karat-perm/src/hooks/collab.rs	baris registrasi (pub mod, SUBMODULES) di crates/karat-perm/src/hooks/mod.rs lewat baris *
-S14	crates/karat-desk/src/misc/notifications.rs	hunk: get_notification_info (K-M5-8, R0B-2)
-S14	docs/deviations.md	hunk: baris DEV-46 (assign_to.remove/remove_multiple/set_status, plan bagian 6)
-S14	scenarios/read/timeline/share_get_users.yaml
-S14	scenarios/write/timeline/assign.yaml
-S14	scenarios/write/timeline/assign_share.yaml
-S14	scenarios/write/timeline/assign_bulk.yaml
-S14	scenarios/write/timeline/share.yaml
-S14	scenarios/write/timeline/follow.yaml
-S14	scenarios/write/timeline/todo_rest.yaml
-S14	scenarios/write/timeline/delete_cascade.yaml
-S14	scenarios/desk/todo_form.yaml
-S14	scenarios/desk/realtime/timeline_assign_events.yaml
-S14	docs/m5/handoff-s14.md
-S14	crates/karat-doc/tests/d4_paths.rs	hunk: uji follow_created_documents (S-DOC-19 dihapus, model/document.py:insert -> _follow_document) dan jalur D-4 controller timeline I; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
-S14	crates/karat-doc/tests/timeline_db.rs	baru: uji DB timeline I (assign -> ToDo -> Comment -> _assign -> job notifikasi satu transaksi, share, follow; karat_jobs::testing::drain, plan bagian 3.2 S14 syarat selesai); ditambah S14 dengan izin orchestrator
-S14	docs/adr/0003-stub-m1-melewati-m4.md	hunk: tanda status "baris dihapus" baris S-DOC-19 di tabel "Registri yang bertahan melewati M4" (aturan 7 stub_registry, KARAT_STUB_GATE=M4); ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S8 ab5659d; pemilik berkas S24/S26 di gelombang berikutnya)
-S14	scenarios/read/timeline/notification_info.yaml	baru: frappe.desk.notifications.get_notification_info (K-M5-8, R0B-2) baca saja; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola d10046c)
-S14	scenarios/write/timeline/notification_info.yaml	baru: cache notification_count/notification_config get_notification_info (K-M5-8, R0B-2), OE; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola d10046c)
-
-# --- S15 Users I: metode baca, Permission Manager, Custom DocPerm (plan bagian 3.2 S15) ---
-S15	crates/karat-desk/src/user_admin/mod.rs
-S15	crates/karat-desk/src/user_admin/user_read.rs
-S15	crates/karat-desk/src/user_admin/permission_manager.rs
-S15	crates/karat-desk/src/misc/user_permission.rs	gel. 2, hunk baca (gel. 3: S18)
-S15	crates/karat-desk/src/form/linked_with.rs	hunk: get_linked_doctypes (cache Redis)
-S15	crates/karat-desk/src/search/queries.rs	gel. 2: role_query, get_applicable_for_doctype_list (S-DESK-02)
-S15	crates/karat-desk/data/common_timezones.txt	dari pytz.common_timezones container oracle
-S15	oracle/scripts/gen_common_timezones*	generator common_timezones.txt (plan menulis "+ generator" tanpa nama; pola oracle/scripts/gen_*.py S11-S13)
-S15	crates/karat-doc/src/perm_admin.rs
-S15	crates/karat-doc/src/custom_docperm.rs
-S15	crates/karat-perm/src/perm_list.rs	baru
-S15	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus Custom DocPerm (--patch; plan bagian 3.2 S15 dan bagian 9)
-S15	scenarios/read/user/user_methods.yaml
-S15	scenarios/read/perm_manager/roles_and_doctypes.yaml
-S15	scenarios/read/perm_manager/get_permissions.yaml
-S15	scenarios/read/perm_manager/misc.yaml
-S15	scenarios/read/user_permission/endpoints.yaml
-S15	scenarios/read/user_permission/search_applicable_for.yaml
-S15	scenarios/read/user/getdoc_role_perm_docs.yaml
-S15	scenarios/desk/user/role_form_lists.yaml
-S15	scenarios/write/perm_manager/add_update_remove.yaml	reset
-S15	scenarios/write/perm_manager/custom_docperm_set_value.yaml	reset
-S15	docs/m5/handoff-s15.md
-
-# --- G1-fix: keamanan dan paritas (K-M5-21; K-M5-6, K-M5-27; review-g1 G1D-1, G1D-2, G1D-3, bagian 4.4 find_by_credentials) ---
-G1-fix	crates/karat-db/src/query/*	K-M5-6 R0A-2: field ber-mask di filter/order_by/group_by, satu titik mesin query (review-g0.md R0A-2; exec.rs mask DEV-45)
-G1-fix	crates/karat-db/tests/query_db.rs	hunk: kasus mask filter/order_by/group_by (K-M5-6)
-G1-fix	crates/karat-db/tests/query_mask*	baru: uji DB mask (K-M5-6), aturan A9
-G1-fix	crates/karat-perm/src/query.rs	hunk: pemanggil mesin query untuk hak unmask (K-M5-6), bila perlu
-G1-fix	docs/deviations.md	hunk: baris DEV-45 (K-M5-6 diperluas)
-G1-fix	scenarios/read/perm/mask_filter*	baru (K-M5-6); langkah negatif di-self-check di OE dulu
-G1-fix	scenarios/write/perm/mask_filter*	baru, hanya bila langkah tulis dibutuhkan (OE dulu)
-G1-fix	crates/karat-zxcvbn/*	G1D-1 casing Unicode CPython (K-M5-27, terpisah dari tabel S13), G1D-2, G1D-3; termasuk data/ dan berkas keterangan lisensi data (K-M5-18)
-G1-fix	scripts/gen-zxcvbn-data.sh	G1D-1: tabel Lowercase/Uppercase/Cased/Case_Ignorable dan lower() dari CPython oracle, perbandingan eksaustif di --check
-G1-fix	crates/karat-auth/src/password_policy.rs	G1D-2 batas orjson 2^64-1 (has_big_int)
-G1-fix	scenarios/read/auth/password_strength*	G1D-1 (U+0295, sigma akhir), G1D-2 (19 dan 20 karakter)
-G1-fix	crates/karat-core/src/json.rs	G1D-3 repr float terpendek half-even (shortest_digits), satu implementasi
-G1-fix	crates/karat-core/src/pyrepr.rs	G1D-3 py_float_repr memakai implementasi yang sama
-G1-fix	crates/karat-core/tests/json_oracle.rs	hunk: vektor tie float G1D-3
-G1-fix	crates/karat-core/tests/data/json_fixtures.json	hunk: vektor tie float G1D-3 (dibangkitkan gen_json_fixtures.py)
-G1-fix	crates/karat-core/tests/data/gen_json_fixtures.py	hunk: vektor tie float G1D-3
-G1-fix	crates/karat-realtime/src/handlers.rs	hunk: repr float Number.toString (G1D-3; tie-break V8 dicek terpisah dulu)
-G1-fix	crates/karat-auth/src/user.rs	hunk: find_by_credentials strip()/lower() Python untuk U+001C-U+001F (verifikasi OE dulu; review-g1 bagian 4.4)
-G1-fix	crates/karat-auth/tests/auth_db.rs	hunk: uji find_by_credentials (review-g1 bagian 4.4)
-G1-fix	THIRD_PARTY_NOTICES.md	hunk: bagian zxcvbn-python dan tabel Unicode CPython karat-zxcvbn (K-M5-18, K-M5-27); hunk filelock: G1-fix-b
-G1-fix	docs/m5/handoff-g1fix.md
-G1-fix	Cargo.lock	hunk: daftar dependency paket karat-zxcvbn (karat-core, crate workspace, tanpa crate baru; G1D-3 satu implementasi repr float); ditambah G1-fix dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S10/S11)
-
-# --- G1-fix-b: harness, registri, port kecil (K-M5-21; K-M5-8, K-M5-17, K-M5-19, K-M5-26, K-M5-28; review-g1 G1A-1, G1A-2, G1B-1, G1C-2, G1C-3, G1D-5, G1E-2, G1E-3, bagian 4.4) ---
-G1-fix-b	crates/karat-http/src/registry.rs	hunk: Atom::Tuple (K-M5-8)
-G1-fix-b	crates/karat-http/tests/db_pipeline.rs	K-M5-17: tabel probe dibuang di akhir uji
-G1-fix-b	crates/karat-http/tests/after_commit.rs	K-M5-17: tabel probe dibuang di akhir uji
-G1-fix-b	crates/karat-db/tests/lock_db.rs	K-M5-17: tabel probe dibuang di akhir uji
-G1-fix-b	crates/karat-db/tests/detached_db.rs	K-M5-17: tabel probe dibuang di akhir uji
-G1-fix-b	crates/karat-desk/src/misc/country_info.rs	baru, K-M5-19 port frappe/geo/country_info.py:get_country_timezone_info; baris registrasi di crates/karat-desk/src/misc/mod.rs lewat baris *
-G1-fix-b	crates/karat-desk/data/country_info*	K-M5-19: salinan frappe/geo/country_info.json (MIT) atau turunannya
-G1-fix-b	crates/karat-desk/data/all_timezones*	K-M5-19: get_all_timezones dibangkitkan dari container sandbox image oracle (bukan common_timezones.txt milik S15)
-G1-fix-b	oracle/scripts/gen_all_timezones*	K-M5-19: generator (pola oracle/scripts/gen_*.py)
-G1-fix-b	scenarios/read/misc/country_timezone_info*	baru, K-M5-19 (Guest, baca)
-G1-fix-b	crates/karat-desk/src/misc/notifications.rs	hunk: get_open_count/get_external_links (G1A-1, paritas timeout K-M5-8); hunk get_notification_info: S14
-G1-fix-b	scenarios/read/misc/get_open_count.yaml	G1A-1: fieldname None (TypeError) dan DocType tidak ada (404)
-G1-fix-b	scenarios/write/file/remove_attach_non_str.yaml	baru, reset, G1A-2 (bukti OE; baris DEV-46: S14, K-M5-23)
-G1-fix-b	scripts/report/ci-stats.py	G1B-1: spec peta hilang atau semua skipped bukan ok
-G1-fix-b	scripts/report/test-ci-stats*	baru: self-test G1B-1 bila tidak di dalam ci-stats.py
-G1-fix-b	THIRD_PARTY_NOTICES.md	hunk: entri filelock 4.2.12 MIT di bagian yang ada (G1C-2, K-M5-26); hunk zxcvbn: G1-fix
-G1-fix-b	docs/adr/0006-notice-port-perilaku-pihak-ketiga.md	hunk: filelock (G1C-2, K-M5-26)
-G1-fix-b	docs/m5/handoff-s05.md	hunk: bagian Notice filelock (G1C-2)
-G1-fix-b	crates/karat-cli/src/lib.rs	hunk: badan CliError (G1C-3); baris mod/registrasi perintah tahap lain lewat baris *
-G1-fix-b	crates/karat-cli/src/main.rs	hunk: cetak galat tunggal bila perlu (G1C-3); baris registrasi perintah: S10
-G1-fix-b	scenarios/write/auth/login_fail_cold_cache.yaml	G1D-5: komentar dan db_check langkah 2-4 (bukti OE)
-G1-fix-b	docs/deviations.md	hunk: baris DEV-54 (G1D-5, hanya bila teks perlu)
-G1-fix-b	docs/stubs.md	hunk: baris S-META-09 guard Property Setter v5 (G1E-2)
-G1-fix-b	crates/karat-difftest/src/guard.rs	K-M5-28 (G1E-3): penjaga seed v5 di luar tabKT*
-G1-fix-b	crates/karat-difftest/data/seed-docs.txt	K-M5-28: dibangkitkan ulang dari DB pristine v5
-G1-fix-b	docs/difftest.md	hunk: bagian penjaga counter/seed (K-M5-28)
-G1-fix-b	scripts/check-m4-docs.sh	--stamp-rev hanya untuk --self-test (review-g1 bagian 4.4 B11); baca-ubah-mv di bawah flock (M5-D22 f)
-G1-fix-b	CLAUDE.md	hunk: baris fixture v5 (kt5-comm-1..3, review-g1 bagian 4.4 E15)
-G1-fix-b	crates/karat-http/tests/perm_two_appstate.rs	hunk: dok kepala (review-g1 bagian 4.4 A10); kasus Custom DocPerm: S15
-G1-fix-b	docs/m5/handoff-g1fixb.md
+# --- S21 CLI I: backup, restore, partial-restore, enkripsi, mode baca-saja (plan bagian 3.2 S21; port 19321, OE 19721/19821, karat_m5s21, karat_m5s21_a5*) ---
+S21	crates/karat-cli/src/backup/*	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
+S21	crates/karat-cli/src/restore.rs	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
+S21	crates/karat-cli/src/mariadb.rs
+S21	crates/karat-cli/src/main.rs	hunk: baris registrasi perintah karat backup/restore/partial-restore (plan bagian 9: sesudah S5 baris registrasi perintah S10, S20, S21, S22)
+S21	crates/karat-core/src/tx.rs	gel. 3 (plan bagian 9)
+S21	crates/karat-http/src/pipeline.rs	gel. 3, hunk: maintenance (S-HTTP-05 mode baca-saja; plan bagian 9: S8, S9, S21, S22)
+S21	crates/karat-cli/tests/backup_restore.rs	integrasi; tahap latar O8 (S3b, M5-D4)
+S21	crates/karat-http/tests/maintenance.rs	golden [C] 3.8
+S21	docs/deviations.md	hunk: baris DEV-51 (plan bagian 6)
+S21	docs/stubs.md	hunk: baris S-CLI-01 (plan bagian 4.2); bagian M5 S-HTTP-05 mode baca-saja (plan bagian 4.1; S22 gel. 4)
+S21	docs/m5/handoff-s21.md
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
-G2	*	Gerbang 2: semua path, khusus perbaikan integrasi gerbang 2, jendela G2 (skenario reset/ddl gelombang 2), penerapan baris registri multi-tahap dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b)
+G3	*	Gerbang 3: semua path, khusus perbaikan integrasi gerbang 3, jendela G3-wave3 (skenario reset/ddl gelombang 3, spec acceptance 1/2/4 di oracle), penerapan baris registri multi-tahap dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b)

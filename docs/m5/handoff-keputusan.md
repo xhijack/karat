@@ -182,6 +182,7 @@ Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi ag
 | Image `karat-oracle:v16.63.1-v4` (`a5e0c81e96d6`, 6,92 GB; berbagi lapisan dengan `karat-oracle:v16.63.1`) | G1 (handoff-s04 langkah 23, handoff-wave1 bagian 8 butir 10): disimpan sampai review G1 selesai | Tidak lagi dibutuhkan sesudah review G1. `docker rmi` ditolak daemon (konflik, bukan izin): container `romantic_pasteur` (`0d01999d65a6`, status `Created`, dibuat 14 Des 08.07, tidak pernah jalan, bukan milik ORCH) memakai image itu | ORCH pra-gelombang 2 mencoba sekali 14 Des ±20.23; container tidak dihapus karena bukan milik agen. Tindakan user: `docker rm 0d01999d65a6 && docker rmi karat-oracle:v16.63.1-v4` |
 | `/tmp/commit-own-test.J7LXQL` | ORCH pra-gelombang 2 (run pertama `commit-own-test.sh` 494/1 sebelum contoh negatif diganti) | Repo uji sintetis, tanpa rahasia | `rm -rf` ditolak izin (14 Des ±20.11); dibiarkan |
 | Scratch `m5-orch-pw2/bin` (±161 MB, disk root) dan `m5-orch-pw2/smoke` (72 KB) | ORCH pra-gelombang 2 | Salinan binary `karat`/`karat-difftest` HEAD `1011826` dan respons getdoc smoke (data fixture publik, tanpa rahasia) | `rm -rf` ditolak izin sesi (14 Des ±20.32); dibiarkan |
+| Scratch `m5-orch-o3/cot/commit-own-test.eIvM3x` | ORCH owners gelombang 3 (run pertama `commit-own-test.sh` 607/6 sebelum contoh negatif `lib.rs` diganti) | Repo uji sintetis, tanpa rahasia | `rm -rf` ditolak izin sesi (15 Des ±21.20); dibiarkan |
 
 Sisa gelombang 1 lain yang dilaporkan agen sebagai ditolak izin berhasil dihapus ORCH pasca-gelombang 1 dengan satu
 percobaan `rm -rf` (14 Des ±09.10 WIB), jadi tidak masuk tabel: `var/sites-karat_m5r02` (reviewer lensa B; DB dan user
@@ -427,3 +428,68 @@ bawah kunci bersama sebelum jendela (self-check dan smoke getdoc token `user_sys
 `rm -rf`-nya ditolak izin sesi: salinan binary dan berkas smoke di scratch `m5-orch-pw2` (±161 MB, disk root) dan
 `/tmp/commit-own-test.J7LXQL`; ditambah image v4 (butir 6); ketiganya di bagian 7. `df -h /` akhir 9,8 GB. Berkas kunci
 `target/locks/{commit-own-test.sh,oracle-sandbox.sh}.lock` dibiarkan sesuai pola.
+
+## 11. Progres ORCH owners gelombang 3 (15 Des 2026 malam)
+
+Agen "ORCH owners gelombang 3" (workflow `wf_fdc86ea9-766`, sesudah G2, paralel dengan reviewer G2 yang baca saja;
+tanpa oracle, OE, DB, port, atau Redis). Keputusan yang diterapkan: M5-D22 c, M5-D11 d (K-M5-24), M5-D19 b.
+
+- [x] **1. `docs/m5/owners.tsv` gelombang 3** (commit yang sama dengan butir ini): baris S3b, S9..S15, G1-fix,
+  G1-fix-b, dan G2 dihapus (terakhir dimuat `c9ad4c9`). S16..S21 dari butir "Pemilik" plan bagian 3.2 (kurung kurawal
+  dipecah, `**` menjadi `*`, "skenario dan spec di atas" diurai menjadi berkas bernama, hunk bercatatan "hunk", "baris
+  <ID>" menjadi baris hunk `docs/stubs.md`/`docs/deviations.md`), ditambah handoff-sNN.md dan G3 `*`. Kewajiban M5-D11
+  d S16 (K-M5-24): hunk kasus invalidasi meta lintas proses di `crates/karat-http/tests/perm_two_appstate.rs` dan
+  alternatif "uji S16 sendiri" `crates/karat-http/tests/customize_two_appstate*` (nama tidak disebut plan). Baris
+  tambahan dari tabel plan: bagian 9 (S19 `crates/karat-core/src/html/*`; S20 dan S21 hunk registrasi perintah
+  `crates/karat-cli/src/main.rs`), bagian 4.1 (S18 bagian (a) S-WWW-12; S19 bagian docinfo S-DOC-10; S20 baris yang
+  dihapus S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04, S-DOC-18; S21 bagian M5 S-HTTP-05), bagian 5.1 (S18
+  `write/auth/*` `reset`). Template `/update-password` S18 sebagai `crates/karat-desk/templates/*update?password*`
+  (plan "+ template" tanpa nama). Baris `*` tetap tujuh, contoh di catatannya diganti contoh gelombang 3. Baris G2-fix
+  belum ditambahkan (ORCH menambahkannya saat rute temuan review G2 diputuskan); G2-fix dan G2-fix-c kini ditolak
+  `commit-own.sh` sampai barisnya ada. Handoff gelombang 2 tidak mencatat permintaan path untuk S16..S21 di luar yang
+  sudah disebut plan. Jumlah baris: `*` 7, ORCH 1, S16 20, S17 25, S18 23, S19 37, S20 23, S21 11, G3 1. Konflik
+  pemilik (path dua tahap tanpa catatan hunk): tidak ada. Path yang diklaim lebih dari satu tahap, semuanya hunk:
+  `crates/karat-auth/src/login.rs` dan `session.rs` (S17 `logout_other`/`impersonate`, S20 S-AUTH-10),
+  `crates/karat-cli/src/main.rs` (S20, S21), `crates/karat-http/tests/perm_two_appstate.rs` (S16, S17, S18),
+  `scenarios/write/dbdiff.yaml` (S16 customize, S17 User), `docs/deviations.md` (S16, S19, S20, S21), `docs/stubs.md`
+  (S16..S21). `crates/karat-desk/src/boot/mod.rs` (S20) dan `rest/mod.rs` (S19) adalah hunk di berkas yang juga
+  tercakup baris `*` `crates/*/src/*/mod.rs` (hanya baris registrasi tahap lain).
+- [x] **2. `scripts/commit-own-test.sh` kasus 9** (commit yang sama): terikat ke tabel gelombang 3. Contoh wajib: S16
+  diterima untuk `crates/karat-doc/src/custom/custom_field.rs`, S9 ditolak (tanpa baris), G3 dan ORCH diterima untuk 11
+  path apa pun. Juga: S1..S15, S3b, G1, G2, G1-fix, G1-fix-b, G2-fix, G2-fix-c, tahap M4, G4/G4-fix/G5, dan S22..S26
+  ditolak; G3-fix dan G3-fix-c memakai baris G3; normalisasi `S016`, `s21`, `G03`, `G02-FIX-C`; 95 kasus kepemilikan
+  S16..S21; 45 penolakan silang antartahap; 28 path tahap gelombang 2/ORCH/tanpa pemilik ditolak untuk keenam tahap
+  (termasuk `runner.rs` dan `crates/karat-doc/tests/hook_order.rs`); `owners.tsv` hanya ORCH dan G3; file bersama `*`
+  untuk keenam tahap; handoff sendiri diterima, handoff tahap lain/S15/S22 ditolak; sidik tabel (tahap, jumlah baris
+  per tahap, satu handoff per tahap, baris hunk wajib bercatatan hunk); cek konflik pemilik kini fungsi dengan uji
+  negatif di dalam skrip (baris suntikan S17 `comment.rs` tertangkap sebagai konflik dengan pemilik berkas S19; baris
+  suntikan bercatatan hunk di `session.rs` bukan konflik). Ditulis ke berkas baru lalu `mv` atomik di bawah `flock
+  target/locks/commit-own-test.sh.lock`; `owners.tsv` juga dipasang lewat `mv` di bawah `flock
+  target/locks/owners.tsv.lock`. Hasil: 613 lulus, 0 gagal. Run pertama 607/6 karena contoh negatif
+  `crates/karat-zxcvbn/src/lib.rs` cocok baris bersama `crates/*/src/lib.rs` (kesalahan contoh yang sama dengan run
+  pertama ORCH pra-gelombang 2); diganti `matching.rs`. Direktori uji run itu tertinggal (bagian 7).
+- [x] **3. Kesehatan**: tidak ada berkas Rust yang berubah (`make check` tidak terpengaruh: hanya `owners.tsv`,
+  `commit-own-test.sh`, dan dokumen ini); `scripts/check-m4-docs.sh` mode final LULUS; `bash -n` bersih.
+- Celah yang kemungkinan diminta lewat ORCH di tengah gelombang 3 (tidak disebut plan, sengaja tidak diberikan):
+  - S17: `crates/karat-doc/tests/hook_order.rs` (syarat selesai: urutan hook insert User dibandingkan rekaman OE;
+    pemilik hunk gelombang 2: S10) dan berkas uji DB di `crates/*/tests/` untuk retry username, disable bersesi, J20,
+    J21.
+  - S16: pin sidik jari `crates/karat-doc/tests/core_controllers.rs` untuk controller yang dipromosikan (pola M4 S9),
+    dan `crates/karat-meta/*` bila penggabungan meta Custom Field/Property Setter (`read/customize/meta_merged`) perlu
+    berubah.
+  - S18: registrasi override template di `crates/karat-desk/src/www/env.rs` (berkas yang sama dengan hunk pemindahan
+    `soup` S19) bila template `/update-password` perlu override Karat.
+  - S20 dan S21: `crates/karat-jobs/src/lib.rs`/`crates/karat-cli/src/lib.rs` di luar baris `mod`/registrasi,
+    `Cargo.toml` crate dan dependency baru (`Cargo.toml`/`Cargo.lock`/`docs/deps.md` lewat ORCH, M5-D22 e). Spec
+    `e2e/tests/jobs-scheduler.spec.ts` (nama plan bagian 5.2) tidak cocok proyek `desk-*`/`www-*` di
+    `e2e/playwright.config.ts`, sama seperti `error-log.spec.ts`; penambahan proyek milik S24 (handoff-wave2 bagian 10
+    butir 3).
+  - Tanpa pemilik gelombang 3 di plan, menunggu rute ORCH (G2-fix atau penugasan tahap): runner
+    `DIFFTEST_ORACLE_SOCKETIO` dan langkah `redis_check` (`crates/karat-difftest/src/runner.rs`, handoff-wave2 bagian 9
+    butir 2), `write/jobs/scheduled_job_type_stop` (S11 ditutup, bagian 9 butir 5), uji DB A4 pagar DEV-46
+    `get_open_count`.
+
+**Lingkungan (ORCH owners gelombang 3).** Tidak memakai oracle, OE, DB, port, Redis, atau slot `res-lock`. Berkas
+sementara di scratch `m5-orch-o3`. `rm -rf` direktori uji run pertama `commit-own-test.sh`
+(`m5-orch-o3/cot/commit-own-test.eIvM3x`, repo uji sintetis, tanpa rahasia) ditolak izin sesi; dibiarkan (bagian 7).
+Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola. `df -h /` 9,8 GB.
