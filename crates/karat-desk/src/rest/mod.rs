@@ -264,7 +264,16 @@ pub enum DocAttr {
 /// atribut instance yang dipasang `__init__`, bukan field). DocType `Ported` lain tetap D-4 untuk atribut kelas
 /// controller (S-HTTP-21 bagian (a), M6).
 type ValueAttrs = fn(&Document, &str) -> FrappeResult<Option<DocAttr>>;
-const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] = &[("File", file_value_attr)];
+const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] = &[
+    ("File", file_value_attr),
+    ("Customize Form", no_value_attr),
+];
+
+/// Kelas controller tanpa properti, atribut kelas, maupun atribut instance `__init__` (manifest: `properties`,
+/// `class_attrs`, `init` kosong), mis. `CustomizeForm` (M5 S16): semua atribut non-field adalah fungsi kelas.
+fn no_value_attr(_doc: &Document, _method: &str) -> FrappeResult<Option<DocAttr>> {
+    Ok(None)
+}
 
 /// Atribut non-fungsi kelas `File` (review G4 A-1; nilai dibaca `is_whitelisted(<nilai>)`, pesan per tipe Python
 /// diamati di oracle 13 Des 2026): `__init__` (80-87) memasang `content` (`self.get("content") or b""`) dan `decode`

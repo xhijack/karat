@@ -1,0 +1,37 @@
+# Meta gabungan sesudah Custom Field dan Property Setter (M5 S16, FR-DESK-8, FR-META-2; docs/m5/customize.md 3.2):
+# `frappe/model/meta.py:Meta.process` (`add_custom_fields`, `apply_property_setters`, `sort_fields` dengan
+# `field_order`) lewat `getdoctype`, serta `getdoc` Customize Form (Single kosong, `__unsaved`). Baca saja; aman di oracle
+# hidup.
+name: read/customize/meta_merged
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoctype KT Customized dengan child
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customized&with_parent=1
+    expect_same: [status, body]
+  - name: getdoctype KT Customized Row
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customized%20Row
+    expect_same: [status, body]
+  - name: getdoc Customize Form (Single kosong)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc?doctype=Customize%20Form&name=Customize%20Form
+    expect_same: [status, body]
+  - name: REST Property Setter KT Customized (urutan nama)
+    request:
+      method: GET
+      path: '/api/resource/Property Setter?filters=[["doc_type","=","KT Customized"]]&fields=["name","property","value"]&order_by=name%20asc&limit_page_length=50'
+    expect_same: [status, body]
+  - name: REST Custom Field KT Customized
+    request:
+      method: GET
+      path: '/api/resource/Custom Field?filters=[["dt","like","KT Customized%"]]&fields=["name","fieldname","insert_after","idx"]&order_by=name%20asc'
+    expect_same: [status, body]

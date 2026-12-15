@@ -1,0 +1,89 @@
+# Customize Form `fetch_to_customize` (M5 S16, FR-DESK-8, docs/m5/customize.md 2.2-2.4, 3.1):
+# `frappe/custom/doctype/customize_form/customize_form.py:CustomizeForm.fetch_to_customize` (`clear_existing_doc`,
+# `get_meta(cached=False)`, `load_properties`: properti DocType, satu baris `fields` per field meta dengan nama DocField
+# atau nama Custom Field, `links`/`actions`/`states` meta), label Translation kosong, lalu `handler.py:run_doc_method`
+# mengembalikan dokumen di `docs` (`as_dict(no_nulls=True)`).
+# `isolation: reset`: `scenario.rs:step_risks` memperlakukan setiap `run_doc_method` Customize Form sebagai tulisan
+# (fetch DocType ber-`allow_auto_repeat` membuat Custom Field), jadi skenario ini hanya untuk OE dan jendela gerbang
+# walau tidak ada DocType fixture yang ber-`allow_auto_repeat` (tidak ada tulisan nyata).
+name: read/customize/fetch_doctypes
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fetch KT Customized (Custom Field, Property Setter, field_order)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customized"}'
+    expect_same: [status, body]
+  - name: fetch KT Simple
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
+    expect_same: [status, body]
+  - name: fetch KT Customize (DocType DDL acceptance 1)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customize"}'
+    expect_same: [status, body]
+  - name: fetch KT Customized Row (child table boleh)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customized Row"}'
+    expect_same: [status, body]
+  - name: fetch Scheduled Job Type (links dan actions meta)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"Scheduled Job Type"}'
+    expect_same: [status, body]
+  - name: fetch Permission Log (states meta)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"Permission Log"}'
+    expect_same: [status, body]
+  - name: fetch Email Group (link meta)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"Email Group"}'
+    expect_same: [status, body]
+  - name: fetch KT Types (semua fieldtype)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Types"}'
+    expect_same: [status, body]

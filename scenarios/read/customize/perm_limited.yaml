@@ -1,0 +1,87 @@
+# Izin Customize Form untuk user tanpa role System Manager (M5 S16, FR-DESK-8, docs/m5/customize.md 2.1, 6.1):
+# `handler.py:run_doc_method` memeriksa `read` Customize Form (Single, `frappe.has_permission(doctype, "read",
+# name, throw=True)`) sebelum method apa pun: 403 PermissionError untuk `user_limited`; `getdoc` Customize Form juga 403.
+# `user_sysmgr` (System Manager) boleh. DEV-48 (U5 K3: method tulis menuntut `write`) tidak terlihat di fixture karena
+# tidak ada role yang punya `read` tanpa `write` Customize Form.
+# `isolation: reset` + `ddl: true`: klasifikasi `scenario.rs:step_risks` (run_doc_method Customize Form).
+name: read/customize/perm_limited
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+  - name: user_limited getdoc Customize Form ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc?doctype=Customize%20Form&name=Customize%20Form
+    expect_same: [status, body]
+  - name: user_limited fetch_to_customize ditolak
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
+    expect_same: [status, body]
+  - name: user_limited save_customization ditolak (read lebih dulu)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: save_customization
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
+    expect_same: [status, body]
+  - name: user_limited trim_table ditolak
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: trim_table
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Simple"}'
+    expect_same: [status, body]
+  - name: user_limited get_fields_label KT Simple (U5 K9)
+    request:
+      method: GET
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label?doctype=KT%20Simple
+    expect_same: [status, body]
+  - name: user_limited rename_fieldname ditolak (only_for)
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      form: { custom_field: KT Customized-custom_note, fieldname: custom_x }
+    expect_same: [status, body]
+  - name: logout user_limited
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status]
+  - name: login user_sysmgr
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
+    expect_same: [status]
+  - name: user_sysmgr fetch_to_customize KT Customized
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: fetch_to_customize
+        docs: '{"name":"Customize Form","doctype":"Customize Form","__unsaved":1,"doc_type":"KT Customized"}'
+    expect_same: [status, body]
+  - name: logout user_sysmgr
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status]

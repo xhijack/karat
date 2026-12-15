@@ -16,12 +16,22 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | --- | --- | --- |
 | Kerangka handoff (bagian Progres) | selesai | 320708f |
 | Skenario `read/customize/helpers` (shared; self-check oracle hidup 24/24 lulus, Karat 501 S-HTTP-02) | selesai | c4022aa |
-| Baris owners.tsv hunk `CONTROLLER_ATTRS` di `crates/karat-desk/src/rest/mod.rs` (ORCH atas kebutuhan S16) | selesai | (commit ORCH sebelum ini) |
-| Endpoint bantu `crates/karat-desk/src/customize.rs` (5 method termasuk `rename_fieldname` DEV-49); controller `crates/karat-doc/src/custom/` (Custom Field, Property Setter, Customize Form `Ported`; DocType Link/Action/State `Plain`); `read/customize/helpers` oracle hidup vs Karat 24/24 lulus | kode masuk; skenario tulis menyusul | (commit ini) |
+| Baris owners.tsv hunk `CONTROLLER_ATTRS` di `crates/karat-desk/src/rest/mod.rs` (ORCH atas kebutuhan S16) | selesai | dbad63b |
+| Endpoint bantu `crates/karat-desk/src/customize.rs` (5 method termasuk `rename_fieldname` DEV-49); controller `crates/karat-doc/src/custom/` (Custom Field, Property Setter, Customize Form `Ported`; DocType Link/Action/State `Plain`); `read/customize/helpers` oracle hidup vs Karat 24/24 lulus | kode masuk; skenario tulis menyusul | 753b969 |
+| Hunk `CONTROLLER_ATTRS` (`Customize Form`, `no_value_attr`) di `rest/mod.rs`; skenario `read/customize/{fetch_doctypes,fetch_errors,perm_limited,meta_merged}` (self-check OE 5/5; OE vs Karat 4/5, `meta_merged` langkah 3 menunggu permintaan P1) | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
-(diisi selama tahap)
+- **P1 (S17, pemilik `crates/karat-doc/src/defaults.rs`)**: `make_new_doc` memasang `__unsaved: 1` hanya bila bukan
+  Single (`if !meta.issingle()`), padahal upstream `frappe/model/create_new.py:make_new_doc` memeriksa
+  `getattr(doc.meta, "issingle", False)` atas `doc = doc.get_valid_dict(...)` yang berupa `_dict`: `doc.meta` = None,
+  jadi `__unsaved = 1` selalu dipasang, juga untuk Single. Terlihat di `getdoc` Single tanpa baris `tabSingles`
+  (`model/document.py:load_from_db` -> `frappe.new_doc(as_dict=True)`), mis. `getdoc Customize Form` (OE: `__unsaved: 1`,
+  Karat: tidak ada). Mohon hapus syarat itu; `read/customize/meta_merged` langkah 3 gagal di Karat sampai itu masuk.
+- **P2 (pemilik `crates/karat-desk/src/rest/mod.rs` `getattr_whitelisted`)**: `AttributeError` atribut dokumen yang
+  tidak ada belum memuat saran CPython `. Did you mean: '<kandidat>'?` atas `dir(doc)` (OE: `nope_method` ->
+  `'run_method'`). Berlaku untuk semua kelas controller, bukan hanya Customize Form; skenario S16 memakai nama tanpa
+  kandidat (`nope`, sama dengan `write/api/run_doc_method`).
 
 ## 1. Antarmuka nyata
 
