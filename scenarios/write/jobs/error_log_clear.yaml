@@ -2,7 +2,8 @@
 # Error Log, `error_log_list.js`): `frappe.only_for("System Manager")` lalu `frappe.db.truncate("Error Log")` =
 # `database.py:sql_ddl` (commit dulu, lalu `TRUNCATE` tanpa commit sesudahnya; DDL commit implisit di MariaDB). Lewat
 # GET pun tabel tetap kosong (TRUNCATE tidak bisa di-rollback, padahal request GET di-rollback di akhir). Administrator
-# lolos `only_for` tanpa cek role; user_sysmgr lewat role. `isolation: reset` karena mengosongkan seluruh tabel.
+# lolos `only_for` tanpa cek role; user_sysmgr lewat role. `isolation: reset` karena mengosongkan seluruh tabel. Langkah
+# "Workspace Missing" (S-DESK-05 a) menulis Error Log tanpa nama `e2e-`, jadi ikut di skenario `reset` ini.
 name: write/jobs/error_log_clear
 as: Administrator
 milestone: M5
@@ -27,6 +28,17 @@ steps:
     expect_same: [status]
     db_check:
       - { table: tabError Log, where: "method like '${t}-%'", columns: [method, seen] }
+
+  - name: get_desktop_page workspace yang tidak ada (log_error "Workspace Missing", hasil {})
+    # `desk/desktop.py:get_desktop_page` `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}`
+    # (S-DESK-05 a, M5 S9); pesan `not found` dari `frappe.throw` tidak dibersihkan.
+    request:
+      method: POST
+      path: /api/method/frappe.desk.desktop.get_desktop_page
+      json: { page: '{"name": "${t}-ws"}' }
+    expect_same: [status, body.message, body._server_messages]
+    db_check:
+      - { table: tabError Log, where: "method = 'Workspace Missing'", columns: [method, reference_doctype, reference_name, seen, metadata] }
 
   - name: user_limited ditolak (tabel tetap)
     request:

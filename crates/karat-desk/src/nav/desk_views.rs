@@ -149,16 +149,30 @@ fn py_str(v: &Value) -> String {
 }
 
 /// `frappe.has_permission(doctype, doc=name)` untuk tautan chart/card dashboard. DoesNotExistError (chart/card
-/// hilang atau DocType sumbernya hilang) di upstream ditangkap lalu `frappe.log_error` menyisipkan Error Log.
+/// hilang atau DocType sumbernya hilang) ditangkap `dashboard.py:get_permitted_charts`/`get_permitted_cards`
+/// (M5 S9): chart memanggil `frappe.clear_last_message()` dulu, card tidak; keduanya lalu `frappe.log_error(f"{dt}
+/// '{name}' not found or its source DocType is missing")` dan tautan itu tidak diizinkan.
 async fn linked_permitted(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeResult<bool> {
     match karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").name(name).quiet()).await {
         Ok(v) => Ok(v),
-        Err(e) if e.exc.is_a(ExcType::DoesNotExistError) => {
-            // STUB S-DESK-05: `dashboard.py:get_permitted_charts`/`get_permitted_cards` menulis Error Log untuk
-            // tautan yang hilang (Error Log M5).
-            Err(ctx.not_implemented(format!(
-                "log_error {doctype} '{name}' tidak ditemukan (Error Log)"
-            )))
+        Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
+            // STUB S-DESK-05: tanda sinkron registri saja. Lokasi ini menunggu agen gerbang G2 mencabutnya dari baris
+            // multi-tahap S-DESK-05 (M5-D22 a, handoff-s09 bagian "Registri"); cabangnya sudah nyata.
+            ctx.absorb_pending_message(&mut e);
+            if doctype == "Dashboard Chart" {
+                ctx.clear_last_message();
+            }
+            let title = format!("{doctype} '{name}' not found or its source DocType is missing");
+            karat_doc::error_log::log_error_with(
+                ctx,
+                karat_doc::error_log::LogErrorArgs {
+                    title: Some(&title),
+                    exc: Some(&e),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            Ok(false)
         }
         Err(e) => Err(e),
     }

@@ -592,21 +592,30 @@ pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
         // STUB S-DESK-05: label `_()` untuk bahasa selain en (terjemahan M7).
         return Err(ctx.not_implemented("get_desktop_page untuk bahasa selain en"));
     }
-    let name = match page.get("name") {
-        Some(Json::String(s)) => Some(s.clone()),
-        _ => None,
+    let Some(Json::String(name)) = page.get("name") else {
+        // STUB S-DESK-05: `name` bukan str: `get_cached_doc("Workspace", None)` memuat nama "Workspace" (jalur
+        // Single `get_doc_str`), nama int/dict lewat `get_doc` filter; pesan `not found`-nya belum dipetakan.
+        return Err(ctx.not_implemented(
+            "get_desktop_page dengan page.name bukan str (log_error Workspace Missing)",
+        ));
     };
+    let name = name.clone();
     let mut nav = NavCtx::new(ctx);
-    let view = match &name {
-        Some(n) => WorkspaceView::load(ctx, n).await?,
-        None => None,
-    };
-    let Some(mut view) = view else {
-        // STUB S-DESK-05: `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}` (Error Log M5).
-        return Err(ctx.not_implemented(format!(
-            "get_desktop_page workspace {} tidak ada (log_error Workspace Missing)",
-            name.as_deref().unwrap_or("None")
-        )));
+    let Some(mut view) = WorkspaceView::load(ctx, &name).await? else {
+        // M5 S9: `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}`. Pesan `frappe.throw`
+        // dari `Document.load_from_db` ("Workspace <name> not found") tetap di message_log (tidak dibersihkan).
+        let mut e = karat_doc::load::not_found(ctx, "Workspace", &name);
+        ctx.absorb_pending_message(&mut e);
+        karat_doc::error_log::log_error_with(
+            ctx,
+            karat_doc::error_log::LogErrorArgs {
+                title: Some("Workspace Missing"),
+                exc: Some(&e),
+                ..Default::default()
+            },
+        )
+        .await?;
+        return Ok(json!({}));
     };
     let user = ctx.user.clone();
     let wm = nav.is_workspace_manager(ctx).await?;
@@ -686,5 +695,138 @@ mod tests {
         assert!(onboarding_names("[{}]").is_err());
         assert!(onboarding_names("{}").is_ok_and(|v| v.is_empty()));
         assert!(onboarding_names(r#"{"a":1}"#).is_err());
+    }
+
+    // --- Uji DB (M5 S9, S-DESK-05 a): DB pribadi dari snapshot (`KARAT_TEST_SITES`); transaksi di-rollback saat
+    // `Ctx` di-drop, tetapi `tabError Log` MyISAM bertahan, jadi barisnya dihapus di akhir uji. Prefix cache acak per
+    // uji (aturan A9, K-M5-9: cache roles/izin dari transaksi yang tidak di-commit tidak dibagi), dihapus di akhir.
+
+    async fn db_ctx_as(user: &str) -> Option<(Ctx, karat_core::cache::SiteCache)> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let prefix = format!(
+            "karat_test_s09dp_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+        );
+        let cache = karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix);
+        if !cache.ping().await {
+            return None;
+        }
+        let site = std::sync::Arc::new(karat_core::Site::new(
+            site.name.clone(),
+            site.config.clone(),
+            site.pool.clone(),
+            cache.clone(),
+            site.epochs.clone(),
+        ));
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test(
+                "POST",
+                "/api/method/frappe.desk.desktop.get_desktop_page",
+                &[],
+            ),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user(user, Some("System User".into()));
+        Some((ctx, cache))
+    }
+
+    /// Ambil lalu hapus baris Error Log uji (`method`, `error` memuat `needle`).
+    async fn take_error_logs(ctx: &mut Ctx, method: &str, needle: &str) -> Vec<String> {
+        let where_ = "FROM `tabError Log` WHERE `method` = ? AND `error` LIKE ?";
+        let params = [Value::from(method), Value::from(format!("%{needle}%"))];
+        let rows = karat_db::sql(&mut ctx.db, &format!("SELECT `error` {where_}"), &params)
+            .await
+            .unwrap();
+        karat_db::execute(&mut ctx.db, &format!("DELETE {where_}"), &params)
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| r.get("error").map(py_str).unwrap_or_default())
+            .collect()
+    }
+
+    /// `get_desktop_page` workspace yang tidak ada: `{}`, pesan `not found` tetap di message_log, satu Error Log
+    /// "Workspace Missing" (`desktop.py:get_desktop_page` `except DoesNotExistError`).
+    #[tokio::test]
+    async fn workspace_missing_menulis_error_log_db() {
+        let Some((mut ctx, cache)) = db_ctx_as("Administrator").await else {
+            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            return;
+        };
+        let name = format!("s9-ws-hilang-{}", std::process::id());
+        let out = desktop_page(&mut ctx, &json!({ "name": name }))
+            .await
+            .unwrap();
+        let logs = take_error_logs(&mut ctx, "Workspace Missing", &name).await;
+        assert_eq!(out, json!({}));
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        assert!(
+            logs[0].contains(&format!("Workspace {name} not found")),
+            "{logs:?}"
+        );
+        let msgs: Vec<Json> = ctx.message_log.iter().map(|m| m.message.clone()).collect();
+        assert_eq!(msgs, vec![json!(format!("Workspace {name} not found"))]);
+        // `page.name` bukan str tetap D-4.
+        let err = desktop_page(&mut ctx, &json!({ "name": 5 }))
+            .await
+            .unwrap_err();
+        ctx.db.rollback_and_chain().await.unwrap();
+        cache.delete_pattern("*").await.unwrap();
+        assert_eq!(err.exc, ExcType::NotImplementedError);
+    }
+
+    /// `DeskViews.get_allowed_dashboards`: tautan Dashboard Chart yang hilang -> `clear_last_message` + Error Log,
+    /// dashboard tanpa tautan lain yang diizinkan tidak masuk daftar (`dashboard.py:get_permitted_charts`). Bukan
+    /// Administrator: `permissions.py:has_permission` mengizinkan Administrator tanpa memuat dokumen.
+    #[tokio::test]
+    async fn dashboard_chart_hilang_menulis_error_log_db() {
+        let Some((mut ctx, cache)) = db_ctx_as("user_sysmgr@example.com").await else {
+            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            return;
+        };
+        let uniq = std::process::id();
+        let dash = format!("s9-dash-{uniq}");
+        let chart = format!("s9-chart-hilang-{uniq}");
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabDashboard` (`name`, `dashboard_name`, `creation`, `modified`, `owner`, `modified_by`) \
+             VALUES (?, ?, NOW(6), NOW(6), 'Administrator', 'Administrator')",
+            &[Value::from(dash.as_str()), Value::from(dash.as_str())],
+        )
+        .await
+        .unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabDashboard Chart Link` (`name`, `parent`, `parenttype`, `parentfield`, `idx`, `chart`, \
+             `creation`, `modified`, `owner`, `modified_by`) VALUES (?, ?, 'Dashboard', 'charts', 1, ?, NOW(6), \
+             NOW(6), 'Administrator', 'Administrator')",
+            &[
+                Value::from(format!("s9-link-{uniq}")),
+                Value::from(dash.as_str()),
+                Value::from(chart.as_str()),
+            ],
+        )
+        .await
+        .unwrap();
+        let out = crate::nav::desk_views::allowed_dashboards(&mut ctx).await;
+        let title = format!("Dashboard Chart '{chart}' not found or its source DocType is missing");
+        let logs = take_error_logs(&mut ctx, &title, &chart).await;
+        ctx.db.rollback_and_chain().await.unwrap();
+        cache.delete_pattern("*").await.unwrap();
+        let out = out.unwrap();
+        assert!(out.iter().all(|d| d.name != dash));
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        assert!(ctx.message_log.is_empty(), "{:?}", ctx.message_log);
     }
 }

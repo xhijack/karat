@@ -631,7 +631,8 @@ async fn attach_gagal() {
     let messages = ctx.message_log.len();
     lifecycle::insert(&mut ctx, &mut st).await.unwrap();
     let name = st.doc.get("name").cloned().unwrap();
-    let where_ = "FROM `tabError Log` WHERE `reference_doctype` = 'KT Attach' AND `reference_name` = ?";
+    let where_ =
+        "FROM `tabError Log` WHERE `reference_doctype` = 'KT Attach' AND `reference_name` = ?";
     let rows = karat_db::sql(
         &mut ctx.db,
         &format!("SELECT `method`, `error` {where_}"),

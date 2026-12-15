@@ -89,7 +89,9 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             .set("minimum_password_score", Value::Str(String::new()));
     }
     if truthy(st, "session_expiry") {
-        let expiry = get(st, "session_expiry").map(pyval::cstr).unwrap_or_default();
+        let expiry = get(st, "session_expiry")
+            .map(pyval::cstr)
+            .unwrap_or_default();
         let parts: Vec<&str> = expiry.split(':').collect();
         let ok = parts.len() == 2
             && (karat_core::pystr::cint_str(parts[0]) != 0
@@ -118,7 +120,8 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
                 "simpan System Settings dengan enable_two_factor_auth (2FA)",
             ));
         }
-        st.doc.set("bypass_2fa_for_retricted_ip_users", Value::Int(0));
+        st.doc
+            .set("bypass_2fa_for_retricted_ip_users", Value::Int(0));
         st.doc
             .set("bypass_restrict_ip_check_if_2fa_enabled", Value::Int(0));
     }
@@ -166,7 +169,8 @@ async fn validate_user_pass_login(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
     .await?;
     let ldap = single_value(ctx, "LDAP Settings", "enabled").await?;
     let ldap_enabled = ldap.as_ref().is_some_and(pyval::truthy);
-    if !(social.first().is_some() || ldap_enabled || truthy(st, "login_with_email_link")) {
+    let social_enabled = !social.is_empty();
+    if !(social_enabled || ldap_enabled || truthy(st, "login_with_email_link")) {
         return Err(ctx.throw(
             ExcType::ValidationError,
             "Please enable atleast one Social Login Key or LDAP or Login With Email Link before disabling \

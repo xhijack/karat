@@ -31,9 +31,7 @@ pub fn register(reg: &mut ControllerRegistry) {
 }
 
 fn field_str(d: &Document, f: &str) -> Option<String> {
-    d.get(f)
-        .filter(|v| pyval::truthy(v))
-        .map(pyval::cstr)
+    d.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr)
 }
 
 /// `validate_top_bar_items`/`validate_footer_items` untuk tabel `table`.
@@ -80,7 +78,8 @@ fn simple_pattern(source: &str) -> bool {
                 p.is_ascii_alphanumeric() || matches!(p, '.' | ')' | '/' | '-' | '_')
             }),
             '(' | ')' | '|' | '^' | '$' | '.' => true,
-            '/' | '-' | '_' | '~' | '%' | ':' | '=' | '&' | ',' | ';' | '@' | '!' | '\'' | '#' | ' ' => true,
+            '/' | '-' | '_' | '~' | '%' | ':' | '=' | '&' | ',' | ';' | '@' | '!' | '\'' | '#'
+            | ' ' => true,
             c => c.is_ascii_alphanumeric(),
         };
         if !ok {
@@ -124,7 +123,11 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             "simpan Website Settings dengan home_page (PathResolver.is_valid_path)",
         ));
     }
-    if st.doc.get("enable_google_indexing").is_some_and(pyval::truthy) {
+    if st
+        .doc
+        .get("enable_google_indexing")
+        .is_some_and(pyval::truthy)
+    {
         let rows = karat_db::sql(
             &mut ctx.db,
             "SELECT `value` FROM `tabSingles` WHERE `doctype` = 'Google Settings' AND `field` = 'enable'",
@@ -182,12 +185,31 @@ mod tests {
 
     #[test]
     fn pola_redirect_aman() {
-        for ok in ["old-page$", "blog/(.*)$", "a|b$", "x.y+$", "^p/(a|b)?$", "q=1&r$"] {
+        for ok in [
+            "old-page$",
+            "blog/(.*)$",
+            "a|b$",
+            "x.y+$",
+            "^p/(a|b)?$",
+            "q=1&r$",
+        ] {
             assert!(simple_pattern(ok), "{ok}");
         }
         for bad in [
-            r"a\d$", "(?P<x>a)$", "a{2}$", "[[:alpha:]]$", "a(b$", "^p[0-9]$", "a**$", "a*+$", "*a$",
-            "a|*$", "^*$", "()$", ".*?$", "é$",
+            r"a\d$",
+            "(?P<x>a)$",
+            "a{2}$",
+            "[[:alpha:]]$",
+            "a(b$",
+            "^p[0-9]$",
+            "a**$",
+            "a*+$",
+            "*a$",
+            "a|*$",
+            "^*$",
+            "()$",
+            ".*?$",
+            "é$",
         ] {
             assert!(!simple_pattern(bad), "{bad}");
         }
