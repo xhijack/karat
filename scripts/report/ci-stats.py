@@ -21,7 +21,9 @@ Subperintah `acceptance` (data laporan M5 bagian 11): baris `acceptance:<n><TAB>
 `scripts/ci-acceptance-map.tsv` (`<n><TAB>spec|log<TAB><sumber><TAB><catatan>`). Jenis `spec`: hasil test spec di laporan
 JSON Playwright (`E2E_JSON_REPORT`), latensi p50/maks dari annotation `eventually` (`<label>\\t<ms>`). Jenis `log`:
 baris `acceptance:<n>\\t<ok|GAGAL>\\t<metrik>` yang dicetak uji (S20 acceptance 3, S22 acceptance 5) di log tahap.
-Hasil `belum ada` bila sumbernya tidak muncul di laporan/log (spec atau uji belum ditulis). `--only N` membatasi ke
+Hasil `belum ada` bila sumbernya tidak muncul di laporan/log (spec atau uji belum ditulis); untuk acceptance dengan
+beberapa spec, cukup satu spec peta yang hilang (G1B-1). `dilewati` bila ada spec peta yang semua test-nya dilewati
+(mis. `requireRestoredRun` di oracle hidup); `GAGAL` menang atas keduanya. `--only N` membatasi ke
 acceptance tertentu (tahap rust hanya acceptance 3, tahap backup-rt hanya acceptance 5).
 
 Tanpa dependency di luar pustaka standar; tanpa nilai lokal tertanam (path dari argumen, K-M5-2).
@@ -309,6 +311,13 @@ def acceptance(a):
             else:
                 bad = [t for t in mine if t[1] not in ("expected", "skipped", "passed")]
                 skipped = sum(1 for t in mine if t[1] == "skipped")
+                # G1B-1 (review G1): setiap spec peta wajib muncul di laporan dengan sedikitnya satu test yang benar-benar
+                # berjalan. Spec yang hilang memberi `belum ada`, spec yang semua test-nya dilewati memberi `dilewati`
+                # (keduanya bukan `ok`); test yang gagal tetap `GAGAL`.
+                missing = [s for s in specs if not any(t[0] == s for t in mine)]
+                all_skipped = [
+                    s for s in specs if s not in missing and all(t[1] == "skipped" for t in mine if t[0] == s)
+                ]
                 lat = []
                 for _, _, ann in mine:
                     for x in ann:
@@ -319,9 +328,14 @@ def acceptance(a):
                 metric = f"{a.target} {len(mine)} test, {skipped} dilewati"
                 if lat:
                     metric += f", latensi p50 {statistics.median(lat):.0f} ms maks {max(lat)} ms"
+                if missing:
+                    metric += f"; spec {','.join(missing)} tidak ada di laporan"
+                if all_skipped:
+                    metric += f"; spec {','.join(all_skipped)} semua test dilewati"
                 if a.mode == "laporan":
                     metric += " (laporan)"
-                out.append((n, "GAGAL" if bad else "ok", metric))
+                res = "GAGAL" if bad else "belum ada" if missing else "dilewati" if all_skipped else "ok"
+                out.append((n, res, metric))
         if logs and a.log:
             got = logged.get(n, [])
             if not got:
@@ -407,6 +421,42 @@ def self_test():
         with contextlib.redirect_stdout(buf):
             acceptance(argparse.Namespace(map=m, report=None, target="karat", mode="bergerbang", log=[lg], only=[3]))
         check("acceptance --only", buf.getvalue().splitlines(), ["acceptance:3\tok\tI0 pengalihan 11,2 dtk"])
+        # G1B-1 (review G1): laporan rakitan reviewer. Dulu acceptance 2 `ok` walau spec utama hilang, acceptance 1 dan
+        # 4 `ok` walau semua test-nya dilewati.
+        m2 = os.path.join(d, "map2.tsv")
+        with open(m2, "w") as f:
+            f.write("1\tspec\tdesk-customize.spec.ts\tS16\n2\tspec\tdesk-user-role.spec.ts\tS18\n"
+                    "2\tspec\tdesk-my-settings.spec.ts\tS18\n4\tspec\tdesk-timeline.spec.ts\tS19\n"
+                    "4\tspec\tdesk-timeline-two.spec.ts\tS19\n")
+
+        def spec(file, *statuses):
+            return {"file": file, "specs": [{"file": file, "tests": [{"status": st, "results": []} for st in statuses]}]}
+
+        rep2 = {"suites": [spec("desk-my-settings.spec.ts", "expected"), spec("desk-timeline.spec.ts", "skipped", "skipped"),
+                           spec("desk-customize.spec.ts", "skipped")]}
+        with open(rp, "w") as f:
+            json.dump(rep2, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            acceptance(argparse.Namespace(map=m2, report=rp, target="karat", mode="bergerbang", log=None, only=None))
+        check("acceptance spec hilang/dilewati", buf.getvalue().splitlines(), [
+            "acceptance:1\tdilewati\tkarat 1 test, 1 dilewati; spec desk-customize.spec.ts semua test dilewati",
+            "acceptance:2\tbelum ada\tkarat 1 test, 0 dilewati; spec desk-user-role.spec.ts tidak ada di laporan",
+            "acceptance:4\tbelum ada\tkarat 2 test, 2 dilewati; spec desk-timeline-two.spec.ts tidak ada di laporan; "
+            "spec desk-timeline.spec.ts semua test dilewati",
+        ])
+        # Test gagal menang atas spec hilang; spec lengkap dengan sebagian test dilewati tetap `ok`.
+        rep2["suites"] = [spec("desk-my-settings.spec.ts", "unexpected"), spec("desk-timeline.spec.ts", "expected", "skipped"),
+                          spec("desk-timeline-two.spec.ts", "passed")]
+        with open(rp, "w") as f:
+            json.dump(rep2, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            acceptance(argparse.Namespace(map=m2, report=rp, target="karat", mode="laporan", log=None, only=[2, 4]))
+        check("acceptance gagal menang, sebagian dilewati ok", buf.getvalue().splitlines(), [
+            "acceptance:2\tGAGAL\tkarat 1 test, 0 dilewati; spec desk-user-role.spec.ts tidak ada di laporan (laporan)",
+            "acceptance:4\tok\tkarat 3 test, 1 dilewati (laporan)",
+        ])
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
