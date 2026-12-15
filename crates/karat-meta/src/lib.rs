@@ -37,9 +37,8 @@ use std::sync::Arc;
 
 /// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`). Memasang jembatan
 /// pembuangan cache `karat_http::after_commit_cache` (M5-D11, S7).
-pub fn register(reg: &mut karat_http::Registry) {
+pub fn register(_reg: &mut karat_http::Registry) {
     cache::register_hooks();
-    user_settings::register(reg);
 }
 
 /// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
