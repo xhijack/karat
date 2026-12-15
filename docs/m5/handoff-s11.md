@@ -12,10 +12,10 @@ Port 19311 (proses kedua 19411), DB `karat_m5s11`, OE 19711/19811/19911.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| Baris `owners.tsv` S11 untuk hunk `Cargo.toml` crate (`sha1` di karat-jobs, `karat-jobs` di karat-doc), `Cargo.lock`, `docs/deps.md`, `crates/karat-doc/tests/d4_paths.rs` (lewat `-s ORCH`) | belum | |
-| Port croniter 6.0.0 (`cron.rs`) + generator korpus (`oracle/scripts/gen_croniter_golden.py`) + uji `tests/cron_golden.rs` | belum | |
-| `sjt.rs` + uji (offset `oracle.localhost` 38, `karat.localhost` 34, port `test_scheduled_job_type.py`) | belum | |
+| Kerangka handoff | selesai | cd28def |
+| Baris `owners.tsv` S11 untuk hunk `Cargo.toml` crate (`sha1` di karat-jobs, `karat-jobs` di karat-doc), `Cargo.lock`, `docs/deps.md`, `crates/karat-doc/tests/d4_paths.rs` (lewat `-s ORCH`) | selesai | 667f4bd |
+| Port croniter 6.0.0 (`cron.rs`) + generator korpus (`oracle/scripts/gen_croniter_golden.py`) + uji `tests/cron_golden.rs` | selesai (407 ekspresi, 227 sah, 2.380 `get_next` cocok; korpus dibangkitkan ulang identik 15 Des) | (commit ini) |
+| `sjt.rs` + uji (offset `oracle.localhost` 38, `karat.localhost` 34, port `test_scheduled_job_type.py`) | selesai (12 uji unit) | (commit ini) |
 | Controller Scheduled Job Type `Ported`, Scheduled Job Log `Plain`, `next_execution` virtual, `run_scheduled_job` | belum | |
 | Metode scheduler (`misc/scheduler.rs`), `execute_event`, `skip_next_execution` | belum | |
 | Skenario `read/jobs/*` (oracle hidup), `write/jobs/*` (OE), `desk/jobs_*` | belum | |

@@ -17,8 +17,12 @@ karat-core = { path = "../karat-core" }
 karat-http = { path = "../karat-http" }
 redis.workspace = true
 serde_json.workspace = true
+# M5 S11: `sjt.rs:maintenance_offset` (`sha1(site) % 60`, scheduled_job_type.py:get_next_execution) dan datetime
+# naive `cron.rs`/`sjt.rs`; keduanya dependency workspace yang sudah ada.
+sha1.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
 
@@ -27,4 +31,5 @@ tracing.workspace = true
 axum.workspace = true
 # Uji `primary_action` QueueOverloaded memasang PermBridge palsu (signature `list_values` memakai `karat_db::Row`).
 karat-db = { path = "../karat-db" }
+time = { workspace = true, features = ["macros"] }
 tokio.workspace = true
