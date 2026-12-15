@@ -81,6 +81,7 @@ S17	crates/karat-auth/src/session.rs	gel. 3, hunk: impersonate (--patch; hunk S-
 S17	crates/karat-desk/src/user_admin/impersonate.rs	baru; baris registrasi di crates/karat-desk/src/user_admin/mod.rs lewat baris *
 S17	crates/karat-perm/src/hooks/users.rs	baris registrasi (pub mod, SUBMODULES) di crates/karat-perm/src/hooks/mod.rs lewat baris *
 S17	docs/stubs.md	hunk: baris S-DOC-21 (plan bagian 4.2, U4 a)
+S17	docs/adr/0003-stub-m1-melewati-m4.md	hunk: baris S-DOC-21 di tabel "Pengecualian biaya bernama" (U4 a: dicatat di ADR 0003 dengan label "usulan M5, menunggu user"); ditambah S17 dengan izin orchestrator
 S17	scenarios/write/dbdiff.yaml	hunk: bagian User (masker reset_password_key, userid, Error Log; --patch per bagian, plan bagian 5.1)
 S17	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus role (simpan User yang menambah/mencabut Has Role dan Role.disabled di A, B benar di request pertama; --patch, plan bagian 9)
 S17	scenarios/read/user/getdoc_user_admin.yaml
