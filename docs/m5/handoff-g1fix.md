@@ -20,7 +20,7 @@ Butir (urut prioritas):
 | Kerangka handoff | selesai | `b00ed50` |
 | 1a. K-M5-6 kode: field ber-mask di filter/`or_filters`/ORDER BY/GROUP BY ditolak di `perm::check_field` (`for_filtering`, teks field permlevel tak terbaca), alias ORDER BY/GROUP BY atas kolom ber-mask (`order.rs:masked_alias_guard`, juga nama tanpa tabel yang sama dengan alias, tanpa beda huruf besar/kecil), argumen fungsi/operator ber-mask (`FieldCx::check_function_field`); uji unit `order::tests::field_bermask_di_filter_order_group_k_m5_6` dan `perm::tests::field_bermask_ditolak_hanya_untuk_filter` | selesai | `81aec98` |
 | 1b. Skenario `read/perm/mask_filter` (26 langkah: 19 ber-`deviation: DEV-45`, 7 kontrol): self-check OE `karat_m5g11_oe` 26 PASS, dbdiff OE vs pristine hanya `tabUser.last_active/last_ip` user_limited dan user_sysmgr (token, K-M5-11); OE vs Karat pribadi `mask_filter` + `mask_alias` + `mask` 15 PASS 29 DEV 0 FAIL; Karat sebelum perbaikan (`f61d526`) 20 PASS 6 DEV (langkah filter/ORDER BY/GROUP BY identik dengan oracle = bocor sama); baris DEV-45 diperluas | selesai | `ccb4d39` |
-| 1c. Oracle hidup (baca saja, kunci bersama): self-check dan oracle vs Karat pribadi `read/perm/mask*`; uji DB `query_mask_db` | berjalan | |
+| 1c. Oracle hidup (baca saja, kunci bersama, penjaga counter/seed 86 entri tetap di setiap run; biner `3722e56` ditambah perubahan butir 3, tanpa commit tahap lain sesudah `3722e56`): self-check `read/perm/mask` + `mask_alias` + `mask_filter` 44 PASS; oracle vs Karat pribadi 15 PASS 29 DEV 0 FAIL (sama dengan OE). Regresi mesin query: `--only read/ --milestone M4` 277 skenario, 270 lulus; gagal hanya (a) `read/bench/points*` TIDAK-DIJALANKAN (`isolation: reset`, bukan untuk oracle hidup), (b) D-4/port tahap lain yang belum ada di biner ini: `read/filter_shape/between_non_ascii`, `read/misc/country_timezone_info` (G1-fix-b `54f65f5`), `read/misc/get_open_count` langkah 11-14 (G1-fix-b G1A-1), `read/perm/website_shared` langkah 2 (S17), (c) `read/perm/limited_select_only` langkah 4 `order_by last_login desc`: `last_login` user v5 di oracle hidup sudah ditulis login sebelumnya sedangkan DB Karat segar (K-M5-11), diulang sesudah kedua DB setara 7 PASS. Uji DB `query_mask*` tidak dibuat (lihat Registri) | selesai | (commit ini) |
 | 2. G1D-1: `crates/karat-zxcvbn/data/unicode_case.json` (rentang `islower`/`isupper`/`Case_Ignorable`/`Cased` non-ignorable dan pemetaan `lower()` dari CPython image oracle, unidata 16.0.0), `Data::lower` (`lower_ucs4` + `handle_capital_sigma`), `is_upper`/`is_lower` dari tabel (tabel `assigned` dibuang dari `unicode.json`); `gen-zxcvbn-data.sh --check` kini juga membandingkan casing Rust vs CPython untuk 1.112.064 code point (`pystr::tests::unicode_exhaustive_cpython`, beda 0); 4 vektor emas baru (3 gagal di kode lama: `aʕBc`, `kqjzvxwʕΣ`, `ʕʕʕAΣx`); 3 langkah `read/auth/password_strength` (self-check oracle hidup 43 PASS); notice CPython | selesai | `c881f0f` |
 | 3. G1D-2: `PyValue::has_big_int` hanya untuk int di luar `[-2^63, 2^64 - 1]` (orjson 3.11.9), `to_json` memberi angka bulat u64/i64 (`10 ** 19` token bruteforce 19 karakter tetap jalur orjson); uji `pyval::tests::batas_int_orjson`; 2 langkah `read/auth/password_strength` (19 karakter orjson kompak, 20 karakter `json.dumps`). G1D-3: `karat_core::json::shortest_digits` = digit `{:e}` Rust lalu `even_tie_digits` (nilai eksak tepat di tengah dua kandidat sepanjang itu yang sama-sama round-trip memilih digit genap, seperti `Python/dtoa.c:_Py_dg_dtoa` mode 0, orjson, dan V8); satu implementasi dipakai `orjson_float`, `json::py_float_repr`, `pyrepr::py_float_repr`, `karat_zxcvbn::pyval::py_float_repr`, dan `karat-realtime` `js_number`; tie V8 dicek terpisah dulu (node v24.22.0 image oracle dan node 22 host: `String(1893768855040000.25)` = `1893768855040000.2`); vektor tie `json_fixtures.json` dibangkitkan dari image oracle (`gen_json_fixtures.py`, 83 nilai tie: kode lama gagal `float_sama_dengan_orjson_dan_repr` `1893768855040000.3` vs `.2`); uji unit `json::tests::digit_terpendek_tie_genap`, `handlers::tests::koersi_string_js_tie_genap`. Self-check oracle hidup `read/auth/password_strength` 45 PASS, oracle vs Karat pribadi 45 PASS; property password seed review `d14e5eed01` 300/300 dan `7e57c0de42` 600/600 (dulu 299 dan 597), seed baru `9e1f15de26` 600/600; seed baru `615de12f0c` 599/600, kasus 261 gagal di harness (sandi acak memuat `${`, lihat Isu) | selesai | `c41ebd4` |
 | 4. Verifikasi OE `find_by_credentials` (OE `karat_m5g11_oe` dipulihkan ke pristine v5 lalu `verify-only --manifest fixtures/pristine-v5.sums` kode 0; login 19 kasus ke OE dan Karat pribadi, tabel di bagian 'Verifikasi find_by_credentials'): beda hanya `administrator` berpinggiran U+001C-U+001F (Python `str.strip()` membuang, Rust `str::trim` tidak): OE 200, Karat 401 = Karat fail-closed, tidak diubah, dicatat kandidat M7 (Isu 2). Email user berpinggiran U+001C-U+001F lulus di kedua sisi (collation MariaDB mengabaikan karakter kontrol); NEL/NBSP/U+3000 dibuang kedua sisi; U+200B, U+180E, long s, I bertitik ditolak kedua sisi | selesai | (commit ini) |
@@ -29,7 +29,22 @@ Butir (urut prioritas):
 
 ## Registri
 
-(diisi)
+- `docs/deviations.md` DEV-45 diperluas (`ccb4d39`): K-M5-6 filter (`like`, `in`, `between`, `is`, dict `get_value`),
+  `or_filters`, ORDER BY, GROUP BY, alias ORDER BY/GROUP BY, dan argumen fungsi/operator atas field ber-mask bagi user
+  tanpa izin `mask` menjadi `PermissionError` (403) di Karat, sedangkan oracle membocorkan hitungan, urutan, dan posisi.
+  29 langkah ber-`deviation: DEV-45` (`read/perm/mask_alias` 10, `read/perm/mask_filter` 19).
+- `docs/stubs.md`: tidak berubah (tidak ada stub baru atau yang dihapus).
+- DEV baru: tidak ada. Permintaan ke ORCH/G2: putuskan beda login `administrator` berpinggiran U+001C-U+001F (Isu 2):
+  baris DEV baru (Karat fail-closed) atau perbaikan paritas di M7.
+- `interfaces.md`: tidak ada signature kontrak yang berubah. `karat_core::json::shortest_digits` kini `pub` (dipakai
+  `karat-realtime`), di luar kontrak M5-D1.
+- Permintaan ke pemilik `crates/karat-http/src/rate_limiter.rs` (bukan path G1-fix): `fn py_float_repr` lokal di sana
+  memakai `format!("{f}")`, implementasi kedua di luar G1D-3 (tie dibulatkan ke atas seperti `{:e}`). Nilai `window`
+  rate limiter praktis tidak pernah tie, tetapi demi satu implementasi bisa diganti `karat_core::json::py_float_repr`.
+- K-M5-27: tabel casing `crates/karat-zxcvbn/data/unicode_case.json` (G1D-1) dibangkitkan terpisah dari tabel S13
+  (`crates/karat-core/data/unicode_*`); konsolidasi dinilai di G2, tidak dikerjakan G1-fix.
+- Uji DB `crates/karat-db/tests/query_mask*` tidak dibuat: cabang K-M5-6 diuji unit (`order.rs`, `perm.rs`, `fields.rs`,
+  `exec.rs`) dan jalur penuh oleh skenario `read/perm/mask*` di OE dan oracle hidup.
 
 ## Verifikasi find_by_credentials
 
@@ -54,7 +69,10 @@ tetap dinilai collation MariaDB yang sama). Tidak ada perubahan kode (aturan tug
 
 ## Notice
 
-(diisi)
+- `THIRD_PARTY_NOTICES.md` bagian CPython: tabel casing `unicode_case.json` (Unicode License v3, `c881f0f`); bagian
+  zxcvbn Dropbox: rujukan ke `crates/karat-zxcvbn/data/README.md` (`444d5c1`).
+- G1D-3 tidak menyalin kode `Python/dtoa.c`, orjson, ryu, atau V8: cek tie ditulis ulang dari definisi (nilai eksak dari
+  mantissa dan eksponen biner), digit dasar tetap `{:e}` std Rust. Tidak ada notice baru.
 
 ## Lingkungan
 
