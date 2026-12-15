@@ -8,7 +8,7 @@ use super::type_map::{
     base_type, get_not_null_defaults, is_configurable_decimal, is_not_null_type, type_of,
 };
 use karat_core::pyrepr::py_float_repr;
-use karat_core::pystr::{cint_str, py_float_str, repr_str};
+use karat_core::pystr::{PyInt, cint_str, cint_str_big, py_float_str, repr_str};
 use karat_core::{ExcType, FrappeError};
 
 /// Satu kolom yang diinginkan meta (`DbColumn.__init__`): field ber-nilai, kolom opsional (`_comments`, ...), atau
@@ -164,9 +164,12 @@ pub fn validate_column_name(n: &str) -> Result<&str, FrappeError> {
     ))
 }
 
-/// `cint(x)` untuk teks opsional (`cint(None)` = 0).
-fn cint_opt(s: Option<&str>) -> i64 {
-    s.map_or(0, cint_str)
+/// `cint(x)` untuk teks opsional (`cint(None)` = 0) sebagai int Python tanpa batas (`utils/data.py:cint` 1166-1192:
+/// `int(s)` lalu `int(float(s))`). Default Int/Check di luar i64 tidak diklem (G2B-1, K-M5-34): `get_definition`
+/// menulis teks desimalnya apa adanya sehingga MariaDB menolak DDL dengan 1067 seperti upstream, dan `default_changed`
+/// membandingkan nilai utuh (`9223372036854775808` != `9223372036854775807`).
+fn cint_opt(s: Option<&str>) -> PyInt {
+    s.map_or(PyInt::Small(0), cint_str_big)
 }
 
 /// `flt(x)` (`utils/data.py:flt` 1123-1163) untuk teks opsional: koma dibuang lalu `float()`, gagal -> 0.0.
@@ -180,7 +183,7 @@ pub(crate) fn flt_opt(s: Option<&str>) -> f64 {
 fn sql_default(spec: &ColumnSpec) -> Option<String> {
     let ft = spec.fieldtype.as_str();
     if matches!(ft, "Check" | "Int") {
-        return Some(cint_opt(spec.default.as_deref()).to_string());
+        return Some(cint_opt(spec.default.as_deref()).text());
     }
     if is_configurable_decimal(ft) {
         return Some(py_float_repr(flt_opt(spec.default.as_deref())));

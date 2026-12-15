@@ -20,10 +20,12 @@ Butir (urut prioritas, prompt tahap):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| 1. G2B-2 pemindai DDL | selesai (lihat "Pengumuman untuk S16" di bawah). `crates/karat-db/src/schema/ddl.rs`: sumber dileksikal per byte (komentar `//`/`/* */` bersarang, string, raw string, char vs lifetime), setiap item `#[cfg(test)]` dibuang sampai `;`/kurung kurawal penutup (penghitung hanya di kode), bentuk `#[cfg(test)]` tak dikenal = uji gagal; pola dicocokkan atas seluruh berkas (lintas baris, `\` sambungan, `\n` di string, potongan `concat!`) dan diperluas (CREATE [OR REPLACE] [UNIQUE/FULLTEXT/SPATIAL/TEMPORARY] ..., ALTER [ONLINE/IGNORE] ..., DROP ..., RENAME ..., TRUNCATE [TABLE] tanpa backtick, OPTIMIZE/ANALYZE/REPAIR, [UN]LOCK TABLES). Pengecualian seluruh `karat-db/src/schema/` dicabut; baris teks DDL di `table.rs` diberi penanda `// ddl: lewat sql_ddl` (hunk). Uji negatif `pola_ddl_menangkap` (21 bentuk tertangkap, 7 kata biasa tidak) dan `pemindai_melihat_kode_sesudah_cfg_test` (sumber sintetis: DDL produksi sesudah `#[cfg(test)] mod`/`fn`/`use`/`const`, kurung kurawal di string/char/raw string/komentar, `sql_ddl(` dan penanda diizinkan). Sebelum perbaikan kedua uji baru gagal (bentuk baru tidak cocok regex lama, dan pemindai lama berhenti di `#[cfg(test)]` pertama, review G2B-2); `tidak_ada_ddl_di_luar_sql_ddl` di HEAD lulus (310 atribut `#[cfg(test)]` dikenali, 0 DDL di luar `sql_ddl`) | (commit ini) |
+| Kerangka handoff | selesai | `4cd71e9` |
+| 1. G2B-2 pemindai DDL | selesai (lihat "Pengumuman untuk S16" di bawah). `crates/karat-db/src/schema/ddl.rs`: sumber dileksikal per byte (komentar `//`/`/* */` bersarang, string, raw string, char vs lifetime), setiap item `#[cfg(test)]` dibuang sampai `;`/kurung kurawal penutup (penghitung hanya di kode), bentuk `#[cfg(test)]` tak dikenal = uji gagal; pola dicocokkan atas seluruh berkas (lintas baris, `\` sambungan, `\n` di string, potongan `concat!`) dan diperluas (CREATE [OR REPLACE] [UNIQUE/FULLTEXT/SPATIAL/TEMPORARY] ..., ALTER [ONLINE/IGNORE] ..., DROP ..., RENAME ..., TRUNCATE [TABLE] tanpa backtick, OPTIMIZE/ANALYZE/REPAIR, [UN]LOCK TABLES). Pengecualian seluruh `karat-db/src/schema/` dicabut; baris teks DDL di `table.rs` diberi penanda `// ddl: lewat sql_ddl` (hunk). Uji negatif `pola_ddl_menangkap` (21 bentuk tertangkap, 7 kata biasa tidak) dan `pemindai_melihat_kode_sesudah_cfg_test` (sumber sintetis: DDL produksi sesudah `#[cfg(test)] mod`/`fn`/`use`/`const`, kurung kurawal di string/char/raw string/komentar, `sql_ddl(` dan penanda diizinkan). Sebelum perbaikan kedua uji baru gagal (bentuk baru tidak cocok regex lama, dan pemindai lama berhenti di `#[cfg(test)]` pertama, review G2B-2); `tidak_ada_ddl_di_luar_sql_ddl` di HEAD lulus (310 atribut `#[cfg(test)]` dikenali, 0 DDL di luar `sql_ddl`) | `4cd71e9` |
+| 2a. G2B-1 default Int besar (K-M5-34: tiru 1067) | selesai. `column.rs` `cint_opt` kini `cint_str_big` (int Python tanpa batas): `get_definition` menulis default Int/Check di luar i64 apa adanya dan `default_changed` membandingkan nilai utuh. Golden dari Frappe v16.63.1 (bagian "Golden G2B-1"): `schema_db.rs` `golden_default_int_besar` (56 kasus `DbColumn.get_definition` x `for_modification`, termasuk `1e300` = int persis, `-1.5e19`, `inf`/`nan` = 0, `1_000`; 7 kasus `default_changed` di batas i64) dan uji DB `ddl_default_int_besar_gagal_1067` (fase berurutan atas tabel probe ber-pid: ADD COLUMN default `99999999999999999999` dan `1e19` -> `OperationalError (1067, "Invalid default value for '<kolom>'")`, default `9223372036854775807` berhasil, `9223372036854775808` -> `MODIFY` gagal 1067; DDL, galat, dan kolom sama persis dengan Frappe). Sebelum perbaikan: 68 beda di uji unit dan uji DB gagal (klem ke `9223372036854775807`, DDL berhasil). `schema_db` 11 lulus di `karat_m5g22` | (commit ini) |
+| 2b. G2B-3 pengumuman skema | selesai (lihat "Pengumuman untuk S16" butir 2). `karat-meta/src/schema.rs`: `trim_table` non-`dry_run` memanggil `announce_schema_change` sesudah `drop_columns` (dulu hanya L1 proses ini); `updatedb` yang `alter()`-nya gagal sesudah DDL pertama ter-commit mengumumkan perubahan skema lalu meneruskan galat aslinya (upstream `DBTable.sync` membuang `table_columns` lintas proses sebelum alter). Uji: `trim_table_kolom_yatim_db` (epoch Meta tetap saat `dry_run`, naik sesudah drop) dan baru `updatedb_gagal_sebagian_tetap_mengumumkan_db` (fieldname 60 karakter: ADD COLUMN ter-commit, ADD INDEX 1059, epoch naik, galat 1059 diteruskan); keduanya gagal sebelum perbaikan. `karat-meta --lib schema::` 3 lulus | (commit ini) |
 
-### Pengumuman untuk S16 (G2B-2, berlaku sejak commit ini)
+### Pengumuman untuk S16
 
 Pemindai `karat-db` `schema::ddl::tests::tidak_ada_ddl_di_luar_sql_ddl` kini memindai seluruh `crates/*/src/**/*.rs`
 kecuali `karat-difftest`, termasuk kode sesudah `#[cfg(test)]` dan `karat-db/src/schema/`. Jalur DDL baru S16
@@ -33,6 +35,43 @@ atau fungsi schema yang memakainya. Baris yang memuat teks DDL lolos bila baris 
 dijalankan lewat `sql_ddl` di baris lain; rustfmt memindah komentar sesudah `{` ke baris berikutnya, jadi taruh
 sesudah literal string atau sebagai `/* ddl: lewat sql_ddl */`). Atribut `#[cfg(test)]` harus diikuti item (`mod`,
 `fn`, `pub`, `use`, `impl`, `struct`, `enum`, `const`, `static`, `async`, `type`, `trait`, `let`, `macro_rules!`).
+
+Butir 2 (G2B-3, sejak commit butir 2b): `karat_meta::schema::trim_table` (non-`dry_run`) dan `updatedb` yang gagal
+sesudah sebagian DDL ter-commit kini mengumumkan perubahan skema (epoch `Meta` naik di proses ini dan pesan `Meta`
+ber-`doctype` ke `<db>|karat:invalidate`). Permintaan K-M5-35 untuk S16: tambah kasus `trim_table` dan `updatedb`
+gagal sebagian ke uji dua AppState (kewajiban M5-D11 d), mis. ADD COLUMN `<fieldname 60 karakter>` lalu ADD INDEX
+1059 seperti `updatedb_gagal_sebagian_tetap_mengumumkan_db`, lalu proses B melihat kolom baru di `table_columns`.
+
+Butir 2 (G2B-1): `ColumnSpec::definition`/`default_changed` tidak lagi mengklem default Int/Check ke i64; Custom
+Field/Property Setter S16 dengan default Int di luar i64 gagal 1067 di `updatedb` seperti upstream (Custom Field-nya
+tetap ter-commit lebih dulu oleh `sql_ddl`, seperti kasus 1062 yang sudah ada).
+
+## Golden G2B-1
+
+Dibangkitkan 15 Des 2026 dari image `karat-oracle:v16.63.1` (Frappe 16.63.1) di container sekali pakai, bukan
+oracle hidup (plan bagian 9 "Oracle"): direktori sites sementara (`apps.txt` frappe + karat_fixtures; site
+`oracle.localhost` ber-`db_name`/`db_user`/`db_password` DB pribadi `karat_m5g22` dan `encryption_key` fixture;
+`db_host` 127.0.0.1:3320) dan Redis sementara `redis-server --port 19896 --save ''` (port OE tahap, dimatikan
+`shutdown nosave` sesudahnya). Tabel probe `tabKarat Schema Probe Big` dibuat lalu di-DROP di DB pribadi itu.
+
+```text
+docker run --rm --network host -w /home/frappe/frappe-bench -v "$PWD/sites:/home/frappe/frappe-bench/sites" \
+  --entrypoint /home/frappe/frappe-bench/env/bin/python -i karat-oracle:v16.63.1 -I - < probe.py > golden.json
+```
+
+Isi `probe.py` (ringkas): `frappe.init(site="oracle.localhost", sites_path="sites"); frappe.connect()`; untuk
+fieldtype/length `(Int, None)`, `(Int, 15)`, `(Int, 20)`, `(Check, None)` dan default `99999999999999999999`,
+`1e19`, `10000000000000000000`, `-99999999999999999999`, `9223372036854775807`, `9223372036854775808`,
+`-9223372036854775808`, `-9223372036854775809`, `1e300`, `-1.5e19`, `inf`, `nan`, `1_000`, `" 12 "`:
+`DbColumn(table=None, fieldname="f", fieldtype=ft, length=length, default=d, ...).get_definition()` dan
+`get_definition(for_modification=True)`; `DbColumn(... length=20, default=new).default_changed({"type":
+"bigint(20)", "default": cur, "not_nullable": 1})` untuk tujuh pasangan di `GOLDEN_DEFAULT_CHANGED_BESAR`; lalu
+tabel probe dibuat dengan DDL `MariaDBTable.create` golden S12 dan empat fase berurutan
+`MariaDBTable(PROBE, FakeMeta(fields=[field])).validate(); sync(); frappe.db.commit()` (meta tiruan dan perekam
+`frappe.db.sql_ddl` sama dengan `oracle/scripts/gen_get_definition.py` mode `ddl`), mencatat galat, DDL, dan kolom
+`i_*` dari `information_schema.columns`. Hasilnya disalin ke konstanta `GOLDEN_DEFAULT_BESAR`,
+`GOLDEN_DEFAULT_CHANGED_BESAR`, dan `GOLDEN_DDL_DEFAULT_BESAR` di `crates/karat-db/tests/schema_db.rs` (berkas data
+`tests/data/` milik S12 tidak diubah).
 
 ## Antarmuka nyata
 

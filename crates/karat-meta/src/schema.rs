@@ -238,7 +238,10 @@ pub async fn table_spec(ctx: &mut Ctx, meta: &DocMeta) -> Result<TableSpec, Meta
 ///
 /// Setiap `ALTER TABLE` di `alter()` didahului commit (`sql_ddl`), jadi tulisan pemanggil sebelum `updatedb` sudah
 /// ter-commit walau `alter()` gagal (Custom Field yatim upstream ditiru). Sesudah commit akhir L1 skema semua proses
-/// dibuang ([`announce_schema_change`]).
+/// dibuang ([`announce_schema_change`]). Bila `alter()` gagal sesudah sebagian DDL ter-commit (mis. ADD COLUMN berhasil
+/// lalu ADD INDEX 1059), perubahan skema tetap diumumkan sebelum galatnya diteruskan (G2B-3 review G2): upstream
+/// membuang `table_columns::tab<dt>` lintas proses sebelum `alter()` (`DBTable.sync` baris 52,
+/// `ClientCache.delete_value` + client tracking), jadi proses lain tidak memegang daftar kolom lama.
 pub async fn updatedb(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -270,7 +273,13 @@ pub async fn updatedb(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
             )));
         }
         delete_table_columns(ctx, doctype);
-        table.alter(ctx).await?;
+        if let Err(e) = table.alter(ctx).await {
+            // Galat `alter()` yang diteruskan. Publish yang gagal (Redis putus) tidak menutupinya: epoch dan L1 proses
+            // ini sudah dibuang sebelum publish, dan bus pub/sub proses lain yang putus menaikkan semua epoch saat
+            // tersambung ulang (`karat_core::cache`, M2-D4).
+            let _announced = announce_schema_change(ctx, doctype).await;
+            return Err(e);
+        }
     }
     ctx.db
         .commit_and_chain()
@@ -304,7 +313,10 @@ const TRIM_IGNORE_FIELDS: [&str; 15] = [
 /// segar (`get_meta(doctype, cached=False)`), bukan kolom generated, bukan `default_fields`/`optional_fields`/
 /// `child_table_fields`, dan tidak berawalan `_`; tanpa `dry_run` dibuang dengan satu `drop_columns`. Tabel tidak ada
 /// -> `TableMissingError("DocType", doctype)` (`MySQLdb.ProgrammingError`, `get_table_columns`). Upstream menyusun
-/// daftar dari `set` (urutan acak per proses); Karat memakai urutan kolom tabel.
+/// daftar dari `set` (urutan acak per proses); Karat memakai urutan kolom tabel. Sesudah kolom dibuang, perubahan skema
+/// diumumkan ke semua proses ([`announce_schema_change`], G2B-3 review G2): upstream `client_cache.delete_value(key)`
+/// membuang salinan L1 proses lain lewat client tracking, dan pemanggil `customize_form.py:trim_table` (679-689) tidak
+/// memanggil `clear_cache`.
 pub async fn trim_table(ctx: &mut Ctx, doctype: &str, dry_run: bool) -> FrappeResult<Vec<String>> {
     delete_table_columns(ctx, doctype);
     let columns = table_columns(ctx, doctype).await?;
@@ -339,7 +351,7 @@ pub async fn trim_table(ctx: &mut Ctx, doctype: &str, dry_run: bool) -> FrappeRe
         .collect();
     if !columns_to_remove.is_empty() && !dry_run {
         karat_db::schema::drop_columns(ctx, doctype, &columns_to_remove).await?;
-        delete_table_columns(ctx, doctype);
+        announce_schema_change(ctx, doctype).await?;
     }
     Ok(columns_to_remove)
 }
@@ -720,10 +732,13 @@ mod tests {
         .await
         .unwrap();
         ctx.db.commit_and_chain().await.unwrap();
+        let epoch_dry = ctx.site.epochs.current(CacheKind::Meta);
         let dry = trim_table(&mut ctx, DT, true).await.unwrap();
+        let epoch_before = ctx.site.epochs.current(CacheKind::Meta);
         ctx.db.start_recording();
         let dropped = trim_table(&mut ctx, DT, false).await.unwrap();
         let events = ctx.db.stop_recording();
+        let epoch_after = ctx.site.epochs.current(CacheKind::Meta);
         ctx.db.commit_and_chain().await.unwrap();
         let after = table_columns(&mut ctx, DT).await.unwrap();
         let missing = trim_table(&mut ctx, "KT Tidak Ada S12", true).await;
@@ -737,6 +752,12 @@ mod tests {
         cleanup(&mut ctx).await;
 
         assert!(before.is_empty(), "{before:?}");
+        // G2B-3: dry_run tidak mengumumkan; drop mengumumkan perubahan skema (epoch Meta naik + pesan bus).
+        assert_eq!(epoch_dry, epoch_before, "dry_run tanpa pengumuman");
+        assert!(
+            epoch_after > epoch_before,
+            "trim_table tidak mengumumkan perubahan skema"
+        );
         assert_eq!(dry, std::slice::from_ref(&col));
         assert_eq!(dropped, std::slice::from_ref(&col));
         assert_eq!(
@@ -751,5 +772,54 @@ mod tests {
         let e = missing.unwrap_err();
         assert_eq!(e.exc, ExcType::ProgrammingError);
         assert_eq!(e.message, "('DocType', 'KT Tidak Ada S12')");
+    }
+
+    /// G2B-3 (review G2): `updatedb` yang gagal sesudah DDL pertama ter-commit (ADD COLUMN berhasil, ADD INDEX
+    /// `<fieldname 60 karakter>_index` gagal 1059) tetap mengumumkan perubahan skema ke proses lain (epoch Meta naik),
+    /// dan galat `alter()` diteruskan apa adanya. Sebelum perbaikan pengumuman hanya di jalur sukses.
+    #[tokio::test]
+    async fn updatedb_gagal_sebagian_tetap_mengumumkan_db() {
+        let _serial = SERIAL.lock().await;
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        cleanup(&mut ctx).await;
+        let fieldname = format!("{PREFIX}{}", "p".repeat(60 - PREFIX.len()));
+        assert_eq!(fieldname.len(), 60);
+        insert_custom_field(
+            &mut ctx,
+            400,
+            &[
+                ("fieldname", Value::from(fieldname.as_str())),
+                ("label", Value::from("Panjang")),
+                ("fieldtype", Value::from("Data")),
+                ("search_index", Value::Int(1)),
+            ],
+        )
+        .await;
+        let epoch_before = ctx.site.epochs.current(CacheKind::Meta);
+        ctx.db.start_recording();
+        let res = updatedb(&mut ctx, DT).await;
+        let events = ctx.db.stop_recording();
+        let epoch_after = ctx.site.epochs.current(CacheKind::Meta);
+        ctx.db.rollback_and_chain().await.unwrap();
+        let cols = table_columns(&mut ctx, DT).await.unwrap();
+        cleanup(&mut ctx).await;
+
+        let e = res.unwrap_err();
+        assert!(e.message.contains("1059"), "{e:?}");
+        assert_eq!(
+            alters(&events),
+            [
+                format!("ALTER TABLE `tab{DT}` ADD COLUMN `{fieldname}` varchar(140)"),
+                format!("ALTER TABLE `tab{DT}` ADD INDEX `{fieldname}_index`(`{fieldname}`)"),
+            ]
+        );
+        assert!(cols.contains(&fieldname), "ADD COLUMN ter-commit");
+        assert!(
+            epoch_after > epoch_before,
+            "updatedb gagal sebagian tidak mengumumkan perubahan skema"
+        );
     }
 }

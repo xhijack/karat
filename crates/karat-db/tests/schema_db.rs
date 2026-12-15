@@ -213,6 +213,322 @@ fn golden_validate_column_name() {
     }
 }
 
+/// Golden G2B-1 (review G2, K-M5-34): default Int/Check di luar i64 dibangkitkan dari Frappe v16.63.1 (`DbColumn(...)
+/// .get_definition()`, `DbColumn.default_changed`, dan `MariaDBTable.sync()` atas tabel probe) dengan skrip probe di
+/// container sekali pakai dari image oracle (`docker run --rm --network host`, DB pribadi tahap, Redis sementara;
+/// skrip dan perintah di `docs/m5/handoff-g2fixb.md` bagian "Golden G2B-1"). `cint()` upstream (`utils/data.py:cint`
+/// 1166-1192) memakai int Python tanpa batas, jadi default tidak diklem ke i64 dan MariaDB menolak DDL-nya (1067).
+const INT_1E300: &str = "1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160";
+
+/// (fieldtype, length, default, `DbColumn.get_definition()`); `for_modification=True` sama persis di semua kasus. Teks
+/// `@1e300` = [`INT_1E300`].
+const GOLDEN_DEFAULT_BESAR: [(&str, Option<i64>, &str, &str); 56] = [
+    (
+        "Int",
+        None,
+        "99999999999999999999",
+        "int(11) NOT NULL DEFAULT 99999999999999999999",
+    ),
+    (
+        "Int",
+        None,
+        "1e19",
+        "int(11) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        None,
+        "10000000000000000000",
+        "int(11) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        None,
+        "-99999999999999999999",
+        "int(11) NOT NULL DEFAULT -99999999999999999999",
+    ),
+    (
+        "Int",
+        None,
+        "9223372036854775807",
+        "int(11) NOT NULL DEFAULT 9223372036854775807",
+    ),
+    (
+        "Int",
+        None,
+        "9223372036854775808",
+        "int(11) NOT NULL DEFAULT 9223372036854775808",
+    ),
+    (
+        "Int",
+        None,
+        "-9223372036854775808",
+        "int(11) NOT NULL DEFAULT -9223372036854775808",
+    ),
+    (
+        "Int",
+        None,
+        "-9223372036854775809",
+        "int(11) NOT NULL DEFAULT -9223372036854775809",
+    ),
+    ("Int", None, "1e300", "int(11) NOT NULL DEFAULT @1e300"),
+    (
+        "Int",
+        None,
+        "-1.5e19",
+        "int(11) NOT NULL DEFAULT -15000000000000000000",
+    ),
+    ("Int", None, "inf", "int(11) NOT NULL DEFAULT 0"),
+    ("Int", None, "nan", "int(11) NOT NULL DEFAULT 0"),
+    ("Int", None, "1_000", "int(11) NOT NULL DEFAULT 1000"),
+    ("Int", None, " 12 ", "int(11) NOT NULL DEFAULT 12"),
+    (
+        "Int",
+        Some(15),
+        "99999999999999999999",
+        "bigint(20) NOT NULL DEFAULT 99999999999999999999",
+    ),
+    (
+        "Int",
+        Some(15),
+        "1e19",
+        "bigint(20) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        Some(15),
+        "10000000000000000000",
+        "bigint(20) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        Some(15),
+        "-99999999999999999999",
+        "bigint(20) NOT NULL DEFAULT -99999999999999999999",
+    ),
+    (
+        "Int",
+        Some(15),
+        "9223372036854775807",
+        "bigint(20) NOT NULL DEFAULT 9223372036854775807",
+    ),
+    (
+        "Int",
+        Some(15),
+        "9223372036854775808",
+        "bigint(20) NOT NULL DEFAULT 9223372036854775808",
+    ),
+    (
+        "Int",
+        Some(15),
+        "-9223372036854775808",
+        "bigint(20) NOT NULL DEFAULT -9223372036854775808",
+    ),
+    (
+        "Int",
+        Some(15),
+        "-9223372036854775809",
+        "bigint(20) NOT NULL DEFAULT -9223372036854775809",
+    ),
+    (
+        "Int",
+        Some(15),
+        "1e300",
+        "bigint(20) NOT NULL DEFAULT @1e300",
+    ),
+    (
+        "Int",
+        Some(15),
+        "-1.5e19",
+        "bigint(20) NOT NULL DEFAULT -15000000000000000000",
+    ),
+    ("Int", Some(15), "inf", "bigint(20) NOT NULL DEFAULT 0"),
+    ("Int", Some(15), "nan", "bigint(20) NOT NULL DEFAULT 0"),
+    ("Int", Some(15), "1_000", "bigint(20) NOT NULL DEFAULT 1000"),
+    ("Int", Some(15), " 12 ", "bigint(20) NOT NULL DEFAULT 12"),
+    (
+        "Int",
+        Some(20),
+        "99999999999999999999",
+        "bigint(20) NOT NULL DEFAULT 99999999999999999999",
+    ),
+    (
+        "Int",
+        Some(20),
+        "1e19",
+        "bigint(20) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        Some(20),
+        "10000000000000000000",
+        "bigint(20) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Int",
+        Some(20),
+        "-99999999999999999999",
+        "bigint(20) NOT NULL DEFAULT -99999999999999999999",
+    ),
+    (
+        "Int",
+        Some(20),
+        "9223372036854775807",
+        "bigint(20) NOT NULL DEFAULT 9223372036854775807",
+    ),
+    (
+        "Int",
+        Some(20),
+        "9223372036854775808",
+        "bigint(20) NOT NULL DEFAULT 9223372036854775808",
+    ),
+    (
+        "Int",
+        Some(20),
+        "-9223372036854775808",
+        "bigint(20) NOT NULL DEFAULT -9223372036854775808",
+    ),
+    (
+        "Int",
+        Some(20),
+        "-9223372036854775809",
+        "bigint(20) NOT NULL DEFAULT -9223372036854775809",
+    ),
+    (
+        "Int",
+        Some(20),
+        "1e300",
+        "bigint(20) NOT NULL DEFAULT @1e300",
+    ),
+    (
+        "Int",
+        Some(20),
+        "-1.5e19",
+        "bigint(20) NOT NULL DEFAULT -15000000000000000000",
+    ),
+    ("Int", Some(20), "inf", "bigint(20) NOT NULL DEFAULT 0"),
+    ("Int", Some(20), "nan", "bigint(20) NOT NULL DEFAULT 0"),
+    ("Int", Some(20), "1_000", "bigint(20) NOT NULL DEFAULT 1000"),
+    ("Int", Some(20), " 12 ", "bigint(20) NOT NULL DEFAULT 12"),
+    (
+        "Check",
+        None,
+        "99999999999999999999",
+        "tinyint(4) NOT NULL DEFAULT 99999999999999999999",
+    ),
+    (
+        "Check",
+        None,
+        "1e19",
+        "tinyint(4) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Check",
+        None,
+        "10000000000000000000",
+        "tinyint(4) NOT NULL DEFAULT 10000000000000000000",
+    ),
+    (
+        "Check",
+        None,
+        "-99999999999999999999",
+        "tinyint(4) NOT NULL DEFAULT -99999999999999999999",
+    ),
+    (
+        "Check",
+        None,
+        "9223372036854775807",
+        "tinyint(4) NOT NULL DEFAULT 9223372036854775807",
+    ),
+    (
+        "Check",
+        None,
+        "9223372036854775808",
+        "tinyint(4) NOT NULL DEFAULT 9223372036854775808",
+    ),
+    (
+        "Check",
+        None,
+        "-9223372036854775808",
+        "tinyint(4) NOT NULL DEFAULT -9223372036854775808",
+    ),
+    (
+        "Check",
+        None,
+        "-9223372036854775809",
+        "tinyint(4) NOT NULL DEFAULT -9223372036854775809",
+    ),
+    ("Check", None, "1e300", "tinyint(4) NOT NULL DEFAULT @1e300"),
+    (
+        "Check",
+        None,
+        "-1.5e19",
+        "tinyint(4) NOT NULL DEFAULT -15000000000000000000",
+    ),
+    ("Check", None, "inf", "tinyint(4) NOT NULL DEFAULT 0"),
+    ("Check", None, "nan", "tinyint(4) NOT NULL DEFAULT 0"),
+    ("Check", None, "1_000", "tinyint(4) NOT NULL DEFAULT 1000"),
+    ("Check", None, " 12 ", "tinyint(4) NOT NULL DEFAULT 12"),
+];
+
+/// (fieldtype, default kolom DB, default baru, `DbColumn.default_changed`); kolom `bigint(20)` NOT NULL.
+const GOLDEN_DEFAULT_CHANGED_BESAR: [(&str, &str, &str, bool); 7] = [
+    ("Int", "9223372036854775807", "9223372036854775808", true),
+    ("Int", "9223372036854775807", "99999999999999999999", true),
+    ("Int", "9223372036854775807", "9223372036854775807", false),
+    ("Int", "-9223372036854775808", "-9223372036854775809", true),
+    ("Int", "0", "1e19", true),
+    ("Int", "-9223372036854775808", "-1e19", true),
+    ("Check", "1", "99999999999999999999", true),
+];
+
+/// G2B-1: `get_definition` menulis default Int/Check di luar i64 apa adanya (tanpa klem), sama dengan Frappe.
+#[test]
+fn golden_default_int_besar() {
+    let mut beda = Vec::new();
+    for (ft, length, default, want) in GOLDEN_DEFAULT_BESAR {
+        let want = want.replace("@1e300", INT_1E300);
+        let col = ColumnSpec {
+            fieldname: "f".into(),
+            fieldtype: ft.into(),
+            length,
+            default: Some(default.into()),
+            ..ColumnSpec::default()
+        };
+        for for_modification in [false, true] {
+            let got = col.definition(for_modification);
+            if got.as_deref() != Some(want.as_str()) {
+                beda.push(format!(
+                    "{ft} {length:?} {default:?} ({for_modification}): Frappe {want}, Karat {got:?}"
+                ));
+            }
+        }
+    }
+    for (ft, cur, new, want) in GOLDEN_DEFAULT_CHANGED_BESAR {
+        let col = ColumnSpec {
+            fieldname: "f".into(),
+            fieldtype: ft.into(),
+            length: Some(20),
+            default: Some(new.into()),
+            ..ColumnSpec::default()
+        };
+        let current = CurrentColumn {
+            name: "f".into(),
+            column_type: "bigint(20)".into(),
+            default: Some(cur.into()),
+            not_nullable: true,
+            ..CurrentColumn::default()
+        };
+        let got = col.default_changed(&current).unwrap();
+        if got != want {
+            beda.push(format!(
+                "default_changed {ft} {cur} -> {new}: Frappe {want}, Karat {got}"
+            ));
+        }
+    }
+    assert!(beda.is_empty(), "{} beda:\n{}", beda.len(), beda.join("\n"));
+}
+
 async fn ctx() -> Option<Ctx> {
     let sites = std::env::var("KARAT_TEST_SITES").ok()?;
     let sites = karat_db::Sites::new(PathBuf::from(sites));
@@ -464,6 +780,130 @@ async fn ddl_fase_sama_dengan_frappe() {
         .await
         .unwrap();
     }
+    ctx.db.commit_and_chain().await.unwrap();
+    assert!(beda.is_empty(), "{} beda:\n{}", beda.len(), beda.join("\n"));
+}
+
+/// Golden G2B-1 fase DDL: (nama, field `Int` length 20 beserta default, galat Frappe `(exc, pesan)`, DDL Frappe, kolom
+/// `i_*` sesudahnya `(name, column_default, is_nullable, column_type)`). Fase berurutan atas tabel probe yang sama.
+#[allow(clippy::type_complexity)]
+const GOLDEN_DDL_DEFAULT_BESAR: [(
+    &str,
+    &str,
+    &str,
+    Option<(&str, &str)>,
+    &str,
+    &[(&str, &str, &str, &str)],
+); 4] = [
+    (
+        "big_add",
+        "i_big",
+        "99999999999999999999",
+        Some((
+            "OperationalError",
+            r#"(1067, "Invalid default value for 'i_big'")"#,
+        )),
+        "ALTER TABLE `tabKarat Schema Probe Big` ADD COLUMN `i_big` bigint(20) NOT NULL DEFAULT 99999999999999999999",
+        &[],
+    ),
+    (
+        "big_1e19",
+        "i_e19",
+        "1e19",
+        Some((
+            "OperationalError",
+            r#"(1067, "Invalid default value for 'i_e19'")"#,
+        )),
+        "ALTER TABLE `tabKarat Schema Probe Big` ADD COLUMN `i_e19` bigint(20) NOT NULL DEFAULT 10000000000000000000",
+        &[],
+    ),
+    (
+        "edge_add",
+        "i_edge",
+        "9223372036854775807",
+        None,
+        "ALTER TABLE `tabKarat Schema Probe Big` ADD COLUMN `i_edge` bigint(20) NOT NULL DEFAULT 9223372036854775807",
+        &[("i_edge", "9223372036854775807", "NO", "bigint(20)")],
+    ),
+    (
+        "edge_over",
+        "i_edge",
+        "9223372036854775808",
+        Some((
+            "OperationalError",
+            r#"(1067, "Invalid default value for 'i_edge'")"#,
+        )),
+        "ALTER TABLE `tabKarat Schema Probe Big` MODIFY `i_edge` bigint(20) NOT NULL DEFAULT 9223372036854775808",
+        &[("i_edge", "9223372036854775807", "NO", "bigint(20)")],
+    ),
+];
+
+/// G2B-1 (K-M5-34): default Int di luar i64 menghasilkan DDL yang ditolak MariaDB 1067 seperti Frappe (dulu Karat
+/// mengklem ke `9223372036854775807` dan DDL berhasil); default di batas i64 berhasil, dan `default_changed` di atas
+/// batas memicu `MODIFY` yang gagal 1067 (dulu dianggap tidak berubah). Tabel probe ber-akhiran pid dibuang di akhir.
+#[tokio::test]
+async fn ddl_default_int_besar_gagal_1067() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let g = data("get_definition.ddl.v16.63.1.json");
+    let dt = format!("Karat Schema Probe Big {}", std::process::id());
+    let sub = |t: &str| t.replace("Karat Schema Probe Big", &dt);
+    // DDL `MariaDBTable.create` golden tabel probe utama, dengan nama tabel probe ini.
+    let create = g["creates"]["Karat Schema Probe"]["ddl"][0]
+        .as_str()
+        .unwrap()
+        .replace("tabKarat Schema Probe", &format!("tab{dt}"));
+    let drop = format!("DROP TABLE IF EXISTS `tab{dt}`");
+    karat_db::execute(&mut ctx.db, &drop, &[]).await.unwrap();
+    karat_db::execute(&mut ctx.db, &create, &[]).await.unwrap();
+    let mut beda = Vec::new();
+    for (name, fieldname, default, error, ddl, columns) in GOLDEN_DDL_DEFAULT_BESAR {
+        let phase = serde_json::json!({
+            "doctype": "Karat Schema Probe Big",
+            "fields": [{"fieldname": fieldname, "fieldtype": "Int", "length": 20, "default": default}],
+            "setup_sql": [],
+        });
+        let got = run_phase(&mut ctx, &phase, &sub).await;
+        let want_error = match error {
+            Some((exc, message)) => serde_json::json!({"exc": exc, "message": message}),
+            None => Json::Null,
+        };
+        if got["error"] != want_error {
+            beda.push(format!(
+                "{name} error: Frappe {want_error}, Karat {}",
+                got["error"]
+            ));
+        }
+        let want_ddl = serde_json::json!([normalize_ddl(&sub(ddl))]);
+        if got["ddl"] != want_ddl {
+            beda.push(format!(
+                "{name} ddl: Frappe {want_ddl}, Karat {}",
+                got["ddl"]
+            ));
+        }
+        let got_cols: Vec<(String, String, String, String)> = got["schema"]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c[0].as_str().is_some_and(|n| n.starts_with("i_")))
+            .map(|c| {
+                let t = |i: usize| c[i].as_str().unwrap_or_default().to_owned();
+                (t(0), t(2), t(3), t(4))
+            })
+            .collect();
+        let want_cols: Vec<(String, String, String, String)> = columns
+            .iter()
+            .map(|(a, b, c, d)| ((*a).into(), (*b).into(), (*c).into(), (*d).into()))
+            .collect();
+        if got_cols != want_cols {
+            beda.push(format!(
+                "{name} kolom: Frappe {want_cols:?}, Karat {got_cols:?}"
+            ));
+        }
+    }
+    karat_db::execute(&mut ctx.db, &drop, &[]).await.unwrap();
     ctx.db.commit_and_chain().await.unwrap();
     assert!(beda.is_empty(), "{} beda:\n{}", beda.len(), beda.join("\n"));
 }
