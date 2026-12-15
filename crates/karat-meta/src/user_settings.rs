@@ -3,9 +3,9 @@
 //!
 //! Hash Redis `_user_settings` milik Karat (prefix `<db_name>|`, M2-D1), field `<doctype>::<user>`, nilai string
 //! `json.dumps(...)` (disimpan sebagai JSON string, bukan pickle; SPEC "Larangan berbagi state"). Miss dibaca dari
-//! `__UserSettings`. Upstream menyinkronkan hash ke `__UserSettings` lewat job `hourly_maintenance`
-//! (`sync_user_settings`); STUB S-META-02: job itu belum ada (M5, FR-JOB), jadi setelan yang belum tersinkron hilang
-//! saat kunci `<db_name>|_user_settings` di Redis Karat dikosongkan (harness setelah DB dipulihkan).
+//! `__UserSettings`. Hash disinkronkan ke `__UserSettings` oleh job `hourly_maintenance`
+//! `frappe.model.utils.user_settings.sync_user_settings` ([`sync_user_settings`], M5 S20); setelan yang belum
+//! tersinkron hilang bila kunci `<db_name>|_user_settings` dikosongkan sebelum job berjalan, seperti upstream.
 
 use crate::error::MetaError;
 use karat_core::cache::CacheError;
@@ -38,7 +38,7 @@ async fn hget(ctx: &Ctx, doctype: &str) -> Result<Option<String>, MetaError> {
 
 /// `frappe.cache.hset("_user_settings", f"{doctype}::{user}", value)`.
 async fn hset(ctx: &Ctx, doctype: &str, value: String) -> Result<(), MetaError> {
-    // STUB S-META-02: hanya hash Redis, tanpa sinkron ke `__UserSettings` (job M5).
+    // Sinkron ke `__UserSettings` oleh job `sync_user_settings`.
     ctx.site
         .cache
         .hset(HASH, &key(ctx, doctype), &Some(value))
@@ -58,6 +58,67 @@ pub async fn entries(site: &Site) -> Result<Vec<(String, String)>, CacheError> {
         .collect();
     out.sort();
     Ok(out)
+}
+
+/// Path bertitik job `sync_user_settings` (`hooks.py:scheduler_events` `hourly_maintenance`).
+pub const SYNC_USER_SETTINGS: &str = "frappe.model.utils.user_settings.sync_user_settings";
+
+/// `sync_user_settings()`: setiap field hash `_user_settings` (`hgetall`, galat Redis diteruskan) dipecah
+/// `key.split("::")` (harus tepat dua bagian, selain itu `ValueError` seperti unpack Python), lalu `INSERT INTO
+/// __UserSettings(user, doctype, data) VALUES (...) ON DUPLICATE KEY UPDATE data=...`. Nilai `None` (`hset(...,
+/// None)`) ditulis NULL. Commit oleh pelaksana job.
+pub async fn sync_user_settings(ctx: &mut Ctx) -> Result<(), FrappeError> {
+    let entries = ctx
+        .site
+        .cache
+        .hgetall::<Option<String>>(HASH)
+        .await
+        .map_err(FrappeError::from)?;
+    for (key, data) in entries {
+        let parts: Vec<&str> = key.split("::").collect();
+        let (doctype, user) = match parts.as_slice() {
+            [d, u] => (*d, *u),
+            [_] => {
+                return Err(FrappeError::new(
+                    ExcType::ValueError,
+                    "not enough values to unpack (expected 2, got 1)",
+                ));
+            }
+            _ => {
+                return Err(FrappeError::new(
+                    ExcType::ValueError,
+                    "too many values to unpack (expected 2)",
+                ));
+            }
+        };
+        let data = data.map_or(Value::Null, Value::Str);
+        karat_db::sql(
+            &mut ctx.db,
+            "INSERT INTO `__UserSettings`(`user`, `doctype`, `data`) VALUES (?, ?, ?) \
+             ON DUPLICATE key UPDATE `data`=?",
+            &[Value::from(user), Value::from(doctype), data.clone(), data],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+fn sync_user_settings_job<'a>(
+    ctx: &'a mut Ctx,
+    _kwargs: Map<String, Json>,
+) -> karat_core::BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+    Box::pin(async move {
+        sync_user_settings(ctx).await?;
+        Ok(None)
+    })
+}
+
+/// Daftarkan job `sync_user_settings`.
+pub fn register(reg: &mut karat_http::Registry) {
+    reg.job(karat_http::registry::JobSpec::new(
+        SYNC_USER_SETTINGS,
+        sync_user_settings_job,
+    ));
 }
 
 /// `json.loads(s)` dengan error `JSONDecodeError`.
