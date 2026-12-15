@@ -24,7 +24,8 @@ sandbox image oracle: bagian gunicorn, nginx, MarkupSafe, PyPika, PyMySQL, passl
 (pilihan MIT), Babel + data CLDR, Jinja2, Pillow, filetype, redis-py, sql-metadata, moment-timezone, zxcvbn-python, dan
 zxcvbn Dropbox (S6), serta perluasan daftar modul CPython. Tanpa bagian tersendiri (dicatat di `THIRD_PARTY_NOTICES.md`):
 mysqlclient (GPL, hanya perilaku teramati), cryptography (spesifikasi Fernet), Redis server (perilaku protokol), dan
-`filelock` 3.x (Unlicense, domain publik; semantik `UnixFileLock` di `crates/karat-core/src/config.rs`, S5 M5).
+`filelock` 4.2.12 (MIT; hanya semantik `UnixFileLock` di `crates/karat-core/src/config.rs`, S5 M5; versi dan
+lisensi dikoreksi dari "3.x (Unlicense)" oleh G1-fix-b, review G1 G1C-2, K-M5-26).
 
 ## Konteks
 

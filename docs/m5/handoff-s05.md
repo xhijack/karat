@@ -112,8 +112,10 @@ Bukti `karat serve` tidak berubah perilaku (binary dari worktree bersih `target/
 Tidak ada pustaka pihak ketiga baru yang perilakunya ditiru. Yang ditiru: perilaku `frappe` (MIT, sudah di
 `THIRD_PARTY_NOTICES.md`); format `str(uuid.uuid4())` dan `json.dumps(indent=1, sort_keys=True)` dari pustaka standar
 CPython (PSF, sudah tercatat di ADR 0006 sejak M4); semantik kunci `filelock.UnixFileLock` (`flock`, poll 0,05 detik,
-timeout 30 detik) dari `filelock` 3.x (Unlicense, domain publik). Usulan untuk G1: satu kalimat atribusi `filelock` di
-bagian inventaris ADR 0006 (tanpa teks lisensi wajib).
+timeout 30 detik) dari `filelock` 4.2.12 (MIT; koreksi G1-fix-b atas catatan awal "3.x (Unlicense, domain publik)",
+review G1 G1C-2, K-M5-26: diverifikasi dari `filelock-4.2.12.dist-info` image oracle). Usulan untuk G1: satu kalimat
+atribusi `filelock` di bagian inventaris ADR 0006 (tanpa teks lisensi wajib; diterapkan di bagian "Tidak butuh bagian
+tersendiri" `THIRD_PARTY_NOTICES.md`).
 
 ## Upstream map
 

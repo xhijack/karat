@@ -592,8 +592,10 @@ Tidak butuh bagian tersendiri:
 - Redis server 7.2 (BSD-3-Clause): pembulatan `TTL` (`db.c:ttlGenericCommand`), glob (`util.c:stringmatchlen`), dan
   teks galat `ERR value is not an integer or out of range` / `ERR invalid expire time in 'set' command` di
   `MemoryBackend` uji (`crates/karat-core/src/cache.rs`) adalah perilaku protokol yang teramati.
-- filelock 3.x (Unlicense, domain publik): semantik kunci `UnixFileLock` (`flock`, poll 0,05 detik, timeout 30 detik)
-  di `crates/karat-core/src/config.rs` (S5 M5).
+- filelock 4.2.12 (MIT, `filelock-4.2.12.dist-info`, "Copyright (c) 2025 Bernát Gábor and contributors"; frappe
+  `pyproject.toml` `filelock~=4.2.4`): hanya semantik kunci `UnixFileLock` yang teramati (`flock`, poll 0,05 detik,
+  timeout 30 detik, berkas kunci tidak di-unlink) di `crates/karat-core/src/config.rs` (S5 M5); tidak ada kode yang
+  diterjemahkan. Versi dan lisensi dikoreksi G1-fix-b dari catatan lama "3.x (Unlicense)" (review G1 G1C-2, K-M5-26).
 - RQ 2.6.1 (BSD-2-Clause), croniter 6.0.0 (MIT), markdown2 2.5.5 (MIT), python-dateutil 2.9.0 dan sqlparse: bagian
   ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat bagian "Notice" handoff masing-masing.
 - Kode feedback `frappe/utils/password_strength.py` yang diturunkan Frappe dari sans-serif/python-zxcvbn sudah tercakup
@@ -1505,4 +1507,6 @@ dan pembukaannya menyebut asal daftar yang sama dengan salinan Python-nya (`zxcv
 
 Perubahan oleh Karat: daftar diubah dari modul Python zxcvbn-python ke JSON berperingkat (urutan dan isi tetap; cek
 `crates/karat-zxcvbn/data/SHA256SUMS`). Status lisensi data (folder `crates/karat-zxcvbn/data/` berlisensi terpisah
-dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`).
+dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`). Berkas
+keterangan per berkas data (asal dan klasifikasi lisensi usulan itu, tanpa memutuskan) ada di
+`crates/karat-zxcvbn/data/README.md` (G1-fix M5).

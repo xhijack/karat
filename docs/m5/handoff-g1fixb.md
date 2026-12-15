@@ -31,7 +31,7 @@ Butir:
 | 4a. G1A-1 `get_open_count` fieldname None | belum | |
 | 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
 | 5a. G1B-1 `ci-stats.py` | selesai: spec peta hilang = `belum ada`, spec yang semua test-nya dilewati = `dilewati`, `GAGAL` menang; dua kasus self-test baru (laporan rakitan reviewer); `ci-stats --self-test` 0 gagal, `ci-e2e-report-test.sh` 105/0 | (commit ini) |
-| 5b. G1C-2 notice filelock (K-M5-26) | selesai: 4.2.12 MIT di `THIRD_PARTY_NOTICES.md` (bagian yang ada), ADR 0006, handoff-s05; diverifikasi dari dist-info image oracle (sandbox `--rm --network none`) | (commit berikut) |
+| 5b. G1C-2 notice filelock (K-M5-26) | selesai: 4.2.12 MIT di `THIRD_PARTY_NOTICES.md` (bagian yang ada), ADR 0006, handoff-s05; diverifikasi dari dist-info image oracle (sandbox `--rm --network none`) | (commit ini) |
 | 5c-f. G1C-3, G1D-5, G1E-2, G1E-3 | belum | |
 | 6. Dokumen kecil 4.4 | belum | |
 | Cek akhir, pembersihan | belum | |
