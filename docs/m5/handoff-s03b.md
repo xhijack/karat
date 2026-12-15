@@ -163,7 +163,7 @@ Tiga skenario berbeda antarputaran, semuanya kelas yang sama: antrean job OE bel
 | --- | --- | --- |
 | `write/delete/review_ignore_linked` (M3) | run 1 putaran 3, langkah 23-24 | job KT Submittable 65,2 dtk |
 | `write/delete/submit_cancel_amend_delete` (M3) | run 2 (berurutan) putaran 1, langkah 23 | tiga job 5,0 / 1,8 / 10,4 dtk |
-| `write/harness/settle_job_karat` (M5, S10) | run 1 putaran 1 dan 3, run 3 putaran 2, langkah 13 | rantai `delete_bulk` + 11 `delete_dynamic_links`; S10 sudah mencatat rantai ini 5,4-12 dtk di self-check OE (berurutan) dan sedang merevisi rancangannya |
+| `write/harness/settle_job_karat` (M5, S10) | run 1 putaran 1 dan 3, run 3 putaran 2, langkah 13 | rantai `delete_bulk` + 11 `delete_dynamic_links`; S10 mencatat rantai ini 5,4-12 dtk di self-check OE (berurutan) dan merancang ulang skenarionya di `bc60cdc` (sesudah binary dan skenario run ini, `9338f76`) |
 
 Kelas ini muncul juga di mode berurutan, jadi bukan akibat O4. Di bawah O4 sisi oracle tidak lagi menunggu jawaban Karat
 di antara langkah, sehingga job oracle yang lambat lebih sering masih berjalan saat `db_check` berikutnya (anggaran
