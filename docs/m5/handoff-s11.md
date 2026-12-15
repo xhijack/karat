@@ -23,7 +23,7 @@ Port 19311 (proses kedua 19411), DB `karat_m5s11`, OE 19711/19811/19911.
 | Handoff bagian 1-3, Registri, Notice, Upstream map, Ukuran; baris S-QUERY-04 (teks RQ Job/RQ Worker; kolom Lokasi menyebut komentar `STUB S-QUERY-04` yang ditambah G1-fix-b `55b49bc` di `notifications.rs`, sehingga `stub_registry` sinkron lagi) | selesai | 3ade605, 6857ea6 |
 | Cek HEAD `3ade605`+ di worktree `target/wt-s11`: `cargo clippy --workspace --all-targets -D warnings` bersih, `cargo test --workspace` 1.752 lulus 0 gagal, `cargo deny check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13 lulus, uji DB S11 (`cron_golden` 1, `sjt` 12, `karat-doc scheduled_job_type` 8, `d4_paths` 29, `karat-desk misc::scheduler` 3) lulus; `cargo fmt --all --check` GAGAL hanya di `crates/karat-difftest/src/guard.rs:1215` (milik G1-fix-b, `34eb453`), bukan berkas S11; sesudah G1-fix-b `c73fbf5` `cargo fmt --all --check` untuk HEAD `ff23c06` bersih (kode lain tidak berubah sejak `3ade605`) | selesai | |
 | Self-check Karat-vs-Karat (`--self-check-target karat`, `DIFFTEST_RESET=karat`, pristine `karat_m5s11_pristine` dicek `fixtures/pristine-v5.sums`, `karat worker` redis menyala) untuk `write/jobs/{skip_next_execution,scheduled_job_type_stop,execute_event}` dan `desk/jobs_scheduled_job_type_form`: 4/4 lulus, 52 PASS 0 FAIL 0 DEV (dbdiff ketiga skenario write lulus); `desk/jobs_rq_job_list` 6 PASS. Ini hanya membuktikan determinisme skenario dan dbdiff di Karat, bukan kesetaraan dengan oracle | selesai | |
-| Self-check OE `write/jobs/*` + `desk/jobs_*`: percobaan 1 (17.03-17.18 WIB) `oracle-sandbox.sh serve` kode 3, kedua slot `oe` dipegang `OE-s27` (S3b) dan `OE-s10` sejak 16.42/16.43 WIB; percobaan 2 berjalan | berjalan | |
+| Self-check OE `write/jobs/*` + `desk/jobs_*`: tiga percobaan `oracle-sandbox.sh serve` (17.03-17.18, 17.18-17.33, 17.34-17.49 WIB) semuanya kode 3 (`res-lock.sh` menunggu 900 detik); kedua slot `oe` dipegang `OE-s27` (S3b, sejak 16.42 WIB) dan `OE-s10` (sejak 16.44 WIB), di percobaan 3 slot kedua pindah ke `OE-g1` (17.47 WIB); G1-fix-b dan S14 juga mengantre slot. OE `karat_m5s11_oe` tidak pernah dibuat. Diserahkan ke jendela G2 (bagian 3 "Untuk jendela G2"); lapor ORCH | diserahkan ke G2 | |
 
 ## 1. Antarmuka nyata
 
@@ -115,15 +115,30 @@ scripts/oracle-sandbox.sh down --drop
 | `read/jobs/scheduled_job_type_getdoc` | shared | self-check lulus; vs Karat lulus (24 PASS; job Maintenance tanpa nilai `next_execution`, beda nama site) |
 | `read/jobs/scheduled_job_type_list` | shared | self-check lulus; vs Karat lulus (8 PASS; `get_group_by_count` multiset) |
 | `read/jobs/scheduled_job_log_list` | shared | self-check lulus; vs Karat lulus (6 PASS) |
-| `write/jobs/scheduled_job_type_stop` | reset | (OE: lihat Progres) |
-| `write/jobs/skip_next_execution` | reset | (OE: lihat Progres) |
-| `write/jobs/execute_event` | reset, worker | (OE: lihat Progres); verifikasi otoritatif di jendela G2 dengan worker kedua sisi (plan S11) |
-| `desk/jobs_rq_job_list` | shared (desk/, OE/jendela) | (OE: lihat Progres); daftar RQ Job ditunda bersama D-4 S-QUERY-04 |
-| `desk/jobs_scheduled_job_type_form` | reset, worker | (OE: lihat Progres) |
+| `write/jobs/scheduled_job_type_stop` | reset | Karat-vs-Karat lulus (20 PASS termasuk dbdiff); self-check OE belum (slot), diserahkan ke G2 |
+| `write/jobs/skip_next_execution` | reset | Karat-vs-Karat lulus (13 PASS termasuk dbdiff); self-check OE belum (slot), diserahkan ke G2 |
+| `write/jobs/execute_event` | reset, worker | Karat-vs-Karat lulus (12 PASS termasuk dbdiff); verifikasi otoritatif di jendela G2 dengan worker kedua sisi (plan S11) |
+| `desk/jobs_rq_job_list` | shared (desk/, OE/jendela) | Karat-vs-Karat lulus (6 PASS); self-check OE belum (slot), diserahkan ke G2; daftar RQ Job ditunda bersama D-4 S-QUERY-04 |
+| `desk/jobs_scheduled_job_type_form` | reset, worker | Karat-vs-Karat lulus (7 PASS); self-check OE belum (slot), diserahkan ke G2 |
 
 **Untuk jendela G2** (plan 3.3 G2, butir `execute_event` dengan worker di kedua sisi): jalankan kelima skenario
 `write/jobs/*` dan `desk/jobs_*` di run berpemulihan dengan worker oracle dan `karat worker`. `write/jobs/execute_event`
-dan `desk/jobs_scheduled_job_type_form` memakai `settle: 5000` pada db_check sesudah `execute_event`.
+dan `desk/jobs_scheduled_job_type_form` memakai `settle: 5000` pada db_check sesudah `execute_event`. Urutan yang
+disarankan: self-check OE dulu (skenario belum pernah dijalankan terhadap oracle), lalu OE/oracle vs Karat. Titik yang
+paling mungkin berbeda dan belum terbukti terhadap oracle: (a) Scheduled Job Log `Failed` untuk method yang tidak ada
+(`execute_event` langkah 3): oracle gagal di `frappe.get_attr` dengan traceback Python, Karat dengan `ImportError`
+(S-JOB-01/S20); db_check sengaja hanya membandingkan `status`, `scheduled_job_type`, `owner`, dan baris SJL terhapus
+lagi lewat `on_trash` di langkah 4, tetapi dbdiff tetap melihat `tabDeleted Document` dari penghapusan job; (b) Version
+dari `skip_next_execution` (quirk `cron_format` tersimpan) dan `savedocs` form; (c) `activate_scheduler` menulis
+`pause_scheduler` ke `site_config.json` site OE (bukan DB). Bila self-check OE menunjukkan ketidakdeterministikan
+oracle, perbaiki skenario (bukan longgarkan) dan catat di handoff G2.
+
+Skenario baca `read/jobs/scheduled_job_type_getdoc` mewujudkan "`ignore` beralasan untuk `next_execution` job
+Maintenance" (plan S11 syarat selesai) sebagai pilihan path `expect_same` yang menghilangkan nilai `next_execution`
+(key-nya tetap dibandingkan lewat `$keys`) dengan alasan di kepala berkas: offset `sha1(site) % 60` beda karena nama site
+(`oracle.localhost` 38, `karat.localhost` 34), bukan beda perilaku, jadi tidak ada DEV yang bisa dirujuk entri `ignore`
+(runner mewajibkan `deviation` yang barisnya menyebut path, `scenario.rs:validate_ignore`). Nilainya diuji unit di
+`sjt.rs` dan `scheduled_job_type.rs`.
 
 ## Registri
 
@@ -224,4 +239,27 @@ atas (croniter port lebih besar dari perkiraan: dua cabang `t1`/`t2`, `#`/`L<n>`
 
 ## Lingkungan
 
-(diisi di akhir)
+- **Proses dan port**: `karat serve` 127.0.0.1:19311 dan `karat worker` (backend Redis bawaan S10) dari salinan binary
+  di scratch; keduanya dihentikan (pid sendiri), sesi Karat di-logout lebih dulu. Port 19411 tidak dipakai. OE
+  19711/19811/19911 tidak pernah menyala (tiga percobaan `oracle-sandbox.sh serve` kode 3, lihat Progres), jadi tidak
+  ada `down --drop` dan tidak ada slot `res-lock` yang dipegang S11 (`res-lock.sh status` dicek sesudahnya).
+- **Oracle hidup**: hanya skenario baca (`read/jobs/*`, token `user_sysmgr`/`user_limited`, kunci bersama otomatis).
+  Dicek sesudahnya: tidak ada Scheduled Job Type/Log ber-nama atau ber-method `e2e-`/`research-m5-`/`s11` dan tidak ada
+  sesi `user_sysmgr` tertinggal.
+- **DB**: `karat_m5s11` (pribadi) dan `karat_m5s11_pristine` (pristine reset, dicek `fixtures/pristine-v5.sums`)
+  di-`DROP`; user DB `karat_m5s11`@`%` di-`DROP` (`@'10.0.2.1'` tidak ada, `DROP USER IF EXISTS`). `karat_m5s11_oe` tidak
+  pernah dibuat.
+- **Redis**: hanya 127.0.0.1:6320 prefiks `karat_m5s11|`; `flush_karat_redis karat_m5s11` menghapus 9 kunci di akhir
+  (13 kunci di pemulihan antara).
+- **Berkas**: `var/sites-karat_m5s11` dihapus; worktree `target/wt-s11` dilepas (`git worktree remove`) dan target
+  pribadi `target/wt-s11-target` (13 GB, disk `/home`) dihapus.
+- **Ditolak, perlu tindakan manual**: `rm -rf` salinan binary `karat`/`karat-difftest` dan dump difftest di direktori
+  scratch sesi (`.../scratchpad/m5-s11/bin` dan `.../m5-s11/dump-kk`, sekitar 169 MB di disk root) ditolak pemeriksa
+  izin dua kali (dengan variabel shell dan dengan path literal); tidak dicoba cara lain. Mohon ORCH/user menghapusnya
+  (atau biarkan pembersihan scratch sesi).
+- **Disk root**: 9,0 GB bebas saat dicek 17.24 WIB (di atas ambang lapor 8 GB); tidak ada build di disk root.
+- **Docker**: tidak ada container yang dijalankan di sesi lanjutan ini (generator korpus memakai `docker run --rm` di
+  sesi awal); tidak ada penolakan izin docker.
+- **Uji**: workspace diuji di worktree pribadi pada `3ade605` (lihat Progres). Sampai HEAD `2d44f4e` satu-satunya
+  perubahan berkas Rust adalah `c73fbf5` (rustfmt `guard.rs`, G1-fix-b); sisanya `docs/`, `scenarios/write/harness/`,
+  `scripts/commit-own-test.sh`. `cargo fmt --all --check` HEAD `ff23c06` bersih.
