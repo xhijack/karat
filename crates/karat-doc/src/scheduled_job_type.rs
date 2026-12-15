@@ -742,6 +742,7 @@ mod tests {
             }
         }
         ctx.db.rollback_and_chain().await.unwrap();
+        ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
     /// `validate`: create_log paksa, Cron wajib, `CroniterBadCronError` -> ValidationError berjudul, `BadDate`
@@ -787,6 +788,7 @@ mod tests {
             Some(&Value::Datetime(datetime!(2026-12-08 00:00:00)))
         );
         ctx.db.rollback_and_chain().await.unwrap();
+        ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
     /// `skip_next_execution` (jobs.md 3.5, transaksi di-rollback): `cron_format` kosong tersimpan sebagai nilai
@@ -831,6 +833,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.exc, ExcType::DoesNotExistError);
         ctx.db.rollback_and_chain().await.unwrap();
+        ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 
     fn sukses<'a>(
@@ -1007,5 +1010,9 @@ mod tests {
         assert!(logs(&mut ctx, &ok_name).await.is_empty());
         ctx.db.rollback_and_chain().await.unwrap();
         bersihkan(&mut ctx).await;
+        // Kunci prefix acak (`defaults::*`) kedua konteks dibuang supaya tidak tertinggal di Redis Karat bersama
+        // (aturan A9, K-M5-9; pola `global_search::tests`).
+        mctx.site.cache.delete_pattern("*").await.unwrap();
+        ctx.site.cache.delete_pattern("*").await.unwrap();
     }
 }

@@ -1229,14 +1229,22 @@ mod tests {
             .unwrap();
             assert_eq!(out["failed_docs"].as_array().map(Vec::len), Some(1));
 
-            // D-4 sesudah db_update pada dokumen kedua: diteruskan, dokumen pertama ikut di-rollback pipeline.
+            // D-4 pada dokumen kedua sesudah db_update dokumen pertama: diteruskan, dokumen pertama ikut di-rollback
+            // pipeline. Pemicu: Int float >= 2^63 (STUB S-DOC-20, `serialize.rs:cint_exact` lewat `get_valid_dict`).
+            // Sejak `9566f0d` (S9, S-DOC-17) lampiran URL yang insert File-nya gagal tidak lagi D-4
+            // (`file/utils.py:attach_files_to_document` -> `log_error("Error Attaching File")`), jadi tidak bisa
+            // dipakai sebagai pemicu.
             let docs = json!([
                 {"doctype": "KT Simple", "docname": simple_name, "title": "e2e-s21-bulk-update-baru"},
-                {"doctype": "KT Types", "docname": types_name, "attach": "https://example.com/a.png"}
+                {"doctype": "KT Types", "docname": types_name, "count": 1e30}
             ]);
             let err = bulk_update_docs(&mut ctx, &docs).await.err().unwrap();
             assert_eq!(err.exc, ExcType::NotImplementedError, "{err}");
-            assert!(err.to_string().contains("KT Types.attach"), "{err}");
+            assert!(
+                err.to_string()
+                    .contains("nilai Int di luar i64 (int Python tak terbatas)"),
+                "{err}"
+            );
             ctx.db.rollback_and_chain().await.unwrap();
         }
     }
