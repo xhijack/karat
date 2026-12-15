@@ -24,7 +24,8 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | `sort.rs`: `idx` fieldname ganda di `field_order` mengikuti kemunculan terakhir (objek yang sama di upstream `_update_fields_based_on_order`) | selesai | 9e17618 |
 | Skenario `write/customize/{unique_orphan,property_setters,doctype_properties,fieldtype_change,precision_quirk,validation_errors,remove_reset_trim}`; `add_field_types` dibangkitkan ulang dari payload pristine (sebelumnya memuat dua Custom Field `add_field_desk`); OE vs Karat 9/9 lulus (dbdiff, skema) | selesai | 7e6b4c0 |
 | Skenario `write/customize/{links_actions_states,child_table}` (11 berkas lengkap, OE vs Karat 11/11 lulus); bagian customize `scenarios/write/dbdiff.yaml` (komentar: tanpa aturan, Permission Log dibandingkan utuh) | selesai | e1ab2c7 |
-| Skenario `write/custom_field/{form,rename_fieldname}`, `write/property_setter/rest`, `desk/customize_form_open`; baris DEV-48 dan DEV-49 `docs/deviations.md`; `unique_orphan` diberi langkah akhir (P3). OE vs Karat 24 skenario S16+harness DDL: 22 lulus, `desk/customize_form_open` dan `read/customize/meta_merged` menunggu P1 | selesai | (commit ini) |
+| Skenario `write/custom_field/{form,rename_fieldname}`, `write/property_setter/rest`, `desk/customize_form_open`; baris DEV-48 dan DEV-49 `docs/deviations.md`; `unique_orphan` diberi langkah akhir (P3). OE vs Karat 24 skenario S16+harness DDL: 22 lulus, `desk/customize_form_open` dan `read/customize/meta_merged` menunggu P1 | selesai | 881234e |
+| `write/customize/{doctype_properties,property_setters}` dibangkitkan ulang dengan payload kumulatif (tidak lagi kembali ke pristine sekaligus, yang menghapus banyak Property Setter dan membanjiri antrean `delete_dynamic_links` OE); self-check OE dan OE vs Karat lulus | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
