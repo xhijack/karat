@@ -294,14 +294,18 @@ impl ControllerRegistry {
     /// ([`crate::doc_events::register`]). `Comment` membawa controller sempit untuk feed `Deleted` (K6).
     pub fn builtin() -> Self {
         let mut reg = Self::default();
-        reg.internal("Version", INTERNAL_INSERT)
-            .internal("Activity Log", INTERNAL_INSERT)
-            .internal("Deleted Document", INTERNAL_INSERT)
-            .internal_with(
-                "Comment",
-                INTERNAL_INSERT,
-                Arc::new(crate::comment::CommentController),
-            );
+        // Version: `Internal(InternalInsert, Load)` dengan `onload` sempit (M5 S19, `version.rs:VersionOnload`).
+        reg.internal_with(
+            "Version",
+            crate::version::VERSION_USES,
+            Arc::new(crate::version::VersionOnload),
+        )
+        .internal("Activity Log", INTERNAL_INSERT)
+        .internal("Deleted Document", INTERNAL_INSERT);
+        // Timeline II (M5 S19): Comment `Ported` penuh (sebelumnya controller sempit `Internal`, K6), Tag dan Tag Link
+        // `Plain`.
+        crate::comment::register(&mut reg);
+        crate::tags::register(&mut reg);
         // Controller File `Ported` (M4-D18, S10).
         reg.port("File", Arc::new(crate::file::FileController));
         crate::doc_events::register(&mut reg);
@@ -798,15 +802,21 @@ mod tests {
             assert!(reg.status(&custom).allows(u));
             assert!(!reg.status(&custom_tree).allows(u));
             assert!(!reg.status(&user).allows(u));
-            assert_eq!(reg.status(&version).allows(u), u == Use::InternalInsert);
+            assert_eq!(
+                reg.status(&version).allows(u),
+                matches!(u, Use::InternalInsert | Use::Load)
+            );
             assert_eq!(reg.status(&activity).allows(u), u == Use::InternalInsert);
         }
-        for dt in ["Deleted Document", "Comment"] {
+        for dt in ["Deleted Document"] {
             let m = meta(dt, "Core", false, false);
             for u in all {
                 assert_eq!(reg.status(&m).allows(u), u == Use::InternalInsert, "{dt}");
             }
         }
+        // M5 S19: Comment `Ported` (dulu `Internal` dengan controller sempit K6).
+        let comment = meta("Comment", "Core", false, false);
+        assert!(matches!(reg.status(&comment), Status::Ported(_)));
         let core: Vec<&str> = reg
             .internal_doctypes()
             .into_iter()
@@ -814,21 +824,15 @@ mod tests {
             // Error Log `Internal` (K-2, S9 M4) diuji di `error_log.rs` dan `tests/core_controllers.rs`.
             .filter(|d| *d != crate::error_log::DOCTYPE)
             .collect();
-        assert_eq!(
-            core,
-            vec!["Activity Log", "Comment", "Deleted Document", "Version"]
-        );
+        assert_eq!(core, vec!["Activity Log", "Deleted Document", "Version"]);
         assert!(matches!(reg.status(&user), Status::Unported));
         assert!(matches!(reg.status(&fixture), Status::Plain));
-        // K6: Comment membawa controller sempit; DocType Internal lain tidak.
-        let comment = reg
-            .internal_controller("Comment")
-            .expect("controller Comment");
-        assert_eq!(
-            comment.events(),
-            &[Event::Validate, Event::AfterInsert, Event::OnUpdate]
-        );
-        for dt in ["Version", "Activity Log", "Deleted Document", "KT Simple"] {
+        // M5 S19: Version membawa controller sempit `onload`; DocType Internal lain tidak.
+        let version_c = reg
+            .internal_controller("Version")
+            .expect("controller Version");
+        assert_eq!(version_c.events(), &[Event::Onload]);
+        for dt in ["Activity Log", "Deleted Document", "Comment", "KT Simple"] {
             assert!(reg.internal_controller(dt).is_none(), "{dt}");
         }
         assert!(is_plain(&fixture, Use::Save));
@@ -990,11 +994,12 @@ mod tests {
         let mut reg = ControllerRegistry::builtin();
         reg.port("User", Arc::new(Noop))
             .plain("ToDo")
-            .internal("Comment", &[Use::InternalInsert, Use::Delete])
+            // Comment `Ported` sejak M5 S19: contoh `Internal` diganti Deleted Document.
+            .internal("Deleted Document", &[Use::InternalInsert, Use::Delete])
             .doc_event("frappe.x.y", handler);
         let user = meta("User", "Core", false, false);
         let todo = meta("ToDo", "Desk", false, false);
-        let comment = meta("Comment", "Core", false, false);
+        let comment = meta("Deleted Document", "Core", false, false);
         assert!(matches!(reg.status(&user), Status::Ported(_)));
         assert!(reg.status(&todo).allows(Use::Delete));
         assert!(reg.status(&comment).allows(Use::Delete));

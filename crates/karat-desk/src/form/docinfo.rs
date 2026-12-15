@@ -1,9 +1,10 @@
 //! `frappe/desk/form/load.py:get_docinfo` (FR-DESK-3): 23 key `docinfo` dalam urutan upstream, dihitung dari
 //! query nyata (document.md §2.4, §4.1). `permissions` dan `shared` dari `karat-perm` (FR-PERM, M2 S9). Comment
 //! dibagi `add_comments` (141-175) lewat `core/doctype/comment/comment.py:get_document_comments` (181-219) dengan hook
-//! `has_permission` Comment (`karat_perm::hooks::comment`, M4 S13). Bagian yang butuh kode Python yang belum di-port
-//! (Comment tipe `Comment` yang isinya lewat `frappe.utils.markdown`, Communication beserta lampirannya, hook
-//! `additional_timeline_content`) dijawab D-4 hanya bila ada barisnya untuk dokumen itu (STUB S-DOC-10).
+//! `has_permission` Comment (`karat_perm::hooks::comment`, M4 S13). Sejak M5 S19 Comment tipe `Comment` lewat
+//! `frappe.utils.markdown` ([`karat_core::markdown::markdown`]; sintaks di luar subset D-4 S-DESK-09) dan
+//! Communication beserta lampirannya (`_get_communications`, juga method `get_communications`) nyata. Hook
+//! `additional_timeline_content` app lain tetap D-4 hanya bila terdaftar (STUB S-DOC-10).
 //!
 //! Method whitelisted `frappe.desk.form.load.get_docinfo` ([`register`]) memuat dokumen lewat
 //! `frappe.get_lazy_doc(doctype, name, check_permission=True)` (`model/document.py:get_lazy_doc` 380-391) lalu menaruh
@@ -28,11 +29,14 @@ async fn query(ctx: &mut Ctx, sql: &str, params: &[Value]) -> FrappeResult<Vec<k
     Ok(karat_db::sql(&mut ctx.db, sql, params).await?)
 }
 
-/// `get_communication_data(doctype, name, start=0, limit=21)`: CTE `tabCommunication` + `tabCommunication Link`.
-async fn communications(
+/// `get_communication_data(doctype, name, start, limit)`: CTE `tabCommunication` + `tabCommunication Link`
+/// (`cte_limit = limit + start`).
+async fn communication_data(
     ctx: &mut Ctx,
     doctype: &str,
     name: &str,
+    start: i64,
+    limit: i64,
 ) -> FrappeResult<Vec<karat_db::Row>> {
     const FIELDS: &str = "C.name, C.communication_type, C.communication_medium, C.communication_date, C.content, \
         C.sender, C.sender_full_name, C.cc, C.bcc, C.creation AS creation, C.subject, C.delivery_status, \
@@ -61,15 +65,54 @@ async fn communications(
         &[
             Value::from(doctype),
             Value::from(name),
-            Value::Int(21),
+            Value::Int(limit.saturating_add(start)),
             Value::from(doctype),
             Value::from(name),
-            Value::Int(21),
-            Value::Int(21),
-            Value::Int(0),
+            Value::Int(limit.saturating_add(start)),
+            Value::Int(limit),
+            Value::Int(start),
         ],
     )
     .await
+}
+
+/// `_get_communications(doctype, name, start, limit)` (`load.py` 287-300): setiap baris `Communication`/`Automated
+/// Message` diberi `attachments = json.dumps(frappe.get_all("File", fields=["file_url", "is_private"], filters=
+/// {"attached_to_doctype": "Communication", "attached_to_name": c.name}))` (urut default File `creation desc`).
+pub async fn get_communications_rows(
+    ctx: &mut Ctx,
+    doctype: &str,
+    name: &str,
+    start: i64,
+    limit: i64,
+) -> FrappeResult<Vec<Json>> {
+    let rows = communication_data(ctx, doctype, name, start, limit).await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let typ = row.get("communication_type").map(pyval::cstr);
+        let cname = row.get("name").cloned().unwrap_or(Value::Null);
+        let mut obj = match row_json(row) {
+            Json::Object(m) => m,
+            _ => Map::new(),
+        };
+        if matches!(typ.as_deref(), Some("Communication" | "Automated Message")) {
+            let files = rows_json(
+                query(
+                    ctx,
+                    "SELECT `file_url`, `is_private` FROM `tabFile` WHERE `attached_to_doctype` = 'Communication' \
+                     AND `attached_to_name` = ? ORDER BY `creation` DESC",
+                    &[cname],
+                )
+                .await?,
+            );
+            obj.insert(
+                "attachments".into(),
+                Json::String(karat_core::json::py_json_dumps(&Json::Array(files))),
+            );
+        }
+        out.push(Json::Object(obj));
+    }
+    Ok(out)
 }
 
 /// `get_document_email(doctype, name)`: `<lokal>+<quote(doctype)>=<quote(name)>@<domain>`.
@@ -156,13 +199,11 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     let dt = Value::from(doctype.as_str());
     let dn = Value::from(name.as_str());
 
-    let all_communications = communications(ctx, &doctype, &name).await?;
-    if !all_communications.is_empty() {
-        // STUB S-DOC-10: komunikasi (lampiran per Communication, `json.dumps`) belum di-port.
-        return Err(FrappeError::not_implemented(
-            "docinfo.communications berisi baris",
-        ));
-    }
+    let all_communications = get_communications_rows(ctx, &doctype, &name, 0, 21).await?;
+    let is_auto =
+        |m: &Json| m.get("communication_type").and_then(Json::as_str) == Some("Automated Message");
+    let (automated_messages, communications): (Vec<Json>, Vec<Json>) =
+        all_communications.into_iter().partition(is_auto);
 
     // `docinfo = frappe._dict(user_info={})`, lalu `add_comments(doc, docinfo)` (tujuh key log), lalu `update`.
     let mut d = Map::new();
@@ -279,8 +320,8 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
         doc.get("name").map_or(Json::Null, Value::to_json),
     );
     d.insert("attachments".into(), Json::Array(attachments));
-    d.insert("communications".into(), Json::Array(Vec::new()));
-    d.insert("automated_messages".into(), Json::Array(Vec::new()));
+    d.insert("communications".into(), Json::Array(communications));
+    d.insert("automated_messages".into(), Json::Array(automated_messages));
     d.insert("versions".into(), Json::Array(versions));
     d.insert("assignments".into(), Json::Array(assignments));
     d.insert("permissions".into(), permissions);
@@ -414,7 +455,7 @@ pub async fn get_document_comments(
 }
 
 /// `load.py:add_comments(doc, docinfo)` (141-175): tujuh list log diisi ulang dari [`get_document_comments`] menurut
-/// [`log_key`]. Tipe `Comment` (`c.content = frappe.utils.markdown(c.content)`) dijawab D-4 (STUB S-DOC-10).
+/// [`log_key`]. Tipe `Comment`: `c.content = frappe.utils.markdown(c.content)` ([`karat_core::markdown::markdown`]).
 pub async fn add_comments(
     ctx: &mut Ctx,
     doc: &Document,
@@ -430,14 +471,19 @@ pub async fn add_comments(
         let Some(key) = log_key(&comment_type) else {
             continue;
         };
-        if key == "comments" {
-            // STUB S-DOC-10: Comment tipe `Comment` (`frappe.utils.markdown(content)`, timeline M5).
-            return Err(FrappeError::not_implemented(
-                "docinfo.comments tipe Comment (markdown)",
-            ));
+        let mut row = row_json(c);
+        if key == "comments"
+            && let Json::Object(m) = &mut row
+        {
+            let content = match m.get("content") {
+                Some(Json::String(s)) => Some(s.clone()),
+                _ => None,
+            };
+            let html = karat_core::markdown::markdown(content.as_deref())?;
+            m.insert("content".into(), Json::String(html));
         }
         if let Some(Json::Array(list)) = docinfo.get_mut(key) {
-            list.push(row_json(c));
+            list.push(row);
         }
     }
     Ok(())
@@ -522,12 +568,44 @@ fn get_docinfo_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
 }
 
 /// Daftarkan `frappe.desk.form.load.get_docinfo` (semua parameter divalidasi di handler, lihat [`TYPED_PARAMS`]).
+/// `frappe.desk.form.load.get_communications`.
+const GET_COMMUNICATIONS: &str = "frappe.desk.form.load.get_communications";
+
+/// `@frappe.whitelist() def get_communications(doctype: str, name: str | int, start: str | int = 0, limit: str | int =
+/// 20)` (`load.py` 236-241): `frappe.get_lazy_doc(doctype, name).check_permission()` (read), lalu
+/// `_get_communications(doctype, name, cint(start), cint(limit))`.
+fn get_communications_method<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let doctype = args.str("doctype").unwrap_or_default().to_owned();
+        let name = args.get("name").cloned().unwrap_or(Json::Null);
+        let doc = crate::rest::get_lazy_doc(ctx, &doctype, &name).await?;
+        karat_perm::check_permission(ctx, &doc, "read").await?;
+        let start = args.get("start").map_or(0, karat_core::pystr::cint);
+        let limit = args.get("limit").map_or(20, karat_core::pystr::cint);
+        // `str(name)` di `get_communication_data`.
+        let name_s = match &name {
+            Json::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        let rows = get_communications_rows(ctx, &doctype, &name_s, start, limit).await?;
+        Ok(Some(Json::Array(rows)))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(GET_DOCINFO, get_docinfo_method).params(&[
         Param::optional("doc", ParamType::Any),
         Param::optional("doctype", ParamType::Any),
         Param::optional("name", ParamType::Any),
     ]));
+    reg.method(
+        MethodSpec::new(GET_COMMUNICATIONS, get_communications_method).params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::required("name", ParamType::StrOrInt),
+            Param::optional("start", ParamType::StrOrInt),
+            Param::optional("limit", ParamType::StrOrInt),
+        ]),
+    );
 }
 
 #[cfg(test)]
@@ -638,7 +716,7 @@ mod tests {
 
     /// `load.py:add_comments` (141-175) atas Comment sintetis di transaksi yang di-rollback: setiap tipe masuk list
     /// lognya dengan urutan `creation desc` dan kolom `name, creation, content, owner, comment_type, published`;
-    /// tipe di luar `match` (Created, Bot) dan `comment_type` NULL tidak masuk; tipe `Comment` dijawab D-4.
+    /// tipe di luar `match` (Created, Bot) dan `comment_type` NULL tidak masuk; tipe `Comment` lewat markdown.
     #[tokio::test]
     async fn add_comments_per_tipe_db() {
         let Some(mut ctx) = db_ctx().await else {
@@ -716,11 +794,41 @@ mod tests {
             ]
         );
         assert_eq!(row["content"], json!("isi 8"));
-        // Comment tipe `Comment` (markdown) tetap D-4 S-DOC-10.
+        // Comment tipe `Comment` lewat `frappe.utils.markdown` (M5 S19); isi NULL -> `md_to_html("")`, sintaks di
+        // luar subset D-4 S-DESK-09.
         karat_db::sql(
             &mut ctx.db,
             "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `comment_type`, `reference_doctype`, \
-             `reference_name`) VALUES ('s13-ac-md', NOW(6), NOW(6), 'Comment', 'KT Simple', 'kt-simple-seed-1')",
+             `reference_name`, `content`) VALUES ('s13-ac-md', NOW(6), NOW(6), 'Comment', 'KT Simple', \
+             'kt-simple-seed-1', 'Paragraf *miring*'), ('s13-ac-md0', NOW(6), NOW(6), 'Comment', 'KT Simple', \
+             'kt-simple-seed-1', NULL)",
+            &[],
+        )
+        .await
+        .unwrap();
+        let mut d = Map::new();
+        add_comments(&mut ctx, &doc, &mut d).await.unwrap();
+        let by_name = |n: &str| {
+            d["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["name"] == json!(n))
+                .map(|r| r["content"].clone())
+        };
+        assert_eq!(
+            by_name("s13-ac-md"),
+            Some(json!("<p>Paragraf <em>miring</em></p>\n"))
+        );
+        assert_eq!(
+            by_name("s13-ac-md0"),
+            Some(json!(karat_core::markdown::markdown(None).unwrap()))
+        );
+        karat_db::sql(
+            &mut ctx.db,
+            "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `comment_type`, `reference_doctype`, \
+             `reference_name`, `content`) VALUES ('s13-ac-tbl', NOW(6), NOW(6), 'Comment', 'KT Simple', \
+             'kt-simple-seed-1', 'a | b\n--- | ---\n1 | 2')",
             &[],
         )
         .await
@@ -729,10 +837,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.exc, ExcType::NotImplementedError);
-        assert_eq!(
-            e.message,
-            "Karat M1: docinfo.comments tipe Comment (markdown)"
-        );
         ctx.db.rollback_and_chain().await.unwrap();
     }
 }

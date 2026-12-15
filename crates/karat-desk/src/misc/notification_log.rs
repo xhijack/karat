@@ -1,6 +1,12 @@
 //! `frappe/desk/doctype/notification_log/notification_log.py:get_notification_logs` (docs/m1/misc-realtime.md
 //! §2.3, §4.3). Dipanggil `ui/notifications/notifications.js:NotificationsView.make` (`limit=20`) dari sidebar di
 //! setiap halaman Desk dan dari popover halaman desktop.
+//!
+//! M5 S19 (FR-DESK-7, `docs/m5/timeline.md` 2.10): baca notifikasi `mark_as_read`, `mark_all_as_read`
+//! (`_mark_as_read`: `set_value("Notification Log", {..., for_user: sesi, read: 0}, "read", 1, update_modified=False)`,
+//! dilewati saat `frappe.flags.read_only`), `trigger_indicator_hide` (realtime `indicator_hide` ke user sesi), dan
+//! `notification_settings.py:set_seen_value` (A3; panel lonceng `notifications.js` menulis `seen` user sesi, argumen
+//! `user` diabaikan).
 
 use crate::boot::query::row_json;
 use karat_core::{BoxFuture, Ctx, FrappeResult, Value};
@@ -104,9 +110,111 @@ async fn add_user_info(
     Ok(())
 }
 
+const MARK_AS_READ: &str = "frappe.desk.doctype.notification_log.notification_log.mark_as_read";
+const MARK_ALL_AS_READ: &str =
+    "frappe.desk.doctype.notification_log.notification_log.mark_all_as_read";
+const TRIGGER_INDICATOR_HIDE: &str =
+    "frappe.desk.doctype.notification_log.notification_log.trigger_indicator_hide";
+const SET_SEEN_VALUE: &str =
+    "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value";
+
+/// `_mark_as_read(filters)`: `UPDATE tabNotification Log SET read=1 WHERE <filters> AND for_user=<sesi> AND read=0`
+/// (tanpa `modified`).
+async fn mark_read(ctx: &mut Ctx, name: Option<&str>) -> FrappeResult<()> {
+    if ctx.flags.read_only {
+        return Ok(());
+    }
+    let user = Value::from(ctx.user.as_str());
+    match name {
+        Some(n) => {
+            karat_db::execute(
+                &mut ctx.db,
+                "UPDATE `tabNotification Log` SET `read` = 1 WHERE `name` = ? AND `for_user` = ? AND `read` = 0",
+                &[Value::from(n), user],
+            )
+            .await?;
+        }
+        None => {
+            karat_db::execute(
+                &mut ctx.db,
+                "UPDATE `tabNotification Log` SET `read` = 1 WHERE `for_user` = ? AND `read` = 0",
+                &[user],
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// `mark_as_read(docname: str)`: `if docname: _mark_as_read({"name": str(docname)})`.
+fn mark_as_read<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        if let Some(docname) = args.str("docname").filter(|d| !d.is_empty()) {
+            let docname = docname.to_owned();
+            mark_read(ctx, Some(&docname)).await?;
+        }
+        Ok(None)
+    })
+}
+
+/// `mark_all_as_read()`: `_mark_as_read({})`.
+fn mark_all_as_read<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        mark_read(ctx, None).await?;
+        Ok(None)
+    })
+}
+
+/// `trigger_indicator_hide()`: `frappe.publish_realtime("indicator_hide", user=frappe.session.user)` (message None ->
+/// `{}`, langsung, bukan sesudah commit).
+fn trigger_indicator_hide<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let msg = karat_core::realtime::RealtimeMsg::new("indicator_hide", json!({}))
+            .user(ctx.user.as_str());
+        karat_http::bridge::publish_realtime(ctx, msg, karat_core::realtime::PublishMode::Now)
+            .await;
+        Ok(None)
+    })
+}
+
+/// `set_seen_value(value: int, user: str)` (`notification_settings.py` 190-195): `set_value("Notification Settings",
+/// frappe.session.user, "seen", value, update_modified=False)`; dilewati saat `frappe.flags.read_only`.
+fn set_seen_value<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        if ctx.flags.read_only {
+            return Ok(None);
+        }
+        let value = args
+            .get("value")
+            .map(karat_doc::pyval::from_json)
+            .unwrap_or(Value::Null);
+        let user = Value::from(ctx.user.as_str());
+        karat_db::execute(
+            &mut ctx.db,
+            "UPDATE `tabNotification Settings` SET `seen` = ? WHERE `name` = ?",
+            &[value, user],
+        )
+        .await?;
+        Ok(None)
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(METHOD, get_notification_logs).params(&[
         Param::with_default("limit", ParamType::Int),
         Param::optional("read", ParamType::Int),
+    ]));
+    reg.method(
+        MethodSpec::new(MARK_AS_READ, mark_as_read)
+            .params(&[Param::required("docname", ParamType::Str)]),
+    );
+    reg.method(MethodSpec::new(MARK_ALL_AS_READ, mark_all_as_read));
+    reg.method(MethodSpec::new(
+        TRIGGER_INDICATOR_HIDE,
+        trigger_indicator_hide,
+    ));
+    reg.method(MethodSpec::new(SET_SEEN_VALUE, set_seen_value).params(&[
+        Param::required("value", ParamType::Int),
+        Param::required("user", ParamType::Str),
     ]));
 }

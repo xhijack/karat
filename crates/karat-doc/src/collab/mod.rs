@@ -4,8 +4,10 @@
 //!   job `make_notification_logs`, `get_title`/`get_title_html`).
 //! - [`follow`]: `frappe/desk/form/document_follow.py` (`_follow_document`, `_unfollow_document`,
 //!   `is_document_followed`).
+//! - [`mentions`]: `frappe/desk/notifications.py` (`extract_mentions`, `notify_mentions`; M5 S19).
 
 pub mod follow;
+pub mod mentions;
 pub mod notification;
 
 use crate::controller::ControllerRegistry;

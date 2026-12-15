@@ -558,3 +558,155 @@ mod tests {
         );
     }
 }
+
+/// Controller sempit `Version` (M5 S19, status `Internal(InternalInsert, Load)`): `onload` (`version.py:Version.onload`
+/// 78-99) membuat `html_diffs` hanya untuk perubahan yang lama dan barunya tidak kosong dan salah satunya memuat baris
+/// baru atau lebih dari 80 karakter (`_should_generate_html_diff`); selain itu no-op. Cabang `html_diffs`
+/// (`difflib.HtmlDiff.make_table`) belum di-port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct VersionOnload;
+
+/// Pemakaian `Version`: insert internal (`save_version`) dan muat `getdoc` (`onload`).
+pub const VERSION_USES: &[crate::controller::Use] = &[
+    crate::controller::Use::InternalInsert,
+    crate::controller::Use::Load,
+];
+
+/// Event yang diklaim [`VersionOnload`] (manifest Version: hanya `onload`).
+pub const VERSION_EVENTS: &[crate::controller::Event] = &[crate::controller::Event::Onload];
+
+/// `_as_string(value)` (`cstr` atau `""` untuk None) bila panjang dan baris barunya bisa dihitung tanpa `repr`.
+fn as_string(v: &Json) -> Option<String> {
+    match v {
+        Json::Null => Some(String::new()),
+        Json::String(s) => Some(s.clone()),
+        Json::Bool(true) => Some("True".to_owned()),
+        Json::Bool(false) => Some("False".to_owned()),
+        Json::Number(_) => Some(pyval::cstr(&pyval::from_json(v))),
+        Json::Array(_) | Json::Object(_) => None,
+    }
+}
+
+/// `_should_generate_html_diff(old_str, new_str)`.
+fn should_generate_html_diff(old: &str, new: &str) -> bool {
+    !old.is_empty()
+        && !new.is_empty()
+        && (old.contains('\n')
+            || new.contains('\n')
+            || old.chars().count() > 80
+            || new.chars().count() > 80)
+}
+
+/// Badan `Version.onload` untuk nilai `data`: `Ok(())` bila no-op (tanpa `data`, tanpa `changed`, atau tidak ada item
+/// yang butuh diff HTML), `Err(alasan)` bila upstream membuat `html_diffs` atau gagal di Python (JSON tidak sah,
+/// bentuk bukan dict/list).
+pub fn onload_is_noop(data: &Value) -> Result<(), &'static str> {
+    if !pyval::truthy(data) {
+        return Ok(());
+    }
+    let Value::Str(text) = data else {
+        return Err("data bukan str");
+    };
+    let Ok(parsed) = serde_json::from_str::<Json>(text) else {
+        return Err("data bukan JSON sah");
+    };
+    let Json::Object(obj) = parsed else {
+        return Err("data bukan dict");
+    };
+    let changed = match obj.get("changed") {
+        None => return Ok(()),
+        Some(c) if !karat_core::pystr::truthy(c) => return Ok(()),
+        Some(Json::Array(items)) => items,
+        Some(_) => return Err("changed bukan list"),
+    };
+    for item in changed {
+        let Json::Array(parts) = item else {
+            return Err("item changed bukan list");
+        };
+        if parts.len() < 3 {
+            continue;
+        }
+        let (Some(old), Some(new)) = (as_string(&parts[1]), as_string(&parts[2])) else {
+            return Err("nilai changed list/dict (repr)");
+        };
+        if should_generate_html_diff(&old, &new) {
+            return Err("html_diffs");
+        }
+    }
+    Ok(())
+}
+
+impl crate::controller::DocController for VersionOnload {
+    fn events(&self) -> &'static [crate::controller::Event] {
+        VERSION_EVENTS
+    }
+
+    fn run<'a>(
+        &'a self,
+        _ctx: &'a mut Ctx,
+        st: &'a mut DocState,
+        ev: crate::controller::Event,
+    ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+        Box::pin(async move {
+            if ev != crate::controller::Event::Onload {
+                return Err(karat_core::FrappeError::internal(format!(
+                    "VersionOnload tidak mengklaim {}",
+                    ev.as_str()
+                )));
+            }
+            let data = st.doc.get("data").cloned().unwrap_or(Value::Null);
+            if let Err(why) = onload_is_noop(&data) {
+                // STUB S-DOC-12: `Version.onload` yang membuat `html_diffs` (`difflib.HtmlDiff.make_table`) atau gagal
+                // di Python (bentuk `data` di luar dict/list).
+                return Err(karat_core::FrappeError::not_implemented(format!(
+                    "Version.onload ({why})"
+                )));
+            }
+            Ok(None)
+        })
+    }
+}
+
+#[cfg(test)]
+mod onload_tests {
+    use super::*;
+
+    #[test]
+    fn onload_noop_dan_html_diff() {
+        let s = |t: &str| Value::from(t);
+        assert!(onload_is_noop(&Value::Null).is_ok());
+        assert!(onload_is_noop(&s("")).is_ok());
+        assert!(onload_is_noop(&s("{\"added\": []}")).is_ok());
+        assert!(onload_is_noop(&s("{\"changed\": []}")).is_ok());
+        assert!(onload_is_noop(&s("{\"changed\": [[\"title\", \"a\", \"b\"], [\"x\"]]}")).is_ok());
+        // Kosong di salah satu sisi: tanpa diff walau panjang.
+        let long = "x".repeat(81);
+        assert!(
+            onload_is_noop(&s(&format!("{{\"changed\": [[\"t\", \"\", \"{long}\"]]}}"))).is_ok()
+        );
+        assert!(
+            onload_is_noop(&s(&format!("{{\"changed\": [[\"t\", null, \"{long}\"]]}}"))).is_ok()
+        );
+        assert_eq!(
+            onload_is_noop(&s(&format!(
+                "{{\"changed\": [[\"t\", \"a\", \"{long}\"]]}}"
+            ))),
+            Err("html_diffs")
+        );
+        assert_eq!(
+            onload_is_noop(&s("{\"changed\": [[\"t\", \"a\\nb\", \"c\"]]}")),
+            Err("html_diffs")
+        );
+        // 80 karakter tepat: tanpa diff.
+        let eighty = "y".repeat(80);
+        assert!(
+            onload_is_noop(&s(&format!(
+                "{{\"changed\": [[\"t\", \"a\", \"{eighty}\"]]}}"
+            )))
+            .is_ok()
+        );
+        assert!(onload_is_noop(&s("{\"changed\": [[\"t\", 1, 2.5]]}")).is_ok());
+        assert!(onload_is_noop(&s("[1]")).is_err());
+        assert!(onload_is_noop(&s("bukan json")).is_err());
+    }
+}
