@@ -9,6 +9,13 @@ lewat job `make_notification_logs`, Document Follow (`_follow_document`, `follow
 
 ## Progres
 
+> **Catatan resume ORCH (15 Des 2026 13.20 WIB, untuk agen lanjutan S14; hapus sesudah ditindaklanjuti).** Laporan S14
+> sebelumnya: isi plan 3.2 sudah di HEAD `7d0eb0c`. Self-check sisi oracle `desk/realtime/timeline_assign_events` yang
+> butuh socket.io oracle (runner belum mendukung `DIFFTEST_ORACLE_SOCKETIO` untuk OE) dan penerapan Registri adalah
+> pekerjaan jendela G2, bukan syarat selesai tahap: catat prosedurnya di handoff. Permintaan lintas tahap
+> (`clear_notifications` di `karat-auth` session.rs, komentar basi `doc_events.rs`) cukup ditulis di handoff untuk G2.
+> Sesudah cek akhir dan pembersihan, laporkan status `done`.
+
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff; signature antarmuka gelombang 2 ([interfaces.md](interfaces.md) bagian 10): `karat_doc::share::{DocShareArgs, add_docshare}` (badan sementara: insert DocShare, D-4 lewat pagar status sampai controller DocShare di-port), `karat_doc::collab::notification::enqueue_create_notification` (nyata: `ctx.enqueue` after-commit `make_notification_logs`), `karat_doc::collab::follow::{follow_document, unfollow_document, is_document_followed}` (nyata; insert Document Follow D-4 lewat pagar status sampai DocType itu `Plain`) | selesai | `aa5dee9` |

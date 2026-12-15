@@ -9,6 +9,14 @@ endpoint Desk Error Log. Port 19309 (proses kedua 19409), DB `karat_m5s09`, OE 1
 
 ## Progres
 
+> **Catatan resume ORCH kedua (15 Des 2026 13.20 WIB, untuk agen S9 berikutnya; hapus sesudah ditindaklanjuti).** Agen
+> S9 kedua terpotong batas pemakaian sekitar 11.10 WIB sebelum sempat melapor. Menurut tabel di bawah semua butir S9 sudah
+> di-commit sampai `91a7253` (spec `error-log.spec.ts`). Sisa yang tampak: cek akhir (`make check`, `cargo deny check`),
+> berkas sementara tak terlacak `e2e/playwright.s09-tmp.config.ts` (hapus atau commit bila memang perlu), pembersihan
+> (OE `karat-m5-s09-oe-743633` sudah tidak ada; DB/var/sites/Redis `karat_m5s09*`, binary scratch), lalu laporan.
+> Butir yang hanya bisa diverifikasi di jendela oracle G2 ("verifikasi G2") bukan syarat selesai tahap: serahkan lewat
+> handoff dan laporkan status `done`.
+
 Agen S9 kedua melanjutkan sejak 15 Des 2026 pagi (catatan resume ORCH `effcd34` ditindaklanjuti): perubahan belum
 di-commit agen pertama diperiksa, dilengkapi, dan di-commit per butir di bawah; OE `karat-m5-s09-oe-743633` dipakai ulang
 (bagian "Lingkungan").

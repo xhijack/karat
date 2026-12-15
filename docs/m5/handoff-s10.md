@@ -9,6 +9,11 @@ timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueu
 
 ## Progres
 
+> **Catatan resume ORCH kedua (15 Des 2026 13.20 WIB, untuk agen lanjutan S10; hapus sesudah ditindaklanjuti).** Slot
+> `oe` res-lock tadi pagi dipegang dua holder yatim dari agen yang mati karena batas pemakaian (`OE-g1`, `OE-s27`, maks
+> 4 jam); ORCH sudah melepasnya, kedua slot kini bebas. Jalankan prosedur OE bagian 3. Pakai `--max-seconds` secukupnya
+> dan `release` segera sesudah `down`.
+
 > **PENGUMUMAN PERALIHAN (M5-D9 g, 15 Des 2026):** sejak commit "peralihan `KARAT_JOBS_BACKEND`" di tabel ini, bawaan `KARAT_JOBS_BACKEND` adalah
 > `redis` (`karat_jobs::JobsBackend::parse`, `karat_difftest::jobs_karat::DEFAULT_BACKEND`, `scripts/difftest.sh`,
 > `scripts/e2e-karat.sh`). `karat serve` tanpa env memakai antrean Redis `redis_queue` site (dev/CI: Redis Karat
