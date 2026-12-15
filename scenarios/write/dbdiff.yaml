@@ -88,3 +88,10 @@ tables:
     mask_patterns:
       data: ['"content_hash": "[0-9a-f]{32}",\n "creation": "[^"]*",\n "docstatus": 0,\n "doctype": "File",\n "file_name": "e2e-[^"]*-opt\.jpg",\n "file_size": [0-9]+']
     deviation: DEV-35
+  # --- Bagian customize (M5 S16, plan.md 3.2 S16 dan 5.1): tanpa aturan. `tabCustom Field`, `tabProperty Setter`,
+  # `tabPermission Log` (Custom Field dan Property Setter, `get_permission_log_options`), `tabDocType Link`/`Action`/
+  # `State` kustom, `tabSingles` (Customize Form, `CustomizeForm.on_update` menghapus barisnya), dan kolom tabel DocType
+  # yang di-ALTER (`ddl: true`, dbdiff skema) dibandingkan utuh: nama Custom Field `<dt>-<fieldname>` dan Property
+  # Setter `<doc_type>-<field>-<property>` deterministik, nama hash baris kustom dan Permission Log menjadi <Hn>,
+  # `changes` Permission Log (`frappe.as_json({"from", "to"}, indent=0)` tanpa field bawaan) tidak memuat nilai acak.
+  # Fieldname break tanpa label (`custom_field.py: set_fieldname`, `random_string(5)`) tidak dipakai skenario S16.
