@@ -1,8 +1,8 @@
 # Harness M3 (tahap S3, docs/m3/suite.md H5, gaps V12, M3-D12): hapus dokumen meng-enqueue job
 # `delete_dynamic_links` setelah commit (`model/delete_doc.py: delete_doc`, `frappe.enqueue(..., enqueue_after_commit=True)`).
 # Di oracle job itu jalan di worker RQ, jadi Version dokumen yang dihapus baru hilang ±0,1-3 detik setelah respons;
-# Karat menjalankannya sinkron sebelum respons (DEV-29). `settle` menunggu antrean RQ oracle idle (hanya baca) lalu
-# mengulang dump sampai kedua sisi sama. Comment `Deleted` (`insert_feed`) tidak punya `reference_name`, jadi tetap ada.
+# sejak M5 S10 Karat juga menjalankannya di `karat worker` (antrean Redis; DEV-29 dipersempit). `settle` menunggu antrean
+# RQ oracle dan antrean Karat idle (hanya baca, W5) lalu mengulang dump sampai kedua sisi sama. Comment `Deleted` (`insert_feed`) tidak punya `reference_name`, jadi tetap ada.
 name: write/harness/settle_job
 as: Administrator
 milestone: M3

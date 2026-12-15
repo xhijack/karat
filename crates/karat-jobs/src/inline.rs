@@ -1,4 +1,5 @@
-//! Antrean Inline (`KARAT_JOBS_BACKEND=inline`, bawaan sampai peralihan S10; M5-D9 g): padanan `frappe.enqueue`
+//! Antrean Inline (`KARAT_JOBS_BACKEND=inline`, bawaan sampai peralihan S10 `658f1a7`, kini pilihan dan antrean uji
+//! DB; M5-D9 g): padanan `frappe.enqueue`
 //! (`utils/background_jobs.py:enqueue`) yang menjalankan job **in-process sesudah commit**, sebelum respons, di
 //! transaksi baru per job. Ini perilaku DEV-29 sekarang (runner after-commit M3-D4) untuk pemanggil `ctx.enqueue`:
 //!

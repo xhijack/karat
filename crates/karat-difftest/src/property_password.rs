@@ -495,11 +495,14 @@ fn session_loaded(spec_path: &Path, user: &str) -> Result<Loaded, PropertyError>
     })
 }
 
-/// Langkah satu kasus (body JSON supaya teks apa pun terkirim utuh).
+/// Langkah satu kasus (body JSON supaya teks apa pun terkirim utuh). Request melewati template runner
+/// (`template.rs`, `${nama}`), jadi `${` di sandi ditulis `$${` (literal); tanpa itu sandi acak yang memuat `${`
+/// ditolak "`${` tanpa penutup" sebelum dikirim (seed `615de12f0c` kasus 261, handoff-g1fix Isu 1).
 pub fn step(n: usize, case: &Case) -> Result<Step, PropertyError> {
+    let password = case.password.replace("${", "$${");
     serde_json::from_value(json!({
         "name": format!("kasus {n} {} {}", case.category, USERS[case.user].0),
-        "request": {"method": "POST", "path": METHOD_PATH, "json": {"new_password": case.password}},
+        "request": {"method": "POST", "path": METHOD_PATH, "json": {"new_password": password}},
         "expect_same": ["status", "headers.content-type", "body", "raw"],
     }))
     .map_err(|e| PropertyError::Gen(format!("langkah kasus {n}: {e}")))
@@ -602,6 +605,19 @@ mod tests {
             st.request.json,
             Some(json!({"new_password": "pässword\"1"}))
         );
+        // `${` di sandi sampai utuh sesudah template (tanpa variabel).
+        for pw in ["a${b", "$${x}", "${}", "$$", "x$"] {
+            let case = Case {
+                category: "panjang",
+                user: 0,
+                password: pw.into(),
+            };
+            let st = step(1, &case).unwrap();
+            let body = st.request.json.unwrap();
+            let rendered =
+                crate::template::render_value(&body, &crate::template::Vars::new()).unwrap();
+            assert_eq!(rendered, json!({"new_password": pw}), "{pw}");
+        }
         let l = session_loaded(Path::new("x"), "Guest").unwrap();
         assert_eq!(l.scenario.user(), "Guest");
         let l = session_loaded(Path::new("x"), "Administrator").unwrap();

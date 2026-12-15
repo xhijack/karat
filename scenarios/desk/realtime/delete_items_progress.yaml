@@ -3,8 +3,8 @@
 # terbit ke room user sebelum `frappe.db.commit()`, dan `list_update` dokumen itu (after_commit, `notify_update`) terbit
 # saat commit, jadi urutannya progress(1), list_update(1), ... (M4-D10: Karat `Ctx::flush_after_commit`). Akhirnya
 # `msgprint(realtime=True)` "Bulk Operation Successful"/"Bulk Operation Failed" ke room user. Lebih dari 10 item:
-# `frappe.enqueue(delete_bulk)` lalu body `{}`; oracle menjalankannya di worker RQ, Karat sinkron sebelum respons
-# (DEV-29). Nama eksplisit `${t}-...` (KT Simple bernama hash, v2 `name`) supaya urutan `sorted(reverse=True)` dan
+# `frappe.enqueue(delete_bulk)` lalu body `{}`; oracle menjalankannya di worker RQ, Karat di `karat worker` (antrean
+# Redis sejak M5 S10). Nama eksplisit `${t}-...` (KT Simple bernama hash, v2 `name`) supaya urutan `sorted(reverse=True)` dan
 # `match` per langkah deterministik di oracle hidup (M4-D14).
 name: desk/realtime/delete_items_progress
 as: user_limited@example.com

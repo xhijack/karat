@@ -162,7 +162,8 @@ pub fn registry() -> Registry {
     reg
 }
 
-/// [`registry`] ditambah antrean job `KARAT_JOBS_BACKEND` (M5-D9 g; bawaan `inline`, `redis` ditolak sampai S10),
+/// [`registry`] ditambah antrean job `KARAT_JOBS_BACKEND` (M5-D9 g; bawaan `redis` sejak peralihan S10 `658f1a7`,
+/// `inline` = job in-process sesudah commit, DEV-29),
 /// dipasang sesudah semua crate fitur mendaftarkan job-nya. Jumlah site untuk batas `_check_queue_size` dihitung dari
 /// direktori sites (`_site_count` = `len(get_sites())`).
 pub fn composed_registry(opts: &GlobalOpts) -> Result<Registry, CliError> {
@@ -325,7 +326,7 @@ mod tests {
         assert!(registry().get_perm_bridge().is_some());
     }
 
-    /// M5-D9 g: komposisi memasang antrean job bawaan (inline) dan tetap valid untuk `AppState`.
+    /// M5-D9 g: komposisi memasang antrean job bawaan (`redis` sejak S10) dan tetap valid untuk `AppState`.
     #[test]
     fn komposisi_memasang_antrean_job() {
         if std::env::var_os(karat_jobs::JOBS_BACKEND_ENV).is_some() {

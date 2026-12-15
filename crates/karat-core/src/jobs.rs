@@ -395,8 +395,9 @@ fn primitive_missing(what: &str) -> FrappeError {
 /// 7. `_check_queue_size`: `q.count >= max_jobs` -> `QueueOverloaded` 503 "Too many queued background jobs (N).
 ///    Please retry after some time." berjudul "Queue Overloaded". Diperiksa saat dipanggil, juga untuk
 ///    `enqueue_after_commit` (V1). `primary_action` "Monitor System Health" (hanya bila user boleh membaca System
-///    Health Report) tidak dipasang: DocType itu belum di-port dan butuh `karat-perm`; tercatat di
-///    `docs/m5/handoff-s05.md`.
+///    Health Report) dipasang penyedia antrean Redis (`karat_jobs::queue::enqueue_redis`, S10 `dd4fb9d`), karena
+///    fungsi ini tidak punya jalur ke `karat-perm`; antrean Inline tanpa tombol (batasnya tidak terjangkau: `queue_len`
+///    Inline hanya menghitung envelope request itu).
 /// 8. `timeout = timeout or get_queues_timeout()[queue] or 300`.
 /// 9. `method_name` = path bertitik method (Karat hanya menerima string).
 /// 10. `queue_args`: `site`, `user` (= `frappe.session.user`), `method`, `event`, `job_name or method_name`,

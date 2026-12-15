@@ -1149,7 +1149,7 @@ impl Registry {
     }
 
     /// Pasang antrean job site (M5-D9 g; pola [`Registry::realtime_sink`]): `karat-cli` memasang antrean
-    /// `KARAT_JOBS_BACKEND` (bawaan `inline`, S5; `redis` S10) dan [`crate::bridge::install`] menaruhnya di `ctx.ext`
+    /// `KARAT_JOBS_BACKEND` (`inline` S5; bawaan `redis` sejak S10) dan [`crate::bridge::install`] menaruhnya di `ctx.ext`
     /// setiap request dan `Ctx` job, sehingga `Ctx::enqueue` (`frappe.enqueue`) sampai ke antrean. Duplikat dicatat.
     pub fn job_queue(&mut self, queue: Arc<dyn karat_core::jobs::JobQueue>) -> &mut Self {
         if self.job_queue.is_some() {

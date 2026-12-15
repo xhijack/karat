@@ -7,7 +7,7 @@
 # - `utils/dashboard.py:cache_source` memuat chart tanpa cek izin; `frappe.get_list` di
 #   `get_group_by_chart_config`/`get_chart_config` memakai izin user: Notification Log tersaring `for_user` (snapshot
 #   kosong -> `None`, badan `{}`), KT Simple terbaca, Scheduled Job Type ditolak `PermissionError` 403 sebelum enqueue.
-# - Enqueue `update_last_synced_on` per chart yang berhasil (oracle: worker; Karat: sinkron sesudah commit, DEV-29);
+# - Enqueue `update_last_synced_on` per chart yang berhasil (oracle: worker RQ; Karat: `karat worker` sejak M5 S10);
 #   `last_synced_on` dimasker di dbdiff.
 # Menulis Dashboard Settings user_limited dan `last_synced_on` (M4-D4 b), jadi `isolation: reset`.
 name: write/desk/workspace_system_limited
