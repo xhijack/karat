@@ -212,4 +212,7 @@ dan uji DB prefix acak (A9).
   lanjutan diserahkan ke jendela G2 (bagian 3). Pembersihan selesai: `DROP DATABASE` `karat_m5s09` dan
   `karat_m5s09_pristine`, `DROP USER` `karat_m5s09@'%'` (`@'10.0.2.1'` tidak ada), `rm -rf var/sites-karat_m5s09`,
   `flush_karat_redis karat_m5s09` (8 kunci), kunci uji `karat_test_s09_*` (12), worktree `target/wt-s09` (symlink
-  `var`/`reference` dibuang dulu) beserta `target/wt-s09-target`; scratch `m5-s09` dibuang sesudah commit ini.
+  `var`/`reference` dibuang dulu) beserta `target/wt-s09-target`. **Ditolak izin sesi**: `rm -rf` scratch `m5-s09`
+  (±170 MB di disk root: salinan binary `bin/karat` 116 MB dan `bin/karat-difftest` 60 MB milik agen kedua, log Karat,
+  patch, pesan commit; proses `karat.pid`/`hb.pid` di dalamnya sudah mati). Tindakan manual user atau ORCH: hapus
+  direktori scratch `m5-s09` itu.
