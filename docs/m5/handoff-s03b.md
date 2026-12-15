@@ -27,7 +27,7 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | Resume 15 Des: uji O4 diulang di HEAD `f943eed` (worktree `target/wt-s3b`): `runner_o4` 5/0, `runner::tests::o4_` 4/0, `scripts/ci-parallel-test.sh` 125/0; rencana run bagian 4 (206 skenario, `--property 1000`, backend antrean Karat `redis` + `karat worker` sesuai peralihan S10 `658f1a7`) | selesai | `3a186c0` |
 | **Perbaikan jalan kembali**: `DIFFTEST_SERIAL_SIDES=1` ditolak biner `karat-difftest` (`invalid value '1' for '--serial-sides'`, kode 2, juga di `--fence-check` `scripts/difftest.sh`) karena `serial_sides: bool` memakai parser `bool` bawaan clap (hanya `true`/`false`); kini `FalseyValueParser` seperti `runner::env_flag`. Uji regresi biner `tests/runner_o4.rs::env_serial_sides_diterima_biner` (12 kombinasi env/flag lewat `--fence-check`; gagal sebelum perbaikan, lulus sesudahnya); `cargo test -p karat-difftest` lulus, clippy bersih. Ditemukan saat run `serial` pertama (bagian 4) | selesai | (commit ini) |
 | Pelengkap oracle hidup `read/` `--repeat 3` O4 vs berurutan (bagian 4a): O4 stabil, 0 beda antarputaran, D-4 identik; satu beda antarmode dijelaskan (jejak login oracle hidup); hemat ±10% di `read/` | selesai | (commit ini) |
-| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: resume kedua 15 Des, OE `s27` didapat 13.18 WIB; run O4 pertama (13.20) dibuang karena bind aset OE basi oleh `karat-env.sh FORCE=1` agen lain (Lingkungan); binary HEAD `54f65f5`, 210 skenario, run O4 kedua mulai 13.53 WIB | |
+| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: resume ketiga 15 Des sesudah host reboot (±16.27 WIB); binary HEAD `9338f76` (worktree `target/wt-s3b-head`), 210 skenario (aturan bagian 4, 5 ber-`realtime` dikecualikan), OE `s27` serve 16.42 WIB (slot `oe` 1); asap 4 skenario lulus jalannya skrip; run O4 mulai 16.47 WIB | |
 
 ## Pengukuran tahap `rust` vs `e2e-oracle` (G1, `target/ci/history.tsv`)
 
@@ -239,3 +239,14 @@ realtime di bawah perebutan CPU dinilai gerbang flake, K-G2-10).
   di sisi OE. Pilihan skenario dibangkitkan ulang dengan aturan yang sama dari HEAD: 210 skenario (+`desk/todo_form`,
   `read/perm/mask_filter`, `write/file/settings_reset`, `write/harness/settle_job_karat`; 5 ber-`realtime` tetap
   dikecualikan). OE `down` lalu `serve` ulang (percobaan 7, kode 0, bind aset baru), `worker` hidup.
+- 15 Des (resume ketiga, 16.38 WIB): host baru reboot (uptime 11 menit), container oracle hidup sudah dinyalakan pihak
+  lain ±16.34 WIB; scratch agen sebelumnya ikut terhapus reboot (skrip `oe-run2.sh` dan log run O4 kedua hilang; run
+  itu terputus sebelum selesai, tanpa hasil). Tidak ada proses, container, atau holder res-lock S3b yang tersisa;
+  `oracle-sandbox.sh down` untuk keadaan `target/oe/s27` lama (kendali sudah `stop`). Skrip run ditulis ulang di scratch
+  (`oe-run.sh <mode>`: `reset-db` kedua DB dari `karat_m5s27_pristine`, cache OE dikosongkan dengan Lua yang sama dengan
+  `oracle_jobs::OE_FLUSH_LUA`, `flush_karat_redis karat_m5s27`, Karat serve + worker baru per mode, detak OE tiap 4
+  menit, penjaga `assets.json` OE tiap 30 detik; `analyze.py` meringkas status per putaran dan waktu per skenario).
+  `var/sites-karat_m5s27` dipulihkan lewat `reset-db`, bukan `karat-env.sh FORCE=1` (yang mengganti `var/assets`
+  bersama, insiden 13.25 WIB). Binary dibangun dari HEAD `9338f76` di `target/wt-s3b-head` (4 menit 2 dtk, target dir
+  `target/wt-s3b-target` dipakai ulang). `ensure_pristine_db karat_m5s27_pristine` cocok `pristine-v5.sums`. `serve`
+  16.42 WIB kode 0 (DB OE dipakai ulang), `worker` hidup.
