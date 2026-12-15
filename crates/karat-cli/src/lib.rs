@@ -97,16 +97,12 @@ impl std::fmt::Display for CliError {
     }
 }
 
-impl std::error::Error for CliError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            CliError::Config(e) => Some(e),
-            CliError::Io { source, .. } => Some(source),
-            CliError::Backend(e) => Some(e),
-            _ => None,
-        }
-    }
-}
+/// Tanpa `source()`: `Display` setiap varian sudah memuat seluruh pesan galat dalam (konvensi repo: `{source}` di teks
+/// galat, mis. [`karat_core::config::ConfigError`]), dan `main.rs` mencetak rantai anyhow `{e:#}`. Dulu `Config`, `Io`,
+/// dan `Backend` mengembalikan galat dalamnya sehingga pesan tercetak dua kali (tiga kali untuk `ConfigError` yang
+/// juga ber-`source`), padahal upstream mencetak exception sekali (`utils/bench_helper.py:handle_exception`
+/// `click.echo(exc)`; review G1 G1C-3).
+impl std::error::Error for CliError {}
 
 impl From<karat_core::config::ConfigError> for CliError {
     fn from(e: karat_core::config::ConfigError) -> Self {
@@ -368,5 +364,39 @@ mod tests {
             "gagal",
         ));
         assert_eq!(e.to_string(), "frappe.exceptions.ValidationError: gagal");
+    }
+
+    /// G1C-3 (review G1): `main.rs` mencetak `Error: {e:#}`; setiap pesan galat dalam tercetak tepat sekali.
+    #[test]
+    fn galat_cli_tercetak_sekali() {
+        let printed = |e: CliError| format!("{:#}", anyhow::Error::from(e));
+        let backend = karat_jobs::JobsBackend::parse(Some("rq")).unwrap_err();
+        let msg = backend.to_string();
+        assert_eq!(printed(CliError::Backend(backend)), msg);
+
+        // `ConfigError::Invalid` ber-`source` serde_json (common_site_config.json rusak).
+        let dir = std::env::temp_dir().join(format!("karat-cli-g1c3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("common_site_config.json");
+        std::fs::write(&path, "{").unwrap();
+        let invalid = karat_core::config::common_site_config(&dir).unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let inner = std::error::Error::source(&invalid).unwrap().to_string();
+        let out = printed(CliError::Config(invalid));
+        assert_eq!(out, format!("{} is invalid: {inner}", path.display()));
+        assert_eq!(out.matches(&inner).count(), 1, "{out}");
+
+        let lock = karat_core::config::ConfigError::LockTimeout {
+            lock_name: "site_config".into(),
+            path: PathBuf::from("locks/site_config.lock"),
+        };
+        let msg = lock.to_string();
+        assert_eq!(printed(CliError::Config(lock)), msg);
+
+        let io = CliError::Io {
+            path: PathBuf::from("sites/x"),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "tidak ada"),
+        };
+        assert_eq!(printed(io), "sites/x: tidak ada");
     }
 }

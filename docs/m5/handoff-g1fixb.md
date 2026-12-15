@@ -32,7 +32,7 @@ Butir:
 | 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
 | 5a. G1B-1 `ci-stats.py` | selesai: spec peta hilang = `belum ada`, spec yang semua test-nya dilewati = `dilewati`, `GAGAL` menang; dua kasus self-test baru (laporan rakitan reviewer); `ci-stats --self-test` 0 gagal, `ci-e2e-report-test.sh` 105/0 | (commit ini) |
 | 5b. G1C-2 notice filelock (K-M5-26) | selesai: 4.2.12 MIT di `THIRD_PARTY_NOTICES.md` (bagian yang ada), ADR 0006, handoff-s05; diverifikasi dari dist-info image oracle (sandbox `--rm --network none`) | (commit ini) |
-| 5c. G1C-3 galat CLI tunggal | kode di working tree, menunggu uji | |
+| 5c. G1C-3 galat CLI tunggal | selesai: `CliError` tanpa `source()` (Display tiap varian sudah memuat galat dalam; `main.rs` mencetak `{e:#}`); uji `galat_cli_tercetak_sekali` (Backend, Config Invalid ber-`source` serde_json, LockTimeout, Io: tiap pesan dalam tepat sekali); binary: `KARAT_JOBS_BACKEND=rq karat serve` satu baris `Error: ...`, rc 1 (dulu dua kali); karat-cli `--lib` 17 lulus | (commit ini) |
 | 5d. G1D-5 komentar `login_fail_cold_cache` | selesai: komentar kepala dikoreksi (alasan dbdiff off = baris Activity Log langkah 1 beda owner; langkah 3-4 juga menulis Activity Log Login/Logout, `tabSessions`, `tabUser.last_*` lewat `sessions.py:Session.start`, tidak dibandingkan dbdiff; dijaga `write/auth/login_lockout`). db_check langkah 3-4 tidak ditambah (butuh bukti OE; opsional menurut review) | (commit ini) |
 | 5e. G1E-2 guard S-META-09 | selesai: "Snapshot v5: 10 Property Setter, semuanya di KT Customized (F2), Check 2/Data 6/Text 2" (dihitung di DB pristine v5) | (commit ini) |
 | 5f. G1E-3 penjaga seed v5 (K-M5-28) | kode di working tree, menunggu build dan `seed-docs` ulang | |
@@ -66,4 +66,14 @@ Butir:
 
 ## Lingkungan
 
-(diisi)
+- Build dan uji di worktree pribadi `target/wt-g1b` (detached HEAD) dengan target dir `target/wt-g1b-target`
+  (symlink `target/wt-g1b/target`, supaya `scripts/ci.sh` di worktree menemukan `target/debug/karat`); `var` worktree
+  = symlink ke `var/` utama. Edit dan commit dari working tree utama lewat `commit-own.sh`.
+- DB pribadi `karat_m5g1b` (+ `karat_m5g1b_pristine` dari `fixtures/snapshot.sql.gz`, cocok `pristine-v5.sums`),
+  `var/sites-karat_m5g1b`, Karat pribadi 19512 (`KARAT_JOBS_BACKEND=inline`, bind 127.0.0.1 dan ::1 untuk spec).
+- Insiden 13.47 WIB: patch `--patch` commit `4981e33` dibangkitkan dari `git diff THIRD_PARTY_NOTICES.md` sesudah
+  G1-fix menambah hunk bagian zxcvbn di working tree, sehingga hunk G1-fix ikut ter-commit. Dibalik di HEAD saja
+  oleh `073a3bb` (index sementara; working tree tidak disentuh, hunk G1-fix kembali belum di-commit milik G1-fix).
+  Sesudahnya patch berkas bersama disaring per hunk (penyaring di scratch tahap, menolak hunk tanpa penanda).
+- Pesan commit `54f65f5` keliru menyebut FR-DESK-8 (FR itu milik S13); FR yang tepat untuk K-M5-19 tidak ada
+  (S-HTTP-02, method D-4 umum).
