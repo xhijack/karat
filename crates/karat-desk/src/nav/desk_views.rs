@@ -156,8 +156,6 @@ async fn linked_permitted(ctx: &mut Ctx, doctype: &str, name: &str) -> FrappeRes
     match karat_perm::has_permission(ctx, HasPerm::new(doctype, "read").name(name).quiet()).await {
         Ok(v) => Ok(v),
         Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
-            // STUB S-DESK-05: tanda sinkron registri saja. Lokasi ini menunggu agen gerbang G2 mencabutnya dari baris
-            // multi-tahap S-DESK-05 (M5-D22 a, handoff-s09 bagian "Registri"); cabangnya sudah nyata.
             ctx.absorb_pending_message(&mut e);
             if doctype == "Dashboard Chart" {
                 ctx.clear_last_message();

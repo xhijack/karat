@@ -144,8 +144,6 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
             // D-4 dari dalam insert tetap fail-closed (bukan galat upstream).
             Err(e) if e.exc == ExcType::NotImplementedError => return Err(e),
             Err(e) => {
-                // STUB S-DOC-17: tanda sinkron registri saja. Lokasi ini menunggu agen gerbang G2 mencabutnya dari
-                // baris multi-tahap S-DOC-17 (M5-D22 a, handoff-s09 bagian "Registri"); cabangnya sudah nyata.
                 // M5 S9 (S-DOC-17 dipecah): `except Exception: del frappe.local.message_log[messages:];
                 // doc.log_error("Error Attaching File")` (`model/document.py:Document.log_error` ->
                 // `frappe.log_error(title, reference_doctype, reference_name)`), lalu simpan dokumen tetap berhasil.

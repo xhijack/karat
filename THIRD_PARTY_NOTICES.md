@@ -168,6 +168,10 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
   (data Unicode 16.0.0, Unicode License v3) di `crates/karat-zxcvbn/data/unicode.json` dan tabel casing
   `str.islower`/`str.isupper`/`str.lower` (`Objects/unicodectype.c`, `Objects/unicodeobject.c:handle_capital_sigma`;
   data Unicode 16.0.0, Unicode License v3) di `crates/karat-zxcvbn/data/unicode_case.json` (G1-fix M5, G1D-1).
+- tambahan gelombang 2 M5 (diterapkan G2, K-M5-27): rentang predikat `str.isalpha`/`str.isdecimal`/`str.isdigit`/
+  `str.isnumeric` CPython 3.14.8 (data Unicode 16.0.0, Unicode License v3) di `crates/karat-core/data/unicode_tables.rs`
+  (S13), dan tabel `CASEFOLD_SPECIAL` hasil `str.casefold()`/`str.lower()` CPython 3.14.8 (data Unicode 16.0.0,
+  Unicode License v3) di `crates/karat-desk/src/user_admin/permission_manager.rs` (S15).
 
 Ringkasan perubahan (PSF License Version 2 butir 3): perilaku di atas ditulis ulang dalam Rust; yang dipertahankan
 hanya keluaran, urutan, dan teks galat yang terlihat dari luar, dan tidak ada kode C atau Python CPython yang
@@ -597,7 +601,8 @@ Tidak butuh bagian tersendiri:
   timeout 30 detik, berkas kunci tidak di-unlink) di `crates/karat-core/src/config.rs` (S5 M5); tidak ada kode yang
   diterjemahkan. Versi dan lisensi dikoreksi G1-fix-b dari catatan lama "3.x (Unlicense)" (review G1 G1C-2, K-M5-26).
 - RQ 2.6.1 (BSD-2-Clause), croniter 6.0.0 (MIT), markdown2 2.5.5 (MIT), python-dateutil 2.9.0 dan sqlparse: bagian
-  ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat bagian "Notice" handoff masing-masing.
+  ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat bagian "Notice" handoff masing-masing. RQ dan croniter
+  diterapkan G2 (bagian di akhir berkas), bersama pytz 2025.2 (daftar nama zona S15).
 - Kode feedback `frappe/utils/password_strength.py` yang diturunkan Frappe dari sans-serif/python-zxcvbn sudah tercakup
   notice Frappe di atas (Karat mem-port berkas Frappe itu, bukan repo sans-serif); lisensi repo sans-serif adalah MIT
   dengan pemegang hak cipta Dropbox, Inc., sama dengan zxcvbn Dropbox di bawah.
@@ -1510,3 +1515,92 @@ Perubahan oleh Karat: daftar diubah dari modul Python zxcvbn-python ke JSON berp
 dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`). Berkas
 keterangan per berkas data (asal dan klasifikasi lisensi usulan itu, tanpa memutuskan) ada di
 `crates/karat-zxcvbn/data/README.md` (G1-fix M5).
+
+## RQ 2.6.1 (`crates/karat-jobs/src/queue.rs`, `worker.rs`, `lua/*.lua`, M5 S10)
+
+Perilaku antrean, registri job (started/finished/failed), TTL, dan teks status yang terlihat dari luar ditiru
+(`Queue.enqueue_call`/`push_job_id`, `dequeue_any`, teks `exc_info` "Moved to FailedJobRegistry, due to
+AbandonedJobError"); tidak ada kode RQ yang disalin. Teks disalin dari `rq-2.6.1.dist-info/licenses/LICENSE` di image
+oracle `karat-oracle:v16.63.1` (`License-Expression: BSD-2-Clause`; diperiksa ulang G2 M5):
+
+```text
+Copyright 2012 Vincent Driessen. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+   1. Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY VINCENT DRIESSEN ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL VINCENT DRIESSEN OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The views and conclusions contained in the software and documentation are those
+of the authors and should not be interpreted as representing official policies,
+either expressed or implied, of Vincent Driessen.
+```
+
+## croniter 6.0.0 (`crates/karat-jobs/src/cron.rs`, M5 S11)
+
+Ekspresi cron 5/6/7 kolom dan perhitungan jadwal berikutnya diterjemahkan dekat dari croniter 6.0.0; korpus emas
+`crates/karat-jobs/tests/data/croniter.v6.0.0.json` dibangkitkan dari pustaka yang terpasang di image oracle. Teks
+disalin dari `croniter-6.0.0.dist-info/LICENSE` di image oracle `karat-oracle:v16.63.1` (`License: MIT License`;
+diperiksa ulang G2 M5):
+
+```text
+Copyright (C) 2010-2012 Matsumoto Taichi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## pytz 2025.2 (`crates/karat-desk/data/common_timezones.txt`, M5 S15)
+
+Hanya daftar nama `pytz.common_timezones` (433 nama zona, berasal dari basis data zona IANA yang berdomain publik)
+yang disalin, untuk `frappe.core.doctype.user.user.get_timezones`; tidak ada kode pytz. Teks dari
+`pytz-2025.2.dist-info/LICENSE.txt` di image oracle `karat-oracle:v16.63.1` (MIT); alamat email di baris copyright
+asli tidak disalin ke repo (K-M5-2):
+
+```text
+Copyright (c) 2003-2019 Stuart Bishop
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
