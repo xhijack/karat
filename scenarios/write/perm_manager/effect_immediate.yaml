@@ -1,0 +1,70 @@
+# Efek langsung Role Permission Manager dan role User (M5 S17, FR-DESK-9; docs/m5/users.md 2.5, acceptance 2): User
+# baru ber-role KT Manager (tanpa aturan izin) login di langkah ber-Cookie eksplisit; KT Perm Target 403. Administrator
+# permission_manager.add (KT Manager level 0) -> request berikutnya User itu 200 tanpa login ulang (clear_cache
+# doctype + cache role per user). Role KT Manager dicabut dari User lewat REST PUT -> 403 lagi (clear_cache(user),
+# Has Role). Karat dulu 501 (S-DOC-12 controller User). reset: menulis User, Custom DocPerm, Permission Log, Sessions,
+# Activity Log, Has Role.
+name: write/perm_manager/effect_immediate
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert User ber-role KT Manager
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-eff@example.com, first_name: "S17 Efek", send_welcome_email: 0, new_password: "Karat#Test1-S17", roles: [{ role: KT Manager }, { role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type"]
+
+  - name: login User (sesi kedua)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s17=1" }
+      json: { usr: s17-eff@example.com, pwd: "Karat#Test1-S17" }
+    expect_same: [status, body]
+    capture:
+      esid: { path: cookies.sid, secret: ESID }
+
+  - name: KT Perm Target ditolak sebelum aturan
+    request:
+      method: GET
+      path: /api/resource/KT Perm Target
+      headers: { Cookie: "sid=${esid}" }
+    expect_same: [status, body]
+
+  - name: tambah aturan KT Manager level 0
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.add
+      headers: { Origin: "${origin}" }
+      form: { parent: KT Perm Target, role: KT Manager, permlevel: "0" }
+    expect_same: [status, body]
+
+  - name: KT Perm Target terbaca tanpa login ulang
+    request:
+      method: GET
+      path: /api/resource/KT Perm Target
+      headers: { Cookie: "sid=${esid}" }
+    expect_same: [status, body]
+
+  - name: cabut role KT Manager dari User
+    request:
+      method: PUT
+      path: /api/resource/User/s17-eff@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: KT User }] }
+    expect_same: [status, "body.data.roles", "body.data.user_type"]
+
+  - name: KT Perm Target ditolak lagi
+    request:
+      method: GET
+      path: /api/resource/KT Perm Target
+      headers: { Cookie: "sid=${esid}" }
+    expect_same: [status, body]

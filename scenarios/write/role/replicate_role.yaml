@@ -1,0 +1,34 @@
+# Role.replicate_role (M5 S17, FR-DESK-9; docs/m5/users.md W5, role.js): run_doc_method replicate_role(cur_role,
+# new_role): only_for System Manager, insert Role baru, lalu setiap aturan get_permissions(role=cur_role)
+# (permissions.py:get_all_perms) -> setup_custom_perms(parent) + insert Custom DocPerm salinan ber-role baru. Role yang
+# sudah ada -> frappe.errprint("Role {new_role} already exist.") (masuk exc respons, message None). Karat: method sudah
+# di-port di karat-doc (role.rs) tetapi run_doc_method belum meneruskan argumen ke method controller dan
+# rest/mod.rs:controller_attr belum mengenal Role (S-HTTP-21 a, permintaan 4 handoff-s17). reset: menulis Role,
+# Custom DocPerm, Permission Log.
+name: write/role/replicate_role
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: replicate_role KT User -> S17 KT Salinan
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "new_role": "S17 KT Salinan"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT Salinan'", columns: [name, role_name, desk_access, disabled, is_custom] }
+      - { table: tabCustom DocPerm, where: "role = 'S17 KT Salinan'", columns: [parent, role, permlevel, read, write, create, submit, cancel, amend, report, export, import, share, print, email, if_owner] }
+
+  - name: replicate_role ke role yang sudah ada (errprint)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "new_role": "S17 KT Salinan"}' }
+    expect_same: [status, body]

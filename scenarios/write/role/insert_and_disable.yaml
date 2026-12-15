@@ -1,0 +1,89 @@
+# Role insert dan nonaktif (M5 S17, FR-DESK-9; docs/m5/users.md W5): frappe.client.insert Role (autoname
+# field:role_name, after_insert hdel roles Administrator), User ber-role itu, lalu set_value disabled 1:
+# role.py:validate -> disable_role -> remove_roles (DELETE Has Role semua parenttype + frappe.clear_cache()).
+# Role standar tidak bisa dinonaktifkan; Guest desk_access 1 dikembalikan 0 (set_desk_properties). Has Role tidak bisa
+# di-insert berdiri sendiri lewat HTTP (frappe.client.insert child tanpa parenttype/parentfield ditolak; dengan
+# parenttype baris ditambahkan ke induk tanpa before_insert), jadi has_role.py:before_insert hanya diuji DB
+# (karat_doc user/db_tests.rs:role_disable_dan_has_role_db). Karat dulu 501 (S-DOC-12 controller Role). reset: menulis Role, User, Has Role, DocShare, Notification Settings, Contact.
+name: write/role/insert_and_disable
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert Role baru
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Role, role_name: S17 Role Nonaktif, desk_access: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 Role Nonaktif'" }
+
+  - name: User ber-role baru
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-rdis@example.com, first_name: "S17 Rdis", send_welcome_email: 0, roles: [{ role: S17 Role Nonaktif }, { role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type"]
+
+  - name: get_users_with_role (pemegang terlihat)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
+      headers: { Origin: "${origin}" }
+      form: { role: S17 Role Nonaktif }
+    expect_same: [status, body]
+
+  - name: nonaktifkan Role (Has Role dibuang)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Role, name: S17 Role Nonaktif, fieldname: disabled, value: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabHas Role, where: "role = 'S17 Role Nonaktif'" }
+      - { table: tabHas Role, where: "parent = 's17-rdis@example.com'", columns: [role, parenttype] }
+
+  - name: get_users_with_role sesudah nonaktif (kosong)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_users_with_role
+      headers: { Origin: "${origin}" }
+      form: { role: S17 Role Nonaktif }
+    expect_same: [status, body]
+
+  - name: Role standar tidak bisa dinonaktifkan
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Role, name: System Manager, fieldname: disabled, value: 1 }
+    expect_same: [status, body]
+
+  - name: Guest desk_access dikembalikan 0
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Role, name: Guest, fieldname: desk_access, value: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'Guest'", columns: [name, desk_access, disabled] }
+
+  - name: Has Role tanpa parenttype lewat frappe.client.insert ditolak (child)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Has Role, parent: s17-rdis@example.com, role: KT User }
+    expect_same: [status, body]

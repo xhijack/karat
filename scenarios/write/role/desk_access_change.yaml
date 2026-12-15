@@ -1,0 +1,59 @@
+# Perubahan desk_access Role (M5 S17, FR-DESK-9; docs/m5/users.md W5): role.py:on_update has_value_changed
+# ("desk_access") -> update_user_type_on_change: pemegang role yang user_type-nya belum sesuai dievaluasi ulang
+# (User.set_system_user, save bila berubah). User dengan role lain ber-desk_access tetap System User. Karat dulu 501
+# (S-DOC-12 controller Role). reset: menulis Role, User, Has Role, DocShare, Notification Settings, Contact.
+name: write/role/desk_access_change
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert Role ber-desk_access
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Role, role_name: S17 Role Desk, desk_access: 1 }
+    expect_same: [status, body]
+
+  - name: User hanya ber-role baru (System User)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-desk1@example.com, first_name: "S17 Desk Satu", send_welcome_email: 0, roles: [{ role: S17 Role Desk }] }
+    expect_same: [status, "body.message.name", "body.message.user_type"]
+
+  - name: User ber-role baru dan KT User (System User)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-desk2@example.com, first_name: "S17 Desk Dua", send_welcome_email: 0, roles: [{ role: S17 Role Desk }, { role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.user_type"]
+
+  - name: cabut desk_access (pemegang tunggal menjadi Website User)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Role, name: S17 Role Desk, fieldname: desk_access, value: 0 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, where: "name like 's17-desk%'", columns: [name, user_type] }
+
+  - name: pasang desk_access lagi (System User)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: Role, name: S17 Role Desk, fieldname: desk_access, value: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser, where: "name like 's17-desk%'", columns: [name, user_type] }
