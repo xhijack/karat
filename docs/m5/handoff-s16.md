@@ -14,7 +14,8 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff (bagian Progres) | selesai | (commit ini) |
+| Kerangka handoff (bagian Progres) | selesai | 320708f |
+| Skenario `read/customize/helpers` (shared; self-check oracle hidup 24/24 lulus, Karat 501 S-HTTP-02) | skenario siap, kode belum | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
