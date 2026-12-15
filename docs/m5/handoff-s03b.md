@@ -15,7 +15,8 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | O4 di runner: request dan langkah realtime, login, reset (koneksi admin per sisi), snapshot dbdiff, `dbdiff_end`, logout teardown, sesi property serentak; `Options::serial_sides`, `--serial-sides`/`DIFFTEST_SERIAL_SIDES`; ringkasan `sides_mode`/`concurrent_steps`; uji unit runner (`o4_*`) dan `tests/runner_o4.rs` (`cargo test -p karat-difftest` 273+6+5+... lulus di worktree HEAD `92b41d4` + berkas S3b) | selesai | `6c7dc14` |
 | Baris `owners.tsv` S3b `scripts/ci-parallel-test.sh` (ORCH atas izin prompt; berkas tanpa pemilik gel. 2) | selesai | `0160f74` |
 | `scripts/ci.sh`: `difftest:sisi` (`sides_history`), G1B-5 (`check_roundtrip_base`, `roundtrip_base_history`), tahap latar `rust-db` O8 (`heavy_test_plan`, `rust_cargo_test`, `stage_rust-db`, `ci_db_test_env`), durasi sendiri tahap latar `latar:<tahap>` (`timed_pair_stage`), self-test pagar E2E `target-kind-selftest.ts` di tahap rust (permintaan ORCH); hunk `DIFFTEST_SERIAL_SIDES` di `scripts/difftest.sh`; `scripts/ci-parallel-test.sh` kasus 9 dan 5f (125 lulus); `docs/difftest.md` bagian "Konkurensi sisi A/B (O4, M5 tahap S3b)" | selesai | `0378f44` |
-| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | belum | |
+| Resume 15 Des: uji O4 diulang di HEAD `f943eed` (worktree `target/wt-s3b`): `runner_o4` 5/0, `runner::tests::o4_` 4/0, `scripts/ci-parallel-test.sh` 125/0; rencana run bagian 4 (206 skenario, `--property 1000`, backend antrean Karat `redis` + `karat worker` sesuai peralihan S10 `658f1a7`) | selesai | (commit ini) |
+| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: slot `oe` ditunggu (percobaan 1 kode 3, lihat Lingkungan) | |
 
 ## Pengukuran tahap `rust` vs `e2e-oracle` (G1, `target/ci/history.tsv`)
 
@@ -96,6 +97,26 @@ Semantik O4 yang perlu diketahui tahap lain:
 S3b tidak menambah skenario (harness; plan bagian 3.2 S3b). Tidak ada skenario `reset`/`ddl` milik S3b untuk jendela G2.
 Permintaan jendela G2 (plan bagian 3.3 G2 "O4 (S3b) diukur dan diuji flake di jendela"): bagian 6.
 
+## 4. Gerbang flake tahap: OE + Karat pribadi `--repeat 3`
+
+Syarat selesai plan bagian 3.2 S3b: oracle vs Karat terhadap OE + Karat pribadi `--repeat 3` stabil, dengan O4 aktif
+dan dengan `DIFFTEST_SERIAL_SIDES=1`. Rencana (15 Des, HEAD `f943eed`):
+
+- Binary `karat` dan `karat-difftest` dari worktree bersih `target/wt-s3b` (HEAD, `CARGO_TARGET_DIR=target/wt-s3b-target`),
+  disalin ke scratch; skenario dan `docs/deviations.md` dari worktree yang sama.
+- OE `s27` (`SANDBOX_DB=karat_m5s27_oe`, 19727/19827/19927) lewat prosedur handoff-s02 "Prosedur OE terbukti", `worker`
+  (job oracle), penjaga detak tiap 4 menit. Karat pribadi 19327 (`KARAT_DB_MAX_CONNECTIONS=4`, `KARAT_JOBS_BACKEND=redis`
+  + `karat worker`, log keduanya satu berkas `O_APPEND` untuk H5 seperti `scripts/difftest.sh`).
+- Sebelum setiap mode: `reset-db` kedua DB dari `karat_m5s27_pristine` (cocok `fixtures/pristine-v5.sums`), cache OE dan
+  prefix Redis Karat dikosongkan, Karat dinyalakan ulang.
+- Pilihan: 206 skenario `--only-exact` dari `auth/`, `desk/*.yaml`, `desk/limited/`, `read/perm/`, `write/{delete,file,
+  harness,jobs,lifecycle,naming,validate}/` tanpa 5 skenario ber-langkah `realtime` (OE tidak menyajikan `/socket.io` di
+  port HTTP-nya, jadi sisi oracle selalu gagal; bagian 6), ditambah `--property 1000` (sesi property), `--milestone M4`,
+  `--karat-log` (atribusi H5 per sisi). Pilihan ini memuat semua jalur O4 kecuali realtime: request, login setup,
+  reset `isolation: reset` (termasuk `ddl: true` `write/harness/ddl_*`), snapshot/akhir dbdiff, tunggu antrean kedua
+  sisi (OE `LLEN`/`ZCARD`, Karat `<db>|karat:jobs:*`), logout teardown, sesi property.
+- Stabil = setiap skenario memberi status dan langkah gagal yang sama di ketiga putaran dan di kedua mode.
+
 ## Registri
 
 Tidak ada baris `docs/stubs.md` atau `docs/deviations.md` yang berubah (harness; perilaku Karat tidak berubah).
@@ -110,3 +131,12 @@ Tidak ada port perilaku Frappe (harness). Rujukan perilaku yang membatasi O4: `f
 -> `frappe/sessions.py:Session.start` (login paralel Administrator ke oracle yang sama di self-check bisa 500, jadi
 self-check tetap berurutan; ci.md 6.1 butir 9) dan `realtime/index.js` (socket.io oracle per proses; latensi langkah
 realtime di bawah perebutan CPU dinilai gerbang flake, K-G2-10).
+
+## Lingkungan
+
+- 14 Des malam (agen S3b sebelumnya): tiga percobaan `oracle-sandbox.sh serve` (±21.00-21.41 WIB) gagal kode 3, kedua
+  slot `oe` dipegang OE S9 dan S14; run terputus batas pemakaian sebelum OE didapat.
+- 15 Des (resume): `ensure_pristine_db karat_m5s27_pristine` cocok `pristine-v5.sums`; `FORCE=1 karat-env.sh` untuk
+  `karat_m5s27`. Percobaan `serve` 1 (08.25-08.40 WIB) kode 3: slot dipegang OE S15 dan S14 (sejak 08.23/08.24);
+  percobaan 2 mulai 08.40. Disk root 8,6 GB, `/home` 39 GB bebas; worktree dan target `target/wt-s3b{,-target}` dipakai
+  ulang (tanpa target dir baru).
