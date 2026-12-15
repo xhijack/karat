@@ -11,7 +11,8 @@
 //!
 //! Juga body mentah `RequestBody` (M3-D11) yang disimpan pipeline di `ctx.ext`.
 //!
-//! Tanpa `KARAT_TEST_SITES` uji dilewati. Tabel `karat_probe` dibuat bila belum ada.
+//! Tanpa `KARAT_TEST_SITES` uji dilewati. Tabel `karat_probe` dibuat di awal uji yang memakainya dan dibuang di
+//! akhirnya, juga bila uji gagal ([`with_probe`], K-M5-17).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -23,6 +24,7 @@ use karat_core::{BoxFuture, CacheKind, Ctx, ExcType, FrappeResult, Value};
 use karat_http::{
     AppConfig, AppState, Args, MethodResult, MethodSpec, Registry, SessionLayer, WebMatch,
 };
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -155,17 +157,48 @@ async fn setup() -> Option<(AppState, axum::Router)> {
         ..AppConfig::default()
     };
     let state = AppState::new(config, reg).unwrap();
-    let site = state.sites.get(SITE).await.unwrap();
-    let mut conn = site.pool.acquire().await.unwrap();
-    karat_db::execute_conn(
-        &mut conn,
-        "create table if not exists karat_probe (id varchar(140) primary key)",
-        &[],
-    )
-    .await
-    .unwrap();
     let router = karat_http::app(state.clone(), Vec::new());
     Some((state, router))
+}
+
+/// Uji biner ini yang memakai tabel probe berjalan bergantian, supaya `DROP` satu uji tidak memotong uji lain.
+static PROBE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` hanya ada selama `body` berjalan. Tabel dibuat lewat koneksi lepas
+/// sebelum `body`, lalu dibuang sesudahnya, juga bila `body` panik (`body` berjalan sebagai task tersendiri; paniknya
+/// diteruskan sesudah `DROP`). Dengan begitu DB uji (`karat_citest` di tahap `rust` `scripts/ci.sh`) tidak menyisakan
+/// tabel di luar pristine, yang membuat `plan_reset` jatuh ke impor penuh (`restore:cadangan`). `lock_wait_timeout`
+/// sesi DDL 30 detik: transaksi yang tertinggal karena panik menggagalkan `DROP`, bukan membuatnya macet. Job
+/// after-commit uji ini selesai sebelum respons, jadi tidak ada penulis probe yang tersisa sesudah `body`.
+async fn with_probe<F>(state: &AppState, body: F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let _turn = PROBE_LOCK.lock().await;
+    let site = state.sites.get(SITE).await.unwrap();
+    let mut ddl = karat_db::detached::pool(&site)
+        .acquire()
+        .await
+        .unwrap()
+        .detach();
+    for sql in [
+        "set session lock_wait_timeout = 30",
+        "create table if not exists karat_probe (id varchar(140) primary key)",
+    ] {
+        karat_db::execute_conn(&mut ddl, sql, &[]).await.unwrap();
+    }
+    let outcome = tokio::spawn(body).await;
+    let dropped = karat_db::execute_conn(&mut ddl, "drop table if exists karat_probe", &[]).await;
+    if let Err(e) = outcome {
+        if let Err(d) = &dropped {
+            eprintln!("karat_probe tidak terbuang sesudah uji gagal: {d}");
+        }
+        match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    dropped.unwrap();
 }
 
 async fn exists(state: &AppState, id: &str) -> bool {
@@ -214,13 +247,16 @@ async fn job_setelah_commit_sebelum_respons() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let id = unique("ac-post");
-    assert_eq!(call(&router, "POST", &format!("id={id}")).await, 200);
-    assert!(exists(&state, &id).await);
-    assert!(
-        exists(&state, &format!("{id}-job")).await,
-        "job harus sudah jalan saat respons diterima dan melihat commit request"
-    );
+    with_probe(&state.clone(), async move {
+        let id = unique("ac-post");
+        assert_eq!(call(&router, "POST", &format!("id={id}")).await, 200);
+        assert!(exists(&state, &id).await);
+        assert!(
+            exists(&state, &format!("{id}-job")).await,
+            "job harus sudah jalan saat respons diterima dan melihat commit request"
+        );
+    })
+    .await;
 }
 
 /// GET di-rollback: antrean tertunda dibuang, job tidak jalan. (Epoch tidak dibandingkan sama: bus Redis proses ini
@@ -231,13 +267,16 @@ async fn get_dirollback_job_dibuang() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let id = unique("ac-get");
-    assert_eq!(
-        call(&router, "GET", &format!("id={id}&invalidate=1")).await,
-        200
-    );
-    assert!(!exists(&state, &id).await);
-    assert!(!exists(&state, &format!("{id}-job")).await);
+    with_probe(&state.clone(), async move {
+        let id = unique("ac-get");
+        assert_eq!(
+            call(&router, "GET", &format!("id={id}&invalidate=1")).await,
+            200
+        );
+        assert!(!exists(&state, &id).await);
+        assert!(!exists(&state, &format!("{id}-job")).await);
+    })
+    .await;
 }
 
 /// Commit di tengah handler lalu error: job sebelum commit jalan, job sesudahnya dibuang, `after_rollback` jalan.
@@ -247,26 +286,29 @@ async fn commit_di_tengah_lalu_gagal() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let _guard = EPOCH_LOCK.lock().await;
-    let id = unique("ac-chain");
-    let before = www_epoch(&state).await;
-    assert_eq!(
-        call(&router, "POST", &format!("id={id}&chain=1&fail=1")).await,
-        417
-    );
-    assert!(exists(&state, &id).await, "commit di tengah handler tetap");
-    assert!(
-        exists(&state, &format!("{id}-job")).await,
-        "job sebelum commit jalan"
-    );
-    assert!(
-        !exists(&state, &format!("{id}-job2")).await,
-        "job sesudah commit dibuang"
-    );
-    assert!(
-        www_epoch(&state).await > before,
-        "after_rollback dijalankan"
-    );
+    with_probe(&state.clone(), async move {
+        let _guard = EPOCH_LOCK.lock().await;
+        let id = unique("ac-chain");
+        let before = www_epoch(&state).await;
+        assert_eq!(
+            call(&router, "POST", &format!("id={id}&chain=1&fail=1")).await,
+            417
+        );
+        assert!(exists(&state, &id).await, "commit di tengah handler tetap");
+        assert!(
+            exists(&state, &format!("{id}-job")).await,
+            "job sebelum commit jalan"
+        );
+        assert!(
+            !exists(&state, &format!("{id}-job2")).await,
+            "job sesudah commit dibuang"
+        );
+        assert!(
+            www_epoch(&state).await > before,
+            "after_rollback dijalankan"
+        );
+    })
+    .await;
 }
 
 /// Commit di tengah handler lalu sukses: kedua job jalan.
@@ -276,13 +318,16 @@ async fn commit_di_tengah_lalu_sukses() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let id = unique("ac-chain-ok");
-    assert_eq!(
-        call(&router, "POST", &format!("id={id}&chain=1")).await,
-        200
-    );
-    assert!(exists(&state, &format!("{id}-job")).await);
-    assert!(exists(&state, &format!("{id}-job2")).await);
+    with_probe(&state.clone(), async move {
+        let id = unique("ac-chain-ok");
+        assert_eq!(
+            call(&router, "POST", &format!("id={id}&chain=1")).await,
+            200
+        );
+        assert!(exists(&state, &format!("{id}-job")).await);
+        assert!(exists(&state, &format!("{id}-job2")).await);
+    })
+    .await;
 }
 
 /// Job gagal: tulisannya di-rollback, respons tetap 200, request tetap commit.
@@ -292,16 +337,19 @@ async fn job_gagal_tidak_mengubah_respons() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let id = unique("ac-jobfail");
-    assert_eq!(
-        call(&router, "POST", &format!("id={id}&job_fail=1")).await,
-        200
-    );
-    assert!(exists(&state, &id).await);
-    assert!(
-        !exists(&state, &format!("{id}-job")).await,
-        "tulisan job gagal di-rollback"
-    );
+    with_probe(&state.clone(), async move {
+        let id = unique("ac-jobfail");
+        assert_eq!(
+            call(&router, "POST", &format!("id={id}&job_fail=1")).await,
+            200
+        );
+        assert!(exists(&state, &id).await);
+        assert!(
+            !exists(&state, &format!("{id}-job")).await,
+            "tulisan job gagal di-rollback"
+        );
+    })
+    .await;
 }
 
 /// Invalidasi setelah commit menaikkan epoch L1.
@@ -311,14 +359,17 @@ async fn invalidasi_setelah_commit() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let _guard = EPOCH_LOCK.lock().await;
-    let id = unique("ac-inv");
-    let before = www_epoch(&state).await;
-    assert_eq!(
-        call(&router, "POST", &format!("id={id}&invalidate=1")).await,
-        200
-    );
-    assert!(www_epoch(&state).await > before);
+    with_probe(&state.clone(), async move {
+        let _guard = EPOCH_LOCK.lock().await;
+        let id = unique("ac-inv");
+        let before = www_epoch(&state).await;
+        assert_eq!(
+            call(&router, "POST", &format!("id={id}&invalidate=1")).await,
+            200
+        );
+        assert!(www_epoch(&state).await > before);
+    })
+    .await;
 }
 
 /// `run_ready` langsung: job yang meng-enqueue job lain diproses FIFO di `Ctx` barunya sendiri.
@@ -328,45 +379,48 @@ async fn job_berantai_fifo() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let site = state.sites.get(SITE).await.unwrap();
-    let settings = karat_db::singles::get_detached(&site, "System Settings")
-        .await
-        .unwrap();
-    let head = karat_core::RequestHead::new(
-        "POST",
-        "/api/method/x",
-        None,
-        axum::http::HeaderMap::new(),
-        None,
-    );
-    let mut ctx = Ctx::new(
-        site.clone(),
-        head,
-        Arc::new(karat_core::SystemClock),
-        settings,
-    );
-    let id = unique("ac-nested");
-    let inner = id.clone();
-    ctx.db.after_commit(AfterCommit::Job(Job::new(
-        "frappe.karat_test.outer",
-        "Guest",
-        move |ctx: &mut Ctx| {
-            Box::pin(async move {
-                insert_probe(ctx, &inner).await?;
-                ctx.db.after_commit(probe_job(
-                    format!("{inner}-inner"),
-                    Some(inner.clone()),
-                    false,
-                ));
-                Ok(())
-            }) as BoxFuture<'_, FrappeResult<()>>
-        },
-    )));
-    ctx.db.commit_and_chain().await.unwrap();
-    karat_http::after_commit::run_ready(&mut ctx, &karat_http::after_commit::job_ctx).await;
-    assert!(exists(&state, &id).await);
-    assert!(exists(&state, &format!("{id}-inner")).await);
-    assert_eq!(ctx.db.after_commit_queue().ready_len(), 0);
+    with_probe(&state.clone(), async move {
+        let site = state.sites.get(SITE).await.unwrap();
+        let settings = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let head = karat_core::RequestHead::new(
+            "POST",
+            "/api/method/x",
+            None,
+            axum::http::HeaderMap::new(),
+            None,
+        );
+        let mut ctx = Ctx::new(
+            site.clone(),
+            head,
+            Arc::new(karat_core::SystemClock),
+            settings,
+        );
+        let id = unique("ac-nested");
+        let inner = id.clone();
+        ctx.db.after_commit(AfterCommit::Job(Job::new(
+            "frappe.karat_test.outer",
+            "Guest",
+            move |ctx: &mut Ctx| {
+                Box::pin(async move {
+                    insert_probe(ctx, &inner).await?;
+                    ctx.db.after_commit(probe_job(
+                        format!("{inner}-inner"),
+                        Some(inner.clone()),
+                        false,
+                    ));
+                    Ok(())
+                }) as BoxFuture<'_, FrappeResult<()>>
+            },
+        )));
+        ctx.db.commit_and_chain().await.unwrap();
+        karat_http::after_commit::run_ready(&mut ctx, &karat_http::after_commit::job_ctx).await;
+        assert!(exists(&state, &id).await);
+        assert!(exists(&state, &format!("{id}-inner")).await);
+        assert_eq!(ctx.db.after_commit_queue().ready_len(), 0);
+    })
+    .await;
 }
 
 /// `RequestBody`: body mentah tersedia di handler tanpa mengubah `form_dict`.

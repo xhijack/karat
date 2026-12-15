@@ -27,7 +27,7 @@ Butir:
 | Kerangka handoff | selesai | (commit ini) |
 | 1. K-M5-19 `get_country_timezone_info` | selesai: self-check oracle hidup `--repeat 2` 6 PASS; oracle vs Karat 3 PASS, 0 baris D-4; respons byte-identik (sha256 sama); spec `desk-password.spec.ts` TARGET=karat 1 passed, 0 baris `Karat M1:` | (commit ini) |
 | 2. K-M5-8 `Atom::Tuple` | selesai di `registry.rs` (uji `tuple_atau_none_seperti_pydantic`; perilaku oracle dicek ulang 15 Des 13.40 WIB, lihat Registri); pemakaian di `password_policy.rs` menunggu G1-fix (Permintaan lintas tahap 1) | (commit ini) |
-| 3. K-M5-17 tabel probe | belum | |
+| 3. K-M5-17 tabel probe | kode selesai: `with_probe` di keempat uji (buat lewat koneksi lepas, `DROP` sesudah badan, juga bila panik; uji `tabel_probe_dibuang_walau_uji_panik`); `lock_db` 3, `detached_db` 4, `after_commit` 8, `db_pipeline` 3 lulus di `karat_m5g1b`, sesudahnya 0 tabel `karat%`. `db_pipeline` memanaskan site dan satu koneksi pool di `setup_with` (tanpa itu `query_di_luar_transaksi_dihitung_dan_dicatat_lambat` gagal: hitungan query request kedua +1). Bukti `scripts/ci.sh rust`: baris berikut | (commit ini) |
 | 4a. G1A-1 `get_open_count` fieldname None | belum | |
 | 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
 | 5. G1B-1, G1C-2, G1C-3, G1D-5, G1E-2, G1E-3 | belum | |

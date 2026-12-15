@@ -7,7 +7,8 @@
 //! KARAT_TEST_SITES=$PWD/var/sites-s1 cargo test -p karat-http --test db_pipeline
 //! ```
 //!
-//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Tabel `karat_probe` dibuat bila belum ada.
+//! Tanpa `KARAT_TEST_SITES` uji ini dilewati. Tabel `karat_probe` dibuat di awal uji yang memakainya dan dibuang di
+//! akhirnya, juga bila uji gagal ([`with_probe`], K-M5-17).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -19,6 +20,7 @@ use karat_core::{BoxFuture, Ctx, ExcType, FrappeResult, Value};
 use karat_http::{
     AppConfig, AppState, Args, MethodResult, MethodSpec, Registry, SessionLayer, WebMatch,
 };
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -124,17 +126,54 @@ async fn setup_with(layer: Arc<dyn SessionLayer>) -> Option<(AppState, axum::Rou
         ..AppConfig::default()
     };
     let state = AppState::new(config, reg).unwrap();
+    // Site dan satu koneksi pool dipanaskan sebelum request pertama, seperti sebelum K-M5-17 (dulu lewat `create
+    // table`): `query_di_luar_transaksi_dihitung_dan_dicatat_lambat` menghitung query per request dan mengandaikan
+    // pool sudah punya koneksi siap sebelum request kedua.
     let site = state.sites.get(SITE).await.unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
-    karat_db::execute_conn(
-        &mut conn,
-        "create table if not exists karat_probe (id varchar(140) primary key)",
-        &[],
-    )
-    .await
-    .unwrap();
+    karat_db::execute_conn(&mut conn, "do 0", &[]).await.unwrap();
+    drop(conn);
     let router = karat_http::app(state.clone(), Vec::new());
     Some((state, router))
+}
+
+/// Uji biner ini yang memakai tabel probe berjalan bergantian, supaya `DROP` satu uji tidak memotong uji lain.
+static PROBE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// K-M5-17 (`docs/m5/decisions.md`): `karat_probe` hanya ada selama `body` berjalan. Tabel dibuat lewat koneksi lepas
+/// sebelum `body`, lalu dibuang sesudahnya, juga bila `body` panik (`body` berjalan sebagai task tersendiri; paniknya
+/// diteruskan sesudah `DROP`). Dengan begitu DB uji (`karat_citest` di tahap `rust` `scripts/ci.sh`) tidak menyisakan
+/// tabel di luar pristine, yang membuat `plan_reset` jatuh ke impor penuh (`restore:cadangan`). `lock_wait_timeout`
+/// sesi DDL 30 detik: transaksi yang tertinggal karena panik menggagalkan `DROP`, bukan membuatnya macet.
+async fn with_probe<F>(state: &AppState, body: F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let _turn = PROBE_LOCK.lock().await;
+    let site = state.sites.get(SITE).await.unwrap();
+    let mut ddl = karat_db::detached::pool(&site)
+        .acquire()
+        .await
+        .unwrap()
+        .detach();
+    for sql in [
+        "set session lock_wait_timeout = 30",
+        "create table if not exists karat_probe (id varchar(140) primary key)",
+    ] {
+        karat_db::execute_conn(&mut ddl, sql, &[]).await.unwrap();
+    }
+    let outcome = tokio::spawn(body).await;
+    let dropped = karat_db::execute_conn(&mut ddl, "drop table if exists karat_probe", &[]).await;
+    if let Err(e) = outcome {
+        if let Err(d) = &dropped {
+            eprintln!("karat_probe tidak terbuang sesudah uji gagal: {d}");
+        }
+        match e.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    dropped.unwrap();
 }
 
 async fn exists(state: &AppState, id: &str) -> bool {
@@ -174,24 +213,27 @@ async fn commit_hanya_method_tak_aman_atau_flag() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let cases = [
-        ("GET", "", false),
-        ("QUERY", "", false),
-        ("POST", "", true),
-        ("PUT", "", true),
-        ("DELETE", "", true),
-        ("GET", "&commit_flag=1", true),
-        ("POST", "&fail=1", false),
-    ];
-    for (method, extra, committed) in cases {
-        let id = unique(method);
-        let status = call(&router, method, &format!("id={id}{extra}")).await;
-        assert_eq!(
-            exists(&state, &id).await,
-            committed,
-            "{method}{extra} status {status}"
-        );
-    }
+    with_probe(&state.clone(), async move {
+        let cases = [
+            ("GET", "", false),
+            ("QUERY", "", false),
+            ("POST", "", true),
+            ("PUT", "", true),
+            ("DELETE", "", true),
+            ("GET", "&commit_flag=1", true),
+            ("POST", "&fail=1", false),
+        ];
+        for (method, extra, committed) in cases {
+            let id = unique(method);
+            let status = call(&router, method, &format!("id={id}{extra}")).await;
+            assert_eq!(
+                exists(&state, &id).await,
+                committed,
+                "{method}{extra} status {status}"
+            );
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -200,16 +242,19 @@ async fn commit_and_chain_di_tengah_get() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let id = unique("chain");
-    assert_eq!(call(&router, "GET", &format!("id={id}&chain=1")).await, 200);
-    assert!(
-        exists(&state, &id).await,
-        "tulisan sebelum commit_and_chain tersimpan"
-    );
-    assert!(
-        !exists(&state, &format!("{id}-2")).await,
-        "tulisan sesudahnya ikut rollback GET"
-    );
+    with_probe(&state.clone(), async move {
+        let id = unique("chain");
+        assert_eq!(call(&router, "GET", &format!("id={id}&chain=1")).await, 200);
+        assert!(
+            exists(&state, &id).await,
+            "tulisan sebelum commit_and_chain tersimpan"
+        );
+        assert!(
+            !exists(&state, &format!("{id}-2")).await,
+            "tulisan sesudahnya ikut rollback GET"
+        );
+    })
+    .await;
 }
 
 /// NFR-4 (temuan review DOC-8): query di luar transaksi request (koneksi lepas, cache dingin) dihitung di span
