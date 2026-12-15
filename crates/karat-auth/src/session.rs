@@ -330,6 +330,20 @@ pub async fn start(
     user_type: Option<&str>,
     full_name: Option<&str>,
 ) -> FrappeResult<Session> {
+    start_with(ctx, user, user_type, full_name, None, None).await
+}
+
+/// `Session.start(session_end, audit_user)` (`sessions.py` 295-345): sama dengan [`start`], ditambah `session_end`
+/// dan `audit_user` di data sesi sesudah `user_agent` bila terisi (`LoginManager.login_as` dari `impersonate`, M5
+/// S17).
+pub async fn start_with(
+    ctx: &mut Ctx,
+    user: &str,
+    user_type: Option<&str>,
+    full_name: Option<&str>,
+    session_end: Option<&str>,
+    audit_user: Option<&str>,
+) -> FrappeResult<Session> {
     let sid = if user == GUEST {
         GUEST_SID.to_owned()
     } else {
@@ -342,6 +356,12 @@ pub async fn start(
         "user_agent".into(),
         opt_json(ctx.request.header("user-agent")),
     );
+    if let Some(end) = session_end.filter(|e| !e.is_empty()) {
+        data.insert("session_end".into(), Json::String(end.to_owned()));
+    }
+    if let Some(audit) = audit_user.filter(|a| !a.is_empty()) {
+        data.insert("audit_user".into(), Json::String(audit.to_owned()));
+    }
     if user != GUEST {
         // Dua panggilan `now()` terpisah, urutan seperti upstream (`last_updated` lebih awal).
         let last_updated = frappe_now_str(&ctx.now()?);
@@ -870,6 +890,19 @@ fn touched(
 
 const UPDATE_SESSION_SQL: &str =
     "update `tabSessions` set `sessiondata` = ?, `lastupdate` = ? where `sid` = ?";
+
+/// `Session.set_impersonated(original_user)` (`sessions.py` 491-494): `data.impersonated_by = original_user` lalu
+/// `update(force=True)` (sesi ditulis ke DB dan cache). Tanpa sesi di `ctx.ext`: tidak melakukan apa pun.
+pub async fn set_impersonated(ctx: &mut Ctx, original_user: &str) -> FrappeResult<()> {
+    let Some(s) = ctx.ext.get_mut::<Session>() else {
+        return Ok(());
+    };
+    s.data.insert(
+        "impersonated_by".into(),
+        Json::String(original_user.to_owned()),
+    );
+    update(ctx, true).await.map(|_| ())
+}
 
 /// `Session.update(force)` di dalam request (mis. `generate_csrf_token`): tulis DB, `update_user_metadata`,
 /// commit (`commit(chain=True)`), lalu cache. Mengembalikan `True` bila DB ditulis.

@@ -5,11 +5,12 @@
 //! | `bulk_add_roles`, `bulk_remove_roles` (`@whitelist(methods=["POST"])`) | `user.py` 1791-1852 (`user_list.js:74`) |
 //! | job `_assign_roles`, `_unassign_roles` (antrean `long`, > 20 user) | `user.py` 1871-1882 |
 //! | job `create_contact` (di-enqueue `User.on_update` sesudah commit) | `user.py` 1626-1689 |
+//! | `impersonate(user, reason)` (`@whitelist(methods=["POST"])`) | `user.py` 1734-1770, `auth.py:LoginManager.impersonate` |
 //!
-//! Logika ada di [`karat_doc::user::roles`] dan [`karat_doc::contact::create_contact`]; modul ini hanya mengikat
-//! argumen HTTP dan job. Nama berkas mengikuti baris kepemilikan S17 (`impersonate` menyusul di berkas ini).
+//! Logika ada di [`karat_doc::user::roles`], [`karat_doc::contact::create_contact`], dan
+//! [`karat_auth::login::impersonate`]; modul ini mengikat argumen HTTP dan job.
 
-use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_doc::user::roles::{self, BulkOp};
 use karat_http::registry::{Atom, JobSpec};
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
@@ -87,6 +88,54 @@ fn create_contact_job<'a>(
     })
 }
 
+/// `impersonate(user, reason)`: `frappe.has_permission("User", "impersonate", doc=user, throw=True)`; Activity Log
+/// `Impersonate` (`insert(ignore_permissions=True, ignore_links=True)`); Notification Log `Alert` untuk User itu
+/// (`insert(ignore_permissions=True)`); email "Security Alert" bila Email Account keluar ada (D-4, S-AUTH-13); lalu
+/// `frappe.local.login_manager.impersonate(user)` (sesi baru User itu dengan `impersonated_by`, cookie, body
+/// `message`/`home_page`/`full_name`; hasil method None).
+fn impersonate<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let user = args.str("user").unwrap_or_default().to_owned();
+        let reason = args.str("reason").unwrap_or_default().to_owned();
+        let mut req = karat_perm::HasPerm::new("User", "impersonate");
+        req.target = karat_perm::Target::Name(&user);
+        karat_perm::has_permission_or_throw(ctx, req).await?;
+        let impersonator = ctx.user.clone();
+        let subject = format!("User {impersonator} impersonated as {user}");
+        karat_doc::activity_log::add_authentication_log(
+            ctx,
+            karat_http::AuthLog {
+                subject: &subject,
+                user: &user,
+                operation: "Impersonate",
+                status: "Success",
+            },
+        )
+        .await?;
+        let mut n = karat_doc::DocState::new_doc(ctx, "Notification Log").await?;
+        n.doc.set("for_user", Value::from(user.as_str()));
+        n.doc.set("from_user", Value::from(impersonator.as_str()));
+        n.doc.set(
+            "subject",
+            Value::from(format!(
+                "{impersonator} just impersonated as you. They gave this reason: {reason}"
+            )),
+        );
+        n.doc.set("type", Value::from("Alert"));
+        n.flags.ignore_permissions = true;
+        karat_doc::lifecycle::insert(ctx, &mut n).await?;
+        if karat_doc::user::update::outgoing_email_account_exists(ctx).await? {
+            // STUB S-AUTH-13: email "Security Alert: Your account is being impersonated" (`frappe.sendmail`) bila
+            // Email Account keluar ada.
+            return Err(FrappeError::not_implemented(
+                "impersonate: email Security Alert (Email Account keluar)",
+            ));
+        }
+        karat_auth::login::impersonate(ctx, &user).await?;
+        Ok(None)
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     let p = |name: &str| format!("{USER_PY}.{name}");
     reg.method(
@@ -105,6 +154,14 @@ pub fn register(reg: &mut Registry) {
                 Param::required("roles", STR_OR_LIST),
             ]),
     );
+    reg.method(
+        MethodSpec::new(&p("impersonate"), impersonate)
+            .methods(&["POST"])
+            .params(&[
+                Param::required("user", ParamType::Str),
+                Param::required("reason", ParamType::Str),
+            ]),
+    );
     reg.job(JobSpec::new(roles::ASSIGN_ROLES, assign_roles_job));
     reg.job(JobSpec::new(roles::UNASSIGN_ROLES, unassign_roles_job));
     reg.job(JobSpec::new(
@@ -121,13 +178,14 @@ mod tests {
     fn spesifikasi_method_dan_job() {
         let mut reg = Registry::new();
         register(&mut reg);
-        for m in ["bulk_add_roles", "bulk_remove_roles"] {
+        for m in ["bulk_add_roles", "bulk_remove_roles", "impersonate"] {
             let spec = reg.get(&format!("{USER_PY}.{m}")).unwrap();
             assert!(spec.methods.allows("POST"), "{m}");
             assert!(!spec.methods.allows("GET"), "{m}");
             assert!(!spec.allow_guest, "{m}");
-            assert!(spec.param("users").is_some() && spec.param("roles").is_some());
         }
+        let imp = reg.get(&format!("{USER_PY}.impersonate")).unwrap();
+        assert!(imp.param("user").is_some() && imp.param("reason").is_some());
         for j in [
             roles::ASSIGN_ROLES,
             roles::UNASSIGN_ROLES,

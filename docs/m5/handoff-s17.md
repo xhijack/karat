@@ -18,7 +18,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Skenario `write/user/insert_minimal`, `write/user/insert_with_role` (reset) dan bagian User `scenarios/write/dbdiff.yaml` (masker `tabUser.reset_password_key`, `tabUser Social Login.userid`, entri Version `reset_password_key`/`last_reset_password_key_generated_on`): self-check OE lulus, OE vs Karat 19317 lulus (termasuk dbdiff dan job `create_contact` di worker kedua sisi); `read/perm/website_shared` OE vs Karat lulus (langkah 2 getdoc User lewat share) | selesai | `f05f3e3` |
 | Skenario `write/user/disable_user` (sesi User lain dibuang `logout_user`, J1), `write/user/user_type_change` (`clear_sessions` force), `write/user/username_collision` (`free_username`, saran username), `write/user/errors` (email tidak sah/ganda, Administrator, 403, eskalasi role J20): self-check OE dan OE vs Karat lulus | selesai | `1f61a8e` |
 | Skenario `write/role/insert_and_disable`, `write/role/desk_access_change`, `write/perm_manager/effect_immediate` (self-check OE dan OE vs Karat lulus) dan `write/role/replicate_role` (self-check OE lulus; Karat 501 `execute_doc_method Role.replicate_role (controller)` sampai permintaan 4) | selesai (replicate_role menunggu permintaan 4) | `1013c02` |
-| Skenario baca `read/user/getdoc_user_admin` (getdoc/client.get/REST v1/v2 User lain oleh Administrator; `last_login`/`last_ip`/`last_active` user_limited dikecualikan karena bergantung urutan run) dan `read/user/getdoc_user_self` (user_limited lewat share_with_self, bentuk baris `active_sessions`): self-check OE dan OE vs Karat lulus | selesai | (commit ini) |
+| Skenario baca `read/user/getdoc_user_admin` (getdoc/client.get/REST v1/v2 User lain oleh Administrator; `last_login`/`last_ip`/`last_active` user_limited dikecualikan karena bergantung urutan run) dan `read/user/getdoc_user_self` (user_limited lewat share_with_self, bentuk baris `active_sessions`): self-check OE dan OE vs Karat lulus | selesai | `476a9b5` |
+| `impersonate(user, reason)` POST (`karat_desk::user_admin::impersonate`): izin `impersonate` User, Activity Log `Impersonate`, Notification Log `Alert`, email Security Alert D-4 (S-AUTH-13) bila Email Account keluar ada, `karat_auth::login::impersonate` (`login_as` dengan `session_end`/`audit_user` sesi lama, `session::start_with`, `session::set_impersonated` -> `impersonated_by`). Dibandingkan manual OE vs Karat 19317 (respons, cookie, Activity Log, Notification Log, `sessiondata` termasuk `full_name` Administrator yang terbawa seperti upstream): sama. Tidak ada skenario impersonate di daftar milik S17 (G3 boleh menambah) | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -56,6 +57,12 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
   COMMON_DEFAULT_KEYS}` (`frappe/defaults.py` 149-275).
 - `karat_auth::login::logout_user(ctx, user) -> FrappeResult<bool>` (`LoginManager.logout(user=...)`; `false` bila
   tidak ada login manager di `ctx.ext`). Baris owners menyebutnya hunk "logout_other".
+- `karat_auth::login::{login_as(ctx, user, session_end, audit_user), impersonate(ctx, user)}` (`auth.py` 364-373) dan
+  `post_login_with`/`make_session_with` privat (hunk login.rs kedua S17, terpisah dari hunk S-AUTH-10 S20);
+  `karat_auth::session::{start_with(.., session_end, audit_user), set_impersonated(ctx, original_user)}`
+  (`sessions.py` 295-345, 491-494; hunk session.rs "impersonate"). `session::start` tetap sebagai pembungkus.
+- `karat_doc::role::{RoleController, register, STANDARD_ROLES, remove_roles, get_users, replicate_role}`,
+  `karat_doc::has_role::{HasRoleController, register}`.
 
 ## 2. Cara uji
 
@@ -74,7 +81,9 @@ Diisi selama tahap.
 
 Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
 
-- **S-AUTH-13**: Lokasi tambah `crates/karat-doc/src/user/update.rs` (`set_new_password`: email "Security Alert"
+- **S-AUTH-13**: Lokasi tambah `crates/karat-desk/src/user_admin/impersonate.rs:impersonate` (email "Security Alert:
+  Your account is being impersonated" bila Email Account keluar ada, D-4 sebelum `login_as`) dan
+  `crates/karat-doc/src/user/update.rs` (`set_new_password`: email "Security Alert"
   bila Email Account keluar ada; `send_welcome_mail_to_user`: `welcome_email_template` dan email selamat datang bila
   Email Account keluar ada). Tanpa Email Account keluar jalurnya nyata: `OutgoingEmailError` ditangkap
   `send_password_notification` (alert berisi pesan galat, lalu Error Log berjudul "Unable to send new password

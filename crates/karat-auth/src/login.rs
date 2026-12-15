@@ -373,6 +373,17 @@ async fn force_user_to_reset_password(ctx: &mut Ctx, user: &str) -> FrappeResult
 
 /// `LoginManager.post_login` (juga untuk `login_as_guest`).
 async fn post_login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
+    post_login_with(ctx, lm, None, None).await
+}
+
+/// `LoginManager.post_login(session_end, audit_user)` (`auth.py` 175-182): `session_end`/`audit_user` diteruskan ke
+/// `make_session` (`login_as` dari `impersonate`, M5 S17).
+async fn post_login_with(
+    ctx: &mut Ctx,
+    lm: &mut LoginManager,
+    session_end: Option<&str>,
+    audit_user: Option<&str>,
+) -> FrappeResult<()> {
     let user = lm.user.clone().unwrap_or_default();
     // on_login berjalan sebelum sesi dibuat: frappe.session.user masih user sesi lama (Guest saat login).
     hooks::run_trigger(ctx, "on_login", &user).await?;
@@ -389,7 +400,7 @@ async fn post_login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
     if user != GUEST {
         guard_user_notifications(ctx).await?;
     }
-    make_session(ctx, lm, &info).await?;
+    make_session_with(ctx, lm, &info, session_end, audit_user).await?;
     // `setup_boot_cache()` (cache Redis jumlah baris tabel dan domain terbatas) tidak ditulis: tidak ada pembacanya
     // di Karat, jadi tidak teramati.
     set_user_info(ctx, lm, false).await
@@ -478,6 +489,17 @@ fn validate_hour(ctx: &mut Ctx, info: Option<&UserInfo>) -> FrappeResult<()> {
 /// `LoginManager.make_session(resume=False)`: `Session(user, full_name, user_type)` -> `validate_user`,
 /// `start()`; lalu `clear_active_sessions` dan hook `on_session_creation`.
 async fn make_session(ctx: &mut Ctx, lm: &mut LoginManager, info: &UserInfo) -> FrappeResult<()> {
+    make_session_with(ctx, lm, info, None, None).await
+}
+
+/// `LoginManager.make_session(resume=False, session_end, audit_user)`.
+async fn make_session_with(
+    ctx: &mut Ctx,
+    lm: &mut LoginManager,
+    info: &UserInfo,
+    session_end: Option<&str>,
+    audit_user: Option<&str>,
+) -> FrappeResult<()> {
     // Session.__init__ selalu membuang `sid` dari form_dict.
     let _ = session::pop_sid(ctx);
     let user = lm.user.clone().unwrap_or_default();
@@ -488,7 +510,15 @@ async fn make_session(ctx: &mut Ctx, lm: &mut LoginManager, info: &UserInfo) -> 
             format!("User {user} is disabled. Please contact your System Manager."),
         ));
     }
-    let s = session::start(ctx, &user, lm.user_type.as_deref(), lm.full_name.as_deref()).await?;
+    let s = session::start_with(
+        ctx,
+        &user,
+        lm.user_type.as_deref(),
+        lm.full_name.as_deref(),
+        session_end,
+        audit_user,
+    )
+    .await?;
     lm.user = Some(s.user.clone());
     install_session(ctx, s, lm.user_type.clone());
     clear_active_sessions(ctx).await?;
@@ -629,6 +659,43 @@ pub async fn logout(ctx: &mut Ctx) -> FrappeResult<()> {
     let res = logout_inner(ctx, &mut lm).await;
     ctx.ext.insert(lm);
     res
+}
+
+/// `LoginManager.login_as(user, session_end, audit_user)` (`auth.py` 364-366): `self.user = user` lalu `post_login`
+/// (sesi baru untuk `user`, cookie, body `message`/`home_page`/`full_name`). Tanpa login manager di `ctx.ext`:
+/// `AttributeError` seperti `frappe.local.login_manager` yang tidak ada.
+pub async fn login_as(
+    ctx: &mut Ctx,
+    user: &str,
+    session_end: Option<&str>,
+    audit_user: Option<&str>,
+) -> FrappeResult<()> {
+    let Some(mut lm) = ctx.ext.get::<LoginManager>().cloned() else {
+        return Err(FrappeError::new(
+            ExcType::AttributeError,
+            "'LocalProxy' object has no attribute 'login_manager'",
+        ));
+    };
+    lm.user = Some(user.to_owned());
+    let res = post_login_with(ctx, &mut lm, session_end, audit_user).await;
+    ctx.ext.insert(lm);
+    res
+}
+
+/// `LoginManager.impersonate(user)` (`auth.py` 368-373): `login_as(user, session_end, audit_user)` dari data sesi
+/// sekarang, lalu `session_obj.set_impersonated(<user sesi lama>)`.
+pub async fn impersonate(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    let current_user = ctx.user.clone();
+    let (session_end, audit_user) = ctx
+        .ext
+        .get::<Session>()
+        .map(|s| {
+            let text = |k: &str| s.data.get(k).and_then(Json::as_str).map(str::to_owned);
+            (text("session_end"), text("audit_user"))
+        })
+        .unwrap_or_default();
+    login_as(ctx, user, session_end.as_deref(), audit_user.as_deref()).await?;
+    session::set_impersonated(ctx, &current_user).await
 }
 
 /// `LoginManager.logout(user=<user>)` (`frappe/auth.py:375-386`), dipanggil `User.check_enable_disable` lewat
