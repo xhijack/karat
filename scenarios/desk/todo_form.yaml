@@ -1,0 +1,93 @@
+# Form ToDo di Desk (FR-DESK-7, M5 S14; frappe/desk/form/load.py getdoc 39-90 -> get_docinfo -> add_seen (`_seen`,
+# ToDo track_seen) lewat commit sesudah respons, run_onload (ToDo tanpa onload); frappe/desk/form/save.py savedocs ->
+# todo.py ToDo.validate/on_update; timeline.md 7.2). user_limited (token API, has_permission ToDo lewat allocated_to)
+# membuka ToDo seed `kt5-todo-1` (assignment KT Timeline) dua kali (`_seen` sekali), get_docinfo QUERY seperti
+# `frm.sidebar.reload_docinfo`, Administrator membuka ToDo yang sama (`_seen` bertambah), user_limited membuat ToDo
+# baru lewat savedocs (form ToDo baru, tanpa referensi: Comment tidak dibuat) lalu menyimpannya Closed, user_perm
+# ditolak membuka ToDo milik orang lain (403), lalu ToDo baru dihapus pemiliknya. Menulis `_seen` seed ToDo, jadi
+# hanya OE atau jendela gerbang (desk/).
+name: desk/todo_form
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc ToDo kt5-todo-1 oleh user_limited (docinfo, _seen)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: ToDo, name: kt5-todo-1, _: "1" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen, modified, modified_by], settle: 5000 }
+
+  - name: getdoc kedua oleh user_limited (_seen tidak berubah)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: ToDo, name: kt5-todo-1, _: "2" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen], settle: 5000 }
+
+  - name: get_docinfo QUERY seperti Desk
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: ToDo, name: kt5-todo-1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: getdoc oleh Administrator (_seen bertambah)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: ToDo, name: kt5-todo-1, _: "3" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = 'kt5-todo-1'", columns: [_seen], settle: 5000 }
+
+  - name: getdoc oleh user_perm ditolak (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: ToDo, name: kt5-todo-1, _: "4" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: savedocs ToDo baru oleh user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: '{"docstatus":0,"doctype":"ToDo","name":"new-todo-e2e1","__islocal":1,"__unsaved":1,"owner":"user_limited@example.com","status":"Open","priority":"Medium","description":"<div class=\"ql-editor read-mode\"><p>e2e-${uniq}-todo-form</p></div>","allocated_to":"user_limited@example.com"}'
+        action: Save
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    capture: { t: "body.docs[0].name", tmod: "body.docs[0].modified", tcre: "body.docs[0].creation" }
+    db_check:
+      - { table: tabToDo, where: "name = '${t}'", columns: [allocated_to, assigned_by, status, priority, description, owner] }
+
+  - name: savedocs ToDo Closed oleh pemiliknya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: '{"docstatus":0,"doctype":"ToDo","name":"${t}","creation":"${tcre}","modified":"${tmod}","owner":"user_limited@example.com","status":"Closed","priority":"Medium","description":"<div class=\"ql-editor read-mode\"><p>e2e-${uniq}-todo-form</p></div>","allocated_to":"user_limited@example.com"}'
+        action: Save
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "name = '${t}'", columns: [status, modified_by] }
+
+  - name: hapus ToDo baru oleh pemiliknya
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: ToDo, name: "${t}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]

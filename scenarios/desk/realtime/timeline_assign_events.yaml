@@ -1,0 +1,72 @@
+# Realtime assignment di form Desk (FR-DESK-7, FR-RT-3, M5 S14; frappe/desk/form/assign_to.py _add/set_status ->
+# todo.py ToDo.on_update -> add_assign_comment -> Comment.after_insert/on_update notify_change (comment.py 91-113,
+# key_map `Assigned`/`Assignment Completed` -> `assignment_logs`): `docinfo_update` `add` lalu `update` ke room
+# `doc:<dt>/<dn>` sesudah commit; notify_assignment -> enqueue_create_notification -> job make_notification_logs ->
+# NotificationLog.after_insert `publish_realtime("notification", after_commit=True, user=for_user)` ke room user
+# assignee (tanpa nama dokumen di argumen, jadi langkah itu tanpa `match`; diterima socket user_limited sesudah worker
+# menjalankan job). user_limited (KT User, read KT Simple) `doc_subscribe` ke dokumen e2e-; assignment Administrator
+# ke dirinya sendiri: `docinfo_update` tanpa `notification`. `list_update` ToDo/Comment tidak dibandingkan (nama hash,
+# M4-D14). Dokumen dihapus di akhir.
+name: desk/realtime/timeline_assign_events
+as: Administrator
+milestone: M5
+vars:
+  title: "e2e-${uniq}-rtassign"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: assign user_limited terlihat di form (docinfo_update assignment_logs)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', description: "<p>e2e realtime</p>", doctype: KT Simple, name: "${d}" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+
+  - name: remove user_limited mengirim notification ke assignee
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove
+      form: { doctype: KT Simple, name: "${d}", assign_to: user_limited@example.com }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [notification]
+      within_ms: 5000
+      require: [notification]
+    expect_same: [status, realtime]
+
+  - name: self-assign Administrator (docinfo_update tanpa notification)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["Administrator"]', description: "<p>e2e sendiri</p>", doctype: KT Simple, name: "${d}" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update, notification]
+      within_ms: 3000
+      require: [docinfo_update]
+      forbid: [notification]
+    expect_same: [status, realtime]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${d}"
+    expect_same: [status]
