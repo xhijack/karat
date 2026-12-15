@@ -521,10 +521,11 @@ impl SiteQueue {
         Ok(as_int(&v) == Some(1))
     }
 
-    /// `truncate_failed_registry` (`truncate.lua`) dengan `limit` = `conf.rq_failed_jobs_limit or 1000`.
-    pub async fn truncate_failed(&self, limit: u64) -> Result<u64, JobsError> {
+    /// `truncate_failed_registry` (`truncate.lua`) dengan `limit` = `conf.rq_failed_jobs_limit or 1000`; entri
+    /// registri gagal yang kedaluwarsa per `now_ms` dibersihkan lebih dulu (`get_job_ids(cleanup=True)` RQ).
+    pub async fn truncate_failed(&self, limit: u64, now_ms: u64) -> Result<u64, JobsError> {
         let from = limit.saturating_sub(1);
-        let mut args = vec![self.prefix.clone(), from.to_string()];
+        let mut args = vec![self.prefix.clone(), from.to_string(), now_ms.to_string()];
         args.extend(queue_names());
         let v = self.redis.eval(&TRUNCATE, &args).await?;
         as_int(&v)
@@ -1376,7 +1377,7 @@ mod tests {
         assert!((3500..=3600).contains(&ttl), "ttl {ttl}");
         let limit = failed_jobs_limit(&f.ctx.site);
         assert_eq!(limit, 2);
-        assert_eq!(f.sq.truncate_failed(limit).await.unwrap(), 2);
+        assert_eq!(f.sq.truncate_failed(limit, 1_000).await.unwrap(), 2);
         assert_eq!(
             f.sq.status(&failed[0]).await.unwrap(),
             Some(JobStatus::Failed)
@@ -1396,6 +1397,54 @@ mod tests {
         assert_eq!(g.sq.status(&id).await.unwrap(), Some(JobStatus::Finished));
         f.done().await;
         g.done().await;
+    }
+
+    /// `truncate_failed_registry` memanggil `fail_registry.get_job_ids()` yang `cleanup=True` (RQ 2.6.1
+    /// `FailedJobRegistry.cleanup`: `zremrangebyscore(key, 0, now)`): entri gagal yang sudah kedaluwarsa dibuang dari
+    /// registri lebih dulu dan tidak memakan jatah `rq_failed_jobs_limit`, jadi job gagal yang masih hidup tidak ikut
+    /// dihapus. Sebelum perbaikan tiga entri kedaluwarsa ikut dihitung dan job gagal terbaru terhapus.
+    #[tokio::test]
+    async fn truncate_membersihkan_entri_kedaluwarsa() {
+        let Some(url) = redis_url() else { return };
+        let mut f = fixture(
+            &url,
+            serde_json::json!({"rq_job_failure_ttl": 1, "rq_failed_jobs_limit": 2}),
+            1,
+        );
+        let mut ids = Vec::new();
+        for (i, at) in [1_000u64, 1_001, 1_002, 1_003].into_iter().enumerate() {
+            let mut r = req("frappe.x.gagal", None, false);
+            r.job_id = Some(format!("lama-{i}"));
+            let id = f.ctx.enqueue(r).await.unwrap().unwrap();
+            if i == 3 {
+                // Job gagal terakhir masih hidup satu jam (TTL lain dari config site saat push).
+                let mut c = redis::cmd("HSET");
+                c.arg(format!("{}job:{id}", f.sq.prefix))
+                    .arg("failure_ttl")
+                    .arg(3600);
+                f.sq.redis.query::<i64>(&c).await.unwrap();
+            }
+            ids.push(id);
+            let d =
+                f.sq.dequeue(&QueueName::ALL, at, 60_000, "t", "uji")
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert!(
+                f.sq.finish(&d.env.id, d.queue, "t", &Outcome::Failed("x".into()), at)
+                    .await
+                    .unwrap()
+            );
+        }
+        // Skor = ended_at + TTL: tiga pertama (2_000..2_002) kedaluwarsa pada 5_000, yang terakhir belum.
+        let reg = format!("{}failed:{}", f.sq.prefix, QueueName::Default);
+        let mut c = redis::cmd("ZCARD");
+        c.arg(&reg);
+        assert_eq!(f.sq.redis.query::<u64>(&c).await.unwrap(), 4);
+        assert_eq!(f.sq.truncate_failed(2, 5_000).await.unwrap(), 0);
+        assert_eq!(f.sq.redis.query::<u64>(&c).await.unwrap(), 1);
+        assert_eq!(f.sq.status(&ids[3]).await.unwrap(), Some(JobStatus::Failed));
+        f.done().await;
     }
 
     /// V1: `job_id` sama tanpa `deduplicate` menimpa hash dan didorong lagi (RQ `push_job_id`), sehingga worker
@@ -1467,6 +1516,101 @@ mod tests {
         r.enqueue_after_commit = true;
         assert!(f.ctx.enqueue(r).await.is_err());
         assert_eq!(f.ctx.db.after_commit_queue().pending_len(), 0);
+    }
+
+    /// `redis-server` pribadi (soket unix di direktori sementara, argumen tambahan `extra`); `None` bila `redis-server`
+    /// tidak ada (`KARAT_TEST_REDIS_SERVER` mengganti biner). Dimatikan dan direktorinya dihapus saat drop.
+    struct PrivateRedis {
+        child: std::process::Child,
+        dir: std::path::PathBuf,
+    }
+
+    impl PrivateRedis {
+        fn start(tag: &str, extra: &[&str]) -> Option<Self> {
+            let dir =
+                std::env::temp_dir().join(format!("karat-redis-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).ok()?;
+            let sock = dir.join("r.sock");
+            let bin =
+                std::env::var("KARAT_TEST_REDIS_SERVER").unwrap_or_else(|_| "redis-server".into());
+            let child = std::process::Command::new(bin)
+                .args(["--port", "0", "--unixsocket"])
+                .arg(&sock)
+                .args([
+                    "--unixsocketperm",
+                    "700",
+                    "--save",
+                    "",
+                    "--appendonly",
+                    "no",
+                ])
+                .args(extra)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()?;
+            let me = Self { child, dir };
+            for _ in 0..250 {
+                if sock.exists() {
+                    return Some(me);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            None
+        }
+
+        fn url(&self) -> String {
+            format!("redis+unix://{}", self.dir.join("r.sock").display())
+        }
+    }
+
+    impl Drop for PrivateRedis {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// G2A-4 (K-M5-34, M5-D9 e "enqueue saat Redis OOM = galat"): Redis antrean penuh (`maxmemory` 1, `noeviction`)
+    /// menolak enqueue langsung dan push after-commit tanpa efek, karena tulis pertama `enqueue.lua` kini HSET
+    /// (denyoom; RQ menulis HSET/RPUSH yang ditolak OOM). Sebelum perbaikan tulis pertama PERSIST (bukan denyoom)
+    /// meloloskan skrip: enqueue sukses dan antrean bertambah (review G2 temuan samping verifikator A).
+    #[tokio::test]
+    async fn enqueue_redis_oom_galat() {
+        let Some(redis) = PrivateRedis::start(
+            "g2a4",
+            &["--maxmemory", "1", "--maxmemory-policy", "noeviction"],
+        ) else {
+            eprintln!("redis-server tidak tersedia, uji OOM dilewati");
+            return;
+        };
+        let mut f = fixture(&redis.url(), Json::Null, 1);
+        let e = f
+            .ctx
+            .enqueue(req("frappe.x.oom", None, false))
+            .await
+            .unwrap_err();
+        assert!(e.message.contains("OOM"), "{}", e.message);
+        let env = JobEnvelope {
+            id: JobId("jobs.localhost||oom".into()),
+            site: "jobs.localhost".into(),
+            method: "frappe.x.oom".into(),
+            queue: QueueName::Default,
+            timeout: 300,
+            event: None,
+            job_name: None,
+            is_async: true,
+            at_front: false,
+            user: "Administrator".into(),
+            kwargs: Map::new(),
+        };
+        let pushed = f.sq.push(&env, 1_000, 600, 600).await.unwrap_err();
+        assert!(pushed.to_string().contains("OOM"), "{pushed}");
+        assert_eq!(f.sq.len(QueueName::Default).await.unwrap(), 0);
+        let dbsize: u64 = f.sq.redis.query(&redis::cmd("DBSIZE")).await.unwrap();
+        assert_eq!(dbsize, 0, "tanpa efek");
     }
 
     /// Registri worker: heartbeat terlihat dalam jendela, hilang sesudah `worker_gone`.

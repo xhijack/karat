@@ -37,9 +37,30 @@ pub const EVENTS: &[Event] = &[Event::Validate, Event::Onload];
 /// Controller Error Log (`Ported`, ADR 0004 varian D+).
 pub struct ErrorLogController;
 
-/// Daftarkan Error Log `Ported` di registri bawaan.
+/// Daftarkan Error Log `Ported` di registri bawaan, beserta penulis Error Log callback after-commit yang gagal untuk
+/// runner `karat-http` ([`log_callback_error`], G2A-3; dipanggil komposisi lewat `ControllerRegistry::builtin`).
 pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(ErrorLogController));
+    karat_http::after_commit::register_callback_error_log(log_callback_error);
+}
+
+/// `frappe.log_error("Failed to run after transaction callback", defer_insert=True)`
+/// (`database.py:run_after_transaction_callbacks` 1246-1258) untuk runner after-commit `karat-http` (G2A-3, K-M5-34):
+/// push `enqueue_after_commit` atau aksi berkas `File.on_rollback` yang gagal. `error` = galat callback gaya Karat
+/// (DEV-37), metadata dari `Ctx` yang menjalankan antrean. Galat penulisan hanya dicatat: upstream membiarkan
+/// exception `log_error` naik ke pemanggil `commit()`, Karat tidak menggagalkan respons yang transaksinya sudah selesai.
+pub fn log_callback_error<'a>(ctx: &'a mut Ctx, err: &'a FrappeError) -> BoxFuture<'a, ()> {
+    Box::pin(async move {
+        let args = LogErrorArgs {
+            title: Some(karat_http::after_commit::CALLBACK_ERROR_TITLE),
+            defer_insert: true,
+            exc: Some(err),
+            ..LogErrorArgs::default()
+        };
+        if let Err(e) = log_error_with(ctx, args).await {
+            tracing::error!(error = %e, "Error Log callback after-commit gagal ditulis");
+        }
+    })
 }
 
 /// `str(x)` Python untuk nilai kolom (`None` -> `"None"`).
@@ -612,6 +633,11 @@ mod tests {
 
     /// Ctx atas site uji dengan prefix cache acak (aturan A9: antrean `insert_queue_for_Error Log` tidak dibagi).
     async fn db_ctx_prefix() -> Option<Ctx> {
+        db_ctx_prefix_with(&[]).await
+    }
+
+    /// [`db_ctx_prefix`] dengan kunci config site tambahan.
+    async fn db_ctx_prefix_with(extra: &[(&str, Json)]) -> Option<Ctx> {
         let sites = std::env::var("KARAT_TEST_SITES").ok()?;
         let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
         let site = sites.get("karat.localhost").await.ok()?;
@@ -627,9 +653,13 @@ mod tests {
         if !cache.ping().await {
             return None;
         }
+        let mut config = site.config.clone();
+        for (k, v) in extra {
+            config.0.insert((*k).to_owned(), v.clone());
+        }
         let site = Arc::new(karat_core::Site::new(
             site.name.clone(),
-            site.config.clone(),
+            config,
             site.pool.clone(),
             cache,
             site.epochs.clone(),
@@ -732,6 +762,135 @@ mod tests {
         ctx.db.rollback_and_chain().await.unwrap();
         cache.delete_pattern("*").await.unwrap();
         assert_eq!(n[0].get("n"), Some(&Value::Int(0)));
+    }
+
+    /// `redis-server` pribadi (soket unix di direktori sementara) sebagai replika baca-saja: tulis apa pun dijawab
+    /// `READONLY` (cara repro G2A-3 verifikator review G2; OOM tidak memicu kegagalan push lama). `None` bila
+    /// `redis-server` tidak ada (`KARAT_TEST_REDIS_SERVER` mengganti biner). Dimatikan dan dihapus saat drop.
+    struct ReadonlyRedis {
+        child: std::process::Child,
+        dir: std::path::PathBuf,
+    }
+
+    impl ReadonlyRedis {
+        fn start(tag: &str) -> Option<Self> {
+            let dir =
+                std::env::temp_dir().join(format!("karat-redis-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).ok()?;
+            let sock = dir.join("r.sock");
+            let bin =
+                std::env::var("KARAT_TEST_REDIS_SERVER").unwrap_or_else(|_| "redis-server".into());
+            let child = std::process::Command::new(bin)
+                .args(["--port", "0", "--unixsocket"])
+                .arg(&sock)
+                .args([
+                    "--unixsocketperm",
+                    "700",
+                    "--save",
+                    "",
+                    "--appendonly",
+                    "no",
+                ])
+                .args(["--replicaof", "127.0.0.1", "1"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()?;
+            let me = Self { child, dir };
+            for _ in 0..250 {
+                if sock.exists() {
+                    return Some(me);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            None
+        }
+
+        fn url(&self) -> String {
+            format!("redis+unix://{}", self.dir.join("r.sock").display())
+        }
+    }
+
+    impl Drop for ReadonlyRedis {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// G2A-3 (K-M5-34): callback after-commit/after-rollback yang gagal menulis Error Log deferred "Failed to run after
+    /// transaction callback" (`database.py:run_after_transaction_callbacks` 1246-1258) ke `insert_queue_for_Error Log`:
+    /// push `enqueue_after_commit` (`delete_doc.py` `delete_dynamic_links`) ke Redis antrean replika baca-saja, dan aksi
+    /// berkas `File.on_rollback` yang gagal; callback berikutnya tetap jalan. Sebelum perbaikan antrean kosong (hanya
+    /// log tracing "dorong job enqueue_after_commit gagal").
+    #[tokio::test]
+    async fn callback_after_commit_gagal_ke_error_log_deferred_db() {
+        use karat_core::after_commit::{AfterRollback, FsUndo};
+        use karat_core::jobs::{EnqueueRequest, JobQueue};
+        let Some(redis) = ReadonlyRedis::start("g2a3") else {
+            eprintln!("redis-server tidak tersedia, dilewati");
+            return;
+        };
+        let Some(mut ctx) = db_ctx_prefix_with(&[("redis_queue", Json::String(redis.url()))]).await
+        else {
+            eprintln!("KARAT_TEST_SITES atau Redis Karat tidak tersedia, dilewati");
+            return;
+        };
+        register(&mut ControllerRegistry::default());
+        let cache = ctx.site.cache.clone();
+        let queue = karat_jobs::RedisJobQueue::from_registry(&karat_http::Registry::default(), 1);
+        ctx.ext.insert::<Arc<dyn JobQueue>>(Arc::new(queue));
+        ctx.ext.insert(karat_http::after_commit::commit_flush());
+        let mut r = EnqueueRequest::new("frappe.model.delete_doc.delete_dynamic_links");
+        r.enqueue_after_commit = true;
+        r.kwargs
+            .insert("doctype".into(), Json::String("ToDo".into()));
+        assert_eq!(ctx.enqueue(r).await.unwrap(), None);
+        ctx.db.commit_and_chain().await.unwrap();
+        ctx.flush_after_commit().await;
+        let q = cache.lrange_raw(QUEUE, 0, -1).await.unwrap();
+        assert_eq!(q.len(), 1, "{q:?}");
+        let rec: Map<String, Json> = serde_json::from_str(&q[0]).unwrap();
+        assert_eq!(rec["method"], "Failed to run after transaction callback");
+        assert!(
+            rec["error"].as_str().unwrap().contains("READONLY"),
+            "{rec:?}"
+        );
+        assert!(
+            rec["metadata"].as_str().unwrap().contains("http_request"),
+            "{rec:?}"
+        );
+
+        let dir = std::env::temp_dir().join(format!("karat-g2a3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let next = dir.join("berikut.txt");
+        std::fs::write(&next, b"x").unwrap();
+        ctx.db.after_rollback(AfterRollback::Fs(FsUndo::Move {
+            from: dir.join("tidak-ada.txt"),
+            to: dir.join("tujuan.txt"),
+        }));
+        ctx.db
+            .after_rollback(AfterRollback::Fs(FsUndo::Remove(next.clone())));
+        ctx.db.rollback_and_chain().await.unwrap();
+        karat_http::after_commit::run_ready(&mut ctx, &karat_http::after_commit::job_ctx).await;
+        assert!(!next.exists(), "callback berikutnya tetap jalan");
+        let q = cache.lrange_raw(QUEUE, 0, -1).await.unwrap();
+        assert_eq!(q.len(), 2, "{q:?}");
+        let rec: Map<String, Json> = serde_json::from_str(&q[1]).unwrap();
+        assert_eq!(rec["method"], "Failed to run after transaction callback");
+        assert!(
+            rec["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("FileNotFoundError"),
+            "{rec:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        ctx.db.rollback_and_chain().await.unwrap();
+        cache.delete_pattern("*").await.unwrap();
     }
 
     /// `log_error` lewat `doc_events["*"]["on_update"]` `clear_doctype_notifications` (Error Log di

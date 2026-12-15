@@ -6,7 +6,8 @@
 //! [`crate::bridge::install`] dari [`crate::Registry::job_queue`]), lalu [`JobQueue::after_push`] memberi antrean
 //! kesempatan menjalankan job in-process (antrean Inline `KARAT_JOBS_BACKEND=inline`, perilaku DEV-29; antrean Redis:
 //! no-op, worker yang menjalankan). Kegagalan dicatat, tidak dilempar, seperti callback after-commit lain
-//! (`database.py:run_after_transaction_callbacks`).
+//! (`database.py:run_after_transaction_callbacks`), termasuk Error Log deferred "Failed to run after transaction
+//! callback" ([`crate::after_commit::callback_failed`], G2A-3).
 //!
 //! Juga pembangun `Ctx` job tanpa request ([`job_ctx_for`], padanan `execute_job` 179-261: `frappe.init(site,
 //! is_job=True)`, `frappe.connect()`, `frappe.set_user(user)`, `frappe.local.job`) beserta pewarisan jembatan
@@ -33,7 +34,10 @@ pub async fn push_after_commit(ctx: &mut Ctx, env: JobEnvelope) {
     };
     let method = env.method.clone();
     if let Err(e) = queue.push(&ctx.site, env).await {
+        // `database.py:run_after_transaction_callbacks`: `enqueue_call` yang gagal -> `frappe.log_error("Failed to run
+        // after transaction callback", defer_insert=True)`, callback berikutnya tetap jalan (G2A-3, K-M5-34).
         tracing::error!(method = %method, error = %e, "dorong job enqueue_after_commit gagal");
+        crate::after_commit::callback_failed(ctx, &e).await;
         return;
     }
     queue.after_push(ctx).await;

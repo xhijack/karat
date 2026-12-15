@@ -12,12 +12,14 @@
 //!   penerbit Redis `karat-realtime` yang didaftarkan `karat-cli`). Item yang sama persis dalam satu batch dibuang
 //!   ([`dedup_realtime`], `_realtime_log` per transaksi `realtime/__init__.py:publish_realtime` 81-88).
 //! - `Fs`: aksi berkas [`FsUndo`] (`File.on_rollback`, M4-D9), sinkron di thread blocking sebelum respons
-//!   ([`apply_fs`]); kegagalan dicatat.
+//!   ([`apply_fs`]); kegagalan dicatat ke log dan Error Log deferred "Failed to run after transaction callback"
+//!   ([`callback_failed`], G2A-3).
 //! - `Job`: `Ctx` baru ([`job_ctx`]) sebagai user yang meng-enqueue, commit bila sukses, rollback bila gagal; antrean
 //!   siap milik `Ctx` job ikut diproses (FIFO), dibatasi [`MAX_ITEMS`].
 //! - `Enqueue` (M5-D1 a): envelope `enqueue_after_commit` didorong ke antrean lewat
 //!   [`crate::after_commit_jobs::push_after_commit`] (badan S5/S10); seperti `Invalidate`, dijalankan juga di flush per
-//!   commit ([`CommitFlush`]), sama dengan callback `frappe.db.after_commit` upstream.
+//!   commit ([`CommitFlush`]), sama dengan callback `frappe.db.after_commit` upstream. Push yang gagal menulis Error
+//!   Log deferred "Failed to run after transaction callback" ([`callback_failed`], G2A-3).
 //! - `Invalidate::UserCache`/`DoctypeCache` (M5-D11 a): pengulangan pembuangan cache sesudah commit/rollback lewat
 //!   [`crate::after_commit_cache`] (badan S7).
 //!
@@ -32,10 +34,10 @@ use crate::bridge::RealtimeSink;
 use crate::state::AppState;
 use karat_core::after_commit::{AfterCommit, AfterCommitFlush, FsUndo, Invalidate, Realtime};
 use karat_core::realtime::{PublishMode, RealtimeMsg};
-use karat_core::{BoxFuture, Ctx, Site};
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, Site};
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Batas item per request (job yang terus meng-enqueue job lain tidak boleh berputar tanpa akhir).
 pub const MAX_ITEMS: usize = 1000;
@@ -107,7 +109,7 @@ async fn run_item(ctx: &mut Ctx, item: AfterCommit) {
             let sink = crate::bridge::realtime_sink(ctx);
             sink.emit(&ctx.site, rt).await;
         }
-        AfterCommit::Fs(undo) => apply_fs_logged(undo).await,
+        AfterCommit::Fs(undo) => apply_fs_logged(ctx, undo).await,
         AfterCommit::Job(job) => {
             tracing::error!(method = %job.method(), "job after-commit di luar runner dibuang");
         }
@@ -216,19 +218,54 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// [`apply_fs`] di thread blocking; kegagalan dicatat (callback yang gagal tidak mengubah respons,
-/// `database.py:run_after_transaction_callbacks`).
-async fn apply_fs_logged(undo: FsUndo) {
+/// [`apply_fs`] di thread blocking; kegagalan dicatat ke log dan Error Log deferred ([`callback_failed`]; callback
+/// yang gagal tidak mengubah respons, `database.py:run_after_transaction_callbacks`).
+async fn apply_fs_logged(ctx: &mut Ctx, undo: FsUndo) {
     let shown = format!("{undo:?}");
     let shown = shown.chars().take(300).collect::<String>();
-    match tokio::task::spawn_blocking(move || apply_fs(&undo)).await {
-        Ok(Ok(())) => {}
+    let err = match tokio::task::spawn_blocking(move || apply_fs(&undo)).await {
+        Ok(Ok(())) => return,
         Ok(Err(e)) => {
-            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal")
+            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal");
+            let exc = if e.kind() == std::io::ErrorKind::NotFound {
+                ExcType::FileNotFoundError
+            } else {
+                ExcType::OSError
+            };
+            FrappeError::new(exc, format!("{e}: {shown}"))
         }
         Err(e) => {
-            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal (task)")
+            tracing::error!(error = %e, aksi = %shown, "aksi berkas after-rollback gagal (task)");
+            FrappeError::internal(e)
         }
+    };
+    callback_failed(ctx, &err).await;
+}
+
+/// Judul Error Log callback after-commit/after-rollback yang gagal (`database.py:run_after_transaction_callbacks`
+/// 1246-1258: `frappe.log_error("Failed to run after transaction callback", defer_insert=True)`).
+pub const CALLBACK_ERROR_TITLE: &str = "Failed to run after transaction callback";
+
+/// Penulis Error Log deferred [`CALLBACK_ERROR_TITLE`] milik `karat-doc` (penulis Error Log tunggal, M5-D16 a),
+/// didaftarkan komposisi lewat [`register_callback_error_log`] (`karat_doc::error_log::register`): `karat-doc`
+/// bergantung pada crate ini, jadi tidak bisa dipanggil langsung (pola `pipeline::register_error_snapshot`).
+pub type CallbackErrorLogFn = for<'a> fn(&'a mut Ctx, &'a FrappeError) -> BoxFuture<'a, ()>;
+
+static CALLBACK_ERROR_LOG: OnceLock<CallbackErrorLogFn> = OnceLock::new();
+
+/// Daftarkan penulis Error Log callback yang gagal (sekali per proses; panggilan berikutnya diabaikan).
+pub fn register_callback_error_log(f: CallbackErrorLogFn) {
+    let _ = CALLBACK_ERROR_LOG.set(f);
+}
+
+/// Callback after-commit/after-rollback yang gagal (G2A-3, K-M5-34): Error Log deferred [`CALLBACK_ERROR_TITLE`]
+/// lewat penulis terdaftar, di `Ctx` yang menjalankan antrean (metadata `http_request` atau `background_job`).
+/// Dipakai lengan `Enqueue` (push `enqueue_after_commit` gagal) dan `Fs` (`File.on_rollback`); lengan `Job` tetap
+/// hanya log (DEV-29), lengan `Invalidate` hanya WARN, `Realtime` ditelan seperti `emit_via_redis`. Tanpa penulis
+/// terdaftar (uji crate ini tanpa komposisi) hanya log tracing pemanggil.
+pub async fn callback_failed(ctx: &mut Ctx, err: &FrappeError) {
+    if let Some(f) = CALLBACK_ERROR_LOG.get().copied() {
+        f(ctx, err).await;
     }
 }
 

@@ -213,7 +213,8 @@ async fn run_job(
     match executed.outcome {
         Outcome::Finished => TaskEnd::Finished,
         Outcome::Failed(_) => {
-            if let Err(e) = sq.truncate_failed(failed_jobs_limit(&site)).await {
+            let now = now_ms(state.clock.as_ref());
+            if let Err(e) = sq.truncate_failed(failed_jobs_limit(&site), now).await {
                 tracing::warn!(error = %e, "truncate_failed_registry gagal");
             }
             TaskEnd::Failed
@@ -251,7 +252,9 @@ async fn reap_site(
         }
     }
     if !reaped.abandoned.is_empty()
-        && let Err(e) = sq.truncate_failed(failed_jobs_limit(site)).await
+        && let Err(e) = sq
+            .truncate_failed(failed_jobs_limit(site), now_ms(state.clock.as_ref()))
+            .await
     {
         tracing::warn!(error = %e, "truncate_failed_registry gagal");
     }
