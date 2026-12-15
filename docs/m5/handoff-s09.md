@@ -9,17 +9,11 @@ endpoint Desk Error Log. Port 19309 (proses kedua 19409), DB `karat_m5s09`, OE 1
 
 ## Progres
 
-> **Catatan resume ORCH kedua (15 Des 2026 13.20 WIB, untuk agen S9 berikutnya; hapus sesudah ditindaklanjuti).** Agen
-> S9 kedua terpotong batas pemakaian sekitar 11.10 WIB sebelum sempat melapor. Menurut tabel di bawah semua butir S9 sudah
-> di-commit sampai `91a7253` (spec `error-log.spec.ts`). Sisa yang tampak: cek akhir (`make check`, `cargo deny check`),
-> berkas sementara tak terlacak `e2e/playwright.s09-tmp.config.ts` (hapus atau commit bila memang perlu), pembersihan
-> (OE `karat-m5-s09-oe-743633` sudah tidak ada; DB/var/sites/Redis `karat_m5s09*`, binary scratch), lalu laporan.
-> Butir yang hanya bisa diverifikasi di jendela oracle G2 ("verifikasi G2") bukan syarat selesai tahap: serahkan lewat
-> handoff dan laporkan status `done`.
-
 Agen S9 kedua melanjutkan sejak 15 Des 2026 pagi (catatan resume ORCH `effcd34` ditindaklanjuti): perubahan belum
 di-commit agen pertama diperiksa, dilengkapi, dan di-commit per butir di bawah; OE `karat-m5-s09-oe-743633` dipakai ulang
-(bagian "Lingkungan").
+(bagian "Lingkungan"). Agen S9 ketiga (15 Des 2026 siang, catatan resume ORCH kedua `3722e56` ditindaklanjuti lalu
+dihapus) mengerjakan cek akhir di worktree HEAD, membuang berkas sementara, dan membersihkan sumber daya `karat_m5s09*`
+(butir terakhir tabel).
 
 | Butir | Status | Commit |
 | --- | --- | --- |
@@ -31,8 +25,9 @@ di-commit agen pertama diperiksa, dilengkapi, dan di-commit per butir di bawah; 
 | **Skenario `write/file/settings_reset`** (K-G2-7, baru, `reset`) dan `write/www/login_footer_topbar`, `write/jobs/error_log_clear`: self-check OE lulus, OE 19709 vs Karat 19309 lulus 14/14, 4/4, 8/8 dengan `DIFFTEST_MYISAM=gate` (Error Log "Error Attaching File" dan "Workspace Missing" sama kolom termasuk `metadata`). Temuan sampingan, diperbaiki: (a) `file/ops.rs:enforce_public_file_restrictions` kini meniru bug upstream (`except PermissionError` bawaan Python tidak menangkap `frappe.PermissionError`: 403 tanpa pesan, bukan 417); (b) `karat-difftest` `fsrestore.rs` `RESET_SCRIPT` membuka direktori berkas milik pemroses `a+rwx` sesudah ekstrak (OE: gunicorn uid `frappe` gagal 500 menulis `.temp-*` ke direktori host 755). Baris owners ORCH `d10046c`, `f61d526` | selesai | `57e6024` |
 | **"Error Attaching File"** (S-DOC-17 dipecah): `file/attach.rs:attach_files_to_document` membuang pesan validasi File (`del message_log[messages:]`) lalu `log_error_with(title "Error Attaching File", reference dokumen)`, simpan tetap berhasil; D-4 dari dalam insert tetap diteruskan. Uji DB `d4_paths::attach_gagal` dibalik (baris owners ORCH `66c3886`). Skenario `write/www/login_footer_topbar` memakainya (`footer_logo` `/files/logo.png` tidak ada; oracle menulis Error Log itu, terlihat sebagai baris `myisam laporan` di run CI `20261214T112128Z`). Komentar `STUB S-DOC-17` di `attach.rs` tinggal tanda sinkron sampai G2 mencabut lokasinya (bagian "Registri") | kode selesai | `9566f0d` |
 | **"Workspace Missing" dan tautan dashboard hilang** (S-DESK-05 a): `nav/desktop_page.rs:desktop_page` untuk `page.name` str yang tidak ada = pesan `Workspace <n> not found` tetap di message_log, `log_error_with("Workspace Missing")`, hasil `{}` (`name` bukan str tetap D-4: jalur Single `get_doc_str`); `nav/desk_views.rs:linked_permitted` = chart `clear_last_message` + `log_error(f"Dashboard Chart '{n}' not found or its source DocType is missing")`, card tanpa `clear_last_message`, tautan tidak diizinkan. Uji DB `workspace_missing_menulis_error_log_db`, `dashboard_chart_hilang_menulis_error_log_db` (prefix cache acak, A9); langkah baru di `write/jobs/error_log_clear` (`reset`; OE vs Karat 8/8 di commit berikut) | selesai | `5f60e8a` |
-| **Spec `e2e/tests/error-log.spec.ts`** (`@M5`): dua Error Log `e2e-` ber-fingerprint sama lewat API, daftar ber-filter fingerprint "Not Seen", form (onload seen, panel statistik Occurrences 2/First Seen/Last Seen/linimasa), "Show Similar Errors" -> a "Seen", b "Not Seen"; pembersihan Error Log dan (oracle) Deleted Document. Lulus `TARGET=oracle E2E_TARGET_KIND=oe` (OE 19709) dan `TARGET=karat` (Karat 19309), lewat konfigurasi Playwright sementara karena proyek `desk` hanya memuat `desk-*.spec.ts`: **permintaan ke S24/ORCH** menambah proyek (mis. `{ name: "m5", testMatch: /error-log\.spec\.ts/ }`) di `e2e/playwright.config.ts`. Di OE, galat konsol "Error connecting to socket.io" diizinkan (socket.io OE tidak satu origin), oracle hidup dan Karat tidak. Ikut: `write/www/login_footer_topbar` kini memulihkan footer/top bar di langkah akhir (runner tidak me-reset sesudah skenario reset; spec Desk sesudahnya sempat memuat `/files/logo.png` 500 di OE), OE vs Karat 5/5 | selesai | (commit ini) |
+| **Spec `e2e/tests/error-log.spec.ts`** (`@M5`): dua Error Log `e2e-` ber-fingerprint sama lewat API, daftar ber-filter fingerprint "Not Seen", form (onload seen, panel statistik Occurrences 2/First Seen/Last Seen/linimasa), "Show Similar Errors" -> a "Seen", b "Not Seen"; pembersihan Error Log dan (oracle) Deleted Document. Lulus `TARGET=oracle E2E_TARGET_KIND=oe` (OE 19709) dan `TARGET=karat` (Karat 19309), lewat konfigurasi Playwright sementara karena proyek `desk` hanya memuat `desk-*.spec.ts`: **permintaan ke S24/ORCH** menambah proyek (mis. `{ name: "m5", testMatch: /error-log\.spec\.ts/ }`) di `e2e/playwright.config.ts`. Di OE, galat konsol "Error connecting to socket.io" diizinkan (socket.io OE tidak satu origin), oracle hidup dan Karat tidak. Ikut: `write/www/login_footer_topbar` kini memulihkan footer/top bar di langkah akhir (runner tidak me-reset sesudah skenario reset; spec Desk sesudahnya sempat memuat `/files/logo.png` 500 di OE), OE vs Karat 5/5 | selesai | `91a7253` |
 | **W4 MyISAM dibalik ke bergerbang** (M5-D3, plan G2 "W4 MyISAM dibalik (S9)"): `dbdiff::MyisamMode` bawaan `Gate`, `DIFFTEST_MYISAM=report` tetap sebagai jalan kembali (baris owners ORCH `21a16d7`); paragraf W4 `docs/difftest.md`. Bukti: semua 209 skenario `write/` OE vs Karat dalam mode laporan (15 Des 09.04-10.27 WIB): 191 lulus; baris `myisam laporan` hanya dari `write/bulk/submit_error_log` (sisi OE tidak menjalankan langkah realtime: runner mengirim handshake socket.io ke `DIFFTEST_ORACLE_URL`, bukan ke socket.io OE, jadi 404/500; di run CI G1 oracle hidup skenario ini 0 baris) dan `write/global_search/sync` (`milestone: M5`, menunggu `execute_event` S11). Satu-satunya selisih MyISAM run CI G1 (`write/www/login_footer_topbar`) lulus OE vs Karat dengan bawaan baru. 18 skenario gagal di run itu karena artefak OE (realtime 6, `write/harness/ddl_*` 3, `review_dnr_sanitize_column_upper` U3 S23, `review_email_recursion*` 500 oracle vs 417, `settle_job_karat` S10, `review_global_search_child` antrean job OE belum idle, lalu lulus diulang) atau akibat `settings_reset` yang dulu tidak memulihkan setelan unggah (`zip_limits`, `zip_unzip`, lalu lulus diulang sesudah langkah pemulihan ditambahkan) | selesai | `07ccfb3` |
+| **Cek akhir dan pembersihan** (agen S9 ketiga, 15 Des siang): `make check` di worktree HEAD `1d524d1` (`target/wt-s09` dengan target dir sendiri, karena working tree utama memuat perubahan belum di-commit tahap lain) hijau: fmt, clippy `-D warnings` (dua peringatan manifest `unused dependency` milik tahap lain, tidak menggagalkan: `rpassword` di karat-cli, `fancy-regex` di karat-desk), `cargo test --workspace` 1713 lulus 0 gagal; `cargo deny check` ok; `KARAT_STUB_GATE=M4 stub_registry` 13 lulus; uji DB bagian 2 dengan `KARAT_TEST_SITES=var/sites-karat_m5s09` lulus (karat-doc 15, `d4_paths::attach_gagal` 1, `nav::desktop_page` 3, karat-difftest `fsrestore`/`dbdiff::` 31). Perbaikan uji: `global_search::tests::disable_global_search_tidak_mengantre_db` kini membuang kunci prefix acaknya sebelum assert (sebelumnya setiap run, juga oleh agen lain yang menjalankan uji karat-doc, meninggalkan `defaults::__default` dan `defaults::Administrator` di Redis Karat bersama; 12 kunci sisa `karat_test_s09_*` dihapus; A9, K-M5-9); sesudahnya 8 run berturut-turut 0 kunci sisa. Berkas tak terlacak `e2e/playwright.s09-tmp.config.ts` dibuang (resep di bagian 2). Permintaan baru di bagian 3: langkah selisih antrean Redis (S3b/G2) dan verifikasi W4 `write/bulk/submit_error_log` (G2). Pembersihan: bagian "Lingkungan" | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -89,6 +84,15 @@ lalu dengan `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s09`:
   Untuk `write/www/login_footer_topbar` samakan `socketio_port` di `var/sites-karat_m5s09/common_site_config.json`
   dengan port socket.io OE (19909), karena `/login` merender `window.socketio_port` (artefak OE, bukan selisih).
 - `DIFFTEST_MYISAM=gate` untuk membandingkan tabel MyISAM (`tabError Log`, `__global_search`, `tabData Import Log`).
+  Sejak `07ccfb3` itu bawaan; `DIFFTEST_MYISAM=report` hanya jalan kembali.
+- Spec `e2e/tests/error-log.spec.ts`: sampai S24 menambah proyek di `e2e/playwright.config.ts`, pakai konfigurasi
+  sementara tak terlacak di `e2e/` yang dibuang sesudah dipakai (berkas `e2e/playwright.s09-tmp.config.ts` agen kedua
+  sudah dibuang, tidak pernah di-commit), mis.
+  `import base from "./playwright.config"; import { defineConfig } from "@playwright/test"; export default
+  defineConfig({ ...base, projects: [{ name: "s09-error-log", testMatch: /error-log\.spec\.ts/ }] });`, lalu
+  `npx playwright test -c <berkas>` dengan `TARGET=karat` (Karat pribadi) atau `TARGET=oracle E2E_TARGET_KIND=oe
+  ORACLE_URL=http://oracle.localhost:<197NN>` (baris export `oracle-sandbox.sh serve`, slot `playwright` lewat
+  `scripts/res-lock.sh`).
 
 ## 3. Skenario
 
@@ -108,6 +112,29 @@ lalu dengan `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s09`:
 `write/file/settings_reset`, `write/www/login_footer_topbar`, `write/global_search/sync` (sesudah S11 `execute_event`;
 worker di kedua sisi), `write/jobs/error_log_seen`. Prosedur: jendela `G2-wave2` (plan 3.3), `scripts/difftest.sh` dengan
 `DIFFTEST_RESET=all --only-exact <skenario>`; bandingkan juga dengan `DIFFTEST_MYISAM=gate`.
+
+**Verifikasi W4 bergerbang di G2** (syarat selesai S9 "skenario M3/M4 yang menulis Error Log tetap lulus dengan aturan
+DEV-37"): `write/bulk/submit_error_log` (M4, `reset`) belum lulus OE vs Karat dengan bawaan `gate` di tingkat tahap
+karena artefak OE (langkah realtime sisi OE tidak jalan, bagian Progres baris W4); di run CI G1 oracle hidup skenario itu
+0 baris `myisam laporan`. Agen G2 menjalankannya di jendela bersama seluruh `write/` (bawaan `gate`, tanpa
+`DIFFTEST_MYISAM=report`); selisih MyISAM baru = isu pemilik S9 (plan bagian 10, risiko "Penutupan celah MyISAM"), bukan
+pelonggaran.
+
+**Permintaan ke S3b (pemilik `runner.rs`/`scenario.rs` gel. 2) atau G2: langkah selisih antrean Redis.** Syarat selesai
+S9 "skenario 5xx memeriksa antrean Redis `insert_queue_for_Error Log`, bukan `tabError Log`" (plan 3.2 S9) dan catatan
+ORCH "membandingkan SELISIH antrean, bukan isi absolut" belum bisa diotomasi di skenario karena runner tidak punya langkah
+baca Redis. Yang sudah ada: `write/jobs/error_log_insert_limited` langkah 4 memeriksa `tabError Log` tetap kosong sesudah
+5xx (OE vs Karat 5/5); uji Karat `error_log::tests::snapshot_5xx_ke_antrean_redis_db` (prefix cache acak, jadi jumlah =
+selisih) memeriksa satu record berkolom upstream dan `skip_error_log`; record antrean OE vs Karat dibandingkan manual di
+`87ece65` (kolom dan urutan sama). Usulan bentuk: field langkah `redis_check: [{ key: "insert_queue_for_Error Log",
+delta: same }]` (atau `delta: 1`); runner membaca `LLEN <db_name>|<key>` sebelum dan sesudah langkah per sisi (oracle:
+`frappe.cache.rpush` ke `f"{db_name}|{key}"`, `utils/redis_wrapper.py:RedisWrapper.make_key` 60-70 dan
+`deferred_insert.py:deferred_insert` 15-25; OE satu Redis 198NN untuk cache/queue lewat `DIFFTEST_ORACLE_REDIS`, oracle
+hidup `redis-cache` lewat `docker compose exec`; Karat 127.0.0.1:6320 prefix DB-nya), membandingkan selisihnya, dan
+hanya memakai perintah baca (`LLEN`, `EVAL_RO`) seperti `oracle_jobs.rs`. Scheduler oracle mati (`enable_scheduler` 0,
+`save_to_db` di `hooks.py:292` tidak jalan), jadi selisih stabil. Sesudah langkah itu ada, S9 (atau pemilik skenario
+saat itu) menambah `redis_check` ke langkah 4 `error_log_insert_limited` dan menghapus kalimat "runner belum punya langkah
+baca Redis" di komentarnya.
 
 ## Registri
 
@@ -178,3 +205,11 @@ dan uji DB prefix acak (A9).
   sidik kasus 9 S14 28 -> 30 yang sedang ditulis agen lain di working tree pada saat yang sama (berkas dibaca dari
   working tree). Isi commit konsisten (uji `commit-own-test.sh` 495 lulus); S14 sudah meng-commit kerjanya sesudahnya
   (`37a4fc6`). Pelajaran: commit berkas bersama ORCH lewat `--patch` meski berkas tampak bersih.
+- Agen S9 ketiga (15 Des 2026 siang): tidak ada proses, OE, maupun slot S9 yang tersisa (DB `karat_m5s09_oe` sudah
+  tidak ada). Container `jolly_goldwasser` (image `karat-oracle:v16.63.1`, `--rm`, network none, `python -I -` dari
+  stdin, CPU ±99% sejak 09.32 WIB) bukan milik S9 (S9 tidak memakai generator CPython) dan tidak disentuh; dicatat untuk
+  ORCH. Kedua slot `oe` dipegang S3b dan S13 dan `MemAvailable` di ambang 3 GiB, jadi tidak ada OE baru: verifikasi tulis
+  lanjutan diserahkan ke jendela G2 (bagian 3). Pembersihan selesai: `DROP DATABASE` `karat_m5s09` dan
+  `karat_m5s09_pristine`, `DROP USER` `karat_m5s09@'%'` (`@'10.0.2.1'` tidak ada), `rm -rf var/sites-karat_m5s09`,
+  `flush_karat_redis karat_m5s09` (8 kunci), kunci uji `karat_test_s09_*` (12), worktree `target/wt-s09` (symlink
+  `var`/`reference` dibuang dulu) beserta `target/wt-s09-target`; scratch `m5-s09` dibuang sesudah commit ini.

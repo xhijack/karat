@@ -761,7 +761,11 @@ mod tests {
             .await
             .unwrap();
         ctx.db.rollback_and_chain().await.unwrap();
-        assert_eq!(cache.llen(QUEUE).await.unwrap(), 0);
+        let n = cache.llen(QUEUE).await.unwrap();
+        // Kunci prefix acak (`defaults::*` dari insert) dibuang sebelum assert supaya tidak tertinggal di Redis Karat
+        // bersama walau assert gagal (aturan A9, K-M5-9).
+        cache.delete_pattern("*").await.unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]
