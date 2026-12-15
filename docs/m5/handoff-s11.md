@@ -19,8 +19,10 @@ Port 19311 (proses kedua 19411), DB `karat_m5s11`, OE 19711/19811/19911.
 | Controller Scheduled Job Type `Ported`, Scheduled Job Log `Plain`, `next_execution` virtual, `run_scheduled_job` | selesai (8 uji, 4 ber-DB; kelas exception croniter di `karat-core` lewat baris owners ORCH) | 4d645fe |
 | Metode scheduler (`misc/scheduler.rs`: `get_scheduler_status`, `activate_scheduler`, `get_custom_queues`, registrasi `execute_event`/`skip_next_execution` dan job `run_scheduled_job`) + skenario baca `read/jobs/{scheduler_status,rq_permissions,scheduled_job_type_getdoc,scheduled_job_type_list,scheduled_job_log_list}` | selesai: self-check oracle hidup 5/5 (46 PASS), oracle hidup vs Karat pribadi 5/5 (46 PASS, 0 DEV); langkah `activate_scheduler`/`execute_event`/`skip_next_execution` dipindah ke `write/jobs/*` karena method itu reset-only (`scenario.rs:RESET_ONLY_METHODS`) | c0803e1 |
 | Uji unit `misc/scheduler.rs` (`scheduler_disabled`/`scheduler_inactive`, `custom_queues`) dan uji DB jalur maintenance `run_scheduled_job` lewat `karat_jobs::execute::execute` (Error Log `method` = path job, metadata `background_job` `scheduled: true`, `Outcome::Failed`, tanpa SJL/`last_execution`) | selesai (3 uji; temuan `job_type` metadata kosong di `karat-doc/src/error_log.rs`, lihat bagian Permintaan) | fb086a4 |
-| Skenario `write/jobs/{scheduled_job_type_stop,skip_next_execution,execute_event}` (reset) dan `desk/jobs_{rq_job_list,scheduled_job_type_form}` ditulis (langkah penolakan `activate_scheduler`/`execute_event`/`skip_next_execution` dari skenario baca dipindah ke sini) | ditulis, `--check` lulus; self-check OE berjalan (menunggu slot `oe`) | (commit ini) |
-| Handoff bagian 1-3, Registri, Notice, Upstream map, Ukuran, Lingkungan | belum | |
+| Skenario `write/jobs/{scheduled_job_type_stop,skip_next_execution,execute_event}` (reset) dan `desk/jobs_{rq_job_list,scheduled_job_type_form}` ditulis (langkah penolakan `activate_scheduler`/`execute_event`/`skip_next_execution` dari skenario baca dipindah ke sini) | ditulis, `--check` lulus; self-check OE belum (lihat baris OE) | bb2eee8 |
+| Handoff bagian 1-3, Registri, Notice, Upstream map, Ukuran; baris S-QUERY-04 (teks RQ Job/RQ Worker; kolom Lokasi menyebut komentar `STUB S-QUERY-04` yang ditambah G1-fix-b `55b49bc` di `notifications.rs`, sehingga `stub_registry` sinkron lagi) | selesai | 3ade605, 6857ea6 |
+| Cek HEAD `3ade605`+ di worktree `target/wt-s11`: `cargo clippy --workspace --all-targets -D warnings` bersih, `cargo test --workspace` 1.752 lulus 0 gagal, `cargo deny check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13 lulus, uji DB S11 (`cron_golden` 1, `sjt` 12, `karat-doc scheduled_job_type` 8, `d4_paths` 29, `karat-desk misc::scheduler` 3) lulus; `cargo fmt --all --check` GAGAL hanya di `crates/karat-difftest/src/guard.rs:1215` (milik G1-fix-b, `34eb453`), bukan berkas S11 | selesai | |
+| Self-check OE `write/jobs/*` + `desk/jobs_*`: percobaan 1 (17.03-17.18 WIB) `oracle-sandbox.sh serve` kode 3, kedua slot `oe` dipegang `OE-s27` (S3b) dan `OE-s10` sejak 16.42/16.43 WIB; percobaan 2 berjalan | berjalan | |
 
 ## 1. Antarmuka nyata
 
@@ -125,7 +127,9 @@ dan `desk/jobs_scheduled_job_type_form` memakai `settle: 5000` pada db_check ses
 ## Registri
 
 Baris milik S11 yang diubah langsung: **S-QUERY-04** (teks: daftar RQ Job dan RQ Worker di Desk disebut eksplisit,
-tetap M7; method lain di halaman RQ Job di-port S11), commit penutup S11.
+tetap M7; method lain di halaman RQ Job di-port S11; `3ade605`), dan kolom Lokasinya kini menyebut
+`crates/karat-desk/src/misc/notifications.rs:none_fieldname_external_links` (komentar `STUB S-QUERY-04` dari G1-fix-b
+`55b49bc`; `6857ea6`). Bila G1-fix-b mengubah komentar itu, Lokasi ikut disesuaikan (aturan 3-4 `stub_registry`).
 
 Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
 
