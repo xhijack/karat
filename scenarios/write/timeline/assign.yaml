@@ -1,0 +1,163 @@
+# Assignment lewat frappe.desk.form.assign_to (FR-DESK-7, M5 S14; assign_to.py _add 72-161, remove/close/set_status
+# 198-258, notify_assignment 286-325; todo.py validate/on_update/update_in_reference; timeline.md 2.8, T-3, T-6,
+# T-13..T-16). add: cek read, duplikat Open ("Already in the following Users ToDo list" msgprint bukan toast, T-3),
+# deskripsi kosong/`<p></p>` diganti "Assignment for {doctype} {name}" (T-14), insert ToDo (priority/date dari args),
+# Comment `Assigned` ("self assigned"/"assigned"), `_assign` JSON urut creation naik, notifikasi ASSIGN lewat job
+# make_notification_logs (bukan untuk self-assign, user nonaktif, atau Notification Settings enabled 0, T-15);
+# follow_assigned_documents user_follow (Document Follow + toast). close hanya assignee (417), remove membatalkan
+# ToDo Open maupun Closed (T-6) dengan notifikasi CLOSE; `_assign` kosong = "" (T-16). Respons get() maks 5 baris
+# (T-13). Dokumen e2e- bernama hash; ToDo/Comment/Notification Log/Document Follow dihapus delete_dynamic_links saat
+# dokumen dihapus (job, settle).
+name: write/timeline/assign
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-assign"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: assign ke diri sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form:
+        assign_to_me: "1"
+        assign_to: '["Administrator"]'
+        description: "<p>e2e tugas sendiri</p>"
+        doctype: KT Simple
+        name: "${n}"
+        bulk_assign: "false"
+        re_assign: "false"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status, priority, assigned_by, assigned_by_full_name, description, reference_type, reference_name, owner] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign, _comments, modified_by] }
+
+  - name: assign duplikat (msgprint Already in ToDo list)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["Administrator"]', description: "<p>lagi</p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: assign user_limited dengan deskripsi kosong, priority dan date
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', description: "", priority: High, date: "2027-01-15", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status, priority, date, assigned_by, description] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject, title, email_content, description, document_type, document_name, app, read], settle: 5000 }
+
+  - name: priority tidak sah (417, rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_perm@example.com"]', description: "x", priority: "true", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status] }
+
+  - name: assign ke user_disabled (tanpa notifikasi) dan user_nonotif (Notification Settings enabled 0)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_disabled@example.com", "user_nonotif@example.com"]', description: "<p></p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}' and allocated_to in ('user_disabled@example.com', 'user_nonotif@example.com')", columns: [allocated_to, description] }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
+
+  - name: assign ke user_follow (follow_assigned_documents, toast)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_follow@example.com"]', description: "<p>ikuti</p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: close oleh bukan assignee (417)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.close
+      form: { doctype: KT Simple, name: "${n}", assign_to: user_limited@example.com }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: close oleh assignee user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.close
+      form: { doctype: KT Simple, name: "${n}", assign_to: user_limited@example.com }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}' and allocated_to = 'user_limited@example.com'", columns: [status, modified_by] }
+      - { table: tabComment, where: "reference_name = '${n}' and comment_type = 'Assignment Completed'", columns: [content, owner] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
+
+  - name: remove Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove
+      form: { doctype: KT Simple, name: "${n}", assign_to: Administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}' and allocated_to = 'Administrator'", columns: [status] }
+      - { table: tabVersion, where: "ref_doctype = 'ToDo' and docname in (select name from `tabToDo` where reference_name = '${n}')", columns: [ref_doctype, data] }
+
+  - name: remove user tanpa ToDo ([])
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove
+      form: { doctype: KT Simple, name: "${n}", assign_to: "e2e-${uniq}-nobody" }
+    expect_same: [status, body]
+
+  - name: remove ToDo Closed user_limited menjadi Cancelled (T-6, notifikasi CLOSE)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove
+      form: { doctype: KT Simple, name: "${n}", assign_to: user_limited@example.com }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}' and allocated_to = 'user_limited@example.com'", columns: [status] }
+      - { table: tabNotification Log, where: "document_name = '${n}' and for_user = 'user_limited@example.com'", columns: [type, subject, email_content], settle: 5000 }
+
+  - name: remove semua sisanya lalu _assign kosong ("")
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove_multiple
+      form: { doctype: KT Simple, names: '["${n}"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_assign] }
+
+  - name: dokumen tidak ada (404)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', doctype: KT Simple, name: "e2e-${uniq}-tidak-ada" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: hapus dokumen (ToDo, Comment, Notification Log, Document Follow ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [user], settle: 5000 }

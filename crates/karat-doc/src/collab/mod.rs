@@ -17,4 +17,5 @@ pub fn register(reg: &mut ControllerRegistry) {
     reg.plain("Document Follow");
     crate::notification_log::register(reg);
     crate::docshare::register(reg);
+    crate::todo::register(reg);
 }
