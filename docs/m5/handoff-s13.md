@@ -21,6 +21,24 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
 | `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | sebagian (uji DB dan verifikasi OE menyusul) | `1143416` |
 | Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | draf (hasil OE menyusul) | (commit ini) |
 
+## Permintaan ke tahap lain, ORCH, dan G2
+
+1. **G2 (path S12, permintaan S12 nomor 3)**: ganti `crates/karat-db/src/schema/column.rs:is_word_char_ascii` dengan
+   `karat_core::pystr::py_word_char` (ada sejak `f4c3139`) dan jadikan `golden_validate_column_name` perbandingan persis
+   untuk semua nama. `doctype_validate::check_illegal_characters` memanggil `karat_db::schema::validate_column_name`,
+   jadi ikut benar tanpa perubahan S13.
+2. **G2 (K-M5-27, konsolidasi tabel Unicode)**: tabel S13 (`crates/karat-core/data/unicode_tables.rs`: ALPHA, DECIMAL,
+   DIGIT, NUMERIC; Python 3.14.8, Unicode 16.0.0) hanya predikat `str.is*`. `crates/karat-zxcvbn/data/unicode.json`
+   (S6; kunci `decimal`, `space`, `assigned`) dan tabel casing G1D-1 (G1-fix) memuat pemetaan huruf besar/kecil yang
+   tidak ada di tabel S13. Yang bisa digantikan hanya `decimal` (sama-sama `str.isdecimal`, Unicode 16.0.0); `space`
+   sudah dipenuhi `karat_core::pystr::is_py_space`; casing dan `assigned` tidak. Usul: bila G2 mau satu sumber, tabel
+   casing G1-fix dipindah ke `crates/karat-core/data/unicode_*` dengan generator S13 diperluas (path S13), bukan
+   sebaliknya. S13 tidak menyentuh `crates/karat-zxcvbn`.
+3. **ORCH (interfaces.md bagian 11)**: catat nama aditif S13 dari bagian 1 di bawah (signature terkunci tidak berubah).
+4. **ORCH/G2 (THIRD_PARTY_NOTICES.md)**: lihat bagian Notice.
+5. **S16**: pemakaian per pemanggil upstream di bagian 1; `Fail::into_error(ctx)` untuk fungsi murni
+   (`validate_decimal_length`, `check_email_append_to`).
+
 ## 1. Antarmuka nyata
 
 Signature terkunci `docs/m5/interfaces.md` bagian 10 ada di kode tanpa perubahan:
@@ -206,4 +224,5 @@ terbangkit 229 baris, generator Unicode 99 baris.
   pengaman sesi (alasan: melewati pengawasan); tidak diulang. Verifikasi oracle lewat OE resmi
   (`scripts/oracle-sandbox.sh`, slot `oe` res-lock).
 - OE: percobaan 1 `serve` (15 Des 08.54-09.09 WIB) kode 3, kedua slot dipegang `OE-s09` (sejak 08.51) dan `OE-s14`
-  (sejak 08.24).
+  (sejak 08.24); percobaan 2 (09.12-09.27) kode 3, slot dipegang `OE-s09` dan `OE-g1` (sejak 09.22); percobaan 3
+  mulai 09.28.
