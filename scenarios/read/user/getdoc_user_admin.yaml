@@ -1,0 +1,54 @@
+# Muat dokumen User oleh Administrator (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, 4.3): getdoc User lain lewat controller
+# User Ported (onload: __onload.all_modules karena Administrator punya hak tulis permlevel block_modules;
+# active_sessions User lain kosong, J21), docinfo, _link_titles; frappe.client.get dan REST v1/v2 (api_secret
+# Password -> "*****" bila terisi). User fixture punya social_logins dan nilai tetap dari snapshot. Baca saja (User tanpa
+# track_seen/track_views), aman di oracle hidup.
+name: read/user/getdoc_user_admin
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getdoc User user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: user_limited@example.com }
+    # last_login/last_ip/last_active user_limited ditulis setiap login skenario lain (sessions.py:update_user_metadata),
+    # jadi nilainya bergantung urutan run; semua field lain dibandingkan per key.
+    expect_same: ["status", "body.docs[0].name", "body.docs[0].owner", "body.docs[0].creation", "body.docs[0].modified", "body.docs[0].modified_by", "body.docs[0].docstatus", "body.docs[0].idx", "body.docs[0].enabled", "body.docs[0].email", "body.docs[0].first_name", "body.docs[0].last_name", "body.docs[0].full_name", "body.docs[0].username", "body.docs[0].language", "body.docs[0].time_zone", "body.docs[0].send_welcome_email", "body.docs[0].unsubscribed", "body.docs[0].mute_sounds", "body.docs[0].desk_theme", "body.docs[0].code_editor_type", "body.docs[0].search_bar", "body.docs[0].notifications", "body.docs[0].show_my_space", "body.docs[0].dock_mode", "body.docs[0].bulk_actions", "body.docs[0].view_switcher", "body.docs[0].form_sidebar", "body.docs[0].form_navigation_buttons", "body.docs[0].timeline", "body.docs[0].dashboard", "body.docs[0].show_absolute_datetime_in_timeline", "body.docs[0].report_split_view", "body.docs[0].new_password", "body.docs[0].logout_all_sessions", "body.docs[0].last_reset_password_key_generated_on", "body.docs[0].document_follow_notify", "body.docs[0].document_follow_frequency", "body.docs[0].follow_created_documents", "body.docs[0].follow_commented_documents", "body.docs[0].follow_liked_documents", "body.docs[0].follow_assigned_documents", "body.docs[0].follow_shared_documents", "body.docs[0].thread_notify", "body.docs[0].send_me_a_copy", "body.docs[0].send_read_receipt", "body.docs[0].allowed_in_mentions", "body.docs[0].simultaneous_sessions", "body.docs[0].login_after", "body.docs[0].user_type", "body.docs[0].login_before", "body.docs[0].bypass_restrict_ip_check_if_2fa_enabled", "body.docs[0].api_key", "body.docs[0].api_secret", "body.docs[0].onboarding_status", "body.docs[0].doctype", "body.docs[0].role_profiles", "body.docs[0].roles", "body.docs[0].block_modules", "body.docs[0].user_emails", "body.docs[0].defaults", "body.docs[0].active_sessions", "body.docs[0].social_logins.$len", "body.docs[0].social_logins[0].$keys", "body.docs[0].social_logins[0].provider", "body.docs[0].social_logins[0].name", "body.docs[0].__onload", "body.docs[0].social_logins", "body.docinfo.permissions", "body.docinfo.shared", "body._link_titles"]
+
+  - name: getdoc User user_perm2 (block_modules)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: user_perm2@example.com }
+    expect_same: [status, body.docs, body.docinfo.permissions, body._link_titles]
+
+  - name: getdoc User user_website (Website User)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: User, name: user_website@example.com }
+    expect_same: [status, body.docs]
+
+  - name: frappe.client.get User user_sysmgr (api_key, api_secret)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: User, name: user_sysmgr@example.com }
+    expect_same: [status, body]
+
+  - name: REST v1 GET User user_disabled
+    request:
+      method: GET
+      path: /api/resource/User/user_disabled@example.com
+    expect_same: [status, body]
+
+  - name: REST v2 GET User user_follow
+    request:
+      method: GET
+      path: /api/v2/document/User/user_follow@example.com
+    expect_same: [status, body]
