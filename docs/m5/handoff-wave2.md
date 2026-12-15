@@ -40,7 +40,9 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
 | W5b Review G1 D1: property password seed BARU (baca saja) | 19.59 | 20.02 | `scripts/difftest.sh --property-password 600 --seed fb3bdc54e8` (seed baru G2): **600/600 lulus**, 11 kategori termasuk `unicode` 54/54 dan `user` 54/54, 52 dtk; ulang seed review G1 yang dulu gagal (sesudah G1-fix `shortest_digits`): `d14e5eed01` 300/300 dan `7e57c0de42` 600/600 lulus |
 | W6 Playwright oracle: spec `@M5` (`desk-password`, `error-log`) dan kerangka 4b/2a `--repeat-each=3` | 20.02 | 20.04 | `CI=1 res-lock run playwright -- scripts/e2e-oracle-local.sh -c <scratch pw-g2.config.ts> --project=g2-m5 --project=g2-skeleton --repeat-each=3`: **12/12 lulus** (1,1 menit; `desk-password` 3, `error-log` 3, kerangka 4b 3 dan 2a 3). Penjaga counter globalSetup menolak run (rc 1) dengan satu selisih yang diharapkan: `rows Custom DocPerm` 2 -> 7, karena langkah 2a menjalankan `permissions.py:add_permission` -> `setup_custom_perms(KT Simple)` (salin DocPerm standar ke Custom DocPerm) plus aturan KT Manager; tidak ada counter `tabSeries`/DNR/sequence yang bergeser. Oracle dipulihkan di W7 dan `ci.sh full`. Karat (kerangka versi akhir, dokumen `e2e-`): `--repeat-each=3` 6/6 lulus, 0 baris `Karat M1:` |
 | W7 Rekaman method oracle v5 (`e2e/tests/data/oracle-methods.json`, pola G4 `3995bc7`) dari run berpemulihan | 20.04 | 20.08 | pembukaan: `restore_oracle` 1,5 dtk (cepat), `verify-v5` 0, counter 94 entri sama, berkas cocok, `verify-only` sama, `tabSessions` 0; lalu `E2E_RECORD_METHODS=... TARGET=oracle CI=1 E2E_SUBMITTABLE="KT Submittable" npx playwright test --project=www --project=desk --grep @M4 --repeat-each=3`: **33/33 lulus** (3,8 menit), 656 rekaman; `aggregate-methods.mjs`: **30 method** (sebelumnya 29): baru `run_doc_method` POST `user_limited` dari `desk-attach.spec.ts` (tombol Optimize, G4-fix `2a2392c`); `user_settings.save` kali ini tanpa `www-user-limited.spec.ts` (simpan ber-debounce). `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test oracle_methods` 4/4. Spec kerangka sementara dihapus sesudahnya |
-| W8 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD kode akhir | 20.09 | | berjalan: run `20261215T130939Z`, HEAD `6e2d6c3` (kode akhir `756550f`) |
+| W8 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD kode akhir | 20.09 | 20.45 | **LULUS** run `20261215T130939Z` untuk `6e2d6c3` (kode akhir `756550f`; sesudahnya hanya dokumen): `total ok 2138s` (35,6 menit); `difftest` 1.928 dtk (self-check 1.045, oracle vs Karat 857 dengan O4 6.969 langkah serentak, `oracle-final` ok 3 dtk), `rust` 196, `e2e-oracle` 196, `e2e-karat` 1.930 (H9 tegas 0 isu, `@M5` laporan rc 0), `rust-db` ok; rincian bagian 6 |
+| W8b Pembanding O4 di HEAD yang sama: oracle vs Karat penuh berurutan `DIFFTEST_SERIAL_SIDES=1 --milestone M4 --property 1000` (permintaan handoff-s03b 5 butir 2) | 20.46 | 21.04 | penanda `.dirty` ditulis ulang (label `G2-wave2`, `since` 13.46Z) karena `finalize_oracle` `ci.sh full` sudah menghapusnya dan run ini menulis oracle lagi. Hasil: rc 0, **1.088 dtk** (satu putaran), 589 lulus, 0 gagal bergerbang, 7 gagal di atas gerbang dengan daftar langkah FAIL identik dengan W4; property 1000 lulus. Badan skenario berurutan 1.067 dtk vs O4 822,5 dtk per putaran W4 (-245 dtk, -23%): shared 1,06 vs 0,84, reset 5,43 vs 4,78, realtime 11,33 vs 6,38 dtk rerata |
+| W9 Langkah akhir M5-D5 a: `KARAT_MILESTONE=M4 scripts/ci.sh oracle-final`, `tabSessions`, `oracle_window_end` | 21.05 | | berjalan |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -55,6 +57,16 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
   diperbaiki `d2446cc`/`f66dcc9`.
 - `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh`: `target/` 8,3 GB tetap (sudah kecil); `df -h /` 10 GB bebas
   (90%), `/home` 87 GB bebas.
+
+## 2. Syarat lanjut G2 (plan bagian 3.3)
+
+| Syarat | Hasil |
+| --- | --- |
+| `ci.sh full` M4 lulus | **Lulus.** `KARAT_MILESTONE=M4 scripts/ci.sh full` run `20261215T130939Z` untuk HEAD `6e2d6c3` (kode akhir `756550f`): `total ok 2138s`, baris `history.tsv` `20261215T130939Z 6e2d6c3 total ok 2138s` (bagian 6) |
+| Skenario M3/M4 yang dimigrasi ke worker stabil `--repeat 3` | **Stabil.** W4 (`--repeat 3`, O4, worker di kedua sisi): `write/delete/*` 13, `write/bulk/*` 5, `write/linked/*` 5, `desk/realtime/delete_items_progress`, `write/desk/workspace_widgets_admin`, `write/harness/settle_job`/`settle_job_karat`, `desk/boot_*` 5, semuanya lulus 3/3 dengan langkah identik; juga lulus di `ci.sh full` (bagian 3) |
+| O4 stabil `--repeat 3` | **Stabil.** W4 suite penuh `--repeat 3` dengan sisi serentak: 0 gagal bergerbang, daftar langkah FAIL (30) dan DEV (63) per putaran identik; 20 skenario realtime 3/3 di O4 dan 3/3 berurutan (W5); `ci.sh full` dengan O4 lulus |
+| Tidak ada hasil berbeda antar-ulangan tanpa pemilik | **Terpenuhi.** Satu-satunya beda antar-ulangan di semua run G2 adalah urutan baris `get_permissions` S15 (W3 putaran 3), akar upstream `order_by="permlevel"` + nama hash, diperbaiki di harness `5090466` (`unordered`, isi baris tetap dibandingkan; `--repeat 5` 5/5). Tujuh skenario M5 yang gagal oracle vs Karat gagal identik di ketiga putaran dan masing-masing punya pemilik (bagian 3) |
+| `verify-v5.sql` = 0, counter sama, berkas cocok, `reset-db --verify-only` | **Lulus** di pembuka (W1), sebelum W7, di `finalize_oracle` `ci.sh full`, dan di langkah akhir `ci.sh oracle-final` (W9) |
 
 ## 3. Hasil skenario di jendela `G2-wave2`
 
@@ -151,6 +163,85 @@ langkah `redis_check` (S9), konsolidasi tabel Unicode (K-M5-27: tiga tabel terpi
   pemanggil `clear_doctype_cache` di jalur tulis sejak S15, bagian 12 baru (nama aditif gelombang 2 per tahap).
 - Jangkar ulang M6 (U4 b) diterapkan sesuai keputusan ORCH atas delegasi user (K-M5-1, "usulan diterima"); putusan
   final user sebelum penutupan M5 masih ditunggu (decisions.md bagian U).
+
+## 6. `ci.sh full` M4, waktu CI dengan O4, dan proyeksi M5-D4
+
+**Run lulus**: `KARAT_MILESTONE=M4 scripts/ci.sh full` run `20261215T130939Z` untuk HEAD `6e2d6c3` (kode akhir
+`756550f`; commit sesudahnya hanya dokumen), di jendela `G2-wave2`: **`total ok 2138s` (35,6 menit)**, `ci: LULUS untuk
+6e2d6c3`. Satu-satunya run `full` G2; tidak ada run gagal sebelumnya.
+
+| Tahap / bagian | Hasil | Durasi |
+| --- | --- | --- |
+| `oracle` | ok | 8 dtk |
+| `rust` ‖ `e2e-oracle` | ok / ok | pasangan 196 dtk: `rust` 196 dtk (`check-m4-docs` final LULUS; uji berat `karat-db:schema_db` ditunda ke `rust-db`), Playwright oracle latar 124 dtk |
+| `audit` | ok | 4 dtk |
+| `difftest` ‖ `e2e-karat` ‖ `rust-db` | ok / ok / ok | 1.928 / 1.930 / 1.930 dtk; `e2e-karat` latar 117 dtk, `e2e-karat:h9` tegas 0 isu, `e2e-karat:m5` laporan rc=0 (`desk-password.spec.ts` kini lulus di Karat; G1: rc=1); `rust-db` latar 5 dtk |
+| `difftest:self-check` | 596/596 lulus, 6.008 PASS | 1.045 dtk (reset 112x/95,4 dtk, property 4,3 dtk, tunggu job 375/memo 165/201,8 dtk) |
+| `difftest:oracle-vs-karat` | ok, bergerbang lulus; di atas gerbang 57/64 lulus (tidak bergerbang, 7 skenario bagian 3) | **857 dtk** dengan O4 (`difftest:sisi serentak 6969 langkah serentak`; reset 112x/38,7 dtk, `end_pause` 119,2 dtk, dbdiff penuh 21,2 dtk, property 9,1 dtk, tunggu job 354/memo 208/151,7 dtk) |
+| pemulihan O1 | `restore-oracle` 1,9/1,5 dtk, `restore-karat` 2,3 dtk; tanpa baris `restore:cadangan` | |
+| paralel P1-P4, roundtrip, `oracle-final` | semua ok | roundtrip 23 dtk; `oracle-final` 3 dtk |
+| `d4-log` / 5xx | tegas 12 baris (semua dari skenario M5 di atas gerbang) / 501=12, khusus Karat 0, tiruan oracle 565 | |
+| MyISAM | `gate`, 0 skenario/0 baris di kedua bagian | |
+
+**`ci-stats.py`** (`python3 -I scripts/report/ci-stats.py --full-only --last 1`): 2.138 dtk, di dalam anggaran 2.700
+dtk (sisa 562). Direktori terberat self/ovk (dtk): `desk/realtime` 151,2/79,9, `write/jobs` 123,2/64,4,
+`write/delete` 70,8/77,6, `write/file` 65,1/61,7, `write/naming` 61,3/39,6, `write/validate` 35,7/41,4,
+`write/timeline` 40,4/28,8, `desk/limited` 44,7/23,6.
+
+**Dibanding G1 run 5** (`20261214T112128Z`, 552 skenario, sisi berurutan): total 2.222 -> 2.138 dtk (-84) walau suite
++44 skenario; self-check 861 -> 1.045 dtk (+184, skenario baru dan `write/jobs`), oracle vs Karat 1.117 -> 857 dtk
+(-260, O4). Per skenario (badan, rerata; G1 dalam kurung):
+
+| Jenis | n | self | ovk dengan O4 |
+| --- | --- | --- | --- |
+| shared | 523 | 0,81 dtk [0,94] | 0,85 dtk [1,43] |
+| `isolation: reset` | 53 | 7,11 dtk [5,45]; tanpa `scheduled_job_type_stop` 5,22 | 4,63 dtk [4,89]; tanpa skenario itu 3,70 |
+| realtime (ber-langkah `realtime`) | 20 | 11,80 dtk [12,91] | 6,34 dtk [12,59] |
+
+**Pengukuran O4 (S3b)**: (a) di `ci.sh full` oracle vs Karat 857 dtk dengan O4 vs 1.117 dtk G1 (berurutan, suite
+lebih kecil); (b) pembanding langsung di HEAD yang sama (W8b, satu putaran `DIFFTEST_SERIAL_SIDES=1 --milestone M4
+--property 1000`, tanpa dbdiff penuh dan paralel, sama dengan konfigurasi W4): **1.088 dtk berurutan vs ±830 dtk per putaran O4 di W4 (-258 dtk dinding, badan skenario -245 dtk, -23%)**, langkah FAIL identik di kedua mode; (c) 20 skenario
+realtime per putaran: O4 127,5 dtk vs berurutan 226,0 dtk (W4/W5). O4 stabil `--repeat 3` (bagian 3).
+
+**Biaya `write/jobs/scheduled_job_type_stop`**: 105,4 dtk di self-check dan 53,1 dtk di oracle vs Karat per run
+(158,5 dtk, 7,4% total), hampir seluruhnya dua tunggu kunci 50 dtk di oracle (bagian 9 butir 5).
+
+**Proyeksi gerbang M5 (M5-D4, dengan O4)**. Dasar run G2 2.138 dtk; biaya per skenario baru dari tabel di atas:
+shared ±1,7 dtk, reset ±11,7 dtk (badan 8,9 + reset kedua sisi ±2,4 + segmen dbdiff penuh ±0,4), realtime ±18 dtk.
+
+| Tambahan sisa M5 (gelombang 3-4) | Perkiraan | Detik |
+| --- | --- | --- |
+| Skenario reset (`ci.md` 5.5 ±55 dikurangi 18 yang sudah masuk; customize ±19, users ±18, auth ±5, jobs/timeline ±2) | ±35-45 | +410-527 |
+| Skenario shared (±65-80 dikurangi ±42 yang sudah masuk) | ±25-40 | +42-66 |
+| Skenario realtime (S19 mention/notifikasi, S20) | 0-10 | +0-181 |
+| Property password di CI (belum dijalankan `ci.sh`) | 200-600 kasus | +25-75 |
+| Pasangan `rust ‖ e2e-oracle` (uji acceptance 3 ±40 dtk di `rust`; spec admin ±9 di `e2e-oracle`) | rust ±236, e2e-oracle ±214-259 | +0-64 |
+| `backup-rt` (O8, berpasangan dengan `difftest`), `rust-db`, `e2e-karat` | latar | ±0 |
+| **Jumlah** | | **+477-913** |
+
+**Proyeksi: ±2.615-3.051 dtk (±43,6-50,9 menit)**, di atas ambang 42 menit M5-D4 (dan di atas anggaran 45 menit untuk
+sebagian besar rentang). Penghematan yang belum dihitung: perbaikan `scheduled_job_type_stop` (pemilik S11) hingga
+-150 dtk; O2b -70..-110 dtk; O5 -100..-120 dtk (`end_pause` terukur 119,2 dtk). Dengan perbaikan skenario dan O2b:
+±40,0-46,6 menit; ditambah O5: ±38,0-44,6 menit.
+
+**Jalur bersyarat M5-D4 dipicu** (agen gerbang tidak memutuskan):
+
+- **Usulan `G2-fix-c` (gelombang 3): O2b profil Cargo `ciopt`**. Isi: profil `[profile.ciopt]` turunan `dev` dengan
+  `opt-level = 2`, `debug-assertions = true`, `overflow-checks = true` (perilaku panik dan cek overflow sama dengan
+  binary uji), `incremental = false`; `scripts/difftest.sh` dan `scripts/e2e-karat.sh` memakai `target/ciopt/karat`
+  bila `KARAT_CI_PROFILE=ciopt` (bawaan di `ci.sh full`), dibangun di latar selama self-check (binary Karat baru
+  dipakai mulai oracle vs Karat, jadi build tidak di jalur kritis bila ≤ durasi self-check ±1.045 dtk); uji negatif:
+  run yang dipaksa memakai binary basi (mtime lebih tua dari HEAD) ditolak; baris `history.tsv`
+  `difftest:profil ciopt <dtk build>`. Risiko: disk root (artefak profil kedua ±3-5 GB; `/` 9,9 GB bebas, ambang
+  berhenti build 6 GB) sehingga `target/ciopt` sebaiknya di `/mnt` (`CARGO_TARGET_DIR` khusus profil) atau
+  `prune-target` menyertakan profil itu; perebutan CPU dengan self-check (`CARGO_BUILD_JOBS=4`). Hemat ±70-110 dtk
+  (`ci.md` 7.1). Pemilik: `scripts/ci.sh`/`Cargo.toml` (ORCH menentukan agen).
+- **Draft ADR O6**: [`docs/adr/0009-oracle-kedua-self-check-o6.md`](../adr/0009-oracle-kedua-self-check-o6.md)
+  (status draft; opsi A tanpa O6, B oracle kedua untuk self-check, C ubah anggaran; rekomendasi A lalu ukur di G3).
+- Proyeksi milestone (bagian 7) dan U3 dibawa ORCH ke user.
+
+**`rust` vs `e2e-oracle`**: `rust` 196 dtk vs Playwright oracle latar 124 dtk; `rust` tetap penentu pasangan, uji
+berat `karat-db:schema_db` sudah di tahap latar `rust-db` (O8, S3b).
 
 ## 7. Pemantauan ambang 3x (plan bagian 8) dan proyeksi milestone
 
