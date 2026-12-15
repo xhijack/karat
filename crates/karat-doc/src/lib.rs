@@ -59,10 +59,12 @@ pub mod serialize;
 pub mod shadow;
 pub mod share;
 pub mod single;
+pub mod system_settings;
 pub mod validate;
 pub mod validators;
 pub mod version;
 pub mod virtuals;
+pub mod website_settings;
 
 use indexmap::IndexMap;
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};

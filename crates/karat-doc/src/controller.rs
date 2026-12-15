@@ -307,8 +307,12 @@ impl ControllerRegistry {
         crate::doc_events::register(&mut reg);
         crate::notification_settings::register(&mut reg);
         crate::desk_widgets::register(&mut reg);
-        // Error Log `Internal` (sisip dari aksi massal, K-2) (M4-D18, S9).
+        // Error Log `Ported` (M4-D18 K-2; M5 S9, M5-D16 a: `validate`, `onload`).
         crate::error_log::register(&mut reg);
+        // System Settings `Ported` dan DefaultValue `Plain` (M5 S9, gaps G4).
+        crate::system_settings::register(&mut reg);
+        // Website Settings `Ported` (M5 S9, gaps G4).
+        crate::website_settings::register(&mut reg);
         // List View Settings `Plain`: kelas `ListViewSettings(Document): pass`, manifest tanpa hook/init (W6
         // `listview.py:set_list_settings`) (M4-D18, S9).
         reg.plain("List View Settings");
