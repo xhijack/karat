@@ -164,8 +164,10 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
   setengah-ke-genap, `divmod` lantai, dan teks `str.join` `sequence item N: expected str instance`
   (`crates/karat-http/src/{rate_limit,rate_limiter}.rs`), teks `TypeError` binding `ceval.c:too_many_positional`
   (`crates/karat-http/src/registry.rs`), `decimal` (konteks bawaan prec 28, `ROUND_HALF_EVEN`) dan `float.__repr__`/
-  `json.dumps` (`crates/karat-zxcvbn/src/{decimal,pyval}.rs`), serta tabel `str.isdecimal`/`str.isspace`/kategori
-  `unicodedata` CPython 3.14 (data Unicode 16.0.0, Unicode License v3) di `crates/karat-zxcvbn/data/unicode.json`.
+  `json.dumps` (`crates/karat-zxcvbn/src/{decimal,pyval}.rs`), serta tabel `str.isdecimal`/`str.isspace` CPython 3.14
+  (data Unicode 16.0.0, Unicode License v3) di `crates/karat-zxcvbn/data/unicode.json` dan tabel casing
+  `str.islower`/`str.isupper`/`str.lower` (`Objects/unicodectype.c`, `Objects/unicodeobject.c:handle_capital_sigma`;
+  data Unicode 16.0.0, Unicode License v3) di `crates/karat-zxcvbn/data/unicode_case.json` (G1-fix M5, G1D-1).
 
 Ringkasan perubahan (PSF License Version 2 butir 3): perilaku di atas ditulis ulang dalam Rust; yang dipertahankan
 hanya keluaran, urutan, dan teks galat yang terlihat dari luar, dan tidak ada kode C atau Python CPython yang

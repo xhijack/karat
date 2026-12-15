@@ -1,15 +1,15 @@
 //! Semantik string dan `re` CPython yang dipakai zxcvbn-python 4.5.0.
 //!
 //! - Indeks per code point (`str` Python), jadi password diolah sebagai `[char]`.
-//! - `str.lower()` (pemetaan penuh, termasuk `İ` -> `i̇` dan sigma akhir) = `str::to_lowercase` Rust; `str.isupper()`
-//!   dan `str.islower()` satu karakter = properti turunan `Uppercase`/`Lowercase` = `char::is_uppercase`/
-//!   `is_lowercase`. Std Rust memakai Unicode yang lebih baru dari Python oracle (16.0.0), jadi karakter yang belum
-//!   ada di Unicode Python (kategori `Cn` menurut `data/unicode.json`) diperlakukan tanpa huruf besar/kecil seperti
-//!   di CPython ([`Data::lower`], [`Data::is_upper`], [`Data::is_lower`]).
+//! - `str.lower()` (pemetaan penuh, termasuk `İ` -> `i̇` dan sigma akhir), `str.isupper()`, dan `str.islower()` satu
+//!   karakter dari tabel CPython Python oracle (`data/unicode_case.json`, unidata 16.0.0; G1D-1 review G1, K-M5-27),
+//!   bukan std Rust: std memakai Unicode yang lebih baru, dan properti karakter yang sudah ada bisa berubah (U+0295
+//!   `ʕ` Ll di Unicode 16, Lo sesudahnya), sehingga skor dan kebijakan password berbeda dari oracle
+//!   ([`Data::lower`], [`Data::is_upper`], [`Data::is_lower`]).
 //! - `\d` (`str.isdecimal`), `\s` (`str.isspace`), dan `int()` dari tabel terbangkit `data/unicode.json`.
 //! - `re.match` dengan pola berjangkar `^...$`: `$` juga cocok sebelum `\n` terakhir.
 
-use crate::data::Data;
+use crate::data::{Data, in_ranges};
 
 pub(crate) fn to_string(s: &[char]) -> String {
     s.iter().collect()
@@ -54,57 +54,47 @@ pub(crate) fn all_lower(s: &[char]) -> bool {
     anchored_plus(s, |c| !is_ascii_upper(c))
 }
 
-/// Pengganti karakter yang belum ada di Unicode Python saat `str::to_lowercase`: U+0378 belum ditetapkan di Unicode
-/// mana pun, jadi bukan `Cased` dan bukan `Case_Ignorable` (konteks sigma akhir sama dengan CPython).
-const UNASSIGNED: char = '\u{378}';
-
 impl Data {
-    /// Code point berkategori selain `Cn` di `unicodedata` Python oracle.
-    pub(crate) fn assigned(&self, c: char) -> bool {
-        let cp = c as u32;
-        let idx = self.assigned.partition_point(|&(start, _)| start <= cp);
-        idx.checked_sub(1)
-            .and_then(|i| self.assigned.get(i))
-            .is_some_and(|&(start, end)| cp >= start && cp <= end)
-    }
-
-    /// `str.lower()` CPython dengan tabel Unicode Python oracle (lihat modul).
+    /// `str.lower()` CPython (`Objects/unicodeobject.c:lower_ucs4`): U+03A3 lewat `handle_capital_sigma`, karakter lain
+    /// `_PyUnicode_ToLowerFull` dari tabel Python oracle.
     pub(crate) fn lower(&self, s: &[char]) -> Vec<char> {
-        if s.iter().all(|&c| self.assigned(c)) {
-            return to_string(s).to_lowercase().chars().collect();
-        }
-        let masked: Vec<char> = s
-            .iter()
-            .map(|&c| if self.assigned(c) { c } else { UNASSIGNED })
-            .collect();
-        let lowered: Vec<char> = to_string(&masked).to_lowercase().chars().collect();
-        let mut out = Vec::with_capacity(lowered.len());
-        let mut pos = 0;
-        for (&orig, &m) in s.iter().zip(&masked) {
-            // Panjang pemetaan per karakter sama dengan pemetaan dalam konteks, kecuali sigma (selalu satu karakter).
-            let n = if m == 'Σ' {
-                1
+        let mut out = Vec::with_capacity(s.len());
+        for (i, &c) in s.iter().enumerate() {
+            if c == '\u{3a3}' {
+                out.push(self.capital_sigma(s, i));
+            } else if let Some(m) = self.case.lower_map.get(&c) {
+                out.extend_from_slice(m);
             } else {
-                m.to_lowercase().count()
-            };
-            match (m == UNASSIGNED, lowered.get(pos..pos + n)) {
-                (true, _) => out.push(orig),
-                (false, Some(seg)) => out.extend_from_slice(seg),
-                (false, None) => out.extend(m.to_lowercase()),
+                out.push(c);
             }
-            pos += n;
         }
         out
     }
 
+    /// `handle_capital_sigma`: `\p{cased}\p{case-ignorable}*U+03A3!(\p{case-ignorable}*\p{cased})` -> `ς`, selain itu
+    /// `σ`.
+    fn capital_sigma(&self, s: &[char], i: usize) -> char {
+        let ignorable = |c: char| in_ranges(&self.case.case_ignorable, c);
+        let cased = |c: char| in_ranges(&self.case.cased, c);
+        let before = s[..i].iter().rev().find(|&&c| !ignorable(c));
+        let mut final_sigma = before.is_some_and(|&c| cased(c));
+        if final_sigma && i + 1 < s.len() {
+            final_sigma = s[i + 1..]
+                .iter()
+                .find(|&&c| !ignorable(c))
+                .is_none_or(|&c| !cased(c));
+        }
+        if final_sigma { '\u{3c2}' } else { '\u{3c3}' }
+    }
+
     /// `c.isupper()` satu karakter (`Py_UNICODE_ISUPPER`).
     pub(crate) fn is_upper(&self, c: char) -> bool {
-        c.is_uppercase() && self.assigned(c)
+        in_ranges(&self.case.upper, c)
     }
 
     /// `c.islower()` satu karakter (`Py_UNICODE_ISLOWER`).
     pub(crate) fn is_lower(&self, c: char) -> bool {
-        c.is_lowercase() && self.assigned(c)
+        in_ranges(&self.case.lower, c)
     }
 
     /// Nilai `unicodedata.decimal(c)` bila `c.isdecimal()` (`\d` regex `str`).
@@ -207,17 +197,67 @@ mod tests {
         assert_eq!(d.lower(&c("İ")), c("i\u{307}"));
         assert_eq!(to_string(&d.lower(&c("ΟΔΟΣ"))), "οδος");
         assert_eq!(to_string(&d.lower(&c("ΣΑ Σ"))), "σα σ");
-        assert!(!d.assigned(UNASSIGNED));
-        assert!(d.assigned('A') && !d.assigned('\u{10ffff}'));
-        // Karakter di luar Unicode 16 (Python oracle) tidak diubah dan bukan huruf besar, juga di sebelah sigma.
-        let unassigned16 = (0x20u32..0x30000)
-            .filter_map(char::from_u32)
-            .find(|&ch| !d.assigned(ch) && ch.to_lowercase().next() != Some(ch));
-        if let Some(ch) = unassigned16 {
-            assert_eq!(d.lower(&[ch, 'A']), vec![ch, 'a']);
-            assert!(!d.is_upper(ch));
-            assert_eq!(d.lower(&['A', 'Σ', ch]), vec!['a', 'ς', ch]);
+        assert_eq!(to_string(&d.lower(&c("Σ"))), "σ");
+        assert_eq!(to_string(&d.lower(&c("AΣ'"))), "aς'");
+        assert_eq!(to_string(&d.lower(&c("AΣ'B"))), "aσ'b");
+        assert_eq!(to_string(&d.lower(&c("1Σ"))), "1σ");
+        assert!(
+            d.is_lower('a') && d.is_upper('A') && !d.is_lower('1') && !d.is_upper('\u{10ffff}')
+        );
+    }
+
+    /// G1D-1 (review G1): U+0295 `ʕ` berkategori Ll di unidata 16.0.0 Python oracle (huruf kecil, Cased), Lo di Unicode
+    /// yang dipakai std Rust. Oracle: `"aʕBc"` uppercase_variations 4.0; `"kqjzvxwʕΣ".lower()` berakhir sigma akhir.
+    #[test]
+    fn casing_mengikuti_unicode_python_oracle() {
+        let d = crate::data::data().unwrap();
+        assert!(d.is_lower('\u{295}'));
+        assert!(!d.is_upper('\u{295}'));
+        assert_eq!(to_string(&d.lower(&c("kqjzvxwʕΣ"))), "kqjzvxwʕς");
+        assert_eq!(to_string(&d.lower(&c("aʕBc"))), "aʕbc");
+    }
+
+    /// G1D-1 (K-M5-27): casing Rust vs CPython Python oracle untuk SEMUA code point (tanpa surrogat), dari dump
+    /// `scripts/gen-zxcvbn-data.sh --check` (env `ZXCVBN_UNICODE_EXHAUSTIVE`; tanpa env dilewati). Per baris:
+    /// `[cp, islower, isupper, lower(c), lower("A"+c+"Σ"), lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)]`.
+    #[test]
+    fn unicode_exhaustive_cpython() {
+        let Ok(path) = std::env::var("ZXCVBN_UNICODE_EXHAUSTIVE") else {
+            return;
+        };
+        let d = crate::data::data().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut lines = text.lines();
+        let head: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let mut checked = 0usize;
+        let mut diffs: Vec<String> = Vec::new();
+        for line in lines {
+            let row: Vec<serde_json::Value> = serde_json::from_str(line).unwrap();
+            let ch = char::from_u32(row[0].as_u64().unwrap() as u32).unwrap();
+            let s = |i: usize| row[i].as_str().unwrap().to_owned();
+            let got = [
+                (d.is_lower(ch) == row[1].as_bool().unwrap(), "islower"),
+                (d.is_upper(ch) == row[2].as_bool().unwrap(), "isupper"),
+                (to_string(&d.lower(&[ch])) == s(3), "lower(c)"),
+                (to_string(&d.lower(&['A', ch, 'Σ'])) == s(4), "lower(A c Σ)"),
+                (to_string(&d.lower(&['1', ch, 'Σ'])) == s(5), "lower(1 c Σ)"),
+                (to_string(&d.lower(&['Σ', ch])) == s(6), "lower(Σ c)"),
+                (to_string(&d.lower(&['a', 'Σ', ch])) == s(7), "lower(a Σ c)"),
+            ];
+            for (ok, what) in got {
+                if !ok && diffs.len() < 20 {
+                    diffs.push(format!("U+{:04X} {what}", ch as u32));
+                }
+            }
+            checked += 1;
         }
+        println!(
+            "unicode_exhaustive: {checked} code point dibandingkan (unidata {}), beda {}",
+            head["unidata_version"],
+            diffs.len()
+        );
+        assert_eq!(checked, 0x110000 - 0x800);
+        assert!(diffs.is_empty(), "{diffs:?}");
     }
 
     #[test]

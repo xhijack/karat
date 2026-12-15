@@ -163,3 +163,7 @@
 {"password": "A\u03a3\ua7ce \u03a3\ua7dd"}
 {"password": "\ua7cepassword1", "user_inputs": ["\ua7ceUNAL"]}
 {"password": "\u0558\u209dpassword"}
+{"password": "aʕBc", "user_inputs": ["aʕbc"]}
+{"password": "kqjzvxwʕΣ", "user_inputs": ["kqjzvxwʕσ"]}
+{"password": "ʕʕʕAΣx", "user_inputs": ["ʕʕʕaσx"]}
+{"password": "PasswordΣ'ͅA", "user_inputs": ["passwordσ'ͅa"]}

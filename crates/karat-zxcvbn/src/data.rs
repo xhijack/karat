@@ -1,5 +1,7 @@
 //! Data terbangkit (`scripts/gen-zxcvbn-data.sh`, sha256 di `data/SHA256SUMS`): `frequency_lists.py`,
-//! `adjacency_graphs.py`, dan tabel `str.isdecimal`/`str.isspace` CPython. Dimuat sekali per proses.
+//! `adjacency_graphs.py`, tabel `str.isdecimal`/`str.isspace` CPython (`unicode.json`), dan casing CPython
+//! (`unicode_case.json`: `islower`, `isupper`, `Case_Ignorable`, `Cased`, pemetaan `lower()`; G1D-1). Dimuat sekali per
+//! proses.
 
 use serde_json::Value as Json;
 use std::collections::HashMap;
@@ -8,6 +10,7 @@ use std::sync::OnceLock;
 const FREQUENCY_LISTS: &str = include_str!("../data/frequency_lists.json");
 const ADJACENCY_GRAPHS: &str = include_str!("../data/adjacency_graphs.json");
 const UNICODE: &str = include_str!("../data/unicode.json");
+const UNICODE_CASE: &str = include_str!("../data/unicode_case.json");
 
 /// Urutan `matching.RANKED_DICTIONARIES` (urutan `FREQUENCY_LISTS`; `user_inputs` disisip terakhir oleh `zxcvbn()`).
 pub(crate) const DICT_NAMES: [&str; 6] = [
@@ -41,8 +44,78 @@ pub(crate) struct Data {
     pub(crate) decimal: Vec<(u32, u32, u32)>,
     /// Code point `str.isspace`.
     pub(crate) space: Vec<u32>,
-    /// Rentang code point berkategori selain `Cn` di Unicode Python oracle.
-    pub(crate) assigned: Vec<(u32, u32)>,
+    /// Casing CPython Python oracle (`unicode_case.json`, G1D-1).
+    pub(crate) case: CaseTables,
+}
+
+/// Tabel casing CPython (`Objects/unicodectype.c`, `Objects/unicodeobject.c:lower_ucs4`/`handle_capital_sigma`) dari
+/// `unicodedata` Python oracle; rentang `(awal, akhir)` inklusif, terurut.
+pub(crate) struct CaseTables {
+    /// `str.islower()` satu karakter (`Py_UNICODE_ISLOWER`).
+    pub(crate) lower: Vec<(u32, u32)>,
+    /// `str.isupper()` satu karakter (`Py_UNICODE_ISUPPER`).
+    pub(crate) upper: Vec<(u32, u32)>,
+    /// `_PyUnicode_IsCaseIgnorable`.
+    pub(crate) case_ignorable: Vec<(u32, u32)>,
+    /// `_PyUnicode_IsCased` untuk karakter yang tidak case-ignorable (hanya itu yang dibaca `handle_capital_sigma`).
+    pub(crate) cased: Vec<(u32, u32)>,
+    /// `_PyUnicode_ToLowerFull(c)` yang berbeda dari `c` (tanpa U+03A3, yang bergantung konteks).
+    pub(crate) lower_map: HashMap<char, Vec<char>>,
+}
+
+/// Anggota rentang terurut `(awal, akhir)`.
+pub(crate) fn in_ranges(ranges: &[(u32, u32)], c: char) -> bool {
+    let cp = c as u32;
+    let idx = ranges.partition_point(|&(start, _)| start <= cp);
+    idx.checked_sub(1)
+        .and_then(|i| ranges.get(i))
+        .is_some_and(|&(start, end)| cp >= start && cp <= end)
+}
+
+/// Rentang `[[awal, akhir], ...]` dari `obj[key]`.
+fn ranges(name: &str, obj: &Json, key: &str) -> Result<Vec<(u32, u32)>, String> {
+    let mut out = obj
+        .get(key)
+        .and_then(Json::as_array)
+        .ok_or_else(|| format!("{name} tanpa {key}"))?
+        .iter()
+        .map(|r| {
+            let n = |i: usize| r.get(i).and_then(Json::as_u64).map(|v| v as u32);
+            match (n(0), n(1)) {
+                (Some(a), Some(b)) if a <= b => Ok((a, b)),
+                _ => Err(format!("{name}: rentang {key} tidak sah: {r}")),
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    out.sort_unstable();
+    Ok(out)
+}
+
+fn case_tables() -> Result<CaseTables, String> {
+    const NAME: &str = "unicode_case.json";
+    let j = parse(NAME, UNICODE_CASE)?;
+    let mut lower_map = HashMap::new();
+    for e in j
+        .get("lower_map")
+        .and_then(Json::as_array)
+        .ok_or("unicode_case.json tanpa lower_map")?
+    {
+        let cp = e.get(0).and_then(Json::as_u64).map(|v| v as u32);
+        let mapped = e.get(1).and_then(Json::as_str);
+        match (cp.and_then(char::from_u32), mapped) {
+            (Some(c), Some(m)) => {
+                lower_map.insert(c, m.chars().collect());
+            }
+            _ => return Err(format!("{NAME}: lower_map tidak sah: {e}")),
+        }
+    }
+    Ok(CaseTables {
+        lower: ranges(NAME, &j, "lower")?,
+        upper: ranges(NAME, &j, "upper")?,
+        case_ignorable: ranges(NAME, &j, "case_ignorable")?,
+        cased: ranges(NAME, &j, "cased")?,
+        lower_map,
+    })
 }
 
 static DATA: OnceLock<Result<Data, String>> = OnceLock::new();
@@ -139,19 +212,7 @@ fn load() -> Result<Data, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     space.sort_unstable();
-    let assigned = uni
-        .get("assigned")
-        .and_then(Json::as_array)
-        .ok_or("unicode.json tanpa assigned")?
-        .iter()
-        .map(|r| {
-            let n = |i: usize| r.get(i).and_then(Json::as_u64).map(|v| v as u32);
-            match (n(0), n(1)) {
-                (Some(a), Some(b)) => Ok((a, b)),
-                _ => Err(format!("unicode.json: rentang assigned tidak sah: {r}")),
-            }
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let case = case_tables()?;
     let (Some(qwerty), Some(keypad)) = (graphs.first(), graphs.get(2)) else {
         return Err("graf qwerty/keypad tidak ada".into());
     };
@@ -165,7 +226,7 @@ fn load() -> Result<Data, String> {
         graphs,
         decimal,
         space,
-        assigned,
+        case,
     })
 }
 

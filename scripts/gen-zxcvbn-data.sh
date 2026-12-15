@@ -9,17 +9,25 @@
 #   scripts/gen-zxcvbn-data.sh --golden   bangkitkan vektor emas crates/karat-zxcvbn/tests/data/golden.jsonl dari
 #                                         tests/data/golden-input.jsonl (hasil `zxcvbn(pw, user_inputs, 128)`)
 #   scripts/gen-zxcvbn-data.sh --check    bangkitkan ke direktori sementara dan bandingkan data, SHA256SUMS, dan vektor
-#                                         emas dengan yang di-commit; exit 1 bila beda (tanpa menulis apa pun)
+#                                         emas dengan yang di-commit, lalu bandingkan casing Rust (`Data::lower`,
+#                                         `is_upper`, `is_lower`) dengan CPython untuk SEMUA code point (dump
+#                                         `unicode_exhaustive.jsonl` dari Python image, uji unit karat-zxcvbn
+#                                         `pystr::tests::unicode_exhaustive_cpython`, G1D-1); exit 1 bila beda (tanpa
+#                                         menulis apa pun; `cargo` memakai CARGO_TARGET_DIR pemanggil)
 #
 # Berkas data:
 #   frequency_lists.json  `zxcvbn/frequency_lists.py:FREQUENCY_LISTS` (urutan dict dan urutan kata dipertahankan; tiap
 #                         daftar satu teks berpisah koma seperti sumbernya)
 #   adjacency_graphs.json `zxcvbn/adjacency_graphs.py:ADJACENCY_GRAPHS`
 #   unicode.json          predikat CPython yang dipakai regex `re` dan `int()` zxcvbn tetapi tidak ada padanannya di
-#                         std Rust: `str.isdecimal` (`\d`, `int()`; rentang dengan nilai `unicodedata.decimal`),
-#                         `str.isspace` (`\s`, `int()` strip), dan rentang code point yang ber-kategori selain `Cn`
-#                         (karakter yang lebih baru dari Unicode Python tidak berhuruf besar/kecil untuk `str.lower`,
-#                         `isupper`, `islower`), dari `unicodedata.unidata_version` Python oracle
+#                         std Rust: `str.isdecimal` (`\d`, `int()`; rentang dengan nilai `unicodedata.decimal`) dan
+#                         `str.isspace` (`\s`, `int()` strip), dari `unicodedata.unidata_version` Python oracle
+#   unicode_case.json     casing CPython (G1D-1 review G1, K-M5-27; terpisah dari tabel S13 `crates/karat-core/data/
+#                         unicode_*`): rentang `str.islower()`/`str.isupper()` per karakter (`Py_UNICODE_ISLOWER`/
+#                         `ISUPPER`), `Case_Ignorable` dan `Cased` untuk karakter yang tidak case-ignorable (konteks sigma
+#                         akhir `Objects/unicodeobject.c:handle_capital_sigma`, diturunkan dari `str.lower()` atas
+#                         `"A" + c + "Σ"` dan `"1" + c + "Σ"`), dan pemetaan `chr(c).lower()` yang berubah
+#                         (`_PyUnicode_ToLowerFull`, tanpa U+03A3). Surrogat dilewati (bukan `char` Rust)
 #   SHA256SUMS            sha256 berkas sumber upstream (`zxcvbn/*.py`) dan berkas data di atas
 #
 # Vektor emas: satu baris JSON per kasus `{"password", "user_inputs", "result"|"error"}`; `error` = exception
@@ -82,14 +90,32 @@ if mode == "data":
     files["adjacency_graphs.json"] = dump(ADJACENCY_GRAPHS) + "\n"
     decimal_runs = []
     space = []
-    assigned = []
+    case = {"lower": [], "upper": [], "case_ignorable": [], "cased": []}
+
+    def add_run(runs, cp):
+        if runs and runs[-1][1] == cp - 1:
+            runs[-1][1] = cp
+        else:
+            runs.append([cp, cp])
+
+    lower_map = []
     for cp in range(0x110000):
         c = chr(cp)
-        if unicodedata.category(c) != "Cn":
-            if assigned and assigned[-1][1] == cp - 1:
-                assigned[-1][1] = cp
-            else:
-                assigned.append([cp, cp])
+        if not 0xD800 <= cp <= 0xDFFF:
+            if c.islower():
+                add_run(case["lower"], cp)
+            if c.isupper():
+                add_run(case["upper"], cp)
+            # handle_capital_sigma: ("A" + c + "Σ") final bila c case-ignorable (dilewati sampai "A") atau c Cased;
+            # ("1" + c + "Σ") final hanya bila c tidak case-ignorable dan Cased ("1" tidak Cased).
+            p_a = ("A" + c + "\u03a3").lower().endswith("\u03c2")
+            p_1 = ("1" + c + "\u03a3").lower().endswith("\u03c2")
+            if p_a and not p_1:
+                add_run(case["case_ignorable"], cp)
+            if p_1:
+                add_run(case["cased"], cp)
+            if cp != 0x3A3 and c.lower() != c:
+                lower_map.append([cp, c.lower()])
         if c.isdecimal():
             v = unicodedata.decimal(c)
             last = decimal_runs[-1] if decimal_runs else None
@@ -104,8 +130,10 @@ if mode == "data":
             "unidata_version": unicodedata.unidata_version,
             "decimal": decimal_runs,
             "space": space,
-            "assigned": assigned,
         }
+    ) + "\n"
+    files["unicode_case.json"] = dump(
+        {"unidata_version": unicodedata.unidata_version, **case, "lower_map": lower_map}
     ) + "\n"
     for fname, text in files.items():
         with open(os.path.join(out, fname), "w", encoding="utf-8") as f:
@@ -117,6 +145,26 @@ if mode == "data":
         sums.append(f"{sha(os.path.join(out, fname))}  {fname}")
     with open(os.path.join(out, "SHA256SUMS"), "w") as f:
         f.write("\n".join(sums) + "\n")
+elif mode == "exhaustive":
+    # Satu baris per code point (tanpa surrogat): [cp, islower, isupper, lower(c), lower("A"+c+"Σ"),
+    # lower("1"+c+"Σ"), lower("Σ"+c), lower("aΣ"+c)] untuk uji Rust `unicode_exhaustive` (G1D-1).
+    with open(os.path.join(out, "unicode_exhaustive.jsonl"), "w", encoding="utf-8") as f:
+        f.write(dump({"unidata_version": unicodedata.unidata_version}) + "\n")
+        for cp in range(0x110000):
+            if 0xD800 <= cp <= 0xDFFF:
+                continue
+            c = chr(cp)
+            row = [
+                cp,
+                c.islower(),
+                c.isupper(),
+                c.lower(),
+                ("A" + c + "\u03a3").lower(),
+                ("1" + c + "\u03a3").lower(),
+                ("\u03a3" + c).lower(),
+                ("a\u03a3" + c).lower(),
+            ]
+            f.write(dump(row) + "\n")
 elif mode == "golden":
     def default(o):
         if isinstance(o, decimal.Decimal):
@@ -173,7 +221,7 @@ case "$mode" in
   data)
     run_gen data "$work/data"
     mkdir -p "$data"
-    cp "$work"/data/{frequency_lists.json,adjacency_graphs.json,unicode.json,SHA256SUMS} "$data/"
+    cp "$work"/data/{frequency_lists.json,adjacency_graphs.json,unicode.json,unicode_case.json,SHA256SUMS} "$data/"
     echo "ditulis: $data (image $image)"
     cat "$data/SHA256SUMS"
     ;;
@@ -185,12 +233,24 @@ case "$mode" in
   --check)
     run_gen data "$work/data"
     run_gen golden "$work/golden" "$golden_in"
+    run_gen exhaustive "$work/exhaustive"
     rc=0
-    for f in frequency_lists.json adjacency_graphs.json unicode.json SHA256SUMS; do
+    for f in frequency_lists.json adjacency_graphs.json unicode.json unicode_case.json SHA256SUMS; do
       cmp -s "$work/data/$f" "$data/$f" || { echo "DRIFT: $data/$f" >&2; rc=1; }
     done
     cmp -s "$work/golden/golden.jsonl" "$golden_out" || { echo "DRIFT: $golden_out" >&2; rc=1; }
-    [ "$rc" = 0 ] && echo "data dan vektor emas zxcvbn sama dengan image $image"
+    # G1D-1: casing Rust vs CPython untuk semua code point (uji membaca dump lewat ZXCVBN_UNICODE_EXHAUSTIVE; tanpa
+    # env itu uji dilewati, jadi `make check` tidak butuh image).
+    if ZXCVBN_UNICODE_EXHAUSTIVE="$work/exhaustive/unicode_exhaustive.jsonl" \
+      cargo test -q -p karat-zxcvbn --lib -- pystr::tests::unicode_exhaustive_cpython --exact --nocapture \
+        >"$work/exhaustive.log" 2>&1; then
+      grep -h "unicode_exhaustive:" "$work/exhaustive.log" || true
+    else
+      cat "$work/exhaustive.log" >&2
+      echo "BEDA: casing Rust karat-zxcvbn vs CPython (unicode_exhaustive_cpython)" >&2
+      rc=1
+    fi
+    [ "$rc" = 0 ] && echo "data, vektor emas, dan casing Unicode zxcvbn sama dengan image $image"
     exit "$rc"
     ;;
 esac
