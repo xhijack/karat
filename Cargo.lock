@@ -1554,6 +1554,7 @@ dependencies = [
 name = "karat-zxcvbn"
 version = "0.0.0"
 dependencies = [
+ "karat-core",
  "serde_json",
  "thiserror",
 ]

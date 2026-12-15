@@ -610,14 +610,81 @@ fn push_u_escape(out: &mut String, unit: u32) {
     }
 }
 
-/// Digit terpendek yang round-trip dan pangkat desimalnya: `v = 0.d1d2… × 10^decpt`.
-/// `{:e}` Rust menghasilkan representasi terpendek yang round-trip (sama dengan ryu dan `repr()` Python).
-fn shortest_digits(f: f64) -> (String, i32) {
-    let s = format!("{:e}", f.abs());
+/// Digit terpendek yang round-trip dan pangkat desimalnya untuk `|f|`: `v = 0.d1d2… × 10^decpt` (`0.0` -> `("0",
+/// 1)`). Satu implementasi untuk `repr(float)` CPython (`Python/dtoa.c:_Py_dg_dtoa` mode 0), orjson (ryu), dan
+/// `Number.prototype.toString` JS (V8; ECMA-262 `Number::toString` langkah 5): panjang digit dari `{:e}` Rust (digit
+/// terpendek yang round-trip), lalu bila nilai eksak tepat di tengah dua kandidat sepanjang itu yang sama-sama
+/// round-trip, kandidat ber-digit akhir genap yang dipilih (G1D-3 review G1). `{:e}` Rust membulatkan tie ke atas:
+/// `1893768855040000.25` -> `1.8937688550400003e15`, sedangkan Python, orjson, dan V8 memberi `…0.2`.
+pub fn shortest_digits(f: f64) -> (String, i32) {
+    let a = f.abs();
+    let s = format!("{a:e}");
     let (mantissa, exp) = s.split_once('e').unwrap_or((s.as_str(), "0"));
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exp: i32 = exp.parse().unwrap_or(0);
-    (digits, exp + 1)
+    let decpt = exp.parse::<i32>().unwrap_or(0) + 1;
+    if a == 0.0 || !a.is_finite() {
+        return (digits, decpt);
+    }
+    match even_tie_digits(a, &digits, decpt) {
+        Some(even) => (even, decpt),
+        None => (digits, decpt),
+    }
+}
+
+/// Kandidat genap bila `a` (positif, hingga) tepat di tengah `I × 10^q` dan `(I + 1) × 10^q` dengan `q = decpt -
+/// len(digits)` dan `digits` salah satunya; None bila bukan tie, kandidat genap sudah terpilih, atau kandidat genap tidak
+/// round-trip atau panjangnya lain.
+fn even_tie_digits(a: f64, digits: &str, decpt: i32) -> Option<String> {
+    let n = i32::try_from(digits.len()).ok()?;
+    let q = decpt - n;
+    // a = m × 2^e (m bulat 53 bit), m = m_odd × 2^t.
+    let bits = a.to_bits();
+    let raw_exp = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (m, e) = if raw_exp == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1u64 << 52), raw_exp - 1075)
+    };
+    let t = m.trailing_zeros() as i32;
+    let m_odd = m >> t;
+    // 2a / 10^q = m_odd × 2^(t + e - q + 1) × 5^(-q) harus bilangan ganjil (= 2I + 1): pangkat dua tepat nol, dan
+    // untuk q > 0 m_odd habis dibagi 5^q.
+    if t + e - q + 1 != 0 {
+        return None;
+    }
+    let w: u64 = if q > 0 {
+        let p = 5u64.checked_pow(u32::try_from(q).ok()?)?;
+        if !m_odd.is_multiple_of(p) {
+            return None;
+        }
+        m_odd / p
+    } else {
+        m_odd.checked_mul(5u64.checked_pow(u32::try_from(-q).ok()?)?)?
+    };
+    let lower = (w - 1) / 2;
+    let chosen: u64 = digits.parse().ok()?;
+    if chosen != lower && chosen != lower + 1 {
+        return None;
+    }
+    let even = if lower.is_multiple_of(2) {
+        lower
+    } else {
+        lower + 1
+    };
+    if even == chosen {
+        return None;
+    }
+    let text = even.to_string();
+    if text.len() != digits.len() {
+        return None;
+    }
+    // Kandidat genap harus kembali ke nilai yang sama (asimetri ulp di batas pangkat dua).
+    let back: f64 = format!("0.{text}e{decpt}").parse().ok()?;
+    if back != a {
+        return None;
+    }
+    Some(text.trim_end_matches('0').to_owned())
 }
 
 fn push_fixed(out: &mut String, digits: &str, decpt: i32) {
@@ -862,6 +929,36 @@ mod tests {
             big_int_literal(r#"[1e20, 1.0e30, "100000000000000000000"]"#),
             None
         );
+    }
+
+    /// G1D-3 (review G1): nilai eksak tepat di tengah dua kandidat terpendek memilih digit genap seperti `repr` CPython
+    /// (`_Py_dg_dtoa` mode 0), orjson (ryu), dan V8; nilai lain tetap digit `{:e}` Rust. Literal tie butuh 18 digit
+    /// bermakna (nilai eksak double ber-ulp 0,25), jadi `excessive_precision` dimatikan di uji ini saja.
+    #[test]
+    #[allow(clippy::excessive_precision)]
+    fn digit_terpendek_tie_genap() {
+        assert_eq!(
+            shortest_digits(1893768855040000.25),
+            ("18937688550400002".to_owned(), 16)
+        );
+        assert_eq!(orjson_float(1893768855040000.25), "1893768855040000.2");
+        assert_eq!(py_float_repr(-1728000000001000.25), "-1728000000001000.2");
+        assert_eq!(py_float_repr(1396716305402148.75), "1396716305402148.8");
+        assert_eq!(py_float_repr(1396716305402148.25), "1396716305402148.2");
+        // Bukan tie: tidak berubah.
+        for (f, want) in [
+            (0.1, "0.1"),
+            (2.5, "2.5"),
+            (0.30000000000000004, "0.30000000000000004"),
+            (5e-324, "5e-324"),
+            (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (9007199254740993.0, "9007199254740992.0"),
+            (1893768855040000.5, "1893768855040000.5"),
+        ] {
+            assert_eq!(py_float_repr(f), want, "{f:e}");
+        }
+        assert_eq!(shortest_digits(0.0), ("0".to_owned(), 1));
+        assert_eq!(even_tie_digits(2.5, "25", 1), None);
     }
 
     #[test]

@@ -188,56 +188,10 @@ fn write_repr(out: &mut String, v: &PyArg) {
 }
 
 /// `repr(float)`: digit terpendek yang round-trip; notasi tetap bila eksponen desimal di `[-4, 16)`, selain itu
-/// ilmiah `d.ddde+XX` (eksponen minimal dua digit); `inf`, `-inf`, `nan`.
+/// ilmiah `d.ddde+XX` (eksponen minimal dua digit); `inf`, `-inf`, `nan`. Satu implementasi dengan
+/// [`crate::json::py_float_repr`] (digit terpendek dengan tie setengah-ke-genap, G1D-3).
 pub fn py_float_repr(f: f64) -> String {
-    if f.is_nan() {
-        return "nan".to_owned();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.to_owned();
-    }
-    // `{:e}` memberi digit terpendek yang round-trip: `-1.5e-7`, `1e16`, `0e0`.
-    let sci = format!("{f:e}");
-    let (mant, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let (neg, mant) = match mant.strip_prefix('-') {
-        Some(m) => (true, m),
-        None => (false, mant),
-    };
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let mut out = String::with_capacity(digits.len() + 8);
-    if neg {
-        out.push('-');
-    }
-    if (-4..16).contains(&exp) {
-        let point = exp + 1;
-        if point <= 0 {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', point.unsigned_abs() as usize));
-            out.push_str(&digits);
-        } else {
-            let point = point.unsigned_abs() as usize;
-            if digits.len() <= point {
-                out.push_str(&digits);
-                out.extend(std::iter::repeat_n('0', point - digits.len()));
-                out.push_str(".0");
-            } else {
-                out.push_str(&digits[..point]);
-                out.push('.');
-                out.push_str(&digits[point..]);
-            }
-        }
-    } else {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push('e');
-        out.push(if exp < 0 { '-' } else { '+' });
-        out.push_str(&format!("{:02}", exp.unsigned_abs()));
-    }
-    out
+    crate::json::py_float_repr(f)
 }
 
 /// `repr(str)`: kutip tunggal kecuali teks memuat `'` tanpa `"`; escape `\\`, `\t`, `\n`, `\r`, dan kutip;

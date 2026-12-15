@@ -10,5 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# G1D-3: `karat_core::json::py_float_repr` (satu implementasi repr float terpendek setengah-ke-genap).
+karat-core = { path = "../karat-core" }
 serde_json.workspace = true
 thiserror.workspace = true

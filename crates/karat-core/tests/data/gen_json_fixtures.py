@@ -52,6 +52,29 @@ for e in range(-30, 31):
 	floats.append(-rng.random() * 10.0**e)
 	floats.append(10.0**e)
 
+
+# G1D-3 (review G1): nilai yang tepat di tengah dua kandidat digit terpendek; `repr` (`Python/dtoa.c:_Py_dg_dtoa`
+# mode 0) dan orjson (ryu) memilih digit genap, `{:e}` Rust membulatkan ke atas. Dibuat dengan generator acak
+# terpisah supaya kasus di atas tidak bergeser.
+def is_tie(f):
+	from decimal import Decimal
+
+	d = Decimal(repr(f))
+	exact = Decimal(f)
+	step = Decimal((0, (1,), d.as_tuple().exponent))
+	return any(
+		abs(exact - o) == abs(exact - d) and float(o) == f for o in (d - step, d + step)
+	)
+
+
+tie_rng = random.Random(20261215)
+ties = [1893768855040000.25, 1728000000001000.25, -1893768855040000.25]
+for _ in range(40):
+	n = tie_rng.randrange(2**50, 2**51)
+	ties += [n + 0.25, n + 0.75]
+assert all(is_tie(abs(f)) for f in ties)
+floats += ties
+
 float_cases = []
 for f in floats:
 	finite = math.isfinite(f)

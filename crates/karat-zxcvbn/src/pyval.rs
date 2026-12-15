@@ -118,11 +118,13 @@ impl PyValue {
         }
     }
 
-    /// Ada int di luar rentang i64..u64: `orjson.dumps` upstream melempar `JSONEncodeError` ("Integer exceeds 64-bit
-    /// range") dan `utils/data.py:orjson_dumps` memakai `json.dumps` ([`PyValue::dumps`]).
+    /// Ada int di luar rentang `[-2^63, 2^64 - 1]`: `orjson.dumps` upstream (orjson 3.11.9) melempar `JSONEncodeError`
+    /// ("Integer exceeds 64-bit range") dan `utils/data.py:orjson_dumps` memakai `json.dumps` ([`PyValue::dumps`]).
+    /// `10 ** 19` (token bruteforce 19 karakter, `zxcvbn/scoring.py:bruteforce_guesses`) masih diterima orjson (G1D-2
+    /// review G1).
     pub fn has_big_int(&self) -> bool {
         match self {
-            PyValue::BigInt(_) => true,
+            PyValue::BigInt(s) => orjson_int(s).is_none(),
             PyValue::List(items) => items.iter().any(PyValue::has_big_int),
             PyValue::Dict(items) => items.iter().any(|(_, v)| v.has_big_int()),
             _ => false,
@@ -135,11 +137,12 @@ impl PyValue {
             PyValue::None => Json::Null,
             PyValue::Bool(b) => Json::Bool(*b),
             PyValue::Int(v) => Json::from(*v),
-            PyValue::BigInt(s) => s
-                .parse::<f64>()
-                .ok()
-                .and_then(Number::from_f64)
-                .map_or(Json::Null, Json::Number),
+            PyValue::BigInt(s) => orjson_int(s).unwrap_or_else(|| {
+                s.parse::<f64>()
+                    .ok()
+                    .and_then(Number::from_f64)
+                    .map_or(Json::Null, Json::Number)
+            }),
             PyValue::Float(f) => Number::from_f64(*f).map_or(Json::Null, Json::Number),
             PyValue::Str(s) => Json::String(s.clone()),
             PyValue::List(items) => Json::Array(items.iter().map(PyValue::to_json).collect()),
@@ -195,6 +198,14 @@ impl PyValue {
     }
 }
 
+/// Int teks desimal yang masih diterima `orjson.dumps` (`[-2^63, 2^64 - 1]`) sebagai angka JSON bulat.
+fn orjson_int(s: &str) -> Option<Json> {
+    if let Ok(v) = s.parse::<u64>() {
+        return Some(Json::from(v));
+    }
+    s.parse::<i64>().ok().map(Json::from)
+}
+
 /// `json.encoder.py_encode_basestring_ascii`: `ensure_ascii=True`.
 fn push_ascii_str(out: &mut String, s: &str) {
     out.push('"');
@@ -234,44 +245,11 @@ fn json_float(f: f64) -> String {
     }
 }
 
-/// `float.__repr__` CPython (`float_repr_style == 'short'`, `Python/pystrtod.c:format_float_short` mode `r`): digit
-/// terpendek yang kembali utuh; notasi ilmiah bila `decpt <= -4` atau `decpt > 16` (pangkat bertanda, minimal dua
-/// digit), selain itu desimal biasa dengan `.0` bila bulat.
+/// `float.__repr__` CPython (`float_repr_style == 'short'`, `Python/pystrtod.c:format_float_short` mode `r`): satu
+/// implementasi dengan `karat_core::json::py_float_repr` (digit terpendek dengan tie setengah-ke-genap seperti
+/// `_Py_dg_dtoa` mode 0, G1D-3 review G1).
 pub fn py_float_repr(f: f64) -> String {
-    if f.is_nan() {
-        return "nan".into();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    let sci = format!("{:e}", f.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
-    let sign = if f.is_sign_negative() { "-" } else { "" };
-    if digits.chars().all(|c| c == '0') {
-        return format!("{sign}0.0");
-    }
-    let decpt = exp + 1;
-    let n = digits.len() as i32;
-    let body = if decpt <= -4 || decpt > 16 {
-        let (first, rest) = digits.split_at(1);
-        let m = if rest.is_empty() {
-            first.to_owned()
-        } else {
-            format!("{first}.{rest}")
-        };
-        let e = decpt - 1;
-        format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
-    } else if decpt <= 0 {
-        format!("0.{}{}", "0".repeat((-decpt) as usize), digits)
-    } else if decpt >= n {
-        format!("{}{}.0", digits, "0".repeat((decpt - n) as usize))
-    } else {
-        let (a, b) = digits.split_at(decpt as usize);
-        format!("{a}.{b}")
-    };
-    format!("{sign}{body}")
+    karat_core::json::py_float_repr(f)
 }
 
 #[cfg(test)]
@@ -317,6 +295,26 @@ mod tests {
         );
         assert!(v.has_big_int());
         assert_eq!(v.to_json()["b"], serde_json::json!(1e20));
+    }
+
+    /// G1D-2: orjson 3.11.9 menerima int `[-2^63, 2^64 - 1]`; hanya di luar itu `orjson_dumps` jatuh ke `json.dumps`.
+    #[test]
+    fn batas_int_orjson() {
+        let big = |s: &str| PyValue::BigInt(s.to_owned());
+        assert!(!big("10000000000000000000").has_big_int());
+        assert!(!big("18446744073709551615").has_big_int());
+        assert!(!big("-9223372036854775808").has_big_int());
+        assert!(big("18446744073709551616").has_big_int());
+        assert!(big("100000000000000000000").has_big_int());
+        assert!(big("-9223372036854775809").has_big_int());
+        assert!(PyValue::List(vec![PyValue::Int(1), big("100000000000000000000")]).has_big_int());
+        assert_eq!(
+            big("10000000000000000000").to_json().to_string(),
+            "10000000000000000000"
+        );
+        assert_eq!(Num::Pow10(19).to_py(), big("10000000000000000000"));
+        assert!(!Num::Pow10(19).to_py().has_big_int());
+        assert!(Num::Pow10(20).to_py().has_big_int());
     }
 
     #[test]

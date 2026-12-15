@@ -93,13 +93,11 @@ fn js_number(n: &serde_json::Number) -> String {
         };
     }
     let sign = if f < 0.0 { "-" } else { "" };
-    // Digit terpendek yang bolak-balik (sama dengan algoritme JS) dan eksponennya: `d.ddde<exp>`.
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
-    let exp: i64 = exp.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    // Digit terpendek yang bolak-balik dan eksponennya (ECMA-262 `Number::toString`: tie ke digit genap, sama dengan V8
+    // `String(1893768855040000.25)` = "1893768855040000.2"; G1D-3).
+    let (digits, decpt) = karat_core::json::shortest_digits(f);
     let k = digits.len() as i64;
-    let n = exp + 1;
+    let n = i64::from(decpt);
     let body = if k <= n && n <= 21 {
         format!("{digits}{}", "0".repeat((n - k) as usize))
     } else if 0 < n && n <= 21 {
@@ -487,6 +485,30 @@ mod tests {
         );
         assert_eq!(js_string(Some(&json!([1, null, "a", [2, 3]]))), "1,,a,2,3");
         assert_eq!(js_string(Some(&json!({"a": 1}))), "[object Object]");
+    }
+
+    /// G1D-3 (review G1): nilai tepat di tengah dua kandidat digit terpendek memilih digit genap (ECMA-262
+    /// `Number::toString` catatan 2; node v24.22.0 image oracle dan node 22 host: `String(1893768855040000.25)` =
+    /// "1893768855040000.2"). Literal tie butuh 18 digit bermakna, jadi `excessive_precision` dimatikan di sini saja.
+    #[test]
+    #[allow(clippy::excessive_precision)]
+    fn koersi_string_js_tie_genap() {
+        assert_eq!(
+            js_string(Some(&json!(1893768855040000.25))),
+            "1893768855040000.2"
+        );
+        assert_eq!(
+            js_string(Some(&json!(-1728000000001000.25))),
+            "-1728000000001000.2"
+        );
+        assert_eq!(
+            js_string(Some(&json!(1396716305402148.75))),
+            "1396716305402148.8"
+        );
+        assert_eq!(
+            js_string(Some(&json!(1396716305402148.25))),
+            "1396716305402148.2"
+        );
     }
 
     #[test]

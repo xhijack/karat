@@ -21,8 +21,8 @@ Butir (urut prioritas):
 | 1a. K-M5-6 kode: field ber-mask di filter/`or_filters`/ORDER BY/GROUP BY ditolak di `perm::check_field` (`for_filtering`, teks field permlevel tak terbaca), alias ORDER BY/GROUP BY atas kolom ber-mask (`order.rs:masked_alias_guard`, juga nama tanpa tabel yang sama dengan alias, tanpa beda huruf besar/kecil), argumen fungsi/operator ber-mask (`FieldCx::check_function_field`); uji unit `order::tests::field_bermask_di_filter_order_group_k_m5_6` dan `perm::tests::field_bermask_ditolak_hanya_untuk_filter` | selesai | `81aec98` |
 | 1b. Skenario `read/perm/mask_filter` (26 langkah: 19 ber-`deviation: DEV-45`, 7 kontrol): self-check OE `karat_m5g11_oe` 26 PASS, dbdiff OE vs pristine hanya `tabUser.last_active/last_ip` user_limited dan user_sysmgr (token, K-M5-11); OE vs Karat pribadi `mask_filter` + `mask_alias` + `mask` 15 PASS 29 DEV 0 FAIL; Karat sebelum perbaikan (`f61d526`) 20 PASS 6 DEV (langkah filter/ORDER BY/GROUP BY identik dengan oracle = bocor sama); baris DEV-45 diperluas | selesai | `ccb4d39` |
 | 1c. Oracle hidup (baca saja, kunci bersama): self-check dan oracle vs Karat pribadi `read/perm/mask*`; uji DB `query_mask_db` | berjalan | |
-| 2. G1D-1: `crates/karat-zxcvbn/data/unicode_case.json` (rentang `islower`/`isupper`/`Case_Ignorable`/`Cased` non-ignorable dan pemetaan `lower()` dari CPython image oracle, unidata 16.0.0), `Data::lower` (`lower_ucs4` + `handle_capital_sigma`), `is_upper`/`is_lower` dari tabel (tabel `assigned` dibuang dari `unicode.json`); `gen-zxcvbn-data.sh --check` kini juga membandingkan casing Rust vs CPython untuk 1.112.064 code point (`pystr::tests::unicode_exhaustive_cpython`, beda 0); 4 vektor emas baru (3 gagal di kode lama: `aʕBc`, `kqjzvxwʕΣ`, `ʕʕʕAΣx`); 3 langkah `read/auth/password_strength` (self-check oracle hidup 43 PASS); notice CPython | selesai | (commit ini) |
-| 3. G1D-2 batas orjson, G1D-3 repr float half-even | belum | |
+| 2. G1D-1: `crates/karat-zxcvbn/data/unicode_case.json` (rentang `islower`/`isupper`/`Case_Ignorable`/`Cased` non-ignorable dan pemetaan `lower()` dari CPython image oracle, unidata 16.0.0), `Data::lower` (`lower_ucs4` + `handle_capital_sigma`), `is_upper`/`is_lower` dari tabel (tabel `assigned` dibuang dari `unicode.json`); `gen-zxcvbn-data.sh --check` kini juga membandingkan casing Rust vs CPython untuk 1.112.064 code point (`pystr::tests::unicode_exhaustive_cpython`, beda 0); 4 vektor emas baru (3 gagal di kode lama: `aʕBc`, `kqjzvxwʕΣ`, `ʕʕʕAΣx`); 3 langkah `read/auth/password_strength` (self-check oracle hidup 43 PASS); notice CPython | selesai | `c881f0f` |
+| 3. G1D-2: `PyValue::has_big_int` hanya untuk int di luar `[-2^63, 2^64 - 1]` (orjson 3.11.9), `to_json` memberi angka bulat u64/i64 (`10 ** 19` token bruteforce 19 karakter tetap jalur orjson); uji `pyval::tests::batas_int_orjson`; 2 langkah `read/auth/password_strength` (19 karakter orjson kompak, 20 karakter `json.dumps`). G1D-3: `karat_core::json::shortest_digits` = digit `{:e}` Rust lalu `even_tie_digits` (nilai eksak tepat di tengah dua kandidat sepanjang itu yang sama-sama round-trip memilih digit genap, seperti `Python/dtoa.c:_Py_dg_dtoa` mode 0, orjson, dan V8); satu implementasi dipakai `orjson_float`, `json::py_float_repr`, `pyrepr::py_float_repr`, `karat_zxcvbn::pyval::py_float_repr`, dan `karat-realtime` `js_number`; tie V8 dicek terpisah dulu (node v24.22.0 image oracle dan node 22 host: `String(1893768855040000.25)` = `1893768855040000.2`); vektor tie `json_fixtures.json` dibangkitkan dari image oracle (`gen_json_fixtures.py`, 83 nilai tie: kode lama gagal `float_sama_dengan_orjson_dan_repr` `1893768855040000.3` vs `.2`); uji unit `json::tests::digit_terpendek_tie_genap`, `handlers::tests::koersi_string_js_tie_genap`. Self-check oracle hidup `read/auth/password_strength` 45 PASS, oracle vs Karat pribadi 45 PASS; property password seed review `d14e5eed01` 300/300 dan `7e57c0de42` 600/600 (dulu 299 dan 597), seed baru `9e1f15de26` 600/600; seed baru `615de12f0c` 599/600, kasus 261 gagal di harness (sandi acak memuat `${`, lihat Isu) | selesai | (commit ini) |
 | 4. Verifikasi OE `find_by_credentials` | belum | |
 | 5. Keterangan lisensi data zxcvbn | belum | |
 | Cek akhir, registri, pembersihan | belum | |
@@ -37,4 +37,17 @@ Butir (urut prioritas):
 
 ## Lingkungan
 
-(diisi)
+- 15 Des 2026 13.20 WIB (lanjutan ketiga): container sandbox `jolly_goldwasser` (image `karat-oracle:v16.63.1`, sekali
+  pakai tanpa jaringan, perintah `bash -c '... python -I -'`, dibuat 09.32.50 WIB, sama dengan mtime scratch
+  `m5-g1fix`) masih memakan satu core penuh (proses `python -I -`, CPU 99 %, lebih dari 3 jam 40 menit). Kuat dugaan ini
+  percobaan pertama `gen_json_fixtures.py` milik agen G1-fix sebelumnya; percobaan kedua (09.44) yang menghasilkan
+  `json_fixtures.json`. `docker stop jolly_goldwasser` ditolak izin sesi. Tindakan user/ORCH: `docker stop
+  jolly_goldwasser` (container ber-AutoRemove, terhapus sendiri).
+
+## Isu terbuka
+
+1. Harness property password (`crates/karat-difftest/src/property_password.rs`, bukan path G1-fix): sandi acak
+   kategori `panjang` bisa memuat `${`, lalu template request (`template.rs`, `${nama}`; literal ditulis `$${`) menolak
+   langkahnya sebelum dikirim: seed `615de12f0c` kasus 261 "oracle: request tidak bisa dibuat: `${` tanpa penutup `}`".
+   Bukan beda paritas (599 kasus lain lulus). Usulan untuk pemilik harness (S3b/G2): generator menulis `$` sebagai `$$`
+   di nilai sandi/`user_data`, atau langkah property tidak melewati template.
