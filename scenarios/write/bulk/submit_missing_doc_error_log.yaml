@@ -1,0 +1,41 @@
+# M5 S10 (FR-JOB-2, M5-D9 c, DEV-37; docs/m5/jobs.md bagian 7.6): `desk/doctype/bulk_update/bulk_update.py:
+# submit_cancel_or_update_docs` dengan 20 nama (20..500) memanggil `frappe.msgprint("Bulk operation is enqueued in
+# background.", alert=True)` lalu `frappe.enqueue(_bulk_action, ..., queue="short", timeout=1000)` dan menjawab tanpa
+# `message`. Di worker `_bulk_action` memproses nama berurutan: `frappe.get_doc(doctype, docname)` berada di LUAR `try`,
+# jadi nama pertama (ada) di-update dan di-commit, nama kedua (tidak ada) menaikkan `DoesNotExistError` dan job gagal.
+# `utils/background_jobs.py:execute_job`: `frappe.db.rollback()`, `frappe.log_error(title=method_name)` (Error Log
+# `method` = path bertitik `frappe.desk.doctype.bulk_update.bulk_update._bulk_action`, `metadata` `background_job`),
+# `frappe.db.commit()`, lalu raise (RQ: job `failed`). Karat: worker (`karat_jobs::execute`, kait `JobErrorLog`).
+# Kolom `error`, `fingerprint`, dan sebagian `metadata` berbeda (DEV-37; normalisasi `scenarios/write/dbdiff.yaml`
+# `tabError Log`): `db_check` hanya membaca kolom lain. `isolation: reset`: Error Log ber-engine MyISAM dan tidak bisa
+# dihapus lewat skenario.
+name: write/bulk/submit_missing_doc_error_log
+as: Administrator
+milestone: M5
+isolation: reset
+vars: { t: "e2e-${uniq}-bme", tid: "e2e${uniq}bme" }
+steps:
+  - name: buat KT Simple pertama (satu-satunya nama yang ada)
+    request:
+      method: POST
+      path: /api/v2/document/KT Simple
+      json: { name: "${t}-01", title: "${t}-01", qty: 1 }
+    expect_same: [status]
+
+  - name: update 20 nama di-enqueue, job gagal di nama kedua yang tidak ada (Error Log background_job)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.bulk_update.bulk_update.submit_cancel_or_update_docs
+      form:
+        doctype: KT Simple
+        action: update
+        data: '{"qty": 7}'
+        task_id: "${tid}"
+        docnames: '["${t}-01", "${t}-x02", "${t}-x03", "${t}-x04", "${t}-x05", "${t}-x06", "${t}-x07", "${t}-x08", "${t}-x09", "${t}-x10", "${t}-x11", "${t}-x12", "${t}-x13", "${t}-x14", "${t}-x15", "${t}-x16", "${t}-x17", "${t}-x18", "${t}-x19", "${t}-x20"]'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name like '${t}-%'", columns: [name, qty], settle: 5000 }
+      - table: tabError Log
+        where: "method = 'frappe.desk.doctype.bulk_update.bulk_update._bulk_action'"
+        columns: [method, reference_doctype, reference_name, owner, seen]
+        settle: 5000

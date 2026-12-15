@@ -29,7 +29,7 @@ timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueu
 | **Peralihan `KARAT_JOBS_BACKEND=redis`** (satu commit, diumumkan di atas untuk S9 dan S14): bawaan `redis` di `JobsBackend::parse`, `jobs_karat::DEFAULT_BACKEND`, `difftest.sh`, `e2e-karat.sh`; bukti: uji karat-jobs 25 lulus (Redis + DB), jobs_karat 4 lulus, Karat vs Karat tanpa env `KARAT_JOBS_BACKEND` untuk `write/delete/`, `write/bulk/`, `write/harness/settle_job`, `write/desk/workspace_widgets_admin`: 19 skenario lulus, 297 PASS, worker menjalankan 155 job | selesai | (commit ini) |
 | K-M5-22 (review G1 4.4 S10, C4): `primary_action` "Monitor System Health" `QueueOverloaded` di-port, bukan baris stub: `RedisJobQueue::enqueue` (`queue.rs:enqueue_redis`) memasang tombol `_check_queue_size` pada pesan yang baru dilempar `run_enqueue` bila `frappe.has_permission("System Health Report")` (lewat `PermBridge::check_doctype_permission`, efek samping `message_log`/flags dibuang); uji `queue_overloaded_primary_action` (izin ada, tidak ada, tanpa jembatan); dev-dependency `karat-db` di `crates/karat-jobs/Cargo.toml` (tipe `karat_db::Row` jembatan palsu) | selesai | (commit ini) |
 | Bukti peralihan di jalur E2E dan cek workspace: `scripts/e2e-karat.sh tests/desk-user-limited.spec.ts` (port 19310/19410, DB `karat_m5s10`, slot `playwright`, tanpa env `KARAT_JOBS_BACKEND`) 3 lulus, worker menyala dan menjalankan 8 job (`delete_dynamic_links` 6, `update_last_synced_on` 2), H9 kedua log bersih; worktree HEAD `6745337`: `cargo clippy --workspace --all-targets -D warnings` bersih, `cargo test --workspace` 1.674 lulus 0 gagal, `cargo deny check` ok; `cargo fmt --check` GAGAL hanya di `crates/karat-doc/src/global_search.rs` (milik S9, `b58bda6`), bukan berkas S10 | selesai | (commit ini) |
-| Skenario `write/harness/settle_job_karat`, `write/bulk/submit_missing_doc_error_log` (ditulis, lulus Karat vs Karat 2/2, 16 PASS; belum di-commit sampai self-check OE); skenario lama `write/delete/*`, `write/bulk/*`, `write/desk/workspace_widgets_admin` dengan worker OE vs Karat dan `--repeat 3` | berjalan (menunggu slot `oe`: dipegang S09 dan S14, antre bersama S13 dan S3b sejak 08.48) | |
+| Skenario `write/harness/settle_job_karat` (shared) dan `write/bulk/submit_missing_doc_error_log` (reset) di-commit: `--check` lulus, Karat vs Karat 2/2 (16 PASS; worker menjalankan `delete_bulk` + 11 `delete_dynamic_links` bertingkat, Error Log job `_bulk_action` dengan `metadata` `background_job`). **Self-check OE BELUM**: `scripts/oracle-sandbox.sh serve` tiga kali kode 3 (08.48-09.35 WIB, 3 x 900 detik; slot `oe` dipegang `OE-s09` sejak 08.51 lalu `OE-s14`/`OE-g1`, antre bersama S13 dan S3b), jadi juga belum: OE vs Karat dengan worker untuk skenario lama `write/delete/*`, `write/bulk/*`, `write/desk/workspace_widgets_admin`, gerbang flake `--repeat 3`, dan verifikasi OE `job_id` ganda RQ (K-M5-22). Prosedur di bagian 3 | sebagian | (commit ini) |
 | `docs/deviations.md` DEV-29 dipersempit (termasuk akibat `flags.commit` antrean Inline, review G1 4.4) dan DEV-47 baru; `docs/difftest.md` bagian "Worker Karat dan antrean job" (+ kalimat `settle` di bagian db_check); `scenarios/write/dbdiff.yaml` `tabError Log` masker `metadata` `background_job` (`job_id`, `job_name`, `queue`, `kwargs.method`, `kwargs.site`) dan komentar `tabDashboard Chart`; komentar DEV-29 di `write/delete/rest_basic`, `write/desk/workspace_widgets_admin`; handoff bagian 1, 2, Registri, Notice (RQ 2.6.1 BSD-2-Clause), Upstream map, Lingkungan. Bukti peralihan lebih luas: Karat vs Karat tanpa env untuk semua `write/` + `desk/` = 255 skenario, 254 lulus, 2.449 PASS; satu-satunya gagal `write/harness/ddl_modify` (Customize Form D-4 di kedua sisi, menunggu S16, tidak terkait antrean) | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
@@ -99,7 +99,54 @@ Skenario dengan job terhadap OE butuh `scripts/oracle-sandbox.sh worker` sesudah
 
 ## 3. Skenario
 
-(diisi sesudah skenario masuk)
+| Skenario | Isolasi | Isi | Status |
+| --- | --- | --- | --- |
+| `write/harness/settle_job_karat` (baru, M5) | shared | 11 KT Simple `${t}-NN` (v2 `name`), update membuat Version, `delete_items` 11 item -> job `delete_bulk` -> `delete_dynamic_links` per dokumen dari dalam job; `db_check` `settle` 5000 atas KT Simple, Version, Deleted Document, Comment `Deleted` | Karat vs Karat lulus; self-check OE belum |
+| `write/bulk/submit_missing_doc_error_log` (baru, M5) | reset | `submit_cancel_or_update_docs` `update` 20 nama (nama pertama ada, sisanya tidak): respons "enqueued", job memperbarui nama pertama (`qty` 7) lalu gagal `DoesNotExistError` di nama kedua -> Error Log `method` `frappe.desk.doctype.bulk_update.bulk_update._bulk_action` (`db_check` `settle`), dbdiff dengan masker `metadata` | Karat vs Karat lulus; self-check OE belum |
+| `write/delete/*` (13), `write/bulk/*` (4 lama), `write/desk/workspace_widgets_admin` | sesuai berkas | dijalankan ulang dengan worker Karat; penanda `deviation: DEV-29` di `workspace_widgets_admin` langkah 20 (`body.message.last_synced_on`) dan `tabDashboard Chart` dbdiff dipertahankan karena nilainya tetap tidak deterministik di kedua sisi (waktu enqueue, dedup, worker asinkron), alasannya ditulis ulang di DEV-29 | Karat vs Karat lulus (19/19); OE vs Karat belum |
+
+Langkah berikutnya (agen S10 lanjutan atau jendela G2), dari tree utama dengan biner HEAD (tree utama bisa memuat perubahan
+belum di-commit tahap lain; worktree `target/wt-s10` di HEAD dengan `CARGO_TARGET_DIR=target/wt-s10-target`):
+
+```text
+S=/tmp/claude-1001/s/655688306844/scratchpad/m5-s10
+export SANDBOX_STAGE=s10 SANDBOX_DB=karat_m5s10_oe SANDBOX_HTTP_PORT=19710 SANDBOX_REDIS_PORT=19810 SANDBOX_SOCKETIO_PORT=19910
+scripts/oracle-sandbox.sh serve > $S/oe.env && eval "$(grep '^export ' $S/oe.env)"
+# (1) K-M5-22: dua enqueue job_id sama tanpa dedup SEBELUM worker menyala, lalu hitung eksekusi.
+cat > target/oe/s10/sites/research-m5-s10-dup.py <<'PY'
+# K-M5-22 (review G1 4.4 S10): dua frappe.enqueue ber-job_id sama tanpa deduplicate sebelum worker menyala.
+import frappe
+from frappe.utils.background_jobs import enqueue, get_queue
+frappe.init(site="oracle.localhost", sites_path=".")
+frappe.connect()
+frappe.set_user("Administrator")
+for _ in range(2):
+    enqueue("frappe.log_error", title="research-m5-s10-dup", job_id="research-m5-s10-dup")
+frappe.db.commit()
+q = get_queue("default")
+print("JOB_IDS", [j for j in q.job_ids if "research-m5-s10-dup" in j])
+print("COUNT", q.count)
+frappe.destroy()
+PY
+scripts/oracle-sandbox.sh exec sh -c 'cd sites && ../env/bin/python research-m5-s10-dup.py'   # harapan JOB_IDS dua kali
+scripts/oracle-sandbox.sh worker; scripts/oracle-sandbox.sh heartbeat
+mysql -h127.0.0.1 -P3320 -uroot -pkarat-oracle karat_m5s10_oe -N -e \
+  "select count(*) from \`tabError Log\` where method='research-m5-s10-dup'"                 # harapan 2 (RQ dua kali)
+# (2) self-check OE (pristine karat_m5s10_pristine sudah ada dan cocok pristine-v5.sums):
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s10_pristine DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+  DIFFTEST_KARAT_SITES=var/sites-karat_m5s10 target/debug/karat-difftest --self-check \
+  --only-exact write/harness/settle_job_karat --only-exact write/bulk/submit_missing_doc_error_log
+# (3) OE vs Karat dengan worker (difftest.sh menyalakan karat serve 19310 + karat worker), lalu gerbang flake:
+DIFFTEST_PORT=19310 DIFFTEST_DB=karat_m5s10 DIFFTEST_SITES_DIR=var/sites-karat_m5s10 DIFFTEST_RESTORE=all \
+  DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s10_pristine KARAT_NO_BUILD=1 \
+  scripts/difftest.sh --only write/delete/ --only write/bulk/ --only-exact write/harness/settle_job_karat \
+  --only-exact write/harness/settle_job --only-exact write/desk/workspace_widgets_admin --repeat 3
+scripts/oracle-sandbox.sh down --drop
+```
+
+Yang perlu diperiksa di (2)/(3): `metadata` Error Log oracle untuk `_bulk_action` (`job_name`/`kwargs.method` harapan repr
+`<function _bulk_action at 0x...>`, `queue` `<bench_id>:short`); bila bentuknya lain, sesuaikan masker
+`scenarios/write/dbdiff.yaml` `tabError Log` (hunk S10), bukan skenarionya.
 
 ## Registri
 
