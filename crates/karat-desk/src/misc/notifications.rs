@@ -360,20 +360,23 @@ async fn has_external_link_field(
     };
     let meta = karat_meta::get_meta(ctx, doctype).await?;
     Ok(meta.has_field(&fieldname)
-        || !child_doctypes_with_field(ctx, doctype, &fieldname)
+        || !child_doctypes_with_field(ctx, doctype, Some(&fieldname))
             .await?
             .is_empty())
 }
 
 /// `get_child_doctypes_with_field(doctype, fieldname)`: child table `doctype` yang punya `fieldname` (kosong bila
-/// induknya sendiri punya).
+/// induknya sendiri punya). `fieldname` None (`get_external_links` tanpa fieldname dashboard, G1A-1):
+/// `meta.has_field(None)` selalu False (`None in self._fields`), tetapi `frappe.get_meta` induk dan setiap child table
+/// tetap dipanggil (DocType yang tidak ada = `DoesNotExistError` 404, seperti upstream).
 async fn child_doctypes_with_field(
     ctx: &mut Ctx,
     doctype: &str,
-    fieldname: &str,
+    fieldname: Option<&str>,
 ) -> FrappeResult<Vec<String>> {
+    let has = |meta: &karat_core::DocMeta| fieldname.is_some_and(|f| meta.has_field(f));
     let meta = karat_meta::get_meta(ctx, doctype).await?;
-    if meta.has_field(fieldname) {
+    if has(meta.as_ref()) {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -381,7 +384,7 @@ async fn child_doctypes_with_field(
         let Some(child) = df.options().filter(|o| !o.is_empty()) else {
             continue;
         };
-        if karat_meta::get_meta(ctx, child).await?.has_field(fieldname) {
+        if has(karat_meta::get_meta(ctx, child).await?.as_ref()) {
             out.push(child.to_owned());
         }
     }
@@ -443,21 +446,24 @@ async fn get_external_links(
     links: &Map<String, Json>,
     fieldname: Json,
 ) -> FrappeResult<Json> {
+    // `fieldname = fieldname or get_external_link_fieldname(doctype, links)`.
     let fieldname = match fieldname {
         Json::String(s) if !s.is_empty() => s,
         _ => match external_link_fieldname(doctype, links) {
             Json::String(s) if !s.is_empty() => s,
-            _ => {
-                // Dashboard tanpa `fieldname` (hanya DocType tanpa `links` maupun modul dashboard, yang tidak punya
-                // item): upstream memfilter `{None: name}`.
+            Json::Null => return none_fieldname_external_links(ctx, doctype).await,
+            other => {
+                // `fieldname` dashboard berupa teks kosong atau bukan teks: `DocType Link.link_fieldname` wajib
+                // diisi dan modul `*_dashboard.py` frappe selalu memakai nama field, jadi tidak terjangkau dari app
+                // yang terpasang.
                 return Err(FrappeError::internal(format!(
-                    "get_open_count: {doctype} tanpa fieldname tautan"
+                    "get_open_count: fieldname tautan {doctype} bukan nama field: {other}"
                 )));
             }
         },
     };
     let mut filters = dynamic_link_filters(ctx, doctype, links, &fieldname).await?;
-    let children = child_doctypes_with_field(ctx, doctype, &fieldname).await?;
+    let children = child_doctypes_with_field(ctx, doctype, Some(&fieldname)).await?;
     if children.len() > 1 {
         return external_links_in_child_tables(ctx, doctype, name, &fieldname, &children, filters)
             .await;
@@ -470,6 +476,41 @@ async fn get_external_links(
         open = get_doc_count(ctx, doctype, &filters).await?;
     }
     Ok(json!({"doctype": doctype, "fieldname": fieldname, "count": total, "open_count": open}))
+}
+
+/// `get_external_links(doctype, name, links, None)` untuk item tanpa fieldname dashboard (`non_standard_fieldnames`
+/// dan `fieldname` tidak ada: semua DocType tanpa dashboard atau `links`, dan `items` dari klien; review G1 G1A-1):
+///
+/// 1. `get_dynamic_link_filters(doctype, links, None)`: `dynamic_links.get(None)` tidak pernah ada (key dict dashboard
+///    teks) -> `{}`;
+/// 2. `get_child_doctypes_with_field(doctype, None)`: `frappe.get_meta` induk dan child table (DocType tidak ada =
+///    404), hasil selalu `[]`;
+/// 3. `filters[None] = name`, lalu `get_doc_count` -> `frappe.get_all` -> `qb_query.DatabaseQuery.execute`: DocType
+///    virtual ke `_handle_virtual_doctype` (Karat: D-4 STUB S-QUERY-04 lewat `run_list`), `get_table_columns`
+///    (`TableMissingError` untuk DocType Single), lalu `frappe.qb.get_query` ->
+///    `database/query.py:_validate_and_prepare_filter_field` (`` "`" in None ``) -> `TypeError`. Bukan timeout
+///    pernyataan, jadi diteruskan `get_doc_count` dan `get_open_count`.
+///
+/// Dicek ke oracle hidup (15 Des 2026, KT Simple `kt-simple-seed-1`): items `["ToDo"]`/`["KT Parent"]` 500
+/// `TypeError`, `["KT Nonexistent"]` 404, `["System Settings"]` 500 `ProgrammingError ('DocType', 'System
+/// Settings')`.
+async fn none_fieldname_external_links(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Json> {
+    child_doctypes_with_field(ctx, doctype, None).await?;
+    let meta = karat_meta::get_meta(ctx, doctype).await?;
+    if meta.is_virtual() {
+        // Jalur virtual (`controller.get_list` dengan `filters={None: name}`) belum di-port: `run_list` menjawab D-4
+        // S-QUERY-04 sebelum filter dibaca.
+        get_doc_count(ctx, doctype, &Map::new()).await?;
+    } else if karat_db::query::QueryEnv::table_columns(&mut CtxEnv::new(ctx), doctype)
+        .await?
+        .is_none()
+    {
+        return Err(karat_db::query::mysqldb::table_missing(doctype).into());
+    }
+    Err(FrappeError::new(
+        ExcType::TypeError,
+        "argument of type 'NoneType' is not a container or iterable",
+    ))
 }
 
 /// `get_external_links_in_child_tables(...)`: `frappe.get_list` berizin per child table (`or_filters` child),
@@ -1258,6 +1299,84 @@ mod tests {
         assert_eq!(session_timeout(&mut ctx).await.unwrap(), before);
         let free = get_open_count(&mut ctx, args()).await.err().map(|e| e.exc);
         assert_eq!(free, Some(ExcType::DoesNotExistError));
+    }
+
+    /// Review G1 G1A-1: item tanpa fieldname dashboard (`get_external_links(d, name, links, None)`) mengikuti urutan
+    /// upstream `desk/notifications.py`: `get_child_doctypes_with_field(d, None)` memanggil `frappe.get_meta(d)` dan meta
+    /// child table dulu (DocType tidak ada -> `DoesNotExistError`), lalu `get_doc_count` -> `frappe.get_all` dengan
+    /// `filters={None: name}`: DocType Single -> `ProgrammingError` (`get_table_columns`), selain itu `TypeError`
+    /// (`database/query.py` `"`" in None`). Bukan timeout, jadi tidak menjadi `{"count": []}`. KT Simple tanpa `links`
+    /// maupun modul dashboard; hanya baca (meta snapshot), dicek ke oracle hidup oleh `read/misc/get_open_count`.
+    ///
+    /// ```text
+    /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib misc::notifications
+    /// ```
+    #[tokio::test]
+    async fn item_tanpa_fieldname_dashboard_db() {
+        #![allow(clippy::unwrap_used)]
+        let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test(
+                "POST",
+                "/api/method/frappe.desk.notifications.get_open_count",
+                &[],
+            ),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        // `meta.get_dashboard_data()` (FormMeta) membaca source app dan `PermBridge` dari pipeline (dipasang komposisi
+        // karat-cli di produksi, seperti `tests/boot_db.rs:ctx_as`).
+        let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        if !repo.join("var/apps/frappe/frappe/modules.txt").exists() {
+            eprintln!("var/apps tidak ada, dilewati");
+            return;
+        }
+        ctx.ext
+            .insert(std::sync::Arc::new(karat_perm::Bridge)
+                as std::sync::Arc<dyn karat_http::PermBridge>);
+        ctx.ext.insert(std::sync::Arc::new(karat_http::ServerPaths {
+            apps: karat_core::AppFiles::new(repo.join("var/apps")),
+            assets: repo.join("var/assets"),
+            sites: std::path::PathBuf::new(),
+        }));
+        for (item, want, msg) in [
+            (
+                "ToDo",
+                ExcType::TypeError,
+                "argument of type 'NoneType' is not a container or iterable",
+            ),
+            (
+                "KT Parent",
+                ExcType::TypeError,
+                "argument of type 'NoneType' is not a container or iterable",
+            ),
+            ("KT Nonexistent", ExcType::DoesNotExistError, ""),
+            (
+                "System Settings",
+                ExcType::ProgrammingError,
+                "('DocType', 'System Settings')",
+            ),
+        ] {
+            let mut m = Map::new();
+            m.insert("doctype".into(), json!("KT Simple"));
+            m.insert("name".into(), json!("kt-simple-seed-1"));
+            m.insert("items".into(), json!([item]));
+            let err = get_open_count(&mut ctx, Args(m)).await.err().unwrap();
+            assert_eq!(err.exc, want, "{item}: {}", err.message);
+            if !msg.is_empty() {
+                assert_eq!(err.message, msg, "{item}");
+            }
+        }
     }
 
     /// `unique` (`dict.fromkeys`) dan iterasi hasil `json.loads(items)` seperti Python.

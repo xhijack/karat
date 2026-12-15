@@ -90,3 +90,40 @@ steps:
       query: { doctype: User Permission }
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
     expect_same: [status, body]
+
+  # G1A-1 (review G1): item tanpa fieldname dashboard (KT Simple tanpa links/modul dashboard, items dari klien).
+  # get_external_links(d, name, links, None): get_child_doctypes_with_field(d, None) memanggil frappe.get_meta(d) dan
+  # meta setiap child table lebih dulu (DocType tidak ada -> DoesNotExistError 404), lalu filters[None] = name ->
+  # get_doc_count -> frappe.get_all: DocType Single -> ProgrammingError (TableMissingError, get_table_columns), selain
+  # itu database/query.py `"`" in None` -> TypeError 500. Bukan timeout pernyataan, jadi tidak menjadi {"count": []}.
+  - name: G1A-1 items ToDo tanpa fieldname dashboard (TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, name: kt-simple-seed-1, items: [ToDo] }
+    expect_same: [status, body]
+
+  - name: G1A-1 items KT Parent (child table dicek get_meta, TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, name: kt-simple-seed-1, items: [KT Parent] }
+    expect_same: [status, body]
+
+  - name: G1A-1 items DocType tidak ada (get_meta 404 sebelum TypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, name: kt-simple-seed-1, items: [KT Nonexistent] }
+    expect_same: [status, body]
+
+  - name: G1A-1 items Single System Settings (TableMissingError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_open_count
+      headers: { Origin: "${origin}" }
+      json: { doctype: KT Simple, name: kt-simple-seed-1, items: [System Settings] }
+    expect_same: [status, body]
