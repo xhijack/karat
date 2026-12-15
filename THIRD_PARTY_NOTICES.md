@@ -1507,4 +1507,6 @@ dan pembukaannya menyebut asal daftar yang sama dengan salinan Python-nya (`zxcv
 
 Perubahan oleh Karat: daftar diubah dari modul Python zxcvbn-python ke JSON berperingkat (urutan dan isi tetap; cek
 `crates/karat-zxcvbn/data/SHA256SUMS`). Status lisensi data (folder `crates/karat-zxcvbn/data/` berlisensi terpisah
-dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`).
+dengan atribusi, kode tetap MIT) diusulkan ORCH dan dibawa ke user di G2 (K-M5-18, `docs/m5/decisions.md`). Berkas
+keterangan per berkas data (asal dan klasifikasi lisensi usulan itu, tanpa memutuskan) ada di
+`crates/karat-zxcvbn/data/README.md` (G1-fix M5).
