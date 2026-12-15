@@ -105,6 +105,7 @@ S18	crates/karat-desk/src/misc/user_permission.rs	gel. 3 (plan bagian 9: S15 gel
 S18	crates/karat-desk/src/user_admin/account.rs	baru; baris registrasi di crates/karat-desk/src/user_admin/mod.rs lewat baris *
 S18	crates/karat-desk/src/www/update_password.rs	baru, S-WWW-12 (a); baris registrasi di crates/karat-desk/src/www/mod.rs lewat baris *
 S18	crates/karat-desk/templates/*update?password*	template /update-password (plan "+ template"), tanpa nama di plan; pola override templates/web.html di crates/karat-desk/src/www/env.rs
+S18	crates/karat-desk/src/www/template_page.rs	hunk: varian Ported::UpdatePassword (from_endpoint, endpoint, arm module_context ke update_password::get_context) untuk TemplatePage /update-password S-WWW-12 (a); ditambah S18 dengan izin orchestrator (perubahan kecil tak terhindarkan, berkas tanpa pemilik)
 S18	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus User Permission (--patch, plan bagian 9)
 S18	docs/stubs.md	hunk: bagian (a) baris S-WWW-12 (plan bagian 4.1)
 S18	scenarios/write/user/add_role_then_login.yaml
