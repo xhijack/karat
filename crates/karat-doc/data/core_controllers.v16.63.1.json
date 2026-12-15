@@ -1641,9 +1641,20 @@
     "whitelisted:get_openid_configuration": "6ff7ef437488e2e0",
     "whitelisted:initiate_web_application_flow": "cf6df01b3b441ad2"
    },
-   "dir_delta": {},
+   "dir_delta": {
+    "get_active_token": "c",
+    "get_backend_app_token": "c",
+    "get_oauth2_session": "c",
+    "get_openid_configuration": "c",
+    "get_query_params": "c",
+    "get_scopes": "c",
+    "get_token_cache": "c",
+    "get_user_token": "c",
+    "initiate_web_application_flow": "c",
+    "validate": "c"
+   },
    "dir_init_attrs": [],
-   "dir_error": "import: RuntimeError"
+   "dir_error": null
   },
   "Console Log": {
    "module": "Desk",

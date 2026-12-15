@@ -314,8 +314,14 @@ def scan_dir(doctypes):
 	"""Isi kunci `dir_*` (lihat docstring modul); import modul controller tanpa koneksi DB."""
 	import importlib
 
+	import frappe
 	from frappe.model.document import Document
 	from frappe.utils.nestedset import NestedSet
+
+	# Modul controller yang membaca `frappe.conf` saat di-import (mis. `integrations/doctype/connected_app/
+	# connected_app.py`: `frappe.conf.developer_mode`) butuh `frappe.local.conf`; tanpa site cukup dict kosong (nilai
+	# konfigurasi tidak memengaruhi `dir()` kelas). Tanpa ini Connected App tercatat `dir_error` (S13).
+	frappe.local.conf = frappe._dict()
 
 	base = classify(Document)
 	for dt, entry in doctypes.items():
