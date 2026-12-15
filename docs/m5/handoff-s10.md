@@ -30,6 +30,7 @@ timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueu
 | K-M5-22 (review G1 4.4 S10, C4): `primary_action` "Monitor System Health" `QueueOverloaded` di-port, bukan baris stub: `RedisJobQueue::enqueue` (`queue.rs:enqueue_redis`) memasang tombol `_check_queue_size` pada pesan yang baru dilempar `run_enqueue` bila `frappe.has_permission("System Health Report")` (lewat `PermBridge::check_doctype_permission`, efek samping `message_log`/flags dibuang); uji `queue_overloaded_primary_action` (izin ada, tidak ada, tanpa jembatan); dev-dependency `karat-db` di `crates/karat-jobs/Cargo.toml` (tipe `karat_db::Row` jembatan palsu) | selesai | (commit ini) |
 | Bukti peralihan di jalur E2E dan cek workspace: `scripts/e2e-karat.sh tests/desk-user-limited.spec.ts` (port 19310/19410, DB `karat_m5s10`, slot `playwright`, tanpa env `KARAT_JOBS_BACKEND`) 3 lulus, worker menyala dan menjalankan 8 job (`delete_dynamic_links` 6, `update_last_synced_on` 2), H9 kedua log bersih; worktree HEAD `6745337`: `cargo clippy --workspace --all-targets -D warnings` bersih, `cargo test --workspace` 1.674 lulus 0 gagal, `cargo deny check` ok; `cargo fmt --check` GAGAL hanya di `crates/karat-doc/src/global_search.rs` (milik S9, `b58bda6`), bukan berkas S10 | selesai | (commit ini) |
 | Skenario `write/harness/settle_job_karat` (shared) dan `write/bulk/submit_missing_doc_error_log` (reset) di-commit: `--check` lulus, Karat vs Karat 2/2 (16 PASS; worker menjalankan `delete_bulk` + 11 `delete_dynamic_links` bertingkat, Error Log job `_bulk_action` dengan `metadata` `background_job`). **Self-check OE BELUM**: `scripts/oracle-sandbox.sh serve` tiga kali kode 3 (08.48-09.35 WIB, 3 x 900 detik; slot `oe` dipegang `OE-s09` sejak 08.51 lalu `OE-s14`/`OE-g1`, antre bersama S13 dan S3b), jadi juga belum: OE vs Karat dengan worker untuk skenario lama `write/delete/*`, `write/bulk/*`, `write/desk/workspace_widgets_admin`, gerbang flake `--repeat 3`, dan verifikasi OE `job_id` ganda RQ (K-M5-22). Prosedur di bagian 3 | sebagian | (commit ini) |
+| **Belum (sisa tahap)**: S-DESK-05 (c) bagian S10 (plan bagian 4.1): Module Onboarding yang belum selesai di `get_desktop_page` (`desk/desktop.py:Workspace.get_onboarding_doc`/`get_onboardings`, `module_onboarding.py:check_completion` yang meng-enqueue `mark_as_completed` after-commit, `onboarding_step.py:get_step_details`/`is_work_done`/`is_onboarding_done`/`can_import`) masih D-4 (`crates/karat-desk/src/nav/desktop_page.rs:onboardings`). Fixture v5 tanpa Module Onboarding/Onboarding Step dan insert lewat REST melewati controller yang belum di-port, jadi butuh uji DB (baris disisipkan SQL) atau data fixture; perkiraan 300-400 baris + uji. Teks baris S-DESK-05 tidak diubah (multi-tahap, diterapkan gerbang) | belum | |
 | `docs/deviations.md` DEV-29 dipersempit (termasuk akibat `flags.commit` antrean Inline, review G1 4.4) dan DEV-47 baru; `docs/difftest.md` bagian "Worker Karat dan antrean job" (+ kalimat `settle` di bagian db_check); `scenarios/write/dbdiff.yaml` `tabError Log` masker `metadata` `background_job` (`job_id`, `job_name`, `queue`, `kwargs.method`, `kwargs.site`) dan komentar `tabDashboard Chart`; komentar DEV-29 di `write/delete/rest_basic`, `write/desk/workspace_widgets_admin`; handoff bagian 1, 2, Registri, Notice (RQ 2.6.1 BSD-2-Clause), Upstream map, Lingkungan. Bukti peralihan lebih luas: Karat vs Karat tanpa env untuk semua `write/` + `desk/` = 255 skenario, 254 lulus, 2.449 PASS; satu-satunya gagal `write/harness/ddl_modify` (Customize Form D-4 di kedua sisi, menunggu S16, tidak terkait antrean) | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
@@ -233,7 +234,21 @@ either expressed or implied, of Vincent Driessen.
 
 ## Ukuran
 
-(diisi di akhir tahap)
+Dihitung 15 Des 2026 di HEAD sesudah `4ee190c` (baris berkas, termasuk komentar dok; uji = modul `#[cfg(test)]`):
+
+| Berkas | Kode | Uji |
+| --- | --- | --- |
+| `crates/karat-jobs/src/queue.rs` | 817 | 671 |
+| `crates/karat-jobs/src/worker.rs` | 436 | 460 |
+| `crates/karat-jobs/src/execute.rs` | 216 | 25 |
+| `crates/karat-jobs/src/lua/*.lua` | 176 | - |
+| `crates/karat-http/src/jobs_bridge.rs` | 91 | 46 |
+| `crates/karat-cli/src/worker.rs` | 186 | 44 |
+| `crates/karat-difftest/src/jobs_karat.rs` (harness) | 243 | 94 |
+| Jumlah | ±2.165 | ±1.340 |
+
+Plan bagian 8: 1.800-2.500 (+ harness 300-500) kode, 700-1.000 uji. Kode di dalam perkiraan; uji di atas perkiraan (uji
+Redis dan worker nyata). Belum termasuk hunk migrasi DEV-29 di karat-doc/karat-desk dan skrip harness.
 
 ## Lingkungan
 
@@ -248,3 +263,4 @@ either expressed or implied, of Vincent Driessen.
   bersama tidak disalin ulang). Pelajaran: uji DB (`cargo test -p karat-http --test perm_two_appstate`) jangan
   dijalankan serentak dengan difftest atas DB yang sama (uji S15 itu gagal karena daftar KT Simple berubah di tengah,
   bukan karena peralihan).
+- Pembersihan 15 Des 09.40 WIB: tidak ada proses `karat`/worker atau container `karat-m5-s10-*` (OE tidak pernah menyala); tidak ada slot `res-lock` yang dipegang; `flush_karat_redis karat_m5s10` (32 kunci); DROP DATABASE `karat_m5s10`, `karat_m5s10_pristine` (dan `karat_m5s10_oe` bila ada), DROP USER `karat_m5s10`@`%`/`10.0.2.1`; `rm -rf var/sites-karat_m5s10`; `git worktree remove --force target/wt-s10` dan `rm -rf target/wt-s10-target` (±10 GB `/home` kembali). Agen lanjutan menyiapkan ulang: DB lewat `karat-env.sh` (bagian 2), pristine lewat `ensure_pristine_db karat_m5s10_pristine`, worktree baru bila tree utama tidak terkompilasi. Tidak ada login ke oracle hidup dan tidak ada dokumen `e2e-`/`research-m5-` di oracle hidup dari tahap ini.
