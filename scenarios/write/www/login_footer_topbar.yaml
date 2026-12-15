@@ -57,3 +57,17 @@ steps:
       path: /website_script.js
       headers: { Cookie: "" }
     expect_same: [status, raw]
+
+  - name: pulihkan footer dan top bar ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
+    # Skenario `www/` dan spec sesudahnya merender `/login` dan Desk dengan Website Settings bawaan.
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        copyright: null
+        address: null
+        footer_logo: null
+        footer_powered: null
+        footer_items: []
+        top_bar_items: []
+    expect_same: [status, body.data.copyright, body.data.footer_logo, body.data.footer_items, body.data.top_bar_items]
