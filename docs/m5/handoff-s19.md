@@ -18,7 +18,8 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
 | Subset markdown2 2.5.5 dan `frappe.utils.markdown` (`crates/karat-core/src/markdown/`: paragraf, hard break, judul ATX + `header-ids`, daftar rapat, code span, `&`, emphasis GFM port penuh `GFMItalicAndBoldProcessor`; di luar subset `MarkdownError::Unsupported` -> D-4 S-DESK-09), generator `oracle/scripts/gen_markdown2_corpus.py` (container sekali pakai image oracle), korpus 348 kasus `crates/karat-core/tests/data/markdown2_corpus.jsonl`: `md_to_html` cocok 249, `frappe.utils.markdown` atas isi tersimpan cocok 270, 0 beda, sisanya D-4 (uji `markdown::corpus_tests`) | selesai | f600e7d |
 | Baris registri S-DESK-09 (`docs/stubs.md`) | selesai | c703cc8 |
 | Port BeautifulSoup dipindah dari `karat-desk/src/www/env.rs` ke `karat_core::html::soup` (golden ikut pindah), API baru `find_all_class` untuk `extract_mentions` (golden bs4 4.13.5 oracle: token `\S+` termasuk `\x1c`/NBSP, atribut ganda nilai terakhir), perbaikan pemecah atribut multi-nilai ke `str.isspace` Python (`\x1c`..`\x1f`, kasus golden baru) | selesai | b77768f |
-| Controller Comment `Ported` penuh (`validate`, `after_insert` = `notify_mentions` + `notify_change("add")`, `on_update` = `update_comment_in_doc` + mention baru saja + `notify_change("update")`, `on_trash` = `remove_comment_from_cache` + `notify_change("delete")`; `_comments` 100 terakhir, lewati Single/virtual, kolom hilang ditelan, cache rute website), `extract_mentions`/`notify_mentions` (`karat-doc/src/collab/mentions.rs`, mention grup User Group), `DocTags` + Tag/Tag Link `Plain` (`karat-doc/src/tags.rs`), `toggle_like` (`karat-doc/src/like.rs`), `Version.onload` no-op `Internal(Load)` (`version.rs` hunk), docinfo: Comment lewat markdown, `communication_data`/`attachments`, metode `get_communications` (`karat-desk/src/form/docinfo.rs`), `mark_as_read`/`mark_all_as_read`/`trigger_indicator_hide`/`set_seen_value` (`karat-desk/src/misc/notification_log.rs`) | selesai (uji dispatch menunggu ORCH, lihat permintaan 1) | (commit ini) |
+| Controller Comment `Ported` penuh (`validate`, `after_insert` = `notify_mentions` + `notify_change("add")`, `on_update` = `update_comment_in_doc` + mention baru saja + `notify_change("update")`, `on_trash` = `remove_comment_from_cache` + `notify_change("delete")`; `_comments` 100 terakhir, lewati Single/virtual, kolom hilang ditelan, cache rute website), `extract_mentions`/`notify_mentions` (`karat-doc/src/collab/mentions.rs`, mention grup User Group), `DocTags` + Tag/Tag Link `Plain` (`karat-doc/src/tags.rs`), `toggle_like` (`karat-doc/src/like.rs`), `Version.onload` no-op `Internal(Load)` (`version.rs` hunk), docinfo: Comment lewat markdown, `communication_data`/`attachments`, metode `get_communications` (`karat-desk/src/form/docinfo.rs`), `mark_as_read`/`mark_all_as_read`/`trigger_indicator_hide`/`set_seen_value` (`karat-desk/src/misc/notification_log.rs`) | selesai (uji dispatch menunggu ORCH, lihat permintaan 1) | ca9e1a0 |
+| Method whitelisted karat-desk: `timeline/form_utils.rs` (`add_comment`, `update_comment`, `update_comment_publicity`, `get_next` + `_sort_field_fallback`), `timeline/tag.rs` (`add_tag`, `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`/`get_documents_for_tag` DEV-50, `get_tags_list_for_awesomebar`), `timeline/like.rs` (`toggle_like`), `search/mentions.rs` (`get_names_for_mentions`), `get_events` (R0B-1, resolusi event berulang, `http_cache` GET) di `misc/notification_log.rs` | selesai (uji DB/skenario menyusul) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -53,7 +54,17 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
    +        ));
    ```
 
-2. **S16/ORCH (temuan, bukan kerja S19)**: di HEAD `custom::customize_form::tests::tabel_properti_sesuai_upstream`
+2. **ORCH, `crates/karat-doc/src/ops.rs:run_method_on` (bukan milik S19; plan menyebut hunk `doc_attr`, tetapi
+   `rest/mod.rs:doc_attr` sudah menjawab `Whitelisted` untuk `add_comment`, jalannya ada di `run_method_on`)**:
+   `Document.add_comment` lewat `run_doc_method` (S-HTTP-21 a) masih D-4. Usulan: sebelum STUB S-HTTP-21 di
+   `run_method_on`, cabang `method == "add_comment"` tanpa controller method: kwargs hanya `comment_type`
+   (bawaan `"Comment"`), `text`, `comment_email`, `comment_by` (key lain `TypeError: Document.add_comment() got an
+   unexpected keyword argument '<k>'`), lalu `karat_doc::comment::add_comment(ctx, &doctype, &name, comment_type,
+   text, comment_email, comment_by)` (`model/document.py:Document.add_comment` 2065-2087) dan
+   `RunResult::Value(as_dict(no_nulls) Comment)`; handler `doc_events` dan Notification `Method` tetap seperti cabang
+   lain. Desk tidak memanggil jalur ini (kotak komentar memakai `frappe.desk.form.utils.add_comment`), jadi
+   acceptance 4 tidak bergantung padanya.
+3. **S16/ORCH (temuan, bukan kerja S19)**: di HEAD `custom::customize_form::tests::tabel_properti_sesuai_upstream`
    gagal (panjang `DOCFIELD_PROPERTIES`), dan `stub_registry` gagal karena
    `crates/karat-doc/src/custom/customize_form.rs` memuat STUB S-DESK-08 tanpa Lokasi di `docs/stubs.md`.
 
