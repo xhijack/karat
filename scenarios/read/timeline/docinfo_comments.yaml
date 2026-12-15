@@ -1,0 +1,49 @@
+# Docinfo `comments` dirender markdown (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/load.py:get_docinfo 93-138 ->
+# add_comments 141-175: tipe `Comment` lewat frappe/utils/__init__.py:markdown -> utils/data.py:md_to_html, subset
+# markdown2 2.5.5 dengan extras Frappe, S-DESK-09; tipe lain apa adanya; timeline.md 2.5). Fixture v5 KT Timeline
+# `kt5-timeline-1`: Comment HTML Quill user_limited (`kt5-cmt-html`, jalur is_html), Comment markdown Administrator
+# (`kt5-cmt-markdown`: judul ATX + header-ids, paragraf emphasis, daftar), Comment terbit, Like, Assigned/Assignment
+# Completed, Shared. `kt5-timeline-2` tanpa Comment tipe Comment. user_limited (KT User) melihat Comment lewat hook
+# comment.py:has_permission. get_docinfo tidak menulis apa pun (getdoc tidak dipakai: View Log/_seen). Baca saja.
+name: read/timeline/docinfo_comments
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: Administrator get_docinfo kt5-timeline-1 (comments markdown, like, assignment, share)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-1 }
+    expect_same: [status, body]
+
+  - name: Administrator get_docinfo kt5-timeline-1 lewat POST
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Timeline, name: kt5-timeline-1 }
+    expect_same: [status, body]
+
+  - name: user_limited get_docinfo kt5-timeline-1 (hook has_permission Comment)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: Administrator get_docinfo kt5-timeline-2 (communications, tanpa Comment)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+    expect_same: [status, body]
+
+  - name: user_perm (KT User, User Permission KT Simple tidak berlaku untuk KT Timeline)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-1 }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]

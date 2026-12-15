@@ -1,0 +1,134 @@
+# frappe.desk.form.utils.get_next (FR-DESK-7, M5 S19; frappe/desk/form/utils.py:get_next 83-146,
+# _sort_field_fallback 149-163; timeline.md 2.12, T-17): tombol Previous/Next form Desk (`form/toolbar.js`
+# `frappe.desk.form.utils.get_next`). Nilai sort dokumen `value` dibaca tanpa cek izin; `prev == is_ascending` (int vs
+# bool: hanya 0/1); kolom standar dan numerik tanpa IFNULL, Data `""`; query frappe.qb.get_query dengan izin dan User
+# Permission; tanpa hasil respons hanya `_server_messages` "No further records". Data seed KT Simple kt-m2-001..040
+# (creation berurutan, title/qty beragam); langkah arah "lebih baru" tidak dipakai di seed terbaru supaya dokumen e2e
+# agen lain di oracle hidup tidak ikut. Baca saja.
+name: read/timeline/get_next
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: desc creation prev 0 (lebih lama)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "0", sort_order: desc, sort_field: creation }
+    expect_same: [status, body]
+
+  - name: desc creation prev 1 (lebih baru)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "1" }
+    expect_same: [status, body]
+
+  - name: asc prev 0 (arah naik)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.get_next
+      form: { doctype: KT Simple, value: kt-m2-010, prev: "0", sort_order: ASC, sort_field: creation }
+    expect_same: [status, body]
+
+  - name: asc prev 1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "1", sort_order: asc, sort_field: modified }
+    expect_same: [status, body]
+
+  - name: prev 2 (bukan 0/1, selalu arah naik)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "2" }
+    expect_same: [status, body]
+
+  - name: sort title (Data, IFNULL '') desc prev 0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-005, prev: "0", sort_order: desc, sort_field: title }
+    expect_same: [status, body]
+
+  - name: sort title asc prev 0 (huruf beda, collation)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-002, prev: "0", sort_order: asc, sort_field: title }
+    expect_same: [status, body]
+
+  - name: sort qty (Int tanpa IFNULL) seri dipecah name
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "0", sort_order: desc, sort_field: qty }
+    expect_same: [status, body]
+
+  - name: filter JSON dict
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-020, prev: "0", filters: '{"qty": 100}' }
+    expect_same: [status, body]
+
+  - name: filter list
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-020, prev: "0", filters: '[["qty", "<", 0]]' }
+    expect_same: [status, body]
+
+  - name: dokumen pertama tanpa hasil (No further records)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-001, prev: "0" }
+    expect_same: [status, body]
+
+  - name: value tidak ada (nilai sort None, tanpa hasil)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-tidak-ada, prev: "0" }
+    expect_same: [status, body]
+
+  - name: user_perm prev 0 (izin menyaring, tanpa hasil)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "0" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_perm prev 1 (hanya kt-simple-seed-1)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "1" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited tanpa read DocType (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Restricted, value: x, prev: "0" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, error_shape]
+
+  - name: prev bukan angka (ValueError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010, prev: "x" }
+    expect_same: [status, error_shape]
+
+  - name: tanpa prev (TypeError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Simple, value: kt-m2-010 }
+    expect_same: [status, error_shape]

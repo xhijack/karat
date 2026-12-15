@@ -19,7 +19,8 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
 | Baris registri S-DESK-09 (`docs/stubs.md`) | selesai | c703cc8 |
 | Port BeautifulSoup dipindah dari `karat-desk/src/www/env.rs` ke `karat_core::html::soup` (golden ikut pindah), API baru `find_all_class` untuk `extract_mentions` (golden bs4 4.13.5 oracle: token `\S+` termasuk `\x1c`/NBSP, atribut ganda nilai terakhir), perbaikan pemecah atribut multi-nilai ke `str.isspace` Python (`\x1c`..`\x1f`, kasus golden baru) | selesai | b77768f |
 | Controller Comment `Ported` penuh (`validate`, `after_insert` = `notify_mentions` + `notify_change("add")`, `on_update` = `update_comment_in_doc` + mention baru saja + `notify_change("update")`, `on_trash` = `remove_comment_from_cache` + `notify_change("delete")`; `_comments` 100 terakhir, lewati Single/virtual, kolom hilang ditelan, cache rute website), `extract_mentions`/`notify_mentions` (`karat-doc/src/collab/mentions.rs`, mention grup User Group), `DocTags` + Tag/Tag Link `Plain` (`karat-doc/src/tags.rs`), `toggle_like` (`karat-doc/src/like.rs`), `Version.onload` no-op `Internal(Load)` (`version.rs` hunk), docinfo: Comment lewat markdown, `communication_data`/`attachments`, metode `get_communications` (`karat-desk/src/form/docinfo.rs`), `mark_as_read`/`mark_all_as_read`/`trigger_indicator_hide`/`set_seen_value` (`karat-desk/src/misc/notification_log.rs`) | selesai (uji dispatch menunggu ORCH, lihat permintaan 1) | ca9e1a0 |
-| Method whitelisted karat-desk: `timeline/form_utils.rs` (`add_comment`, `update_comment`, `update_comment_publicity`, `get_next` + `_sort_field_fallback`), `timeline/tag.rs` (`add_tag`, `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`/`get_documents_for_tag` DEV-50, `get_tags_list_for_awesomebar`), `timeline/like.rs` (`toggle_like`), `search/mentions.rs` (`get_names_for_mentions`), `get_events` (R0B-1, resolusi event berulang, `http_cache` GET) di `misc/notification_log.rs` | selesai (uji DB/skenario menyusul) | (commit ini) |
+| Method whitelisted karat-desk: `timeline/form_utils.rs` (`add_comment`, `update_comment`, `update_comment_publicity`, `get_next` + `_sort_field_fallback`), `timeline/tag.rs` (`add_tag`, `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`/`get_documents_for_tag` DEV-50, `get_tags_list_for_awesomebar`), `timeline/like.rs` (`toggle_like`), `search/mentions.rs` (`get_names_for_mentions`), `get_events` (R0B-1, resolusi event berulang, `http_cache` GET) di `misc/notification_log.rs` | selesai (uji DB/skenario menyusul) | df92c2e |
+| Skenario baca `read/timeline/{docinfo_comments,communications,tags,get_next,mentions_search}` (56 langkah; self-check oracle hidup 5/5, oracle hidup vs Karat 5/5 dengan 2 langkah DEV-50, penjaga counter 95 entri tetap) dan baris DEV-50 `docs/deviations.md` | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -78,7 +79,13 @@ Diisi selama tahap.
 
 ## 3. Skenario
 
-Diisi selama tahap.
+| Skenario | Self-check | Oracle vs Karat | Catatan |
+| --- | --- | --- | --- |
+| `read/timeline/docinfo_comments` | oracle hidup 5/5 | oracle hidup 5/5 | Comment markdown (`kt5-cmt-markdown`) dan HTML Quill, user_limited/user_perm |
+| `read/timeline/communications` | oracle hidup 8/8 | oracle hidup 8/8 | `attachments`, `start`/`limit` cint, 404, Guest 403, TypeError |
+| `read/timeline/tags` | oracle hidup 15/15 | oracle hidup 13/13 + 2 DEV-50 | langkah user_perm `get_tagged_docs`/`get_documents_for_tag` ber-`deviation: DEV-50` |
+| `read/timeline/get_next` | oracle hidup 17/17 | oracle hidup 17/17 | arah `prev`, fallback IFNULL, filter, izin user_perm, T-17 |
+| `read/timeline/mentions_search` | oracle hidup 11/11 | oracle hidup 11/11 | User Group `kt5-group`, `page_length` 1..20 |
 
 ## Registri
 

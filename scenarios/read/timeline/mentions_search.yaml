@@ -1,0 +1,87 @@
+# frappe.desk.search.get_names_for_mentions (FR-DESK-7, M5 S19, M5-D13; frappe/desk/search.py 564-600): saran
+# `@mention` editor komentar (`form/controls/comment.js` -> `frappe.ui.form.ControlComment` mention source). User
+# enabled, System User, `allowed_in_mentions`, selain Administrator/Guest, ditambah User Group (`is_group`); saring
+# `search_term.lower() in value.lower()`, link `get_url_to_form`, urut `value`, `page_length` dibatasi 1..20. Fixture
+# v5: User Group `kt5-group`. Baca saja (cache Redis `users_for_mentions` oracle hanya dibaca).
+name: read/timeline/mentions_search
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: '"user" (semua user uji, urut value)'
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: user }
+    expect_same: [status, body]
+
+  - name: grup kt5
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: KT5 }
+    expect_same: [status, body]
+
+  - name: page_length 2
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      form: { search_term: user, page_length: "2" }
+    expect_same: [status, body]
+
+  - name: page_length 0 (minimal 1)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: user, page_length: "0" }
+    expect_same: [status, body]
+
+  - name: page_length 100 (maksimal 20)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: e, page_length: "100" }
+    expect_same: [status, body]
+
+  - name: spasi saja ([])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: "  " }
+    expect_same: [status, body]
+
+  - name: tidak cocok ([])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: zzz-tidak-ada }
+    expect_same: [status, body]
+
+  - name: Administrator dan user nonaktif tidak termasuk
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: admin }
+    expect_same: [status, body]
+
+  - name: user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: terbatas }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: page_length bukan angka (FrappeTypeError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: user, page_length: abc }
+    expect_same: [status, error_shape]
+
+  - name: tanpa search_term (TypeError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+    expect_same: [status, error_shape]

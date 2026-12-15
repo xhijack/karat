@@ -1,0 +1,126 @@
+# Tag baca (FR-DESK-7, M5 S19, DEV-50 U5 K2; frappe/desk/doctype/tag/tag.py: get_tags 66-71, get_tagged_docs 59-63,
+# get_documents_for_tag 178-198, get_tags_list_for_awesomebar 201-203; timeline.md 2.7). Fixture v4: Tag `kt4-tag-a`,
+# `kt4-tag-b`; KT Simple `kt4-simple-tag-1` (a,b) dan `kt4-simple-tag-2` (a). Tag dan Tag Link: All read, jadi semua
+# user melihat semua tag. DEV-50 (fail-safe): user_perm (User Permission KT Simple = kt-simple-seed-1) tidak boleh
+# membaca dokumen bertag; oracle membocorkan nama (`get_tagged_docs`: izin tingkat DocType lalu LIKE mentah) dan judul
+# (`get_documents_for_tag`: PQC Tag Link tingkat DocType), Karat menyaring per dokumen dengan bentuk respons tetap.
+# Sidebar form (`form/sidebar/form_sidebar.js` tags) dan list view (`list_sidebar_group_by`/tag filter) memanggil
+# jalur ini (E-22/U8 a: tag tampil di sidebar form dan list, bukan di timeline). Baca saja.
+name: read/timeline/tags
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: get_tags kt4 (doctype diabaikan)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags
+      query: { doctype: KT Simple, txt: kt4 }
+    expect_same: [status, body]
+
+  - name: get_tags huruf besar (LIKE tak peka huruf, casefold)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags
+      form: { doctype: User, txt: TAG-A }
+    expect_same: [status, body]
+
+  - name: get_tags txt kosong (semua tag)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags
+      query: { doctype: KT Simple, txt: "" }
+    expect_same: [status, body]
+
+  - name: get_tags tanpa txt (TypeError)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags
+      query: { doctype: KT Simple }
+    expect_same: [status, error_shape]
+
+  - name: get_tags_list_for_awesomebar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar
+    expect_same: [status, body]
+    unordered: [body.message]
+
+  - name: get_documents_for_tag "#kt4-tag-a" Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_documents_for_tag
+      query: { tag: "#kt4-tag-a" }
+    expect_same: [status, body]
+    unordered: [body.message]
+
+  - name: get_documents_for_tag tanpa pagar (karakter pertama tetap dibuang)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_documents_for_tag
+      query: { tag: "kt4-tag-b" }
+    expect_same: [status, body]
+
+  - name: get_tagged_docs Administrator LIKE pola
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
+      query: { doctype: KT Simple, tag: "%kt4-tag-a%" }
+    expect_same: [status, body]
+
+  - name: get_tagged_docs Administrator persis (tanpa wildcard)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
+      query: { doctype: KT Simple, tag: "kt4-tag-a" }
+    expect_same: [status, body]
+
+  - name: get_tagged_docs user_limited (read semua KT Simple)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
+      query: { doctype: KT Simple, tag: "%kt4-tag-%" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_tagged_docs user_perm (DEV-50, dokumen bertag ditolak User Permission)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
+      query: { doctype: KT Simple, tag: "%kt4-tag-a%" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-50
+
+  - name: get_documents_for_tag user_perm (DEV-50, judul dokumen ditolak)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_documents_for_tag
+      query: { tag: "#kt4-tag-a" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-50
+
+  - name: get_tags user_perm (Tag All read)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tags
+      query: { doctype: KT Simple, txt: kt4 }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_tagged_docs user_limited tanpa read DocType (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.tag.tag.get_tagged_docs
+      query: { doctype: KT Restricted, tag: "%x%" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, error_shape]
+
+  - name: docinfo tags kt4-simple-tag-1 (Tag Link creation desc)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: kt4-simple-tag-1 }
+    expect_same: [status, body.docinfo.tags]

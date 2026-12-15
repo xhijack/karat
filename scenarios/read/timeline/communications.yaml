@@ -1,0 +1,69 @@
+# frappe.desk.form.load.get_communications (FR-DESK-7, M5 S19, S-DOC-10; frappe/desk/form/load.py:get_communications
+# 327-336 -> _get_communications 339-357 -> get_communication_data 360-427): get_lazy_doc + check_permission read,
+# `start`/`limit` lewat cint, Communication dan Automated Message dokumen rujukan urut creation desc dengan
+# `attachments` (JSON File `file_url`/`is_private` per Communication). Fixture v5 KT Timeline `kt5-timeline-2`:
+# `kt5-comm-1` (Received, lampiran URL remote `kt5-file-comm-1`), `kt5-comm-2` (Sent), `kt5-comm-3` (Automated
+# Message). Timeline form memanggilnya lewat "Load more" (`form/footer/form_timeline.js`). Baca saja.
+name: read/timeline/communications
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: semua communication kt5-timeline-2
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+    expect_same: [status, body]
+
+  - name: start 1 limit 1
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-timeline-2, start: "1", limit: "1" }
+    expect_same: [status, body]
+
+  - name: start teks bukan angka (cint 0)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.load.get_communications
+      form: { doctype: KT Timeline, name: kt5-timeline-2, start: "x", limit: "2" }
+    expect_same: [status, body]
+
+  - name: dokumen tanpa communication
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-timeline-1 }
+    expect_same: [status, body]
+
+  - name: dokumen tidak ada (404)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-tidak-ada }
+    expect_same: [status, error_shape]
+
+  - name: user_limited membaca (KT User read KT Timeline)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: Guest (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, error_shape]
+
+  - name: tanpa name (TypeError 500)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_communications
+      query: { doctype: KT Timeline }
+    expect_same: [status, error_shape]
