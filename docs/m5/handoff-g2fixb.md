@@ -25,7 +25,7 @@ Butir (urut prioritas, prompt tahap):
 | 2a. G2B-1 default Int besar (K-M5-34: tiru 1067) | selesai. `column.rs` `cint_opt` kini `cint_str_big` (int Python tanpa batas): `get_definition` menulis default Int/Check di luar i64 apa adanya dan `default_changed` membandingkan nilai utuh. Golden dari Frappe v16.63.1 (bagian "Golden G2B-1"): `schema_db.rs` `golden_default_int_besar` (56 kasus `DbColumn.get_definition` x `for_modification`, termasuk `1e300` = int persis, `-1.5e19`, `inf`/`nan` = 0, `1_000`; 7 kasus `default_changed` di batas i64) dan uji DB `ddl_default_int_besar_gagal_1067` (fase berurutan atas tabel probe ber-pid: ADD COLUMN default `99999999999999999999` dan `1e19` -> `OperationalError (1067, "Invalid default value for '<kolom>'")`, default `9223372036854775807` berhasil, `9223372036854775808` -> `MODIFY` gagal 1067; DDL, galat, dan kolom sama persis dengan Frappe). Sebelum perbaikan: 68 beda di uji unit dan uji DB gagal (klem ke `9223372036854775807`, DDL berhasil). `schema_db` 11 lulus di `karat_m5g22` | `17533ab` |
 | 2b. G2B-3 pengumuman skema | selesai (lihat "Pengumuman untuk S16" butir 2). `karat-meta/src/schema.rs`: `trim_table` non-`dry_run` memanggil `announce_schema_change` sesudah `drop_columns` (dulu hanya L1 proses ini); `updatedb` yang `alter()`-nya gagal sesudah DDL pertama ter-commit mengumumkan perubahan skema lalu meneruskan galat aslinya (upstream `DBTable.sync` membuang `table_columns` lintas proses sebelum alter). Uji: `trim_table_kolom_yatim_db` (epoch Meta tetap saat `dry_run`, naik sesudah drop) dan baru `updatedb_gagal_sebagian_tetap_mengumumkan_db` (fieldname 60 karakter: ADD COLUMN ter-commit, ADD INDEX 1059, epoch naik, galat 1059 diteruskan); keduanya gagal sebelum perbaikan. `karat-meta --lib schema::` 3 lulus | `17533ab` |
 | 3. G2A-2 lalu G2A-1 (K-M5-34) | selesai (lihat "Pengumuman untuk S20"). G2A-2: `execute.rs` cabang ulang deadlock/lock wait menjalankan `jobs_bridge::run_after_commit` sesudah rollback dan sebelum `Ctx` dibuang (item `after_rollback` seperti `database.py:Database.rollback` 1260-1279, plus item siap commit tengah yang belum di-flush). G2A-1: `worker.rs:run_job` menjalankan antrean after-commit commit terakhir job di dalam future yang di-`select` bersama heartbeat, baru `finish` (ack); `karat-http` `CommitFlush` di `Ctx` job (`Ctx::job` terisi) menjalankan item `Job` saat commit itu juga lewat `run_ready` + `bridged_job_ctx` (baru), jadi callback `File._delete_file_on_disk` `delete_bulk` berjalan per dokumen seperti upstream. Uji (keempatnya gagal sebelum perbaikan): `worker.rs` `ulang_deadlock_menjalankan_after_rollback_dan_commit_tengah` (berkas `Job`/`Fs` commit tengah dan `after_rollback` terhapus), `worker_abort_saat_after_commit_belum_ack` (saat callback after-commit berjalan anak sudah antre dan induk masih `started` ber-lease; task diabort, reaper mengantre ulang), `worker_abort_commit_tengah_tidak_meninggalkan_berkas` (padanan `delete_bulk`: abort sesudah dua commit, dua berkas pertama terhapus, ketiga tetap), `after_commit.rs` `commit_flush_di_ctx_job_menjalankan_job_saat_commit`. Teks DEV-29 dan DEV-47 diselaraskan (hunk). `cargo test -p karat-http -p karat-jobs` lulus, `karat-doc --test delete_db --test timeline_db` (antrean Inline) lulus | `c68737b` |
-| 4. G2A-3, G2A-4, `truncate.lua` | selesai. G2A-3 (tiru): `karat-http` `after_commit::callback_failed` + kait `register_callback_error_log`/`CALLBACK_ERROR_TITLE` ("Failed to run after transaction callback", `database.py:run_after_transaction_callbacks` 1246-1258); dipanggil `push_after_commit` saat push `enqueue_after_commit` gagal dan lengan `Fs` saat aksi berkas gagal (`FileNotFoundError`/`OSError`); penulis `karat_doc::error_log::log_callback_error` (`log_error_with`, `defer_insert`) didaftarkan `error_log::register` (hunk) lewat `ControllerRegistry::builtin` di komposisi `karat-cli`. Lengan `Job` tetap hanya log (DEV-29 diperjelas, hunk). G2A-4: `enqueue.lua` menulis HSET (denyoom) lebih dulu, lalu HDEL dan PERSIST (setara urutan lama); dicoba di Redis 6.0.16 dan 7.2.16 `maxmemory 1 noeviction`: skrip lama sukses dan antrean bertambah, skrip baru ditolak OOM tanpa efek. `truncate.lua`: `ZREMRANGEBYSCORE failed 0 now` per antrean sebelum `ZRANGE` (RQ 2.6.1 `get_job_ids(cleanup=True)` -> `FailedJobRegistry.cleanup`, dibaca dari image oracle); `SiteQueue::truncate_failed(limit, now_ms)` (signature baru, pemanggil `worker.rs`). Uji (ketiganya gagal sebelum perbaikan): `karat-doc` `error_log::tests::callback_after_commit_gagal_ke_error_log_deferred_db` (Redis antrean replika baca-saja pribadi lewat soket unix: record `insert_queue_for_Error Log` ber-`method` judul itu dan `error` READONLY; aksi berkas gagal record kedua `FileNotFoundError`, callback berikutnya tetap jalan), `karat-jobs` `queue::tests::enqueue_redis_oom_galat` (redis-server pribadi `maxmemory 1`: `ctx.enqueue` dan `SiteQueue::push` galat OOM, DBSIZE 0) dan `truncate_membersihkan_entri_kedaluwarsa` (tiga entri kedaluwarsa tidak memakan jatah, job gagal hidup tetap). Uji Redis pribadi dilewati bila `redis-server` tidak ada (`KARAT_TEST_REDIS_SERVER` mengganti biner) | (commit ini) |
+| 4. G2A-3, G2A-4, `truncate.lua` | selesai. G2A-3 (tiru): `karat-http` `after_commit::callback_failed` + kait `register_callback_error_log`/`CALLBACK_ERROR_TITLE` ("Failed to run after transaction callback", `database.py:run_after_transaction_callbacks` 1246-1258); dipanggil `push_after_commit` saat push `enqueue_after_commit` gagal dan lengan `Fs` saat aksi berkas gagal (`FileNotFoundError`/`OSError`); penulis `karat_doc::error_log::log_callback_error` (`log_error_with`, `defer_insert`) didaftarkan `error_log::register` (hunk) lewat `ControllerRegistry::builtin` di komposisi `karat-cli`. Lengan `Job` tetap hanya log (DEV-29 diperjelas, hunk). G2A-4: `enqueue.lua` menulis HSET (denyoom) lebih dulu, lalu HDEL dan PERSIST (setara urutan lama); dicoba di Redis 6.0.16 dan 7.2.16 `maxmemory 1 noeviction`: skrip lama sukses dan antrean bertambah, skrip baru ditolak OOM tanpa efek. `truncate.lua`: `ZREMRANGEBYSCORE failed 0 now` per antrean sebelum `ZRANGE` (RQ 2.6.1 `get_job_ids(cleanup=True)` -> `FailedJobRegistry.cleanup`, dibaca dari image oracle); `SiteQueue::truncate_failed(limit, now_ms)` (signature baru, pemanggil `worker.rs`). Uji (ketiganya gagal sebelum perbaikan): `karat-doc` `error_log::tests::callback_after_commit_gagal_ke_error_log_deferred_db` (Redis antrean replika baca-saja pribadi lewat soket unix: record `insert_queue_for_Error Log` ber-`method` judul itu dan `error` READONLY; aksi berkas gagal record kedua `FileNotFoundError`, callback berikutnya tetap jalan), `karat-jobs` `queue::tests::enqueue_redis_oom_galat` (redis-server pribadi `maxmemory 1`: `ctx.enqueue` dan `SiteQueue::push` galat OOM, DBSIZE 0) dan `truncate_membersihkan_entri_kedaluwarsa` (tiga entri kedaluwarsa tidak memakan jatah, job gagal hidup tetap). Uji Redis pribadi dilewati bila `redis-server` tidak ada (`KARAT_TEST_REDIS_SERVER` mengganti biner) | `304ca53` |
 
 ### Pengumuman untuk S16
 
@@ -89,23 +89,81 @@ tabel probe dibuat dengan DDL `MariaDBTable.create` golden S12 dan empat fase be
 
 ## Antarmuka nyata
 
-(diisi per butir)
+Baru atau berubah (HEAD `304ca53`); `docs/m5/interfaces.md` milik ORCH belum memuatnya (lihat "Permintaan lintas
+tahap"):
+
+| Antarmuka | Path | Catatan |
+| --- | --- | --- |
+| `pub fn bridged_job_ctx(parent: &Ctx, user: &str) -> Ctx` | `crates/karat-http/src/after_commit.rs` | baru: `job_ctx` + `after_commit_jobs::inherit_bridges`; sama dengan `karat_jobs::inline::job_ctx_maker` (crate lain, tidak diubah) |
+| `CommitFlush` (impl `AfterCommitFlush`) | `crates/karat-http/src/after_commit.rs` | perilaku: di `Ctx` job (`Ctx::job()` terisi) menjalankan antrean siap termasuk `AfterCommit::Job` lewat `run_ready(ctx, &bridged_job_ctx)` di commit itu; `Ctx` request tetap menunda `Job` (DEV-29) |
+| `pub const CALLBACK_ERROR_TITLE`, `pub type CallbackErrorLogFn`, `pub fn register_callback_error_log(CallbackErrorLogFn)`, `pub async fn callback_failed(&mut Ctx, &FrappeError)` | `crates/karat-http/src/after_commit.rs` | baru (G2A-3); pola `pipeline::register_error_snapshot`; dipanggil `push_after_commit` (push gagal) dan lengan `Fs` |
+| `pub fn log_callback_error<'a>(&'a mut Ctx, &'a FrappeError) -> BoxFuture<'a, ()>` | `crates/karat-doc/src/error_log.rs` | baru; didaftarkan `karat_doc::error_log::register` (dipanggil `ControllerRegistry::builtin`, komposisi `karat-cli` `lib.rs:161`) |
+| `SiteQueue::truncate_failed(&self, limit: u64, now_ms: u64) -> Result<u64, JobsError>` | `crates/karat-jobs/src/queue.rs` | signature berubah (dulu `(limit)`); `truncate.lua` ARGV kini 1 prefix, 2 limit-1, 3 sekarang (ms), 4.. antrean |
+| `enqueue.lua` | `crates/karat-jobs/src/lua/enqueue.lua` | urutan tulis HSET, HDEL, PERSIST (ARGV dan hasil tetap) |
+| `karat_jobs::execute::execute` / `Executed::after_commit` | `crates/karat-jobs/src/execute.rs` | semantik: cabang ulang menjalankan `jobs_bridge::run_after_commit` sebelum `Ctx` dibuang; `after_commit` dijalankan worker sebelum ack |
+| `karat_jobs::worker` `run_job` (privat) | `crates/karat-jobs/src/worker.rs` | antrean after-commit di dalam future ber-heartbeat, lalu `finish` |
+| `karat_meta::schema::{updatedb, trim_table}` | `crates/karat-meta/src/schema.rs` | semantik (butir 2b): mengumumkan perubahan skema saat `alter()` gagal sebagian dan sesudah `drop_columns` |
+| `karat_db::schema` `DbColumn` default Int/Check | `crates/karat-db/src/schema/column.rs` | semantik (butir 2a): `cint_str_big`, tanpa klem i64 |
 
 ## Registri
 
-(diisi per butir: teks DEV-29, DEV-47)
+- `docs/deviations.md` (hunk, baris milik tahap): **DEV-29** diperjelas: di `Ctx` job callback in-process
+  `frappe.db.after_commit` dijalankan di setiap commit (`CommitFlush`), job Inline bertingkat yang di-commit di tengah
+  job Inline ikut berjalan pada commit itu; callback `Job` yang gagal hanya log (upstream Error Log deferred "Failed to
+  run after transaction callback"), sedangkan push `enqueue_after_commit` dan aksi berkas `File.on_rollback` yang gagal
+  kini menulis Error Log itu seperti upstream; daftar uji ditambah. **DEV-47** diperjelas: ack sesudah antrean
+  after-commit commit terakhir (di bawah heartbeat), callback commit tengah per commit, efek after-commit bisa berjalan
+  lagi saat job diulang (at-least-once), jalur ulang deadlock menjalankan `after_rollback`; daftar uji ditambah.
+  DEV-57 (cadangan) tidak dipakai.
+- `docs/stubs.md`: tidak ada baris baru, berubah, atau dihapus.
+- `docs/deps.md`/`Cargo.toml`: tidak ada dependency baru (uji Redis pribadi memakai biner `redis-server` host lewat
+  `std::process::Command`, dilewati bila tidak ada).
 
 ## Permintaan lintas tahap
 
-(diisi per butir)
+- **ORCH (gerbang G3, `interfaces.md`)**: tambahkan antarmuka tabel "Antarmuka nyata" di atas ke daftar S10/S12
+  (`karat_http::after_commit::{bridged_job_ctx, CALLBACK_ERROR_TITLE, CallbackErrorLogFn, register_callback_error_log,
+  callback_failed}`, `karat_doc::error_log::log_callback_error`, signature `SiteQueue::truncate_failed(limit, now_ms)`).
+- **S16** (K-M5-35, sudah di "Pengumuman untuk S16"): kasus `trim_table` dan `updatedb` gagal sebagian di uji dua
+  AppState; jalur DDL baru lewat `sql_ddl` atau penanda.
+- **S20** (sudah di "Pengumuman untuk S20"): spec acceptance 3 boleh mengandalkan anak `enqueue_after_commit` sudah
+  antre sebelum induk `finished`; nilai konsolidasi `deferred_insert` ganda kini juga mencakup penulis
+  `log_callback_error` (memakai `karat_doc::error_log::deferred_insert`).
+- **Pemilik `crates/karat-jobs/src/inline.rs`** (opsional, bukan perbaikan): `job_ctx_maker` sama persis dengan
+  `karat_http::after_commit::bridged_job_ctx`, bisa diganti pemanggilan itu.
 
 ## Skenario untuk jendela G3
 
-(diisi per butir)
+Tidak ada skenario difftest baru: keempat perilaku G2A hanya terlihat saat worker diputus di tengah job, Redis antrean
+menolak tulis, atau Redis penuh, yang tidak bisa disusun lewat langkah HTTP skenario; sisi oracle G2A-3 juga tidak bisa
+di OE karena OE memakai satu Redis untuk cache dan antrean (review G2 bagian 3). Untuk jendela G3:
+
+1. Ulang repro verifikator G2A-1 (review-g2 bagian 3) dengan Karat pribadi `KARAT_JOBS_BACKEND=redis`,
+   `job_visibility_timeout` 5: 11 berkas publik `research-m5-g3-NN.txt`, `delete_items` File 11 nama, worker di-SIGKILL
+   di tengah `delete_bulk` (mis. breakpoint gdb di `karat_doc::file::ops` callback hapus berkas ke-k). Harapan: berkas
+   dokumen yang sudah ter-commit sudah hilang dari disk, job tetap `started`, reaper mengantre ulang, ulangan selesai,
+   disk 0 berkas.
+2. Ulang repro G2A-3 (review-g2 bagian 3): `redis_queue` site pribadi ke replika READONLY, DELETE ToDo. Harapan:
+   satu record `insert_queue_for_Error Log` ber-`method` "Failed to run after transaction callback" di Redis cache.
+3. Skenario lama yang menyentuh jalur ini, dijalankan dengan worker (OE vs Karat): `write/delete/`, `write/bulk/`,
+   `write/harness/settle_job_karat`, `write/bulk/submit_missing_doc_error_log`, `write/jobs/`.
 
 ## Isu terbuka
 
-(diisi per butir)
+1. Lengan `Job` runner after-commit (callback in-process `File._delete_file_on_disk`, `commit_after_response`
+   `add_viewed`/`add_seen`, job antrean Inline) yang gagal tetap hanya log tracing (DEV-29). Upstream menulis Error Log
+   deferred "Failed to run after transaction callback" untuk callback in-process, "Error executing commit_after_response
+   callback" untuk `commit_after_response`, dan Error Log ber-judul method untuk job RQ; membedakannya butuh penanda
+   jenis di `karat_core::after_commit::Job` dan perubahan di `karat-doc/src/file/ops.rs` serta
+   `karat-desk/src/form/load.rs` (bukan milik tahap ini). Usul: keputusan ORCH (M6/M7 atau perluasan DEV-29 tetap).
+2. Lengan `Invalidate` yang gagal hanya WARN; upstream `cache_manager` yang gagal di callback juga menulis Error Log
+   deferred (yang sendiri butuh Redis cache). Tidak ditiru.
+3. `log_callback_error` menelan galat penulisan Error Log (log tracing); upstream membiarkan exception `log_error`
+   naik ke pemanggil `commit()`. Hanya terjadi bila Redis cache juga gagal.
+4. At-least-once: efek after-commit yang sudah berjalan sebelum job terputus (anak `enqueue_after_commit`, realtime)
+   bisa berjalan lagi saat job diulang (dicatat DEV-47).
+5. Baris komentar `owners.tsv` menulis port 19332/19432 untuk G2-fix-b; tahap ini memakai 19522/19527 dari prompt
+   (tidak ada server yang dinyalakan di port mana pun selain Redis sementara di port OE 19896 dan soket unix uji).
 
 ## Lingkungan
 
