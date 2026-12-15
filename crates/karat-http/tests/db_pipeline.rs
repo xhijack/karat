@@ -131,7 +131,9 @@ async fn setup_with(layer: Arc<dyn SessionLayer>) -> Option<(AppState, axum::Rou
     // pool sudah punya koneksi siap sebelum request kedua.
     let site = state.sites.get(SITE).await.unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
-    karat_db::execute_conn(&mut conn, "do 0", &[]).await.unwrap();
+    karat_db::execute_conn(&mut conn, "do 0", &[])
+        .await
+        .unwrap();
     drop(conn);
     let router = karat_http::app(state.clone(), Vec::new());
     Some((state, router))
