@@ -1,0 +1,97 @@
+# Assignment yang memicu DocShare (FR-DESK-7, M5 S14; frappe/desk/form/assign_to.py _add 121-135: assignee tanpa
+# read -> frappe.share.add_docshare(doc.doctype, str(doc.name), assign_to) lalu msgprint "Shared with the following
+# Users with Read access"; share.py add_docshare 60-101 -> check_share_permission 244-278; notification_log.py
+# make_notification_logs -> _get_user_ids mencocokkan `email IN users`; timeline.md 7.2, T-3, T-12). KT Owned
+# (`if_owner` untuk KT User, KT User tanpa hak share): Administrator meng-assign user_limited ke dokumen miliknya
+# (DocShare read untuk user_limited, Comment Shared dan Assigned, Notification Log Assignment, tanpa Notification Log
+# Share karena notify=0); user_limited meng-assign user_perm ke dokumen miliknya sendiri (user_perm tidak bisa membaca,
+# add_docshare oleh user tanpa hak share: 403 PermissionError, ToDo ikut di-rollback); user_limited meng-assign
+# Administrator (tanpa Notification Log: name "Administrator" bukan email, T-12). Dokumen e2e- bernama hash dihapus di
+# akhir (ToDo, DocShare, Comment, Notification Log ikut terhapus lewat delete_dynamic_links, settle).
+name: write/timeline/assign_share
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-assign-share"
+steps:
+  - name: dokumen KT Owned milik Administrator
+    request:
+      method: POST
+      path: /api/resource/KT Owned
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: assign user_limited tanpa read (DocShare dan pesan Shared with)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', description: "<p>e2e share lewat assign</p>", doctype: KT Owned, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_doctype = 'KT Owned' and share_name = '${n}'", columns: [user, read, write, share, submit, everyone, notify_by_email, owner] }
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to, status, assigned_by, description] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content, owner] }
+      - { table: tabKT Owned, where: "name = '${n}'", columns: [_assign] }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject, email_content, document_type], settle: 5000 }
+
+  - name: user_limited kini bisa membaca dokumen lewat share
+    request:
+      method: GET
+      path: "/api/resource/KT Owned/${n}"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: dokumen KT Owned milik user_limited
+    request:
+      method: POST
+      path: /api/resource/KT Owned
+      json: { title: "${title}-limited" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status]
+    capture: { m: body.data.name }
+
+  - name: user_limited meng-assign user_perm tanpa hak share (403, rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_perm@example.com"]', description: "<p>e2e tanpa hak share</p>", doctype: KT Owned, name: "${m}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${m}'", columns: [allocated_to] }
+      - { table: tabDocShare, where: "share_name = '${m}'", columns: [user] }
+      - { table: tabComment, where: "reference_name = '${m}'", columns: [comment_type] }
+
+  - name: user_limited meng-assign Administrator (tanpa Notification Log, T-12)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["Administrator"]', description: "<p>e2e untuk admin</p>", doctype: KT Owned, name: "${m}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${m}'", columns: [allocated_to, assigned_by, status, owner] }
+      - { table: tabComment, where: "reference_name = '${m}'", columns: [comment_type, content, owner] }
+      - { table: tabNotification Log, where: "document_name = '${m}'", columns: [type, for_user], settle: 5000 }
+
+  - name: hapus dokumen user_limited
+    request:
+      method: DELETE
+      path: "/api/resource/KT Owned/${m}"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${m}'", columns: [allocated_to], settle: 5000 }
+
+  - name: hapus dokumen Administrator (DocShare ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Owned/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user], settle: 5000 }
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to], settle: 5000 }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }

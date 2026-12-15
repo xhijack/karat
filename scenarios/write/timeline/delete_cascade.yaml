@@ -1,0 +1,66 @@
+# Hapus dokumen ber-timeline (FR-DESK-7, M5 S14; frappe/model/delete_doc.py delete_doc -> enqueue_after_commit
+# delete_dynamic_links 542-558: delete_references ToDo, DocShare, Version, Comment, View Log, Document Follow,
+# Notification Log lewat frappe.db.delete tanpa controller; timeline.md 7.2). Dokumen KT Simple mendapat assignment
+# user_limited (ToDo, Comment Assigned, Notification Log Assignment), share user_perm dengan notify (DocShare, Comment
+# Shared, Notification Log Share, Version DocShare saat izin diubah), dan assignment user_follow
+# (follow_assigned_documents: Document Follow). Hapus dokumen oleh Administrator: semua baris di atas hilang lewat job
+# (settle), tanpa Comment Unshared (DocShare dihapus tanpa on_trash) dan tanpa Deleted Document untuk baris turunan;
+# Version milik DocShare (ref_doctype DocShare) tetap ada. Tag Link (delete_doc -> delete_tags_for_document) menunggu
+# add_tag (S19). Dokumen e2e- bernama hash.
+name: write/timeline/delete_cascade
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-delete-cascade"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: assign user_limited dan user_follow
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com", "user_follow@example.com"]', description: "<p>e2e cascade</p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [ref_doctype, user] }
+
+  - name: share ke user_perm dengan notifikasi
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, read: "1", write: "1", notify: "1" }
+    expect_same: [status, body]
+    capture: { s: body.message.name }
+
+  - name: ubah izin share (Version DocShare)
+    request:
+      method: POST
+      path: /api/method/frappe.share.set_permission
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, permission_to: write, value: "0" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'DocShare' and docname = '${s}'", columns: [ref_doctype, data] }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content] }
+
+  - name: hapus dokumen (turunan timeline hilang lewat delete_dynamic_links)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to], settle: 5000 }
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }
+      - { table: tabDocument Follow, where: "ref_docname = '${n}'", columns: [user], settle: 5000 }
+      - { table: tabVersion, where: "ref_doctype = 'DocShare' and docname = '${s}'", columns: [ref_doctype], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_name = '${n}' or deleted_name = '${s}'", columns: [deleted_doctype, owner], settle: 5000 }

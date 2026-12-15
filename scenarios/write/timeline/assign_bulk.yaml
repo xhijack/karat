@@ -1,0 +1,81 @@
+# Assignment massal dari list view (FR-DESK-7, M5 S14; frappe/desk/form/assign_to.py add_multiple 164-173,
+# remove_multiple 207-218, _add 72-161; timeline.md 7.2, T-13, T-14). add_multiple: `json.loads(args["name"])` lalu
+# `_add(args, validate_assignees=True)` per nama dengan dict `args` yang sama, jadi deskripsi kosong yang diganti
+# "Assignment for KT Simple <nama pertama>" terbawa ke ToDo dokumen kedua (T-14); respons None. remove_multiple:
+# `json.loads(names)`, per nama `get()` (maks 5, T-13) lalu `remove` per assignment; nama tanpa assignment dilewati.
+# `name` bukan JSON: JSONDecodeError (500). Dokumen e2e- bernama hash dihapus di akhir.
+name: write/timeline/assign_bulk
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-assign-bulk"
+steps:
+  - name: dokumen pertama
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}-a" }
+    expect_same: [status]
+    capture: { a: body.data.name }
+
+  - name: dokumen kedua
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}-b" }
+    expect_same: [status]
+    capture: { b: body.data.name }
+
+  - name: add_multiple dua dokumen ke user_limited dan Administrator dengan deskripsi kosong (T-14)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add_multiple
+      form: { doctype: KT Simple, name: '["${a}", "${b}"]', assign_to: '["user_limited@example.com", "Administrator"]', description: "", bulk_assign: "true", re_assign: "false" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name in ('${a}', '${b}')", columns: [reference_name, allocated_to, status, assigned_by, description, priority] }
+      - { table: tabKT Simple, where: "name in ('${a}', '${b}')", columns: [name, _assign] }
+      - { table: tabComment, where: "reference_name in ('${a}', '${b}')", columns: [reference_name, comment_type, content] }
+      - { table: tabNotification Log, where: "document_name in ('${a}', '${b}')", columns: [document_name, type, for_user, subject, email_content], settle: 5000 }
+
+  - name: add_multiple lagi (duplikat, msgprint Already in ToDo list)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add_multiple
+      form: { doctype: KT Simple, name: '["${a}"]', assign_to: '["user_limited@example.com"]', description: "<p>lagi</p>" }
+    expect_same: [status, body]
+
+  - name: add_multiple dengan name bukan JSON (500 JSONDecodeError)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add_multiple
+      form: { doctype: KT Simple, name: "${a}", assign_to: '["user_limited@example.com"]' }
+    expect_same: [status, body.exc_type]
+
+  - name: remove_multiple dua dokumen dan satu nama tanpa assignment
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.remove_multiple
+      form: { doctype: KT Simple, names: '["${a}", "${b}", "e2e-${uniq}-tanpa-assign"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name in ('${a}', '${b}')", columns: [reference_name, allocated_to, status] }
+      - { table: tabKT Simple, where: "name in ('${a}', '${b}')", columns: [name, _assign] }
+      - { table: tabNotification Log, where: "document_name in ('${a}', '${b}') and for_user = 'user_limited@example.com'", columns: [document_name, subject], settle: 5000 }
+
+  - name: hapus dokumen pertama
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${a}"
+    expect_same: [status, body]
+
+  - name: hapus dokumen kedua
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${b}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name in ('${a}', '${b}')", columns: [allocated_to], settle: 5000 }
+      - { table: tabComment, where: "reference_name in ('${a}', '${b}')", columns: [comment_type], settle: 5000 }
