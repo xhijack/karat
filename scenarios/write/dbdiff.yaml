@@ -88,6 +88,23 @@ tables:
     mask_patterns:
       data: ['"content_hash": "[0-9a-f]{32}",\n "creation": "[^"]*",\n "docstatus": 0,\n "doctype": "File",\n "file_name": "e2e-[^"]*-opt\.jpg",\n "file_size": [0-9]+']
     deviation: DEV-35
+  # --- Bagian User (M5 S17, plan.md 3.2 S17 dan 5.1). `tabUser.reset_password_key` = sha256 kunci acak
+  # (`user.py:reset_password`: `key = frappe.generate_hash()`, `db_set("reset_password_key", sha256_hash(key))`; ditulis
+  # juga bila email sambutan gagal karena Email Account keluar tidak ada) dan Version yang mencatat perubahannya
+  # (`db_set` -> `track_changes` User); `tabUser Social Login.userid` provider `frappe` =
+  # `frappe.generate_hash(length=39)` (`user.py:set_frappe_social_login_userid`). Ada/tidaknya nilai tetap dibandingkan.
+  tabUser:
+    mask_columns: [reset_password_key]
+    reason: "reset_password_key sha256 kunci acak per run (user.py:reset_password)"
+  tabUser Social Login:
+    mask_columns: [userid]
+    reason: "userid provider frappe acak per insert User (user.py:set_frappe_social_login_userid, generate_hash(length=39))"
+  tabVersion:
+    mask_patterns:
+      data:
+        - '"reset_password_key",(null|""|"[0-9a-f]{64}"),"[0-9a-f]{64}"'
+        - '"last_reset_password_key_generated_on",(null|"[^"]*"),"[0-9]{2}-[0-9]{2}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2}"'
+    reason: "Version db_set reset_password_key: sha256 kunci acak per run (user.py:reset_password); waktu pembuatannya diformat format tanggal sistem (dd-mm-yyyy), tidak dikenali token timestamp"
   # --- Bagian customize (M5 S16, plan.md 3.2 S16 dan 5.1): tanpa aturan. `tabCustom Field`, `tabProperty Setter`,
   # `tabPermission Log` (Custom Field dan Property Setter, `get_permission_log_options`), `tabDocType Link`/`Action`/
   # `State` kustom, `tabSingles` (Customize Form, `CustomizeForm.on_update` menghapus barisnya), dan kolom tabel DocType

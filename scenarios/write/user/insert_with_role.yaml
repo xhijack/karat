@@ -1,0 +1,93 @@
+# Insert User dengan role lalu ubah role (M5 S17, FR-DESK-9; docs/m5/users.md 2.2, A3): frappe.client.insert User
+# ber-role KT User tanpa email sambutan (System User lewat set_system_user/has_desk_access), REST PUT menambah
+# KT Manager (Permission Log roles, user.py:get_permission_log_options), bulk_add_roles dan bulk_remove_roles POST
+# (_validate_bulk_role_args, <= 20 user sinkron lewat add_roles/remove_roles + alert hijau), argumen bukan list
+# ditolak, dan GET bulk_add_roles ditolak (methods=["POST"]). social_logins[0].userid acak per insert
+# (set_frappe_social_login_userid), jadi body User dibandingkan per key. Karat dulu 501 (S-DOC-12 controller User).
+# reset: menulis User, Has Role, DocShare, Notification Settings, Contact, Permission Log.
+name: write/user/insert_with_role
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert User ber-role KT User (System User)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-role@example.com, first_name: "S17 Role", last_name: Satu, send_welcome_email: 0, roles: [{ role: KT User }] }
+    expect_same: ["status", "body.message.$keys", "body.message.name", "body.message.owner", "body.message.creation", "body.message.modified", "body.message.modified_by", "body.message.docstatus", "body.message.idx", "body.message.enabled", "body.message.email", "body.message.first_name", "body.message.last_name", "body.message.full_name", "body.message.username", "body.message.language", "body.message.time_zone", "body.message.send_welcome_email", "body.message.unsubscribed", "body.message.mute_sounds", "body.message.desk_theme", "body.message.code_editor_type", "body.message.search_bar", "body.message.notifications", "body.message.show_my_space", "body.message.dock_mode", "body.message.bulk_actions", "body.message.view_switcher", "body.message.form_sidebar", "body.message.form_navigation_buttons", "body.message.timeline", "body.message.dashboard", "body.message.show_absolute_datetime_in_timeline", "body.message.report_split_view", "body.message.new_password", "body.message.logout_all_sessions", "body.message.last_reset_password_key_generated_on", "body.message.document_follow_notify", "body.message.document_follow_frequency", "body.message.follow_created_documents", "body.message.follow_commented_documents", "body.message.follow_liked_documents", "body.message.follow_assigned_documents", "body.message.follow_shared_documents", "body.message.thread_notify", "body.message.send_me_a_copy", "body.message.send_read_receipt", "body.message.allowed_in_mentions", "body.message.simultaneous_sessions", "body.message.login_after", "body.message.user_type", "body.message.login_before", "body.message.bypass_restrict_ip_check_if_2fa_enabled", "body.message.api_key", "body.message.api_secret", "body.message.onboarding_status", "body.message.doctype", "body.message.role_profiles", "body.message.roles", "body.message.block_modules", "body.message.user_emails", "body.message.defaults", "body.message.active_sessions", "body.message.social_logins.$len", "body.message.social_logins[0].$keys", "body.message.social_logins[0].provider", "body.message.social_logins[0].name"]
+    db_check:
+      - table: tabUser
+        where: "name = 's17-role@example.com'"
+        columns: [name, enabled, email, first_name, last_name, full_name, username, user_type, send_welcome_email, reset_password_key]
+      - { table: tabHas Role, where: "parent = 's17-role@example.com'" }
+      - { table: tabPermission Log, where: "for_document = 's17-role@example.com'" }
+
+  - name: REST PUT tambah role KT Manager (Permission Log)
+    request:
+      method: PUT
+      path: /api/resource/User/s17-role@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: KT User }, { role: KT Manager }] }
+    expect_same: ["status", "body.data.$keys", "body.data.name", "body.data.owner", "body.data.creation", "body.data.modified", "body.data.modified_by", "body.data.docstatus", "body.data.idx", "body.data.enabled", "body.data.email", "body.data.first_name", "body.data.last_name", "body.data.full_name", "body.data.username", "body.data.language", "body.data.time_zone", "body.data.send_welcome_email", "body.data.unsubscribed", "body.data.mute_sounds", "body.data.desk_theme", "body.data.code_editor_type", "body.data.search_bar", "body.data.notifications", "body.data.show_my_space", "body.data.dock_mode", "body.data.bulk_actions", "body.data.view_switcher", "body.data.form_sidebar", "body.data.form_navigation_buttons", "body.data.timeline", "body.data.dashboard", "body.data.show_absolute_datetime_in_timeline", "body.data.report_split_view", "body.data.new_password", "body.data.logout_all_sessions", "body.data.last_reset_password_key_generated_on", "body.data.document_follow_notify", "body.data.document_follow_frequency", "body.data.follow_created_documents", "body.data.follow_commented_documents", "body.data.follow_liked_documents", "body.data.follow_assigned_documents", "body.data.follow_shared_documents", "body.data.thread_notify", "body.data.send_me_a_copy", "body.data.send_read_receipt", "body.data.allowed_in_mentions", "body.data.simultaneous_sessions", "body.data.login_after", "body.data.user_type", "body.data.login_before", "body.data.bypass_restrict_ip_check_if_2fa_enabled", "body.data.api_key", "body.data.api_secret", "body.data.onboarding_status", "body.data.doctype", "body.data.role_profiles", "body.data.roles", "body.data.block_modules", "body.data.user_emails", "body.data.defaults", "body.data.active_sessions", "body.data.social_logins.$len", "body.data.social_logins[0].$keys", "body.data.social_logins[0].provider", "body.data.social_logins[0].name"]
+    db_check:
+      - { table: tabHas Role, where: "parent = 's17-role@example.com'" }
+      - { table: tabPermission Log, where: "for_document = 's17-role@example.com'" }
+
+  - name: bulk_add_roles KT Custom Role (string JSON)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.bulk_add_roles
+      headers: { Origin: "${origin}" }
+      form: { users: '["s17-role@example.com"]', roles: '["KT Custom Role", "KT User"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabHas Role, where: "parent = 's17-role@example.com'" }
+
+  - name: bulk_remove_roles KT Manager (list JSON)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.bulk_remove_roles
+      headers: { Origin: "${origin}" }
+      json: { users: ["s17-role@example.com"], roles: ["KT Manager"] }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabHas Role, where: "parent = 's17-role@example.com'" }
+      - { table: tabPermission Log, where: "for_document = 's17-role@example.com'" }
+
+  - name: bulk_add_roles users bukan list ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.bulk_add_roles
+      headers: { Origin: "${origin}" }
+      json: { users: { a: 1 }, roles: ["KT User"] }
+    expect_same: [status, body]
+
+  - name: bulk_remove_roles roles berisi angka ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.bulk_remove_roles
+      headers: { Origin: "${origin}" }
+      json: { users: ["s17-role@example.com"], roles: [1] }
+    expect_same: [status, body]
+
+  - name: bulk_add_roles daftar kosong tanpa efek
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.bulk_add_roles
+      headers: { Origin: "${origin}" }
+      json: { users: [], roles: ["KT User"] }
+    expect_same: [status, body]
+
+  - name: GET bulk_add_roles ditolak (methods POST)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.bulk_add_roles
+      query: { users: '["s17-role@example.com"]', roles: '["KT User"]' }
+    expect_same: [status, body]
