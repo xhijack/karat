@@ -333,8 +333,9 @@ impl ControllerRegistry {
         crate::scheduled_job_log::register(&mut reg);
         // Jobs II (M5 S10, S-DESK-05 c): Module Onboarding `Ported` (`on_update`) untuk job `mark_as_completed`.
         crate::module_onboarding::register(&mut reg);
-        // Users II (M5 S17): User `Ported` (users.md 2.2).
+        // Users II (M5 S17): User `Ported` (users.md 2.2), Contact `Ported` sempit.
         crate::user::register(&mut reg);
+        crate::contact::register(&mut reg);
         reg
     }
 

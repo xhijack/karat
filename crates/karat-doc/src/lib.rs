@@ -22,6 +22,7 @@ pub mod backlinks;
 pub mod child;
 pub mod collab;
 pub mod comment;
+pub mod contact;
 pub mod controller;
 pub mod copy;
 pub mod custom;

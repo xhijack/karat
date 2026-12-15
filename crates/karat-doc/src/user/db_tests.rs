@@ -393,3 +393,67 @@ async fn active_sessions_user_lain_kosong_db() {
     assert_eq!(d.get("active_sessions"), Some(&json!([])));
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// Job `create_contact` (`user.py` 1626-1689): Contact baru bernama `get_full_name` dengan email primer, telepon
+/// (`is_primary_phone`) dan ponsel (`is_primary_mobile_no`), `user` tertaut, `full_name`/`email_id`/`phone`/`mobile_no`
+/// dari `validate`; panggilan kedua memakai Contact yang sama (`get_contact_name`) tanpa baris ganda. Transaksi
+/// di-rollback.
+#[tokio::test]
+async fn create_contact_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "s17-contact-db@example.com";
+    let doc = json!({"doctype": "User", "email": name, "first_name": "S17",
+        "last_name": "Kontak Db", "phone": "+62 811 1000", "mobile_no": "0812 2000",
+        "send_welcome_email": 0});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    let mut user = serde_json::Map::new();
+    for f in update::CONTACT_FIELDS {
+        user.insert(
+            f.into(),
+            st.doc.get(f).cloned().unwrap_or(Value::Null).to_json(),
+        );
+    }
+    crate::contact::create_contact(&mut ctx, &user, false, true)
+        .await
+        .unwrap();
+    let contact = crate::contact::get_contact_name(&mut ctx, &Value::from(name))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(contact.starts_with("S17 Kontak Db"), "{contact}");
+    let p = [Value::from(contact.as_str())];
+    let row = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `user`, `full_name`, `email_id`, `phone`, `mobile_no` FROM `tabContact` WHERE `name` = ?",
+        &p,
+    )
+    .await
+    .unwrap();
+    let row = row.first().unwrap();
+    assert_eq!(row.get("user"), Some(&Value::from(name)));
+    assert_eq!(row.get("full_name"), Some(&Value::from("S17 Kontak Db")));
+    assert_eq!(row.get("email_id"), Some(&Value::from(name)));
+    assert_eq!(row.get("phone"), Some(&Value::from("+62 811 1000")));
+    assert_eq!(row.get("mobile_no"), Some(&Value::from("0812 2000")));
+    let phones = "SELECT COUNT(*) FROM `tabContact Phone` WHERE `parent` = ?";
+    assert_eq!(count(&mut ctx, phones, &p).await, 2);
+    crate::contact::create_contact(&mut ctx, &user, false, true)
+        .await
+        .unwrap();
+    assert_eq!(count(&mut ctx, phones, &p).await, 2);
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabContact Email` WHERE `parent` = ?",
+            &p
+        )
+        .await,
+        1
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
