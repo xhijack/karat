@@ -69,6 +69,7 @@ S16	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus proses kedua meliha
 S16	crates/karat-http/tests/customize_two_appstate*	baru: alternatif "uji S16 sendiri" kewajiban M5-D11 d (K-M5-24), tanpa nama di plan
 S16	docs/m5/handoff-s16.md
 S16	crates/karat-desk/src/rest/mod.rs	hunk: baris CONTROLLER_ATTRS Customize Form (S-HTTP-21: method whitelisted Customize Form lewat run_doc_method, controller_attr); ditambah ORCH atas kebutuhan S16 (perubahan kecil tak terhindarkan, pola S10 c19a618)
+S16	crates/karat-meta/src/sort.rs	hunk: idx field ber-fieldname ganda di _update_fields_based_on_order mengikuti kemunculan terakhir (objek yang sama di upstream; write/customize/validation_errors); ditambah S16 dengan izin orchestrator (perubahan kecil tak terhindarkan, berkas tanpa pemilik)
 
 # --- S17 Users II: controller User, Role, Has Role, Contact (plan bagian 3.2 S17; port 19317, OE 19717/19817, karat_m5s17, karat_m5s17_oe) ---
 S17	crates/karat-doc/src/user/*	controller User (users 2.2); baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
