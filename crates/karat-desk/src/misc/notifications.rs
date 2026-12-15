@@ -17,6 +17,7 @@ use karat_http::registry::Atom;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_meta::query_env::CtxEnv;
 use serde_json::{Map, Value as Json, json};
+use time::{Date, PrimitiveDateTime};
 
 /// `get_doc_count`/`get_external_links_in_child_tables`: `limit=100`.
 const COUNT_LIMIT: i64 = 100;
@@ -554,6 +555,569 @@ async fn get_doc_count(
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// `frappe.desk.notifications.get_notification_info` (M5 S14, K-M5-8, review pembuka R0B-2): klik hitungan open di
+// dashboard form dan indikator "open count" Desk.
+//
+// - `get_notification_config()` (205-231): hasil hook `notification_config` frappe (`frappe/core/notifications.py`
+//   7-16), `for_doctype` disaring `subscribed_documents` Notification Settings user bila ada; di-cache di hash Redis
+//   `notification_config` per user (dibuang `NotificationSettings.on_update` untuk user sesi,
+//   `karat_doc::notification_settings`). Hook `notification_config` app lain D-4 lewat pagar
+//   `karat_doc::doc_events::notification_filters_for` (baris S-DOC-12).
+// - `get_notifications()` (20-48): hitungan per DocType `for_doctype` yang ada di `can_read` user, dari hash
+//   `notification_count:<dt>` (field user) bila ada, selain itu `frappe.get_list(... COUNT ..., ignore_ifnull=True)`
+//   untuk kondisi dict atau fungsi (`get_things_todo`, `get_todays_events`) lalu `hset`; PermissionError ->
+//   `clear_messages` dan dilewati; galat DDL serentak 1412/1684 dilewati. Hash dibuang `clear_doctype_notifications`
+//   (ToDo, Error Log: `karat_doc::doc_events`) dan `clear_doctype_cache`; `clear_user_cache(user)` upstream juga
+//   memanggil `clear_notifications(user)` (belum di `karat_auth::session`, permintaan S14 di handoff).
+// - `conditions` dan `module_doctypes` (179-202) dari `set(can_read + for_doctype)`: urutan set Python acak per proses,
+//   jadi skenario membandingkan key dan isi list tanpa urutan.
+
+/// `frappe.core.notifications.get_things_todo`.
+const GET_THINGS_TODO: &str = "frappe.core.notifications.get_things_todo";
+/// `frappe.core.notifications.get_todays_events`.
+const GET_TODAYS_EVENTS: &str = "frappe.core.notifications.get_todays_events";
+
+/// `get_notification_config()["for_doctype"]` frappe (`frappe/core/notifications.py` 9-15), urutan dict.
+fn frappe_for_doctype() -> Vec<(String, Json)> {
+    vec![
+        ("Error Log".to_owned(), json!({"seen": 0})),
+        (
+            "Communication".to_owned(),
+            json!({"status": "Open", "communication_type": "Communication"}),
+        ),
+        ("ToDo".to_owned(), json!(GET_THINGS_TODO)),
+        ("Event".to_owned(), json!(GET_TODAYS_EVENTS)),
+        ("Workflow Action".to_owned(), json!({"status": "Open"})),
+    ]
+}
+
+/// Saringan `subscribed_documents` (`get_notification_config._get` 217-226): daftar kosong -> semua; selain itu hanya
+/// dokumen berlangganan yang punya konfigurasi truthy, urutan kemunculan pertama di daftar langganan.
+fn filter_subscribed(base: Vec<(String, Json)>, subscribed: &[String]) -> Vec<(String, Json)> {
+    if subscribed.is_empty() {
+        return base;
+    }
+    let mut out: Vec<(String, Json)> = Vec::new();
+    for doc in subscribed {
+        if out.iter().any(|(d, _)| d == doc) {
+            continue;
+        }
+        if let Some((_, v)) = base.iter().find(|(d, _)| d == doc)
+            && karat_core::pystr::truthy(v)
+        {
+            out.push((doc.clone(), v.clone()));
+        }
+    }
+    out
+}
+
+/// `notification_settings.py:get_subscribed_documents()` (145-158): dokumen child `subscribed_documents` Notification
+/// Settings user sesi (urutan `idx`), kosong bila tidak ada.
+async fn get_subscribed_documents(ctx: &mut Ctx) -> FrappeResult<Vec<String>> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `document` FROM `tabNotification Subscribed Document` WHERE `parent` = ? \
+         AND `parenttype` = 'Notification Settings' AND `parentfield` = 'subscribed_documents' ORDER BY `idx`",
+        &[Value::from(ctx.user.as_str())],
+    )
+    .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.get("document"))
+        .filter(|v| !matches!(v, Value::Null))
+        .map(karat_doc::pyval::cstr)
+        .collect())
+}
+
+/// `get_notification_config()["for_doctype"]` user sesi (cache hash `notification_config`). Hook
+/// `notification_config` app lain dijawab D-4 oleh pagar baris S-DOC-12 yang sudah ada
+/// (`karat_doc::doc_events::notification_filters_for`, satu pemeriksaan hook untuk `get_filters_for`,
+/// `clear_doctype_notifications`, dan fungsi ini).
+async fn notification_config(ctx: &mut Ctx) -> FrappeResult<Vec<(String, Json)>> {
+    karat_doc::doc_events::notification_filters_for(ctx, "ToDo").await?;
+    let user = if ctx.user.is_empty() {
+        "Guest".to_owned()
+    } else {
+        ctx.user.clone()
+    };
+    if let Some(cached) = ctx
+        .site
+        .cache
+        .hget::<Vec<(String, Json)>>("notification_config", &user)
+        .await?
+    {
+        return Ok(cached);
+    }
+    let subscribed = get_subscribed_documents(ctx).await?;
+    let config = filter_subscribed(frappe_for_doctype(), &subscribed);
+    ctx.site
+        .cache
+        .hset("notification_config", &user, &config)
+        .await?;
+    Ok(config)
+}
+
+/// Galat DDL serentak yang ditelan `get_notifications_for_doctypes` (`e.args[0] in (1412, 1684)`).
+fn is_concurrent_ddl(e: &FrappeError) -> bool {
+    e.message.starts_with("(1412, ") || e.message.starts_with("(1684, ")
+}
+
+/// `frappe.get_list(d, fields=[{"COUNT": "*", "as": "count"}], filters=condition, ignore_ifnull=True)[0].count`.
+async fn count_with_filters(ctx: &mut Ctx, doctype: &str, filters: &Json) -> FrappeResult<Json> {
+    let mut kwargs = Map::new();
+    kwargs.insert("fields".into(), json!([{"COUNT": "*", "as": "count"}]));
+    kwargs.insert("filters".into(), filters.clone());
+    kwargs.insert("ignore_ifnull".into(), json!(true));
+    match crate::client::frappe_get_list(ctx, doctype, kwargs).await? {
+        QueryOutput::Dicts(rows) => Ok(rows
+            .first()
+            .and_then(|r| r.get("count"))
+            .map_or(Json::Null, Value::to_json)),
+        _ => Err(FrappeError::internal(
+            "get_notification_info: get_list COUNT bukan dict",
+        )),
+    }
+}
+
+/// `frappe/core/notifications.py:get_things_todo()` (19-34): `frappe.get_list("ToDo", fields=[{"COUNT": "*"}],
+/// filters=[["ToDo", "status", "=", "Open"]], or_filters=[allocated_to = user, assigned_by = user],
+/// as_list=True)[0][0]` (berizin, PQC ToDo).
+async fn get_things_todo(ctx: &mut Ctx) -> FrappeResult<Json> {
+    let user = ctx.user.clone();
+    let mut kwargs = Map::new();
+    kwargs.insert("fields".into(), json!([{"COUNT": "*"}]));
+    kwargs.insert("filters".into(), json!([["ToDo", "status", "=", "Open"]]));
+    kwargs.insert(
+        "or_filters".into(),
+        json!([
+            ["ToDo", "allocated_to", "=", user],
+            ["ToDo", "assigned_by", "=", user]
+        ]),
+    );
+    kwargs.insert("as_list".into(), json!(true));
+    match crate::client::frappe_get_list(ctx, "ToDo", kwargs).await? {
+        QueryOutput::Lists(rows) => Ok(rows
+            .first()
+            .and_then(|r| r.first())
+            .map_or(Json::Null, Value::to_json)),
+        _ => Err(FrappeError::internal(
+            "get_notification_info: get_things_todo bukan list",
+        )),
+    }
+}
+
+/// Kandidat Event `event.py:get_events` (370-432) yang dibaca resolusi.
+#[derive(Debug, Clone)]
+struct EventRow {
+    starts_on: Option<PrimitiveDateTime>,
+    ends_on: Option<PrimitiveDateTime>,
+    repeat_this_event: bool,
+    repeat_on: String,
+    repeat_till: Option<Date>,
+    /// `monday`..`sunday` (`event.py:weekdays`).
+    weekdays: [bool; 7],
+}
+
+/// `relativedelta(months=n)` (`frappe.utils.add_months`/`add_years`): hari dipotong ke akhir bulan.
+fn add_months(d: Date, months: i32) -> Option<Date> {
+    let total = d.year() * 12 + (i32::from(u8::from(d.month())) - 1) + months;
+    let year = total.div_euclid(12);
+    let month = time::Month::try_from(u8::try_from(total.rem_euclid(12) + 1).ok()?).ok()?;
+    Date::from_calendar_date(year, month, d.day().min(month.length(year))).ok()
+}
+
+/// `frappe.utils.month_diff(ed, st)`: `(ed.year - st.year) * 12 + ed.month - st.month + 1`.
+fn month_diff(ed: Date, st: Date) -> i32 {
+    (ed.year() - st.year()) * 12 + i32::from(u8::from(ed.month())) - i32::from(u8::from(st.month()))
+        + 1
+}
+
+/// `timedelta.days` (floor) dari selisih dua datetime.
+fn floor_days(a: PrimitiveDateTime, b: PrimitiveDateTime) -> i64 {
+    let us = (a - b).whole_microseconds();
+    i64::try_from(us.div_euclid(86_400_000_000)).unwrap_or(i64::MAX)
+}
+
+/// `resolve_event(e, target_date, repeat_till)` (434-460): apakah kemunculan pada `target` dicatat.
+fn resolves(
+    e: &EventRow,
+    target: Date,
+    start: Date,
+    end: Date,
+    repeat_till: Date,
+) -> FrappeResult<bool> {
+    let wd = usize::from(target.weekday().number_days_from_monday());
+    if e.repeat_on == "Weekly" && !e.weekdays.get(wd).copied().unwrap_or(false) {
+        return Ok(false);
+    }
+    let Some(starts_on) = e.starts_on else {
+        // `e.starts_on.date()` pada None: AttributeError upstream.
+        return Err(FrappeError::new(
+            ExcType::AttributeError,
+            "'NoneType' object has no attribute 'date'",
+        ));
+    };
+    if !(starts_on.date() <= target && target >= start && target <= end && target <= repeat_till) {
+        return Ok(false);
+    }
+    let ends_on_date = match e.ends_on {
+        Some(ends_on) => Some(
+            target
+                .checked_add(time::Duration::days(floor_days(ends_on, starts_on)))
+                .ok_or_else(|| {
+                    FrappeError::new(ExcType::OverflowError, "date value out of range")
+                })?,
+        ),
+        None => None,
+    };
+    if let (Some(eod), Some(till)) = (ends_on_date, e.repeat_till)
+        && (eod > till || eod < start)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Jumlah kemunculan `event.py:get_events(start, end)` (462-518) dari kandidat SQL: Event tidak berulang satu baris,
+/// Event berulang per tanggal sasaran `repeat_on` (Daily/Weekly tiap hari, Monthly/Quarterly/Half Yearly/Yearly
+/// melompat dari kemunculan pertama dengan `month_diff`, `add_months` memotong hari).
+fn count_events(rows: &[EventRow], start: Date, end: Date) -> FrappeResult<usize> {
+    let mut n = 0usize;
+    for e in rows {
+        if !e.repeat_this_event {
+            n += 1;
+            continue;
+        }
+        if e.repeat_till.is_some_and(|t| t < start) {
+            continue;
+        }
+        let repeat_till = e.repeat_till.unwrap_or(
+            Date::from_calendar_date(3000, time::Month::January, 1)
+                .map_err(FrappeError::internal)?,
+        );
+        let step: Option<(i32, i32)> = match e.repeat_on.as_str() {
+            "Daily" | "Weekly" => None,
+            "Monthly" => Some((1, 1)),
+            "Quarterly" => Some((3, 3)),
+            "Half Yearly" => Some((6, 6)),
+            "Yearly" => Some((12, 12)),
+            _ => continue,
+        };
+        let mut target = match step {
+            None => start,
+            Some((div, _)) => {
+                let Some(starts_on) = e.starts_on else {
+                    return Err(FrappeError::new(
+                        ExcType::AttributeError,
+                        "'NoneType' object has no attribute 'date'",
+                    ));
+                };
+                let first = starts_on.date();
+                let diff = month_diff(start, first);
+                // Monthly: `month_diff - 1`; lainnya `month_diff // k` lalu `k * jump` (Yearly lewat add_years).
+                let jump = if div == 1 {
+                    diff - 1
+                } else {
+                    diff.div_euclid(div) * div
+                };
+                add_months(first, jump).ok_or_else(|| {
+                    FrappeError::new(ExcType::OverflowError, "date value out of range")
+                })?
+            }
+        };
+        while target <= end {
+            if resolves(e, target, start, end, repeat_till)? {
+                n += 1;
+            }
+            target = match step {
+                None => target.next_day().ok_or_else(|| {
+                    FrappeError::new(ExcType::OverflowError, "date value out of range")
+                })?,
+                Some((_, k)) => add_months(target, k).ok_or_else(|| {
+                    FrappeError::new(ExcType::OverflowError, "date value out of range")
+                })?,
+            };
+        }
+    }
+    Ok(n)
+}
+
+fn row_dt(r: &karat_db::Row, f: &str) -> Option<PrimitiveDateTime> {
+    match r.get(f) {
+        Some(Value::Datetime(dt)) => Some(*dt),
+        Some(Value::Date(d)) => Some(PrimitiveDateTime::new(*d, time::Time::MIDNIGHT)),
+        _ => None,
+    }
+}
+
+/// `frappe/core/notifications.py:get_todays_events()` (37-44) = `len(event.get_events(today, today))`: kandidat SQL
+/// `desk/doctype/event/event.py:get_events` (370-432, tanpa filter, user sesi) dengan `start = end = getdate()`,
+/// lalu resolusi kemunculan ([`count_events`]). Event tidak bisa dibuat lewat Karat (controller Event `Unported`),
+/// jadi barisnya hanya datang dari luar Karat; `get_events` sebagai method (R0B-1) milik S19.
+async fn get_todays_events(ctx: &mut Ctx) -> FrappeResult<Json> {
+    let today_d = ctx.now()?.date();
+    let today = Value::Date(today_d);
+    let user = Value::from(ctx.user.as_str());
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `tabEvent`.`name`, `tabEvent`.`starts_on`, `tabEvent`.`ends_on`, `tabEvent`.`repeat_this_event`, \
+         `tabEvent`.`repeat_on`, `tabEvent`.`repeat_till`, `tabEvent`.`monday`, `tabEvent`.`tuesday`, \
+         `tabEvent`.`wednesday`, `tabEvent`.`thursday`, `tabEvent`.`friday`, `tabEvent`.`saturday`, \
+         `tabEvent`.`sunday` FROM `tabEvent` WHERE ( ( \
+         (date(`tabEvent`.starts_on) BETWEEN date(?) AND date(?)) \
+         OR (date(`tabEvent`.ends_on) BETWEEN date(?) AND date(?)) \
+         OR (date(`tabEvent`.starts_on) <= date(?) AND date(`tabEvent`.ends_on) >= date(?)) ) \
+         OR (date(`tabEvent`.starts_on) <= date(?) AND `tabEvent`.repeat_this_event=1 \
+         AND coalesce(`tabEvent`.repeat_till, '3000-01-01') > date(?)) ) \
+         AND (`tabEvent`.event_type='Public' OR `tabEvent`.owner=? OR EXISTS(SELECT `tabDocShare`.name \
+         FROM `tabDocShare` WHERE `tabDocShare`.share_doctype='Event' AND `tabDocShare`.share_name=`tabEvent`.name \
+         AND `tabDocShare`.user=?)) AND `tabEvent`.status='Open' ORDER BY `tabEvent`.starts_on",
+        &[
+            today.clone(),
+            today.clone(),
+            today.clone(),
+            today.clone(),
+            today.clone(),
+            today.clone(),
+            today.clone(),
+            today,
+            user.clone(),
+            user,
+        ],
+    )
+    .await?;
+    let truthy = |r: &karat_db::Row, f: &str| r.get(f).is_some_and(karat_doc::pyval::truthy);
+    let events: Vec<EventRow> = rows
+        .iter()
+        .map(|r| EventRow {
+            starts_on: row_dt(r, "starts_on"),
+            ends_on: row_dt(r, "ends_on"),
+            repeat_this_event: truthy(r, "repeat_this_event"),
+            repeat_on: r
+                .get("repeat_on")
+                .filter(|v| !matches!(v, Value::Null))
+                .map(karat_doc::pyval::cstr)
+                .unwrap_or_default(),
+            repeat_till: match r.get("repeat_till") {
+                Some(Value::Date(d)) => Some(*d),
+                Some(Value::Datetime(dt)) => Some(dt.date()),
+                _ => None,
+            },
+            weekdays: [
+                truthy(r, "monday"),
+                truthy(r, "tuesday"),
+                truthy(r, "wednesday"),
+                truthy(r, "thursday"),
+                truthy(r, "friday"),
+                truthy(r, "saturday"),
+                truthy(r, "sunday"),
+            ],
+        })
+        .collect();
+    Ok(json!(count_events(&events, today_d, today_d)?))
+}
+
+/// `get_notifications_for_doctypes(config, notification_count)` (51-86).
+async fn notifications_for_doctypes(
+    ctx: &mut Ctx,
+    config: &[(String, Json)],
+    can_read: &[String],
+) -> FrappeResult<Map<String, Json>> {
+    let user = ctx.user.clone();
+    let mut out = Map::new();
+    for (d, condition) in config {
+        if !can_read.iter().any(|c| c == d) {
+            continue;
+        }
+        let key = format!("notification_count:{d}");
+        if let Some(count) = ctx.site.cache.hget::<Json>(&key, &user).await? {
+            out.insert(d.clone(), count);
+            continue;
+        }
+        let result = match condition {
+            Json::Object(_) => count_with_filters(ctx, d, condition).await,
+            Json::String(path) if path == GET_THINGS_TODO => get_things_todo(ctx).await,
+            Json::String(path) if path == GET_TODAYS_EVENTS => get_todays_events(ctx).await,
+            other => Err(FrappeError::internal(format!(
+                "get_notification_info: kondisi tidak dikenal {other}"
+            ))),
+        };
+        match result {
+            Ok(count) => {
+                ctx.site.cache.hset(&key, &user, &count).await?;
+                out.insert(d.clone(), count);
+            }
+            Err(e) if e.exc == ExcType::PermissionError => ctx.clear_messages(),
+            Err(e) if is_concurrent_ddl(&e) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// `@frappe.whitelist() def get_notification_info()` (179-202) dengan `get_notifications()` (20-48).
+fn get_notification_info<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let config = notification_config(ctx).await?;
+        let user = ctx.user.clone();
+        let roles = karat_perm::roles::get_roles(ctx, &user).await?;
+        let can_read = karat_perm::boot::build_permissions(ctx, &user, &roles)
+            .await?
+            .can_read;
+        let mut out = Map::new();
+        // `get_notifications()`: `frappe.flags.in_install or not frappe.is_setup_complete()` -> dict kosong.
+        if karat_auth::hooks::is_setup_complete(ctx).await? && !config.is_empty() {
+            let counts = notifications_for_doctypes(ctx, &config, &can_read).await?;
+            out.insert("open_count_doctype".into(), Json::Object(counts));
+        } else {
+            out.insert("open_count_doctype".into(), json!({}));
+        }
+        // `get_notifications_for_targets`: `config.targets` frappe kosong.
+        out.insert("targets".into(), json!({}));
+        let rows = karat_db::sql(&mut ctx.db, "select name, module from tabDocType", &[]).await?;
+        let doctype_info: std::collections::HashMap<String, String> = rows
+            .iter()
+            .filter_map(|r| {
+                let n = r.get("name")?;
+                let m = r.get("module").cloned().unwrap_or(Value::Null);
+                Some((karat_doc::pyval::cstr(n), karat_doc::pyval::cstr(&m)))
+            })
+            .collect();
+        let mut conditions = Map::new();
+        let mut module_doctypes: Map<String, Json> = Map::new();
+        let mut seen: Vec<&str> = Vec::new();
+        let all = can_read
+            .iter()
+            .map(String::as_str)
+            .chain(config.iter().map(|(d, _)| d.as_str()));
+        for d in all {
+            if seen.contains(&d) {
+                continue;
+            }
+            seen.push(d);
+            if let Some((_, c)) = config.iter().find(|(k, _)| k == d) {
+                conditions.insert(d.to_owned(), c.clone());
+            }
+            if let Some(module) = doctype_info.get(d) {
+                let entry = module_doctypes
+                    .entry(module.clone())
+                    .or_insert_with(|| json!([]));
+                if let Json::Array(list) = entry {
+                    list.push(json!(d));
+                }
+            }
+        }
+        out.insert("conditions".into(), Json::Object(conditions));
+        out.insert("module_doctypes".into(), Json::Object(module_doctypes));
+        Ok(Some(Json::Object(out)))
+    })
+}
+
+#[cfg(test)]
+mod notification_info_tests {
+    use super::*;
+
+    /// `get_notification_config._get` (217-226): tanpa langganan semua `for_doctype` frappe; dengan langganan hanya
+    /// dokumen yang punya konfigurasi, urutan kemunculan pertama di daftar langganan (dict `update`).
+    #[test]
+    fn saringan_langganan() {
+        let all = filter_subscribed(frappe_for_doctype(), &[]);
+        let names: Vec<&str> = all.iter().map(|(d, _)| d.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Error Log",
+                "Communication",
+                "ToDo",
+                "Event",
+                "Workflow Action"
+            ]
+        );
+        let sub = ["Event", "Note", "ToDo", "Event"].map(str::to_owned);
+        let some = filter_subscribed(frappe_for_doctype(), &sub);
+        assert_eq!(
+            some,
+            vec![
+                ("Event".to_owned(), json!(GET_TODAYS_EVENTS)),
+                ("ToDo".to_owned(), json!(GET_THINGS_TODO)),
+            ]
+        );
+    }
+
+    fn d(y: i32, m: u8, day: u8) -> Date {
+        Date::from_calendar_date(y, time::Month::try_from(m).unwrap(), day).unwrap()
+    }
+
+    fn ev(starts: Date, repeat_on: &str) -> EventRow {
+        EventRow {
+            starts_on: Some(PrimitiveDateTime::new(
+                starts,
+                time::Time::from_hms(10, 0, 0).unwrap(),
+            )),
+            ends_on: None,
+            repeat_this_event: !repeat_on.is_empty(),
+            repeat_on: repeat_on.to_owned(),
+            repeat_till: None,
+            weekdays: [false; 7],
+        }
+    }
+
+    /// `event.py:get_events(today, today)` (462-518) untuk satu hari: tidak berulang satu baris; Daily; Weekly
+    /// menurut kolom hari; Monthly/Yearly lewat `month_diff` dan `add_months` yang memotong hari; `repeat_till`
+    /// lewat; `ends_on` sesudah `repeat_till`.
+    #[test]
+    fn hitung_event_hari_ini() {
+        let today = d(2026, 12, 15); // Selasa
+        let count = |rows: &[EventRow], day: Date| count_events(rows, day, day).unwrap();
+        assert_eq!(count(&[ev(today, "")], today), 1);
+        assert_eq!(count(&[ev(d(2026, 1, 1), "Daily")], today), 1);
+        let mut weekly = ev(d(2026, 1, 6), "Weekly");
+        assert_eq!(count(&[weekly.clone()], today), 0);
+        weekly.weekdays[1] = true;
+        assert_eq!(count(&[weekly], today), 1);
+        assert_eq!(count(&[ev(d(2026, 1, 15), "Monthly")], today), 1);
+        assert_eq!(count(&[ev(d(2026, 1, 15), "Monthly")], d(2026, 12, 16)), 0);
+        assert_eq!(count(&[ev(d(2027, 1, 31), "Monthly")], d(2027, 2, 28)), 1);
+        assert_eq!(count(&[ev(d(2026, 3, 15), "Quarterly")], today), 1);
+        assert_eq!(count(&[ev(d(2026, 4, 15), "Quarterly")], today), 0);
+        assert_eq!(count(&[ev(d(2026, 6, 15), "Half Yearly")], today), 1);
+        assert_eq!(count(&[ev(d(2024, 12, 15), "Yearly")], today), 1);
+        assert_eq!(count(&[ev(d(2024, 2, 29), "Yearly")], d(2026, 2, 28)), 1);
+        let mut till = ev(d(2026, 1, 1), "Daily");
+        till.repeat_till = Some(d(2026, 12, 14));
+        assert_eq!(count(&[till.clone()], today), 0);
+        till.repeat_till = Some(d(2026, 12, 15));
+        till.ends_on = Some(PrimitiveDateTime::new(
+            d(2026, 1, 2),
+            time::Time::from_hms(9, 0, 0).unwrap(),
+        ));
+        // ends_on - starts_on = 23 jam -> 0 hari: kemunculan 15 Des berakhir 15 Des <= repeat_till.
+        assert_eq!(count(&[till.clone()], today), 1);
+        till.ends_on = Some(PrimitiveDateTime::new(
+            d(2026, 1, 3),
+            time::Time::from_hms(9, 0, 0).unwrap(),
+        ));
+        assert_eq!(count(&[till], today), 0);
+        assert_eq!(count(&[ev(d(2026, 1, 1), "")], today), 1);
+        assert_eq!(count(&[ev(d(2026, 1, 1), "Fortnightly")], today), 0);
+    }
+
+    /// `e.args[0] in (1412, 1684)`: hanya galat server MariaDB itu yang ditelan.
+    #[test]
+    fn ddl_serentak() {
+        let e = FrappeError::new(
+            ExcType::OperationalError,
+            "(1412, 'Table definition has changed, please retry transaction')",
+        );
+        assert!(is_concurrent_ddl(&e));
+        let e = FrappeError::new(ExcType::InternalError, "(1684, 'x')");
+        assert!(is_concurrent_ddl(&e));
+        let e = FrappeError::new(ExcType::OperationalError, "(1969, 'timeout')");
+        assert!(!is_concurrent_ddl(&e));
+    }
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new("frappe.desk.notifications.get_open_count", get_open_count).params(&[
@@ -565,6 +1129,10 @@ pub fn register(reg: &mut Registry) {
             ),
         ]),
     );
+    reg.method(MethodSpec::new(
+        "frappe.desk.notifications.get_notification_info",
+        get_notification_info,
+    ));
 }
 
 #[cfg(test)]

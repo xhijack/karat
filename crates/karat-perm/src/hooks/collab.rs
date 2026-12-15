@@ -5,6 +5,12 @@
 //! | --- | --- | --- |
 //! | Tag Link | (tidak ada) | `desk/doctype/tag_link/tag_link.py:get_permission_query_conditions` |
 //! | Document Follow | `email/doctype/document_follow/document_follow.py:has_permission` | `get_permission_query_conditions` |
+//! | Communication | (belum: D-4 S-PERM-01, M6) | `core/doctype/communication/communication.py:get_permission_query_conditions_for_communication` |
+//! | Workflow Action | (belum: D-4 S-PERM-01, M6) | `workflow/doctype/workflow_action/workflow_action.py:get_permission_query_conditions` |
+//!
+//! Kondisi query Communication dan Workflow Action di-port karena `frappe.desk.notifications.get_notification_info`
+//! (R0B-2, K-M5-8) menghitung kedua DocType itu dengan `frappe.get_list` untuk setiap user yang bisa membacanya
+//! (Communication: role All `if_owner`; Workflow Action: Desk User); `has_permission` per dokumen keduanya tetap D-4.
 
 use super::{col, text};
 use crate::{ADMINISTRATOR, roles, sql};
@@ -20,12 +26,20 @@ const DF_HAS_PERMISSION: &str =
     "frappe.email.doctype.document_follow.document_follow.has_permission";
 const DF_QUERY: &str =
     "frappe.email.doctype.document_follow.document_follow.get_permission_query_conditions";
+const COMMUNICATION_QUERY: &str = "frappe.core.doctype.communication.communication.get_permission_query_conditions_for_communication";
+const WORKFLOW_ACTION_QUERY: &str =
+    "frappe.workflow.doctype.workflow_action.workflow_action.get_permission_query_conditions";
 
 /// Path manifest `has_permission` yang di-port submodul ini.
 pub const PORTED_HAS_PERMISSION: [&str; 1] = [DF_HAS_PERMISSION];
 
 /// Path manifest `permission_query_conditions` yang di-port submodul ini.
-pub const PORTED_QUERY: [&str; 2] = [TAG_LINK_QUERY, DF_QUERY];
+pub const PORTED_QUERY: [&str; 4] = [
+    TAG_LINK_QUERY,
+    DF_QUERY,
+    COMMUNICATION_QUERY,
+    WORKFLOW_ACTION_QUERY,
+];
 
 /// Implementasi `has_permission` submodul ini untuk `path` manifest (None = bukan milik submodul ini).
 pub fn has_permission_hook(path: &str) -> Option<HasPermissionHook> {
@@ -40,6 +54,8 @@ pub fn query_conditions_hook(path: &str) -> Option<QueryConditionHook> {
     Some(match path {
         TAG_LINK_QUERY => tag_link_query,
         DF_QUERY => document_follow_query,
+        COMMUNICATION_QUERY => communication_query,
+        WORKFLOW_ACTION_QUERY => workflow_action_query,
         _ => return None,
     })
 }
@@ -186,9 +202,139 @@ fn tag_link_query<'a>(
     })
 }
 
+/// `communication.py:get_permission_query_conditions_for_communication(user)` (512-534): role `Super Email User`
+/// atau System Manager tanpa kondisi; tanpa User Email `` `tabCommunication`.communication_medium!='Email' ``
+/// (baris `communication_medium` NULL ikut tersaring, sama dengan `!=` SQL); selain itu
+/// `` `tabCommunication`.email_account in ("<akun>", ...) `` (akun None ditulis `"None"` oleh `str.format`).
+fn communication_condition(privileged: bool, accounts: &[String]) -> Option<PermCond> {
+    if privileged {
+        return None;
+    }
+    let cond = if accounts.is_empty() {
+        col("Communication", "communication_medium").ne("Email")
+    } else {
+        col("Communication", "email_account").is_in(accounts.iter().map(String::as_str))
+    };
+    Some(PermCond::Expr(Condition::all().add(cond)))
+}
+
+fn communication_query<'a>(
+    ctx: &'a mut Ctx,
+    user: &'a str,
+    _doctype: &'a str,
+) -> BoxFuture<'a, FrappeResult<Option<PermCond>>> {
+    Box::pin(async move {
+        let user = user_or_session(ctx, user);
+        let roles = roles::get_roles(ctx, &user).await?;
+        if roles
+            .iter()
+            .any(|r| r == "Super Email User" || r == "System Manager")
+        {
+            return Ok(None);
+        }
+        // `frappe.get_all("User Email", filters={"parent": user}, fields=["email_account"], distinct=True)`.
+        let stmt = Query::select()
+            .distinct()
+            .column(Alias::new("email_account"))
+            .from(sql::table("User Email"))
+            .and_where(Expr::col("parent").eq(user.as_str()))
+            .to_owned();
+        let accounts: Vec<String> = karat_db::qb::select(&mut ctx.db, &stmt)
+            .await?
+            .iter()
+            .map(|r| match r.get("email_account") {
+                None | Some(Value::Null) => "None".to_owned(),
+                Some(v) => sql::py_str(v),
+            })
+            .collect();
+        Ok(communication_condition(false, &accounts))
+    })
+}
+
+/// `workflow_action.py:get_permission_query_conditions(user)` (59-81): Administrator `""` (tanpa kondisi); selain itu
+/// `` `tabWorkflow Action`.`name` in (SELECT `tabWorkflow Action`.`name` FROM `tabWorkflow Action` JOIN `tabWorkflow
+/// Action Permitted Role` ON ...`name`=...`parent` WHERE ...`role` IN (<roles>)) and `tabWorkflow
+/// Action`.`status`='Open' `` (subquery pypika `get_sql()`).
+fn workflow_action_condition(user: &str, roles: &[String]) -> Option<PermCond> {
+    if user == ADMINISTRATOR {
+        return None;
+    }
+    let wa = Alias::new(karat_db::table_name("Workflow Action"));
+    let wapr = Alias::new(karat_db::table_name("Workflow Action Permitted Role"));
+    let permitted = Query::select()
+        .column((wa.clone(), Alias::new("name")))
+        .from(wa.clone())
+        .inner_join(
+            wapr.clone(),
+            Expr::col((wa, Alias::new("name"))).equals((wapr.clone(), Alias::new("parent"))),
+        )
+        .and_where(Expr::col((wapr, Alias::new("role"))).is_in(roles.iter().map(String::as_str)))
+        .to_owned();
+    Some(PermCond::Expr(
+        Condition::all()
+            .add(col("Workflow Action", "name").in_subquery(permitted))
+            .add(col("Workflow Action", "status").eq("Open")),
+    ))
+}
+
+fn workflow_action_query<'a>(
+    ctx: &'a mut Ctx,
+    user: &'a str,
+    _doctype: &'a str,
+) -> BoxFuture<'a, FrappeResult<Option<PermCond>>> {
+    Box::pin(async move {
+        let user = user_or_session(ctx, user);
+        if user == ADMINISTRATOR {
+            return Ok(None);
+        }
+        let roles = roles::get_roles(ctx, &user).await?;
+        Ok(workflow_action_condition(&user, &roles))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_query::MysqlQueryBuilder;
+
+    fn render(cond: &PermCond) -> String {
+        let PermCond::Expr(c) = cond else {
+            panic!("bukan Expr");
+        };
+        Query::select()
+            .column(Alias::new("name"))
+            .from(Alias::new("t"))
+            .cond_where(c.clone())
+            .to_string(MysqlQueryBuilder)
+    }
+
+    #[test]
+    fn communication_kondisi() {
+        assert!(communication_condition(true, &[]).is_none());
+        assert_eq!(
+            render(&communication_condition(false, &[]).unwrap()),
+            "SELECT `name` FROM `t` WHERE `tabCommunication`.`communication_medium` <> 'Email'"
+        );
+        assert_eq!(
+            render(&communication_condition(false, &["a".to_owned(), "None".to_owned()]).unwrap()),
+            "SELECT `name` FROM `t` WHERE `tabCommunication`.`email_account` IN ('a', 'None')"
+        );
+    }
+
+    #[test]
+    fn workflow_action_kondisi() {
+        assert!(workflow_action_condition(ADMINISTRATOR, &[]).is_none());
+        assert_eq!(
+            render(
+                &workflow_action_condition("u@x", &["All".to_owned(), "KT User".to_owned()])
+                    .unwrap()
+            ),
+            "SELECT `name` FROM `t` WHERE `tabWorkflow Action`.`name` IN (SELECT `tabWorkflow Action`.`name` \
+             FROM `tabWorkflow Action` INNER JOIN `tabWorkflow Action Permitted Role` ON `tabWorkflow Action`.`name` = \
+             `tabWorkflow Action Permitted Role`.`parent` WHERE `tabWorkflow Action Permitted Role`.`role` IN ('All', \
+             'KT User')) AND `tabWorkflow Action`.`status` = 'Open'"
+        );
+    }
 
     fn df(user: Option<&str>) -> Document {
         let mut d = Document::new("Document Follow");
@@ -238,5 +384,8 @@ mod tests {
         assert!(has_permission_hook(TAG_LINK_QUERY).is_none());
         assert!(query_conditions_hook(TAG_LINK_QUERY).is_some());
         assert!(query_conditions_hook(DF_QUERY).is_some());
+        assert!(query_conditions_hook(COMMUNICATION_QUERY).is_some());
+        assert!(query_conditions_hook(WORKFLOW_ACTION_QUERY).is_some());
+        assert!(has_permission_hook(COMMUNICATION_QUERY).is_none());
     }
 }

@@ -1,0 +1,127 @@
+# Cache hitungan get_notification_info (FR-DESK-7, M5 S14, K-M5-8, R0B-2; frappe/desk/notifications.py
+# get_notifications_for_doctypes 51-86 `frappe.cache.hget/hset("notification_count:<dt>", user)`,
+# clear_doctype_notifications 165-176 lewat doc_events `on_update`/`on_trash` "*", get_notification_config 205-231
+# cache hash `notification_config` per user; notification_settings.py on_update -> clear_notification_config(sesi),
+# get_subscribed_documents 145-158). Hitungan ToDo user_limited di-cache; assignment baru (insert ToDo) membuang
+# `notification_count:ToDo` sehingga hitungan naik; hapus dokumen menghapus ToDo lewat delete_dynamic_links
+# (frappe.db.delete tanpa doc_events) sehingga hitungan basi tetap dari cache (ditiru); insert ToDo lain membuangnya
+# lagi. Langganan Notification Settings user_limited (subscribed_documents ToDo, disimpan user itu sendiri sehingga
+# cache config sesi dibuang) menyaring `for_doctype` menjadi ToDo saja, lalu dikosongkan kembali. Dokumen e2e- bernama
+# hash dihapus di akhir.
+name: write/timeline/notification_info
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-notification-info"
+steps:
+  - name: user_limited mengisi cache hitungan
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.message.open_count_doctype]
+
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: assign user_limited (insert ToDo membuang notification_count:ToDo)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', description: "<p>e2e hitungan</p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: hitungan ToDo user_limited naik
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.message.open_count_doctype]
+
+  - name: hapus dokumen (ToDo terhapus tanpa membuang cache)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabToDo, where: "reference_name = '${n}'", columns: [allocated_to], settle: 5000 }
+
+  - name: hitungan basi dari cache
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.message.open_count_doctype]
+
+  - name: new_todo Administrator membuang cache ToDo
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.todo.todo.new_todo
+      form: { description: "e2e-${uniq}-todo-admin" }
+    expect_same: [status, body]
+
+  - name: hitungan segar sesudah cache dibuang
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.message.open_count_doctype]
+
+  - name: user_limited berlangganan ToDo saja
+    request:
+      method: PUT
+      path: /api/resource/Notification Settings/user_limited@example.com
+      json: { subscribed_documents: [{ document: ToDo }] }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status]
+    db_check:
+      - { table: tabNotification Subscribed Document, where: "parent = 'user_limited@example.com'", columns: [document, parentfield, parenttype, idx] }
+
+  - name: config tersaring langganan (for_doctype ToDo saja)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: langganan dikosongkan kembali
+    request:
+      method: PUT
+      path: /api/resource/Notification Settings/user_limited@example.com
+      json: { subscribed_documents: [] }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status]
+    db_check:
+      - { table: tabNotification Subscribed Document, where: "parent = 'user_limited@example.com'", columns: [document] }
+
+  - name: config penuh lagi
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: nama ToDo Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: ToDo, fieldname: name, filters: '{"description": "e2e-${uniq}-todo-admin"}' }
+    expect_same: [status, body]
+    capture: { t: body.message.name }
+
+  - name: bersihkan ToDo Administrator
+    request:
+      method: DELETE
+      path: "/api/resource/ToDo/${t}"
+    expect_same: [status, body]

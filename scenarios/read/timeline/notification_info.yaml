@@ -1,0 +1,84 @@
+# frappe.desk.notifications.get_notification_info (FR-DESK-7, M5 S14, K-M5-8, review pembuka R0B-2;
+# frappe/desk/notifications.py get_notification_info 179-202, get_notifications 20-48, get_notifications_for_doctypes
+# 51-86, get_notification_config 205-231; frappe/core/notifications.py get_notification_config 7-16, get_things_todo
+# 19-34, get_todays_events 37-44): `open_count_doctype` per DocType `for_doctype` (Error Log, Communication, ToDo, Event,
+# Workflow Action) yang ada di `can_read` user (get_list berizin: PQC ToDo, Communication, Workflow Action, Event),
+# `targets` kosong, `conditions` dan `module_doctypes` dari `set(can_read + for_doctype)` (urutan set Python acak per
+# proses: key dan isi list dibandingkan tanpa urutan). Hitungan Error Log Administrator/user_sysmgr tidak dibandingkan:
+# Error Log `seen` 0 bergantung pada 5xx skenario lain di run yang sama (dan snapshot Error Log 5xx oracle masuk lewat
+# job `save_to_db` tanpa membuang `notification_count:Error Log`). Hitungan di-cache di hash Redis
+# `notification_count:<dt>` per user (tanpa tulisan DB). Guest 403. Baca saja.
+name: read/timeline/notification_info
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+    expect_same:
+      - status
+      - body.message.targets
+      - body.message.conditions
+      - body.message.module_doctypes
+      - body.message.open_count_doctype.$keys
+      - body.message.open_count_doctype.Communication
+      - body.message.open_count_doctype.ToDo
+      - body.message.open_count_doctype.Event
+      - 'body.message.open_count_doctype["Workflow Action"]'
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: user_limited (ToDo seed, Communication milik orang lain tersaring)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: user_limited lagi (hitungan dari cache)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: user_perm (User Permission)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: user_sysmgr (System Manager)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same:
+      - status
+      - body.message.targets
+      - body.message.conditions
+      - body.message.module_doctypes
+      - body.message.open_count_doctype.$keys
+      - body.message.open_count_doctype.Communication
+      - body.message.open_count_doctype.ToDo
+      - body.message.open_count_doctype.Event
+      - 'body.message.open_count_doctype["Workflow Action"]'
+    unordered_keys: [body.message.conditions, body.message.module_doctypes]
+    unordered: ["body.message.module_doctypes[*]"]
+
+  - name: Guest (403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_notification_info
+      headers: { Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type]
