@@ -1,0 +1,72 @@
+# Global search sisi job (M5 S9, M5-D16 b, FR-JOB-1, gaps C3/G1): `utils/global_search.py:update_global_search` (dari
+# `model/document.py:run_post_save_methods`) melakukan `LPUSH global_search_queue` segera, sebelum commit; job
+# terjadwal `sync_global_search` (`RPOP` sampai kosong, `_get_deduped_search_item_values`, `sync_values` ->
+# `INSERT ... ON DUPLICATE KEY UPDATE` ke `__global_search`, tabel MyISAM) dijalankan lewat
+# `core/doctype/scheduled_job_type/scheduled_job_type.py:execute_event` (`frappe.only_for("System Manager")`,
+# `ScheduledJobType.enqueue(force=True)` -> `run_scheduled_job`) dengan worker di kedua sisi. Langkah `insert_many`
+# yang gagal di dokumen kedua me-rollback dokumen pertama, tetapi nilai antreannya tetap ada (LPUSH tidak
+# transaksional), jadi `sync_global_search` menyisipkan baris `__global_search` untuk dokumen yang tidak pernah ada
+# (ditiru). Hapus dokumen -> `model/delete_doc.py:delete_doc` -> `delete_for_document` (DELETE langsung, bukan antrean).
+# `isolation: reset` (M5-D5 c: `execute_event` menulis Scheduled Job Type/Scheduled Job Log), worker di kedua sisi;
+# diverifikasi oracle vs Karat di jendela G2 (Karat butuh `execute_event` S11 dan worker S10). KT Search Parent (`title`
+# `in_global_search`) + KT Search Row (`note` `in_global_search`), fixture v4 F11.
+name: write/global_search/sync
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-gss"
+steps:
+  - name: insert induk dengan baris child ber-global search (antre sebelum commit)
+    request:
+      method: POST
+      path: /api/resource/KT Search Parent
+      json: { title: "${t}-a", rows: [{ note: "${t}-n1" }] }
+    expect_same: [status, body.data.title]
+    capture: { a: body.data.name }
+
+  - name: insert_many gagal di dokumen kedua (dokumen pertama di-rollback, antreannya tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert_many
+      json:
+        docs:
+          - { doctype: KT Search Parent, title: "${t}-b", rows: [{ note: "${t}-n2" }] }
+          - { doctype: KT Search Parent, rows: [{ note: "${t}-n3" }] }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabKT Search Parent, where: "title like '${t}-%'", columns: [title] }
+
+  - name: Scheduled Job Type sync_global_search (belum ada baris __global_search sebelum sync)
+    request:
+      method: GET
+      path: /api/resource/Scheduled Job Type
+      query:
+        filters: '[["method", "=", "frappe.utils.global_search.sync_global_search"]]'
+        fields: '["name", "method", "stopped"]'
+    expect_same:
+      - status
+      - "body.data[0].method"
+      - "body.data[0].stopped"
+    capture: { sjt: "body.data[0].name" }
+    db_check:
+      - { table: __global_search, where: "content like '%${t}%'", columns: [doctype, title, content, route, published] }
+
+  - name: execute_event sync_global_search (worker menjalankan run_scheduled_job)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
+      json: { doc: '{"name": "${sjt}"}' }
+    expect_same: [status, body.message.name]
+    db_check:
+      # `settle`: tunggu antrean job oracle idle lalu ulang dump sampai kedua sisi sama (job berjalan di worker),
+      # sehingga langkah hapus berikut selalu sesudah sync.
+      - { table: __global_search, where: "content like '%${t}%'", columns: [doctype, title, content, route, published], settle: 5000 }
+
+  - name: hapus dokumen a (delete_for_document langsung)
+    request: { method: DELETE, path: "/api/resource/KT Search Parent/${a}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: __global_search, where: "content like '%${t}%'", columns: [doctype, title, content, route, published] }
