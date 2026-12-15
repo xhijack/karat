@@ -429,7 +429,7 @@ impl DbTable {
             {
                 push_unique(
                     &mut drop_index_query,
-                    format!("DROP INDEX `{}`", ix.key_name),
+                    format!("DROP INDEX `{}`", ix.key_name), // ddl: lewat sql_ddl
                 );
             }
             if current.index != col.search_index
@@ -440,7 +440,7 @@ impl DbTable {
             {
                 push_unique(
                     &mut drop_index_query,
-                    format!("DROP INDEX `{}`", ix.key_name),
+                    format!("DROP INDEX `{}`", ix.key_name), // ddl: lewat sql_ddl
                 );
             }
         }
@@ -454,9 +454,13 @@ impl DbTable {
         for col in &self.add_unique {
             let f = &col.fieldname;
             match plain_indexes.get(&f.to_lowercase()) {
-                Some(clash) if !drop_index_query.contains(&format!("DROP INDEX `{clash}`")) => {
+                Some(clash)
+                    if !drop_index_query.contains(&format!(
+                        "DROP INDEX `{clash}`" /* ddl: lewat sql_ddl */
+                    )) =>
+                {
                     modify_column_query.push(format!(
-                        "DROP INDEX `{clash}`, ADD UNIQUE INDEX `{f}` (`{f}`)"
+                        "DROP INDEX `{clash}`, ADD UNIQUE INDEX `{f}` (`{f}`)" // ddl: lewat sql_ddl
                     ));
                 }
                 _ => modify_column_query
@@ -508,7 +512,7 @@ impl DbTable {
             return Ok(());
         }
         let query = format!(
-            "ALTER TABLE `{}` {}",
+            "ALTER TABLE `{}` {}", // ddl: lewat sql_ddl
             self.table_name,
             query_parts.join(", ")
         );
@@ -570,7 +574,7 @@ pub async fn drop_columns(ctx: &mut Ctx, doctype: &str, columns: &[String]) -> F
     super::sql_ddl(
         ctx,
         &format!(
-            "ALTER TABLE `{}` {}",
+            "ALTER TABLE `{}` {}", // ddl: lewat sql_ddl
             get_table_name(doctype),
             drops.join(", ")
         ),
@@ -593,7 +597,7 @@ pub async fn rename_column(
     super::sql_ddl(
         ctx,
         &format!(
-            "ALTER TABLE `{}` CHANGE COLUMN `{old_column_name}` `{new_column_name}` {current_data_type}",
+            "ALTER TABLE `{}` CHANGE COLUMN `{old_column_name}` `{new_column_name}` {current_data_type}", // ddl: lewat sql_ddl
             get_table_name(doctype)
         ),
     )
