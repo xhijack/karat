@@ -18,7 +18,7 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | Resume 15 Des: uji O4 diulang di HEAD `f943eed` (worktree `target/wt-s3b`): `runner_o4` 5/0, `runner::tests::o4_` 4/0, `scripts/ci-parallel-test.sh` 125/0; rencana run bagian 4 (206 skenario, `--property 1000`, backend antrean Karat `redis` + `karat worker` sesuai peralihan S10 `658f1a7`) | selesai | `3a186c0` |
 | **Perbaikan jalan kembali**: `DIFFTEST_SERIAL_SIDES=1` ditolak biner `karat-difftest` (`invalid value '1' for '--serial-sides'`, kode 2, juga di `--fence-check` `scripts/difftest.sh`) karena `serial_sides: bool` memakai parser `bool` bawaan clap (hanya `true`/`false`); kini `FalseyValueParser` seperti `runner::env_flag`. Uji regresi biner `tests/runner_o4.rs::env_serial_sides_diterima_biner` (12 kombinasi env/flag lewat `--fence-check`; gagal sebelum perbaikan, lulus sesudahnya); `cargo test -p karat-difftest` lulus, clippy bersih. Ditemukan saat run `serial` pertama (bagian 4) | selesai | (commit ini) |
 | Pelengkap oracle hidup `read/` `--repeat 3` O4 vs berurutan (bagian 4a): O4 stabil, 0 beda antarputaran, D-4 identik; satu beda antarmode dijelaskan (jejak login oracle hidup); hemat ±10% di `read/` | selesai | (commit ini) |
-| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: slot `oe` ditunggu (percobaan 1-4 kode 3, lihat Lingkungan) | |
+| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: resume kedua 15 Des, OE `s27` didapat 13.18 WIB (percobaan 6, `serve` memakai ulang DB OE, `worker` hidup), run O4 mulai 13.20 WIB (bagian 4) | |
 
 ## Pengukuran tahap `rust` vs `e2e-oracle` (G1, `target/ci/history.tsv`)
 
@@ -178,3 +178,11 @@ realtime di bawah perebutan CPU dinilai gerbang flake, K-G2-10).
   host"). Selama menunggu: pelengkap oracle hidup `read/` (bagian 4a, kunci bersama, penjaga counter 86 entri tetap di
   kedua run). Disk root 8,6 GB, `/home` 39 GB bebas; worktree dan target `target/wt-s3b{,-target}` dipakai ulang
   (tanpa target dir baru), worktree dimajukan ke HEAD `f943eed` sebelum build.
+- 15 Des (resume pertama, lanjutan): percobaan 5 (09.55 WIB) mendapat slot; OE `s27` siap 10.03 WIB, tetapi run
+  terputus batas pemakaian sebelum `oe-run.sh` jalan. Penahan slotnya menjadi yatim dan dilepas ORCH; container OE
+  keluar sendiri oleh penjaga detak.
+- 15 Des (resume kedua, 13.17 WIB): tidak ada proses atau container S3b yang tersisa; `oracle-sandbox.sh down`
+  membersihkan berkas keadaan `target/oe/s27` (token slot lama sudah lepas). `ensure_pristine_db karat_m5s27_pristine`
+  cocok `pristine-v5.sums` (dengan `KARAT_DIFFTEST_BIN` salinan scratch, karena `ensure_pristine_db` tanpa itu
+  memanggil `cargo build` di working tree utama yang memuat WIP tahap lain). Percobaan 6 `serve` 13.18 WIB kode 0
+  (slot `oe` 1, `MemAvailable` ±6,3 GiB, load ±2), `worker` hidup.
