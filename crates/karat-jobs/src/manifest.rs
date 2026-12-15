@@ -16,11 +16,12 @@
 //! pelaksana job menjawab `ImportError` (`queue::unknown_job`). Uji kecocokan manifest dengan hooks `karat-sdk` dan
 //! registri komposisi ada di `karat-cli` (`schedule.rs`).
 
+use crate::queue::{JobsRedis, RedisClients};
 use karat_core::{BoxFuture, Ctx, FrappeError, Site};
 use karat_http::registry::{JobSpec, Registry};
 use serde_json::{Map, Value as Json};
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Status port satu method `scheduler_events`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,24 +418,40 @@ pub fn register_unported(reg: &mut Registry) {
 /// Default `redis_cache` upstream (`config.py:_apply_common_env_overrides`; sama dengan `karat_db::sites`).
 const DEFAULT_REDIS_CACHE: &str = "redis://127.0.0.1:13311";
 
-/// `utils/change_log.py:has_app_update_notifications`: `frappe.cache.sismember("changelog-update-user-set", user)`
-/// atas Redis `redis_cache` site (kunci `<db_name>|changelog-update-user-set`). Galat Redis diteruskan seperti
-/// upstream (`RedisWrapper.sismember` tidak membungkus `ConnectionError`).
-pub async fn has_app_update_notifications(site: &Site, user: &str) -> Result<bool, FrappeError> {
-    static CLIENTS: OnceLock<crate::queue::RedisClients> = OnceLock::new();
+/// Klien Redis `redis_cache` site untuk perintah mentah job terjadwal yang tidak ada di `SiteCache` (`SISMEMBER`,
+/// `LPOP`). Satu klien per URL per proses.
+fn cache_redis(site: &Site) -> Arc<JobsRedis> {
+    static CLIENTS: OnceLock<RedisClients> = OnceLock::new();
     let url = site
         .config
         .str("redis_cache")
         .filter(|u| !u.is_empty())
         .unwrap_or(DEFAULT_REDIS_CACHE);
-    let redis = CLIENTS.get_or_init(Default::default).get(url);
-    let key = site.cache.make_key("changelog-update-user-set");
+    CLIENTS.get_or_init(Default::default).get(url)
+}
+
+/// `frappe.cache.sismember(key, member)` (`RedisWrapper.sismember`: kunci `<db_name>|key`; galat diteruskan seperti
+/// upstream, tidak dibungkus). Dipakai `has_app_update_notifications` (boot `karat-desk`, lewat jembatan komposisi).
+pub async fn cache_sismember(site: &Site, key: &str, member: &str) -> Result<bool, FrappeError> {
+    let full = site.cache.make_key(key);
     let mut cmd = redis::cmd("SISMEMBER");
-    cmd.arg(&key).arg(user);
-    redis
+    cmd.arg(&full).arg(member);
+    cache_redis(site)
         .query::<bool>(&cmd)
         .await
-        .map_err(|e| FrappeError::internal(format!("sismember {key}: {e}")))
+        .map_err(|e| FrappeError::internal(format!("sismember {full}: {e}")))
+}
+
+/// `frappe.cache.lpop(key)` (`RedisWrapper.lpop`: kunci `<db_name>|key`, teks atau `None`; galat diteruskan).
+/// Dipakai `deferred_insert.save_to_db` (`karat-desk`, lewat jembatan komposisi).
+pub async fn cache_lpop(site: &Site, key: &str) -> Result<Option<String>, FrappeError> {
+    let full = site.cache.make_key(key);
+    let mut cmd = redis::cmd("LPOP");
+    cmd.arg(&full);
+    cache_redis(site)
+        .query::<Option<String>>(&cmd)
+        .await
+        .map_err(|e| FrappeError::internal(format!("lpop {full}: {e}")))
 }
 
 #[cfg(test)]

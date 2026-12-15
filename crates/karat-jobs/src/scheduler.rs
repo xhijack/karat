@@ -453,6 +453,7 @@ pub fn decide(
         return Decision::NotDue;
     }
     match manifest::status_of(&row.method) {
+        // STUB S-JOB-01: method Unported/Permanen tidak di-enqueue (upstream meng-enqueue semua SJT jatuh tempo).
         Some(st) if st.is_skipped() => Decision::Skipped(st),
         _ => Decision::Due { slot: next },
     }

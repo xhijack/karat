@@ -16,7 +16,8 @@ uji hitam acceptance 3 `crates/karat-cli/tests/scheduler_two_procs.rs`, `dev_smo
 | Kerangka handoff | selesai | a0c520f |
 | Manifest `scheduler_events` (`karat-jobs/src/manifest.rs`): 42 method, status Ported/NoOpGuarded/Unported/Permanen, WARN sekali per proses, handler NoOp terjaga (`monitor.flush`, `send_queued_events`, `update_link_count`, `check_for_update`), handler D-4 Unported (`register_unported`), `has_app_update_notifications` (SISMEMBER) | selesai (registrasi di `karat_cli::registry` menyusul bersama perintah CLI) | f5bc519 |
 | Scheduler (`karat-jobs/src/scheduler.rs`, M5-D9 d): `get_scheduler_tick`, `sleep_duration` (240 dirata 4 menit UTC), lease pemimpin per site (skrip `sched_lease`, L = max(3 x tick, 10 s), kedaluwarsa logis jam pemanggil), skrip slot atomik `enqueue_scheduled` (cek ulang token, dedup queued/started, pagar slot, isi `enqueue.lua` dibungkus fungsi), inactive (config dibaca ulang + `tabSingles`), SJT `stopped = 0` diacak, BadCron/BadDate (DEV-52)/Abort, WARN Unported; uji `FixedClock` + Redis nyata (lease, slot, pemimpin lama bangun sesudah lease diambil) dan uji sifat urutan kejadian berbenih | selesai | 20cf24e |
-| Job `sync_user_settings` (`karat-meta/src/user_settings.rs`, S-META-02): fungsi `register` yang dipanggil baris `user_settings::register(reg)` di `karat-meta/src/lib.rs` (baris itu ikut ter-commit G2-fix `c9b90c1`, sehingga HEAD sempat tidak terkompilasi sampai commit ini) | selesai | (commit ini) |
+| Job `sync_user_settings` (`karat-meta/src/user_settings.rs`, S-META-02): fungsi `register`. Baris pemanggil `user_settings::register(reg)` di `karat-meta/src/lib.rs` sempat ikut ter-commit G2-fix `c9b90c1` lalu dikeluarkan G2-fix `e0f57ec`; baris itu masuk lagi di commit job terjadwal di bawah | selesai | 1991dc8 |
+| Perintah `karat schedule`, `karat dev`, `karat scheduler enable/disable/pause/resume/status`, `enable-scheduler`, `disable-scheduler` (`karat-cli/src/{schedule,dev,scheduler_cmd}.rs`, penolakan DB `karat_dev`/`karat_difftest`/`karat_citest` tanpa `ALLOW_KARAT_DEV=1`, daftar site di baris log pertama); job `save_to_db` + fallback `insert_record` (S-MISC-04), `clear_expired_sessions` dan `clear_notifications` (S-AUTH-10), `has_app_updates` boot dari SISMEMBER (S-BOOT-18), registrasi manifest di `karat_cli::registry`; registri: hapus S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04, tambah S-JOB-01, S-JOB-02 | selesai (status ADR 0003 menunggu ORCH, bagian Registri) | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -32,7 +33,20 @@ Diisi selama tahap.
 
 ## Registri
 
-Diisi selama tahap.
+- Dihapus: S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04 (S-DOC-18 menyusul bersama Submission Queue). Ditambah: S-JOB-01
+  (`D-4+diam`, jangkar per method seperti tabel plan bagian 4.2; `Permanen (SPEC.md:73)` dan `Permanen (SPEC.md:74)`
+  ditulis terpisah karena bentuk `73|74` ditolak `stub_registry`) dan S-JOB-02. Kelas S-JOB-02 `D-4+diam`, bukan
+  `D-4` seperti tabel plan: `check_for_update` NoOp tanpa pagar (P6/C19) adalah perilaku diam.
+- **Permintaan ke ORCH (aturan 7, review G2 A-3):** `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry`
+  menolak keempat ID yang dihapus karena tabel ADR 0003 "Registri yang bertahan melewati M4" belum bertanda
+  "baris dihapus", dan `docs/m5/owners.tsv` tidak memberi S20 hunk di `docs/adr/0003-stub-m1-melewati-m4.md`
+  (preseden S8, S9, S14). Patch siap pakai (empat sel status miring, pola S9) disimpan di luar repo; isi tiap tanda:
+  S-BOOT-18 `has_app_update_notifications` SISMEMBER + `check_for_update` NoOp (S-JOB-02); S-META-02 `1991dc8`
+  `sync_user_settings`; S-AUTH-10 `clear_expired_sessions` di-port, `setup_boot_cache` tanpa pembaca; S-MISC-04
+  `save_to_db` + `insert_record`. Dengan patch itu sisa kegagalan `stub_registry` di HEAD hanya milik tahap lain
+  (S-AUTH-13, S-DOC-08 Lokasi `karat-doc/src/user/*.rs`, S-DESK-08 tanpa baris).
+- Rujukan prosa basi milik tahap lain (bukan komentar `STUB`, tidak diperiksa registri): `karat-http/src/pipeline.rs:728`
+  dan `karat-desk/src/file_read.rs:161` masih menyebut S-MISC-04 sebagai belum ada.
 
 ## Notice
 

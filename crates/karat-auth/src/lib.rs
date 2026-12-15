@@ -83,4 +83,6 @@ pub fn register(reg: &mut Registry) {
     login::register_web_methods(reg);
     // `frappe.core.doctype.user.user.test_password_strength` (FR-AUTH-6, M5 S6).
     password_policy::register(reg);
+    // Job terjadwal `clear_expired_sessions` dan `clear_notifications` (M5 S20).
+    session::register_jobs(reg);
 }

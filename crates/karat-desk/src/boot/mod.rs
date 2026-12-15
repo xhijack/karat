@@ -170,8 +170,13 @@ pub async fn sessions_get(ctx: &mut Ctx) -> FrappeResult<Json> {
     // client_cache.get_doc("Navbar Settings"): bentuk sama dengan get_single (as_dict no_nulls).
     let navbar = navbar_settings(ctx).await?;
     b.insert("navbar_settings".into(), navbar);
-    // STUB S-BOOT-18: set Redis `changelog-update-user-set` diisi job update-check yang tidak ada di Karat.
-    b.insert("has_app_updates".into(), Json::Bool(false));
+    // `sessions.py:get` -> `utils/change_log.py:has_app_update_notifications` (SISMEMBER `changelog-update-user-set`).
+    // Job `check_for_update` Karat NoOp (P6/C19) tidak pernah mengisi set itu, jadi nilainya sama dengan oracle yang
+    // scheduler-nya mati.
+    let has_updates =
+        crate::deferred_insert::sismember(&ctx.site, "changelog-update-user-set", &ctx.user)
+            .await?;
+    b.insert("has_app_updates".into(), Json::Bool(has_updates));
     b.insert(
         "show_external_link_warning".into(),
         ss_value(ctx, "show_external_link_warning"),

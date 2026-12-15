@@ -390,7 +390,8 @@ async fn post_login(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> {
         guard_user_notifications(ctx).await?;
     }
     make_session(ctx, lm, &info).await?;
-    // STUB S-AUTH-10: setup_boot_cache() (cache Redis jumlah baris tabel dan domain terbatas) tanpa pembaca di Karat.
+    // `setup_boot_cache()` (cache Redis jumlah baris tabel dan domain terbatas) tidak ditulis: tidak ada pembacanya
+    // di Karat, jadi tidak teramati.
     set_user_info(ctx, lm, false).await
 }
 

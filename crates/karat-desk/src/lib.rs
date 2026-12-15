@@ -58,6 +58,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     user_settings::register(reg);
     user_admin::register(reg);
     customize::register(reg);
+    deferred_insert::register(reg);
 }
 
 /// Route di luar siklus request Frappe.

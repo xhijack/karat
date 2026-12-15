@@ -6,6 +6,9 @@
 //! [`registry`] yang sama untuk `karat serve` dan perintah lain. Modul perintah tahap lain (S10 worker, S20
 //! scheduler, S21/S22 backup dan admin) mendaftarkan subperintah di [`Command`].
 
+pub mod dev;
+pub mod schedule;
+pub mod scheduler_cmd;
 pub mod serve;
 pub mod sites;
 pub mod worker;
@@ -56,6 +59,16 @@ pub enum Command {
     Serve(serve::ServeArgs),
     /// Jalankan worker antrean job Redis (`bench worker`; butuh `KARAT_JOBS_BACKEND=redis`).
     Worker(worker::WorkerArgs),
+    /// Jalankan scheduler (`bench schedule`; lease pemimpin Redis, proses kedua menjadi cadangan).
+    Schedule(schedule::ScheduleArgs),
+    /// Web, worker, dan scheduler dalam satu proses untuk pengembangan (`bench start`, FR-CLI-5).
+    Dev(dev::DevArgs),
+    /// Kendalikan scheduler site: enable, disable, pause, resume, status (`bench scheduler`).
+    Scheduler(scheduler_cmd::SchedulerArgs),
+    /// Aktifkan scheduler setiap site (`bench enable-scheduler`).
+    EnableScheduler,
+    /// Matikan scheduler setiap site (`bench disable-scheduler`).
+    DisableScheduler,
 }
 
 /// Galat CLI bertipe. Galat pemakaian (`SiteNotSpecifiedError`, `IncorrectSitePath`, `CommandFailedError` yang
@@ -159,6 +172,12 @@ pub fn registry() -> Registry {
     karat_doc::delete::register_jobs(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
+    // M5 S20: job NoOp terjaga scheduler_events (S-JOB-02), lalu handler D-4 untuk method Unported/Permanen yang
+    // belum punya handler (S-JOB-01; paling akhir supaya handler nyata menang).
+    karat_jobs::manifest::register(&mut reg);
+    karat_jobs::manifest::register_unported(&mut reg);
+    // M5 S20: LPOP/SISMEMBER redis_cache untuk `save_to_db` dan `has_app_updates` (karat-desk tanpa karat-jobs).
+    karat_desk::deferred_insert::install_raw_cache(std::sync::Arc::new(schedule::JobsRawCache));
     reg
 }
 
@@ -179,6 +198,11 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Serve(args) => serve::serve(&cli.global, args).await,
         Command::Worker(args) => worker::worker(&cli.global, args).await,
+        Command::Schedule(args) => schedule::schedule(&cli.global, args).await,
+        Command::Dev(args) => dev::dev(&cli.global, args).await,
+        Command::Scheduler(args) => scheduler_cmd::scheduler(&cli.global, args).await,
+        Command::EnableScheduler => scheduler_cmd::toggle_all(&cli.global, true).await,
+        Command::DisableScheduler => scheduler_cmd::toggle_all(&cli.global, false).await,
     }
 }
 

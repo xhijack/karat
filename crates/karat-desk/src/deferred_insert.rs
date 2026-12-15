@@ -1,19 +1,87 @@
-//! `frappe/deferred_insert.py:deferred_insert`: catatan yang disisipkan belakangan (Route History, dst.).
+//! `frappe/deferred_insert.py`: catatan yang disisipkan belakangan (Route History, Access Log, Error Log, dst.).
 //!
-//! `json.dumps(records)` (atau string apa adanya) di-`RPUSH` ke list Redis Karat `<db_name>|insert_queue_for_<doctype>`
-//! tanpa batas panjang, seperti upstream; request itu sendiri tidak menulis DB. Job scheduler
-//! `frappe.deferred_insert.save_to_db` (cron 15 menit, `hooks.py:scheduler_events`) yang memindahkannya ke DB
-//! belum ada (STUB S-MISC-04, M5); oracle menjalankan site dengan scheduler mati, jadi antreannya juga tidak pernah
-//! sampai ke DB. Kunci `insert_queue_for_*` termasuk `persistent_cache_keys` upstream (tidak dihapus
-//! `clear_cache()`), tetapi ikut terhapus pola `*{doctype}*` `clear_doctype_cache` seperti upstream.
+//! - `deferred_insert(doctype, records)`: `json.dumps(records)` (atau string apa adanya) di-`RPUSH` ke list Redis Karat
+//!   `<db_name>|insert_queue_for_<doctype>` tanpa batas panjang, seperti upstream; request itu sendiri tidak menulis
+//!   DB. Redis tidak terjangkau: `insert_record` per elemen `records` (M5 S20, sebelumnya D-4 S-MISC-04).
+//! - Job scheduler `frappe.deferred_insert.save_to_db` (cron 15 menit, `hooks.py:scheduler_events`; M5 S20): setiap
+//!   kunci `insert_queue_for_*`, `LPOP` sampai kosong atau lebih dari 10.000 catatan, `insert_record` per catatan,
+//!   commit setiap 100 catatan; deadlock/timeout: rollback, catatan yang belum ter-commit dikembalikan ke depan
+//!   antrean (`LPUSH`), galat diteruskan (job diulang pelaksana, `execute_job`).
+//!
+//! Kunci `insert_queue_for_*` termasuk `persistent_cache_keys` upstream (tidak dihapus `clear_cache()`), tetapi ikut
+//! terhapus pola `*{doctype}*` `clear_doctype_cache` seperti upstream. Penulis antrean Error Log
+//! (`Document.deferred_insert`, `karat_doc::error_log::deferred_insert`) memakai kunci yang sama dan dipindah ke DB
+//! oleh job yang sama; keduanya port fungsi upstream yang berbeda, jadi tidak digabung.
 
 use karat_core::cache::{CacheError, SiteCache};
 use karat_core::json::py_json_dumps;
-use karat_core::{Ctx, FrappeError, FrappeResult};
-use serde_json::Value as Json;
+use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, Site};
+use karat_http::registry::{JobSpec, Registry};
+use serde_json::{Map, Value as Json};
+use std::sync::{Arc, OnceLock};
 
 /// `queue_prefix` upstream.
 pub const QUEUE_PREFIX: &str = "insert_queue_for_";
+
+/// Path bertitik job `save_to_db`.
+pub const SAVE_TO_DB: &str = "frappe.deferred_insert.save_to_db";
+
+/// Batas catatan per kunci per job (`record_count <= 10000`).
+const MAX_RECORDS_PER_KEY: u64 = 10_000;
+
+/// Perintah Redis `redis_cache` mentah yang tidak ada di `SiteCache` (`LPOP` untuk `save_to_db`, `SISMEMBER` untuk
+/// `has_app_update_notifications` boot). Dipasang komposisi (`karat_cli::registry`, implementasi di atas klien Redis
+/// `karat-jobs`), karena `karat-desk` tidak bergantung ke `karat-jobs` di luar uji.
+pub trait RawCache: Send + Sync + 'static {
+    /// `frappe.cache.lpop(key)`.
+    fn lpop<'a>(
+        &'a self,
+        site: &'a Site,
+        key: &'a str,
+    ) -> BoxFuture<'a, FrappeResult<Option<String>>>;
+    /// `frappe.cache.sismember(key, member)`.
+    fn sismember<'a>(
+        &'a self,
+        site: &'a Site,
+        key: &'a str,
+        member: &'a str,
+    ) -> BoxFuture<'a, FrappeResult<bool>>;
+}
+
+static RAW_CACHE: OnceLock<Arc<dyn RawCache>> = OnceLock::new();
+
+/// Pasang [`RawCache`] proses (sekali; pemasangan berikutnya diabaikan).
+pub fn install_raw_cache(ops: Arc<dyn RawCache>) {
+    let _ = RAW_CACHE.set(ops);
+}
+
+fn raw_cache() -> Option<&'static Arc<dyn RawCache>> {
+    RAW_CACHE.get()
+}
+
+/// `frappe.cache.lpop(key)` lewat [`RawCache`]; tanpa jembatan (komposisi tidak lengkap) galat.
+async fn lpop(site: &Site, key: &str) -> FrappeResult<Option<String>> {
+    match raw_cache() {
+        Some(ops) => ops.lpop(site, key).await,
+        None => Err(FrappeError::internal(
+            "deferred_insert.save_to_db: RawCache belum dipasang (komposisi karat_cli::registry)",
+        )),
+    }
+}
+
+/// `frappe.cache.sismember(key, member)` lewat [`RawCache`]. Tanpa jembatan (uji crate ini tanpa komposisi): kunci
+/// yang tidak ada = `False` seperti `SISMEMBER`; kunci yang ada tidak bisa diperiksa: galat.
+pub async fn sismember(site: &Site, key: &str, member: &str) -> FrappeResult<bool> {
+    if let Some(ops) = raw_cache() {
+        return ops.sismember(site, key, member).await;
+    }
+    if !site.cache.exists(key).await.map_err(FrappeError::from)? {
+        return Ok(false);
+    }
+    Err(FrappeError::internal(format!(
+        "sismember {key}: RawCache belum dipasang (komposisi karat_cli::registry)"
+    )))
+}
 
 /// Kunci list (tanpa prefix DB) untuk `doctype`.
 pub fn queue_key(doctype: &str) -> String {
@@ -25,35 +93,32 @@ pub fn queue_key(doctype: &str) -> String {
 pub enum Pushed {
     /// Masuk antrean Redis.
     Queued,
-    /// Redis tidak terjangkau dan `records` tidak memuat dict yang bisa di-insert (string, dict, atau list tanpa
-    /// elemen dict): fallback upstream tidak menyimpan apa pun.
-    Skipped,
-    /// Redis tidak terjangkau dan `records` list dengan elemen dict: upstream insert elemen itu langsung ke DB.
-    NeedsInsert,
+    /// Redis tidak terjangkau (`redis.exceptions.ConnectionError`): pemanggil jatuh ke `insert_record` per elemen.
+    Unreachable,
 }
 
 /// `deferred_insert(doctype, records)`: list/dict -> `json.dumps(records)` (pemisah default `", "`/`": "`,
 /// `ensure_ascii`), string apa adanya; lalu `frappe.cache.rpush(f"{queue_prefix}{doctype}", _records)`.
 ///
-/// Redis yang tidak terjangkau (`redis.exceptions.ConnectionError`): upstream jatuh ke `insert_record` per elemen
-/// `records`. Untuk string (per karakter), dict (per key), dan elemen list yang bukan dict, `insert_record` gagal
-/// di `record.update` lalu ditelan (hanya log), jadi tidak ada yang tersimpan; Karat meniru itu. Elemen list
-/// berupa dict di-insert langsung ke DB (`frappe.get_doc(record).insert()`), yang belum di-port: D-4 (STUB
-/// S-MISC-04). Error Redis lain diteruskan (500).
+/// Redis yang tidak terjangkau: `for record in records: insert_record(record, doctype)`. String diiterasi per
+/// karakter dan dict per key (keduanya gagal di `record.update` lalu hanya dicatat), elemen list yang dict di-insert
+/// ke DB. Error Redis lain diteruskan (500).
 pub async fn deferred_insert(ctx: &mut Ctx, doctype: &str, records: &Json) -> FrappeResult<()> {
     match push(&ctx.site.cache, doctype, records)
         .await
         .map_err(FrappeError::from)?
     {
-        Pushed::Queued | Pushed::Skipped => Ok(()),
-        // STUB S-MISC-04: fallback insert_record saat Redis tidak terjangkau.
-        Pushed::NeedsInsert => Err(ctx.not_implemented(format!(
-            "deferred_insert {doctype} saat Redis tidak terjangkau (fallback insert_record ke DB)"
-        ))),
+        Pushed::Queued => Ok(()),
+        Pushed::Unreachable => {
+            for mut record in iter_records(records)? {
+                insert_record(ctx, &mut record, doctype).await?;
+            }
+            Ok(())
+        }
     }
 }
 
-/// Bagian `deferred_insert` di atas cache site: `RPUSH` teks, atau keputusan fallback saat Redis mati.
+/// Bagian `deferred_insert` di atas cache site: `RPUSH` teks.
 pub async fn push(cache: &SiteCache, doctype: &str, records: &Json) -> Result<Pushed, CacheError> {
     let text = match records {
         Json::String(s) => s.clone(),
@@ -64,31 +129,23 @@ pub async fn push(cache: &SiteCache, doctype: &str, records: &Json) -> Result<Pu
         Ok(_) => Ok(Pushed::Queued),
         Err(CacheError::Connection(e)) => {
             tracing::warn!(doctype, error = %e, "Redis Karat tidak terjangkau saat deferred_insert");
-            // `for record in records: insert_record(record, doctype)`: string diiterasi per karakter, dict per
-            // key, list per elemen. Hanya elemen dict yang lolos `record.update(...)`; sisanya gagal dengan
-            // `AttributeError`, dicatat `frappe.logger().error`, lalu dilewati.
-            let skipped: Vec<&str> = match records {
-                Json::String(s) => vec!["str"; s.chars().count()],
-                Json::Object(m) => vec!["str"; m.len()],
-                Json::Array(items) => items
-                    .iter()
-                    .filter(|r| !r.is_object())
-                    .map(py_type_name)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            for t in skipped {
-                tracing::error!(
-                    "Error while inserting deferred {doctype} record: '{t}' object has no attribute 'update'"
-                );
-            }
-            if matches!(records, Json::Array(items) if items.iter().any(Json::is_object)) {
-                Ok(Pushed::NeedsInsert)
-            } else {
-                Ok(Pushed::Skipped)
-            }
+            Ok(Pushed::Unreachable)
         }
         Err(e) => Err(e),
+    }
+}
+
+/// `for record in records` Python: list per elemen, dict per key, string per karakter; tipe lain `TypeError`
+/// ("'int' object is not iterable").
+fn iter_records(records: &Json) -> FrappeResult<Vec<Json>> {
+    match records {
+        Json::Array(items) => Ok(items.clone()),
+        Json::Object(m) => Ok(m.keys().map(|k| Json::from(k.clone())).collect()),
+        Json::String(s) => Ok(s.chars().map(|c| Json::from(c.to_string())).collect()),
+        other => Err(FrappeError::new(
+            ExcType::TypeError,
+            format!("'{}' object is not iterable", py_type_name(other)),
+        )),
     }
 }
 
@@ -105,7 +162,148 @@ fn py_type_name(v: &Json) -> &'static str {
     }
 }
 
-/// Isi antrean `insert_queue_for_<doctype>` (urutan `rpush`), untuk uji dan job `save_to_db` M5.
+/// `QueryDeadlockError`/`QueryTimeoutError` (diteruskan `insert_record` dan `save_to_db`).
+fn is_deadlock_or_timeout(e: &FrappeError) -> bool {
+    matches!(
+        e.exc,
+        ExcType::QueryDeadlockError | ExcType::QueryTimeoutError
+    )
+}
+
+/// `frappe.get_doc(record)` + `doc.flags.keep_user_and_timestamp = True` + `doc.insert()` (izin dicek seperti
+/// upstream; job berjalan sebagai Administrator).
+async fn insert_doc(ctx: &mut Ctx, record: Map<String, Json>) -> FrappeResult<()> {
+    let mut st = karat_doc::DocState::from_dict(ctx, record).await?;
+    st.from_client = false;
+    st.flags.keep_user_and_timestamp = true;
+    karat_doc::lifecycle::insert(ctx, &mut st).await
+}
+
+/// `insert_record(record, doctype)`: `record.update({"doctype": doctype})` (dict diubah di tempat, ikut terbawa bila
+/// dikembalikan ke antrean), insert; `true` bila tersimpan. Deadlock/timeout diteruskan; galat lain dicatat
+/// `frappe.logger().error("Error while inserting deferred {doctype} record: {e}")` lalu `false`.
+pub async fn insert_record(ctx: &mut Ctx, record: &mut Json, doctype: &str) -> FrappeResult<bool> {
+    let Json::Object(m) = record else {
+        tracing::error!(
+            "Error while inserting deferred {doctype} record: '{}' object has no attribute 'update'",
+            py_type_name(record)
+        );
+        return Ok(false);
+    };
+    m.insert("doctype".into(), Json::from(doctype));
+    match insert_doc(ctx, m.clone()).await {
+        Ok(()) => Ok(true),
+        Err(e) if is_deadlock_or_timeout(&e) => Err(e),
+        Err(e) => {
+            tracing::error!(
+                "Error while inserting deferred {doctype} record: {}",
+                e.message
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// `get_key_name(key)`: `cstr(key).split("|")[1]`.
+fn get_key_name(key: &str) -> Option<&str> {
+    key.split('|').nth(1)
+}
+
+/// `get_doctype_name(key)`: `cstr(key).split(queue_prefix)[1]`.
+fn get_doctype_name(key: &str) -> Option<&str> {
+    key.split(QUEUE_PREFIX).nth(1)
+}
+
+/// `frappe.db.commit()` di tengah job (item after-commit yang siap ikut dijalankan).
+async fn commit(ctx: &mut Ctx) -> FrappeResult<()> {
+    ctx.db.commit_and_chain().await?;
+    ctx.flush_after_commit().await;
+    Ok(())
+}
+
+/// `save_to_db()` (lihat dokumen modul).
+pub async fn save_to_db(ctx: &mut Ctx) -> FrappeResult<()> {
+    let keys = ctx
+        .site
+        .cache
+        .get_keys(QUEUE_PREFIX)
+        .await
+        .map_err(FrappeError::from)?;
+    for key in keys {
+        let (Some(queue_key), Some(doctype)) = (get_key_name(&key), get_doctype_name(&key)) else {
+            return Err(FrappeError::new(
+                ExcType::IndexError,
+                "list index out of range",
+            ));
+        };
+        let (queue_key, doctype) = (queue_key.to_owned(), doctype.to_owned());
+        let mut record_count: u64 = 0;
+        let mut uncommitted: Vec<Json> = Vec::new();
+        while record_count <= MAX_RECORDS_PER_KEY
+            && ctx
+                .site
+                .cache
+                .llen(&queue_key)
+                .await
+                .map_err(FrappeError::from)?
+                > 0
+        {
+            let Some(raw) = lpop(&ctx.site, &queue_key).await? else {
+                // `None.decode(...)`: antrean dikosongkan proses lain di antara llen dan lpop.
+                return Err(FrappeError::new(
+                    ExcType::AttributeError,
+                    "'NoneType' object has no attribute 'decode'",
+                ));
+            };
+            let parsed: Json = serde_json::from_str(&raw)
+                .map_err(|e| FrappeError::new(ExcType::JSONDecodeError, e.to_string()))?;
+            let mut records = match parsed {
+                Json::Object(m) => vec![Json::Object(m)],
+                other => iter_records(&other)?,
+            };
+            for index in 0..records.len() {
+                record_count += 1;
+                match insert_record(ctx, &mut records[index], &doctype).await {
+                    Ok(true) => uncommitted.push(records[index].clone()),
+                    Ok(false) => {}
+                    Err(e) => {
+                        ctx.db.rollback_and_chain().await?;
+                        let mut retry = std::mem::take(&mut uncommitted);
+                        retry.extend(records[index..].iter().cloned());
+                        ctx.site
+                            .cache
+                            .lpush_raw(&queue_key, &py_json_dumps(&Json::Array(retry)))
+                            .await
+                            .map_err(FrappeError::from)?;
+                        return Err(e);
+                    }
+                }
+                if record_count.is_multiple_of(100) {
+                    commit(ctx).await?;
+                    uncommitted.clear();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn save_to_db_job<'a>(
+    ctx: &'a mut Ctx,
+    _kwargs: Map<String, Json>,
+) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        save_to_db(ctx).await?;
+        Ok(None)
+    })
+}
+
+/// Daftarkan job `frappe.deferred_insert.save_to_db`.
+pub fn register(reg: &mut Registry) {
+    reg.job(JobSpec::new(SAVE_TO_DB, save_to_db_job));
+}
+
+/// Isi antrean `insert_queue_for_<doctype>` (urutan `rpush`), untuk uji.
 pub async fn queued(cache: &SiteCache, doctype: &str) -> Result<Vec<String>, CacheError> {
     cache.lrange_raw(&queue_key(doctype), 0, -1).await
 }
@@ -152,36 +350,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redis_mati_list_perlu_insert_string_dilewati() {
+    async fn redis_mati_jatuh_ke_insert_record() {
         let backend = Arc::new(MemoryBackend::default());
         backend.set_unreachable(true);
         let cache = SiteCache::new(backend, "karat_t");
         assert_eq!(
-            push(&cache, "Route History", &json!("[{}]")).await.unwrap(),
-            Pushed::Skipped
-        );
-        assert_eq!(
             push(&cache, "Route History", &json!([{}])).await.unwrap(),
-            Pushed::NeedsInsert
+            Pushed::Unreachable
         );
-        // dict diiterasi per key (string): tidak ada yang di-insert.
+    }
+
+    #[test]
+    fn iterasi_records_seperti_python() {
         assert_eq!(
-            push(&cache, "Route History", &json!({"route": "x"}))
-                .await
-                .unwrap(),
-            Pushed::Skipped
-        );
-        assert_eq!(
-            push(&cache, "Route History", &json!(["a", 1, [2]]))
-                .await
-                .unwrap(),
-            Pushed::Skipped
+            iter_records(&json!([{"a": 1}, "b"])).unwrap(),
+            vec![json!({"a": 1}), json!("b")]
         );
         assert_eq!(
-            push(&cache, "Route History", &json!(["a", {"route": "x"}]))
-                .await
-                .unwrap(),
-            Pushed::NeedsInsert
+            iter_records(&json!({"route": "x", "user": "y"})).unwrap(),
+            vec![json!("route"), json!("user")]
         );
+        assert_eq!(
+            iter_records(&json!("ab")).unwrap(),
+            vec![json!("a"), json!("b")]
+        );
+        let e = iter_records(&json!(5)).unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(e.message, "'int' object is not iterable");
+    }
+
+    #[test]
+    fn nama_kunci_dan_doctype() {
+        let key = "karat_t|insert_queue_for_Route History";
+        assert_eq!(get_key_name(key), Some("insert_queue_for_Route History"));
+        assert_eq!(get_doctype_name(key), Some("Route History"));
+        assert_eq!(get_key_name("tanpa_pipa"), None);
     }
 }

@@ -593,7 +593,6 @@ async fn get_session_data_from_db(
     ctx: &mut Ctx,
     sid_hash: &str,
 ) -> FrappeResult<Option<Map<String, Json>>> {
-    // STUB S-AUTH-10: scheduler clear_expired_sessions tidak ada; baris kedaluwarsa dihapus di sini saat dipakai lagi.
     let now = ctx.now()?;
     let expiry = system_expiry_seconds(&ctx.system_settings)?;
     let threshold = now - time::Duration::seconds(expiry);
@@ -677,6 +676,83 @@ pub async fn delete_session_hash(
     .await?;
     ctx.db.commit_and_chain().await?;
     cache_del(&ctx.site, sid_hash).await
+}
+
+/// Path bertitik job `clear_expired_sessions` (`hooks.py:scheduler_events` `daily_maintenance`).
+pub const CLEAR_EXPIRED_SESSIONS: &str = "frappe.sessions.clear_expired_sessions";
+/// Path bertitik job `clear_notifications` (`hooks.py:scheduler_events` `daily_maintenance`).
+pub const CLEAR_NOTIFICATIONS: &str = "frappe.desk.notifications.clear_notifications";
+
+/// `sessions.py:clear_expired_sessions()` (job scheduler): `get_expired_sessions()` (`sid` dengan `lastupdate <
+/// get_expired_threshold()`, ambang `now - get_expiry_in_seconds()` dari System Settings), lalu
+/// `delete_session(sid_hash=..., reason="Session Expired")` per sesi (Activity Log, hapus baris, commit, buang hash
+/// Redis).
+pub async fn clear_expired_sessions(ctx: &mut Ctx) -> FrappeResult<()> {
+    let now = ctx.now()?;
+    let expiry = system_expiry_seconds(&ctx.system_settings)?;
+    let threshold = now - time::Duration::seconds(expiry);
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select `sid` from `tabSessions` where `lastupdate` < ?",
+        &[Value::Datetime(threshold)],
+    )
+    .await?;
+    let sids: Vec<String> = rows
+        .into_iter()
+        .filter_map(|r| match r.get("sid") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    for sid_hash in sids {
+        delete_session_hash(ctx, &sid_hash, None, "Session Expired").await?;
+    }
+    Ok(())
+}
+
+/// `desk/notifications.py:clear_notifications(user=None)` (job scheduler): `delete_value` kunci
+/// `notification_count:<grup>` semua grup `get_notification_config()` (Karat: kelima grup
+/// `NOTIFICATION_COUNT_GROUPS`, sama dengan `clear_user_cache`).
+pub async fn clear_notifications(ctx: &mut Ctx) -> FrappeResult<()> {
+    let counts: Vec<String> = karat_core::cache::NOTIFICATION_COUNT_GROUPS
+        .iter()
+        .map(|g| format!("notification_count:{g}"))
+        .collect();
+    let counts: Vec<&str> = counts.iter().map(String::as_str).collect();
+    ctx.site.cache.delete(&counts).await?;
+    Ok(())
+}
+
+fn clear_expired_sessions_job<'a>(
+    ctx: &'a mut Ctx,
+    _kwargs: Map<String, Json>,
+) -> karat_core::BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        clear_expired_sessions(ctx).await?;
+        Ok(None)
+    })
+}
+
+fn clear_notifications_job<'a>(
+    ctx: &'a mut Ctx,
+    _kwargs: Map<String, Json>,
+) -> karat_core::BoxFuture<'a, FrappeResult<Option<Json>>> {
+    Box::pin(async move {
+        clear_notifications(ctx).await?;
+        Ok(None)
+    })
+}
+
+/// Daftarkan job terjadwal sesi dan notifikasi (M5 S20).
+pub fn register_jobs(reg: &mut karat_http::Registry) {
+    reg.job(karat_http::registry::JobSpec::new(
+        CLEAR_EXPIRED_SESSIONS,
+        clear_expired_sessions_job,
+    ));
+    reg.job(karat_http::registry::JobSpec::new(
+        CLEAR_NOTIFICATIONS,
+        clear_notifications_job,
+    ));
 }
 
 /// `sessions.py:clear_sessions(user, keep_current, force)`.
