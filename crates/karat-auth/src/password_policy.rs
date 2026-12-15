@@ -19,7 +19,7 @@
 use karat_core::pyrepr::{PyArg, py_repr};
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, MsgPrint, Value};
 use karat_http::response::{ApiVersion, Raw, ResponseType, api_version, set_response_type};
-use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
+use karat_http::{Args, Atom, MethodResult, MethodSpec, Param, ParamType, Registry};
 use karat_zxcvbn::{Kind, Match, PyValue, Strength, ZxcvbnError};
 use serde_json::Value as Json;
 
@@ -329,7 +329,8 @@ pub fn handle_password_test_fail(ctx: &mut Ctx, feedback: &Json) -> FrappeError 
 }
 
 /// `FrappeTypeError` validasi `user_data: tuple | None` (`typing_validations.py:raise_type_error`; tuple pydantic
-/// lax menerima list, menolak teks/angka/dict/bool).
+/// lax menerima list, menolak teks/angka/dict/bool). Sejak K-M5-8 binding registry (`Atom::Tuple`) sudah menolak
+/// nilai ini sebelum handler dipanggil; tetap di sini sebagai pertahanan bila handler dipanggil tanpa binding.
 fn user_data_type_error(v: &Json) -> FrappeError {
     let got = match v {
         Json::Bool(_) => "bool",
@@ -419,8 +420,10 @@ pub fn register(reg: &mut Registry) {
         Param::required("new_password", ParamType::Str),
         Param::optional("key", ParamType::Str),
         Param::optional("old_password", ParamType::Str),
-        // `tuple | None` divalidasi handler (`user_data_type_error`).
-        Param::optional("user_data", ParamType::Any),
+        // `user_data: tuple | None = None` divalidasi binding sebelum fungsi dipanggil
+        // (`utils/typing_validations.py:transform_parameter_types`, K-M5-8): teks/angka/dict/bool tanpa
+        // `new_password` = FrappeTypeError 417, bukan TypeError 500 argumen wajib.
+        Param::optional("user_data", ParamType::Union(&[Atom::Tuple])),
     ]));
 }
 
@@ -536,6 +539,45 @@ mod tests {
             ctx.message_log.last().unwrap().message,
             serde_json::json!("<div>Only</div>")
         );
+    }
+
+    /// K-M5-8 (handoff-g1fixb permintaan lintas tahap 1): spec terdaftar mengikat `user_data: tuple | None` lewat
+    /// binding (`typing_validations.py:transform_parameter_types` mendahului cek argumen wajib), dicek ke oracle:
+    /// `{"user_data": "x"}` tanpa `new_password` 417 FrappeTypeError, `{"user_data": ["x"]}` 500 TypeError.
+    #[test]
+    fn user_data_tuple_divalidasi_binding() {
+        let mut reg = Registry::new();
+        register(&mut reg);
+        let spec = reg.get(METHOD).unwrap();
+        let form = |v: Json| v.as_object().unwrap().clone();
+        for (bad, got) in [
+            (serde_json::json!("x"), "str"),
+            (serde_json::json!(7), "int"),
+            (serde_json::json!(true), "bool"),
+            (serde_json::json!({"a": 1}), "dict"),
+        ] {
+            let e = spec
+                .bind(&form(serde_json::json!({"user_data": bad})))
+                .unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+            assert_eq!(e.http_status_code(), 417);
+            assert_eq!(e.message, user_data_type_error(&bad).message);
+            assert!(e.message.ends_with(&format!("but got '{got}' instead.")));
+        }
+        let e = spec
+            .bind(&form(serde_json::json!({"user_data": ["x"]})))
+            .unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        let args = spec
+            .bind(&form(
+                serde_json::json!({"new_password": "abc", "user_data": ["x", null]}),
+            ))
+            .unwrap();
+        assert_eq!(args.get("user_data"), Some(&serde_json::json!(["x", null])));
+        let args = spec
+            .bind(&form(serde_json::json!({"new_password": "abc", "user_data": null})))
+            .unwrap();
+        assert_eq!(args.get("user_data"), Some(&Json::Null));
     }
 
     #[test]
