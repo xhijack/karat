@@ -1,0 +1,51 @@
+# Serah terima M5 tahap G1-fix-b (gelombang 2): harness, registri, port kecil
+
+G1-fix-b mengerjakan sisa temuan review G1 kelas harness, registri, dan port kecil (M5-D20, K-M5-21;
+[review-g1.md](review-g1.md) bagian 2-4, [handoff-wave1.md](handoff-wave1.md) bagian 8), paralel dengan gelombang 2.
+Port 19512 (proses kedua 19517; OE 19793/19893/19993), DB `karat_m5g1b`. Path pemilik: baris `G1-fix-b` di
+`docs/m5/owners.tsv`.
+
+Butir:
+
+1. K-M5-19: port `frappe/geo/country_info.py:get_country_timezone_info` (data dari `frappe/geo` terpatok, MIT);
+   skenario read baca saja; spec `@M5` `desk-password.spec.ts` TARGET=karat lulus.
+2. K-M5-8: `Atom::Tuple` di `crates/karat-http/src/registry.rs` (param `user_data: tuple | None`, handoff-s06
+   Registri) dan uji.
+3. K-M5-17: uji pemilik membuang tabel probe `karat_probe`/`karat_lock_probe`/`karat_detached_probe` di akhir (juga
+   saat gagal); bukti `scripts/ci.sh rust` tanpa baris `restore:cadangan karat_citest`.
+4. G1A-1: paritas `get_open_count` fieldname None (urutan upstream `get_meta` sebelum TypeError; varian DocType tidak
+   ada). G1A-2: skenario `scenarios/write/file/remove_attach_non_str.yaml` (reset, DEV-46, bukti OE).
+5. G1B-1 `ci-stats.py`, G1C-2 notice filelock (K-M5-26), G1C-3 galat CLI tunggal, G1D-5 komentar
+   `login_fail_cold_cache`, G1E-2 guard S-META-09, G1E-3 penjaga seed v5 (K-M5-28) dan `seed-docs.txt`.
+6. Dokumen kecil review-g1 bagian 4.4: `CLAUDE.md` kt5-comm (E15), `check-m4-docs --stamp-rev` (B11), dok kepala
+   `perm_two_appstate.rs` (A10).
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| Kerangka handoff | selesai | (commit ini) |
+| 1. K-M5-19 `get_country_timezone_info` | belum | |
+| 2. K-M5-8 `Atom::Tuple` | belum | |
+| 3. K-M5-17 tabel probe | belum | |
+| 4a. G1A-1 `get_open_count` fieldname None | belum | |
+| 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
+| 5. G1B-1, G1C-2, G1C-3, G1D-5, G1E-2, G1E-3 | belum | |
+| 6. Dokumen kecil 4.4 | belum | |
+| Cek akhir, pembersihan | belum | |
+
+## Registri
+
+(diisi)
+
+## Notice
+
+(diisi)
+
+## Permintaan lintas tahap
+
+(diisi)
+
+## Lingkungan
+
+(diisi)
