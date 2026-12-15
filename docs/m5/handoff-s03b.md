@@ -17,7 +17,8 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | `scripts/ci.sh`: `difftest:sisi` (`sides_history`), G1B-5 (`check_roundtrip_base`, `roundtrip_base_history`), tahap latar `rust-db` O8 (`heavy_test_plan`, `rust_cargo_test`, `stage_rust-db`, `ci_db_test_env`), durasi sendiri tahap latar `latar:<tahap>` (`timed_pair_stage`), self-test pagar E2E `target-kind-selftest.ts` di tahap rust (permintaan ORCH); hunk `DIFFTEST_SERIAL_SIDES` di `scripts/difftest.sh`; `scripts/ci-parallel-test.sh` kasus 9 dan 5f (125 lulus); `docs/difftest.md` bagian "Konkurensi sisi A/B (O4, M5 tahap S3b)" | selesai | `0378f44` |
 | Resume 15 Des: uji O4 diulang di HEAD `f943eed` (worktree `target/wt-s3b`): `runner_o4` 5/0, `runner::tests::o4_` 4/0, `scripts/ci-parallel-test.sh` 125/0; rencana run bagian 4 (206 skenario, `--property 1000`, backend antrean Karat `redis` + `karat worker` sesuai peralihan S10 `658f1a7`) | selesai | `3a186c0` |
 | **Perbaikan jalan kembali**: `DIFFTEST_SERIAL_SIDES=1` ditolak biner `karat-difftest` (`invalid value '1' for '--serial-sides'`, kode 2, juga di `--fence-check` `scripts/difftest.sh`) karena `serial_sides: bool` memakai parser `bool` bawaan clap (hanya `true`/`false`); kini `FalseyValueParser` seperti `runner::env_flag`. Uji regresi biner `tests/runner_o4.rs::env_serial_sides_diterima_biner` (12 kombinasi env/flag lewat `--fence-check`; gagal sebelum perbaikan, lulus sesudahnya); `cargo test -p karat-difftest` lulus, clippy bersih. Ditemukan saat run `serial` pertama (bagian 4) | selesai | (commit ini) |
-| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: slot `oe` ditunggu (percobaan 1-3 kode 3, lihat Lingkungan); pelengkap oracle hidup `read/` (bagian 4) berjalan | |
+| Pelengkap oracle hidup `read/` `--repeat 3` O4 vs berurutan (bagian 4a): O4 stabil, 0 beda antarputaran, D-4 identik; satu beda antarmode dijelaskan (jejak login oracle hidup); hemat ±10% di `read/` | selesai | (commit ini) |
+| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: slot `oe` ditunggu (percobaan 1-4 kode 3, lihat Lingkungan) | |
 
 ## Pengukuran tahap `rust` vs `e2e-oracle` (G1, `target/ci/history.tsv`)
 
@@ -118,6 +119,38 @@ dan dengan `DIFFTEST_SERIAL_SIDES=1`. Rencana (15 Des, HEAD `f943eed`):
   sisi (OE `LLEN`/`ZCARD`, Karat `<db>|karat:jobs:*`), logout teardown, sesi property.
 - Stabil = setiap skenario memberi status dan langkah gagal yang sama di ketiga putaran dan di kedua mode.
 
+Hasil OE: belum ada (slot `oe` tidak didapat, Lingkungan).
+
+### 4a. Pelengkap: oracle hidup `read/` vs Karat pribadi `--repeat 3` (15 Des)
+
+Selama slot OE penuh, jalur O4 yang boleh terhadap oracle hidup di luar jendela (M5-D21: hanya `read/`, tanpa
+pemulihan, kunci bersama, penjaga counter/seed runner) diuji dengan binary yang sama: `karat-difftest --milestone M4
+--karat-log <log serve+worker> --repeat 3 --only read/` (274 skenario per putaran; tanpa `--property`, karena data
+oracle hidup bisa bergeser oleh agen lain). Karat pribadi 19327 dipulihkan `reset-db` dan dinyalakan baru per mode.
+Ini membuktikan request, login setup, logout teardown, dan atribusi H5 di bawah O4 terhadap oracle sungguhan (nginx,
+gunicorn 2x4), tetapi tidak reset, dbdiff, tunggu antrean, atau sesi property (bagian OE).
+
+| Mode | Waktu dinding | Putaran (badan skenario) | Hasil per putaran | Penjaga counter |
+| --- | --- | --- | --- | --- |
+| O4 (`serentak`, 8.916 langkah serentak), 09.12-09.25 WIB | 776 dtk | 273,9 / 340,1 / 156,1 dtk | 270 lulus, 2 gagal bergerbang, 2 gagal di atas gerbang | 86 entri tetap |
+| `DIFFTEST_SERIAL_SIDES=1` (`berurutan`, 0 langkah serentak), 09.29-09.38 WIB | 584 dtk | 228,1 / 178,5 / 174,3 dtk | sama, kecuali putaran 1: +1 gagal (`read/perm/limited_select_only`) | 86 entri tetap |
+
+- **Stabilitas O4**: 0 skenario berbeda antarputaran; empat kegagalan sama di ketiga putaran dan sama dengan mode
+  berurutan: `read/bench/points` dan `read/bench/points_limited` (`isolation: reset`, `TIDAK-DIJALANKAN` di luar
+  jendela), `read/filter_shape/between_non_ascii` (M5, S23) dan `read/perm/website_shared` langkah 2 (M5, S17). Baris
+  D-4 H5 (5 per putaran) identik antarputaran dan antarmode.
+- **Satu beda antarmode, bukan O4**: `read/perm/limited_select_only` langkah 4 (`reportview.get` User `order_by:
+  last_login desc`) gagal di putaran 1 mode berurutan saja: `user_nonotif` sudah punya `last_login` di oracle hidup
+  (login run O4 sebelumnya, jejak K-M5-11 yang tidak dipulihkan) sedangkan DB Karat baru dipulihkan dari pristine
+  (`last_login` kosong sampai skenario yang login sebagai `user_nonotif` berjalan). Putaran 2-3 lulus. Hanya terjadi di
+  run berurutan terhadap oracle hidup tanpa pemulihan; CI memulihkan oracle.
+- **Waktu (informatif, host bersama)**: run O4 jatuh di jendela beban tinggi (load ±17 saat agen lain membangun;
+  putaran 2 340 dtk), jadi median per skenario tidak bersih (O4 181,6 vs berurutan 177,0 dtk). Minimum per skenario
+  dari tiga putaran (menyaring derau positif): O4 150,5 vs berurutan 166,8 dtk, **hemat ±9,8%**; putaran 3 O4
+  (beban turun) 156,1 vs putaran 3 berurutan 174,3 dtk (±10,4%). Penghematan kecil di `read/` wajar: O4 hanya
+  menyembunyikan waktu jawab sisi Karat (debug, puluhan ms) di balik sisi oracle (ratusan ms per langkah); jalur yang
+  berat di kedua sisi (reset, snapshot dbdiff, login) ada di run OE.
+
 ## Registri
 
 Tidak ada baris `docs/stubs.md` atau `docs/deviations.md` yang berubah (harness; perilaku Karat tidak berubah).
@@ -139,5 +172,9 @@ realtime di bawah perebutan CPU dinilai gerbang flake, K-G2-10).
   slot `oe` dipegang OE S9 dan S14; run terputus batas pemakaian sebelum OE didapat.
 - 15 Des (resume): `ensure_pristine_db karat_m5s27_pristine` cocok `pristine-v5.sums`; `FORCE=1 karat-env.sh` untuk
   `karat_m5s27`. Percobaan `serve` 1 (08.25-08.40 WIB) kode 3: slot dipegang OE S15 dan S14 (sejak 08.23/08.24);
-  percobaan 2 mulai 08.40. Disk root 8,6 GB, `/home` 39 GB bebas; worktree dan target `target/wt-s3b{,-target}` dipakai
-  ulang (tanpa target dir baru).
+  percobaan 2 (08.40-08.55) dan 3 (08.56-09.11) kode 3: slot dipegang OE S14 dan S9 (S9 mengambil slot S15 pukul
+  08.51); percobaan 4 (09.40-09.55) kode 3: slot dipegang OE S9 dan G1-fix, dan pada akhir tunggu `MemAvailable`
+  3.013 MiB di bawah ambang 3.072 MiB. Ambang tidak dilonggarkan; dicatat untuk ORCH (plan bagian 9 "Sumber daya
+  host"). Selama menunggu: pelengkap oracle hidup `read/` (bagian 4a, kunci bersama, penjaga counter 86 entri tetap di
+  kedua run). Disk root 8,6 GB, `/home` 39 GB bebas; worktree dan target `target/wt-s3b{,-target}` dipakai ulang
+  (tanpa target dir baru), worktree dimajukan ke HEAD `f943eed` sebelum build.
