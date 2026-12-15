@@ -18,7 +18,8 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | Skenario `read/customize/helpers` (shared; self-check oracle hidup 24/24 lulus, Karat 501 S-HTTP-02) | selesai | c4022aa |
 | Baris owners.tsv hunk `CONTROLLER_ATTRS` di `crates/karat-desk/src/rest/mod.rs` (ORCH atas kebutuhan S16) | selesai | dbad63b |
 | Endpoint bantu `crates/karat-desk/src/customize.rs` (5 method termasuk `rename_fieldname` DEV-49); controller `crates/karat-doc/src/custom/` (Custom Field, Property Setter, Customize Form `Ported`; DocType Link/Action/State `Plain`); `read/customize/helpers` oracle hidup vs Karat 24/24 lulus | kode masuk; skenario tulis menyusul | 753b969 |
-| Hunk `CONTROLLER_ATTRS` (`Customize Form`, `no_value_attr`) di `rest/mod.rs`; skenario `read/customize/{fetch_doctypes,fetch_errors,perm_limited,meta_merged}` (self-check OE 5/5; OE vs Karat 4/5, `meta_merged` langkah 3 menunggu permintaan P1) | selesai | (commit ini) |
+| Hunk `CONTROLLER_ATTRS` (`Customize Form`, `no_value_attr`) di `rest/mod.rs`; skenario `read/customize/{fetch_doctypes,fetch_errors,perm_limited,meta_merged}` (self-check OE 5/5; OE vs Karat 4/5, `meta_merged` langkah 3 menunggu permintaan P1) | selesai | 6847edc |
+| Skenario `write/customize/add_field_desk` dan `add_field_types` (37 fieldtype, default Data `10%` tersimpan `10%%` seperti upstream, Int `Big Int`); OE vs Karat lulus dengan dbdiff dan skema | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
