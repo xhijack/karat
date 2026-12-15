@@ -4,7 +4,8 @@
 //! - `on_update` (37-38): `frappe.clear_cache(doctype=self.parent)` = [`karat_meta::cache::clear_doctype_cache`]
 //!   (meta Redis, L1 semua proses lewat pesan invalidasi, `reset_metadata_version`; pengulangan sesudah commit dan
 //!   rollback sudah diantre fungsi itu, M5-D11 a). `Meta.set_custom_permissions` membuat Custom DocPerm menggantikan
-//!   DocPerm, jadi proses lain memakai aturan baru begitu meta-nya dibuang.
+//!   DocPerm, jadi proses lain memakai aturan baru begitu meta-nya dibuang. `parent` kosong: `frappe.clear_cache()`
+//!   penuh = [`karat_meta::cache::clear_site_cache`].
 //! - `get_permission_log_options` (40-41): `{"for_doctype": "DocType", "for_document": self.parent}` (Permission
 //!   Log semua field, `reference_type` Custom DocPerm, `reference` nama aturan; [`crate::perm_log`]).
 //! - `update_custom_docperm(docperm, values)` (44-47): [`update_custom_docperm`].
@@ -29,7 +30,7 @@ pub fn register(reg: &mut ControllerRegistry) {
     reg.port(DOCTYPE, Arc::new(CustomDocPermController));
 }
 
-/// `self.parent` sebagai teks (`None` bila kosong atau bukan str).
+/// `self.parent` sebagai teks (`None` bila None atau bukan str; "" tetap `Some("")`, yang dibedakan pemakainya).
 fn parent_of(st: &DocState) -> Option<String> {
     match st.doc.get("parent") {
         Some(Value::Str(s)) => Some(s.clone()),
@@ -72,20 +73,29 @@ impl DocController for CustomDocPermController {
     }
 }
 
-/// `on_update`: `frappe.clear_cache(doctype=self.parent)`.
-async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    match parent_of(st) {
-        Some(parent) => {
-            karat_meta::cache::clear_doctype_cache(ctx, &parent).await?;
-            Ok(())
-        }
-        // `frappe.clear_cache(doctype=None)` dengan `user=None` = `frappe.clear_cache()` penuh. Custom DocPerm tanpa
-        // `parent` hanya bisa dibuat lewat API langsung; tidak ditiru.
-        // STUB S-DOC-12: Custom DocPerm tanpa parent (clear_cache penuh).
-        None => Err(FrappeError::not_implemented(
-            "Custom DocPerm.on_update tanpa parent (frappe.clear_cache penuh)",
-        )),
+/// Argumen `doctype` `frappe.clear_cache(doctype=self.parent)` yang lolos `if doctype:`: str tidak kosong; None, ""
+/// (dan nilai bukan str, yang tidak tersimpan di field Data) berarti cache situs penuh.
+fn clear_cache_doctype(parent: Option<&Value>) -> Option<&str> {
+    match parent {
+        Some(Value::Str(s)) if !s.is_empty() => Some(s.as_str()),
+        _ => None,
     }
+}
+
+/// `on_update`: `frappe.clear_cache(doctype=self.parent)` (`frappe/cache_manager.py:clear_cache` 297: `if doctype:`
+/// cache DocType itu, selain itu dengan `user=None` semua cache situs).
+async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+    match clear_cache_doctype(st.doc.get("parent")) {
+        Some(parent) => {
+            karat_meta::cache::clear_doctype_cache(ctx, parent).await?;
+        }
+        // `parent` None atau "" (Custom DocPerm lewat REST/`frappe.client.insert` tanpa `parent`; oracle menerimanya,
+        // diperiksa di OE 15 Des 2026): `frappe.clear_cache()` penuh = `cache_manager.py:clear_cache` 311-329.
+        None => {
+            karat_meta::cache::clear_site_cache(ctx).await?;
+        }
+    }
+    Ok(())
 }
 
 /// `update_custom_docperm(docperm, values)`: `frappe.get_doc("Custom DocPerm", docperm)`, `update(values)`,
@@ -107,6 +117,17 @@ pub async fn update_custom_docperm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clear_cache_parent_kosong_berarti_penuh() {
+        assert_eq!(
+            clear_cache_doctype(Some(&Value::from("KT Simple"))),
+            Some("KT Simple")
+        );
+        assert_eq!(clear_cache_doctype(Some(&Value::from(""))), None);
+        assert_eq!(clear_cache_doctype(Some(&Value::Null)), None);
+        assert_eq!(clear_cache_doctype(None), None);
+    }
 
     #[test]
     fn terdaftar_sebagai_ported_on_update() {

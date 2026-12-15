@@ -457,8 +457,7 @@ pub fn validate_permissions(
         }
         // validate_permission_for_all_role
         if !env.is_administrator && header.custom {
-            let bad = AUTOMATIC_ROLES.contains(&role.as_str())
-                || env.custom_roles.contains(&role);
+            let bad = AUTOMATIC_ROLES.contains(&role.as_str()) || env.custom_roles.contains(&role);
             if bad {
                 return Err((
                     format!(

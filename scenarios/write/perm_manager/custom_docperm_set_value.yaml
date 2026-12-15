@@ -3,7 +3,7 @@
 # get_permission_log_options for_doctype DocType, for_document parent, reference_type/reference Custom DocPerm).
 # Efek langsung pada meta: user_limited (KT User) mendapat write KT Series sesudah set_value (get_doc_permissions
 # membaca meta yang sudah dibuang). Karat dulu 501 (S-DOC-12 controller Custom DocPerm). reset: menulis Custom
-# DocPerm seed t6jo83rihn dan Permission Log.
+# DocPerm seed t6jo83rihn, Custom DocPerm baru tanpa parent, dan Permission Log.
 name: write/perm_manager/custom_docperm_set_value
 as: Administrator
 milestone: M5
@@ -82,4 +82,47 @@ steps:
       path: /api/method/frappe.client.set_value
       headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
       form: { doctype: Custom DocPerm, name: t6jo83rihn, fieldname: write, value: "1" }
+    expect_same: [status, body]
+
+  # Custom DocPerm tanpa `parent` lewat REST (oracle menerimanya, OE 15 Des 2026): on_update ->
+  # frappe.clear_cache(doctype=None) = frappe.clear_cache() penuh; Permission Log reference_type Custom DocPerm,
+  # reference None (for_document and doc.name), for_document = nama aturan. get_permissions(role=...) memuat baris itu
+  # tanpa linked_doctypes/is_submittable/in_create (get_linked_doctypes(None) -> DoesNotExistError -> continue).
+  - name: insert Custom DocPerm tanpa parent (clear_cache penuh)
+    request:
+      method: POST
+      path: /api/resource/Custom DocPerm
+      headers: { Origin: "${origin}" }
+      json: { role: KT Custom Role, read: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom DocPerm, where: "role = 'KT Custom Role' AND parent IS NULL" }
+      - { table: tabPermission Log, where: "reference_type = 'Custom DocPerm' AND reference IS NULL" }
+
+  - name: insert Custom DocPerm parent string kosong
+    request:
+      method: POST
+      path: /api/resource/Custom DocPerm
+      headers: { Origin: "${origin}" }
+      json: { parent: "", role: KT Custom Role, write: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom DocPerm, where: "role = 'KT Custom Role' AND ifnull(parent, '') = ''", columns: [parent, read, write] }
+      - { table: tabPermission Log, where: "reference_type = 'Custom DocPerm' AND ifnull(reference, '') = ''", columns: [reference, for_doctype, status] }
+
+  - name: get_permissions role KT Custom Role (baris tanpa parent tanpa linked_doctypes)
+    request:
+      method: POST
+      path: /api/method/frappe.core.page.permission_manager.permission_manager.get_permissions
+      headers: { Origin: "${origin}" }
+      form: { role: KT Custom Role }
+    expect_same: [status, body]
+    unordered: ["body.message[*].linked_doctypes"]
+
+  - name: izin user_limited atas KT Series sesudah clear_cache penuh
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_doc_permissions
+      query: { doctype: KT Series, docname: KT-SER-2026-00001 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]

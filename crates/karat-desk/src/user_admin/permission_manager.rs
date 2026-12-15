@@ -553,11 +553,12 @@ pub async fn permissions_for(
                 meta.get("in_create").map_or(Json::Null, Value::to_json),
             );
         } else {
-            // `d.parent` None: `get_linked_doctypes(None)` -> `frappe.get_meta(None)` gagal di upstream; baris
-            // seperti ini tidak terjangkau (filter `parent`/`role` selalu memilih baris ber-parent).
-            return Err(FrappeError::not_implemented(
-                "permission_manager.get_permissions baris tanpa parent",
-            ));
+            // `d.parent` None (Custom DocPerm tanpa `parent`, terpilih lewat `get_permissions(role=...)` ->
+            // `get_all_perms`): `get_linked_doctypes(None)` -> `frappe.get_meta(None)` -> `Meta.load_from_db`
+            // (`frappe.db.get_value("DocType", None, "*")` = None) -> `DoesNotExistError` "DocType None not found",
+            // lalu `clear_last_message()` dan `continue`: baris tanpa kunci tambahan, tanpa pesan (OE 15 Des 2026).
+            out.push(d);
+            continue;
         }
         out.push(d);
     }
