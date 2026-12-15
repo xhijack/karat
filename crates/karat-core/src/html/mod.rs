@@ -22,6 +22,7 @@
 
 pub mod allowlist;
 mod json_py;
+pub mod soup;
 mod unescape;
 
 pub use json_py::{
