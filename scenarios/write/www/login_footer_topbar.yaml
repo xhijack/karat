@@ -6,11 +6,13 @@
 # `top_bar_items` tetap dibangun (dulu D-4 S-WWW-04 di Karat).
 #
 # Menulis Website Settings (Single), jadi `isolation: reset` (M4-D4): hanya di jendela gerbang atau CI, tidak di oracle
-# hidup. `milestone: M5`: menyimpan Website Settings di Karat masih D-4 "simpan Website Settings (controller
-# Python)" (S-DOC-12; padanan K-G2-7 untuk System Settings), jadi langkah 1 gagal 501 di Karat sampai controller itu
-# di-port. Render footer/top bar M4 diuji di luar skenario ini: golden oracle `www::env::tests::
-# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1) dan uji ujung-ke-ujung Karat pribadi
-# (docs/m4/handoff-s14.md bagian "U4a").
+# hidup. `milestone: M5`: controller Website Settings di-port M5 S9 (`website_settings.py:WebsiteSettings.validate`,
+# `on_update` -> `frappe.clear_cache()`). `footer_logo` field Attach Image berisi `/files/logo.png` yang tidak ada di
+# site, jadi `on_update` -> `file/utils.py:attach_files_to_document` gagal insert File, membuang pesannya
+# (`del message_log[messages:]`) dan menulis Error Log "Error Attaching File" (reference Website Settings), lalu simpan
+# tetap 200 (S-DOC-17 dipecah, M5 S9). Error Log MyISAM ditangkap dbdiff W4 dengan aturan DEV-37
+# (`scenarios/write/dbdiff.yaml`). Render footer/top bar juga diuji golden oracle `www::env::tests::
+# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1).
 name: write/www/login_footer_topbar
 milestone: M5
 isolation: reset

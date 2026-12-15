@@ -619,17 +619,51 @@ async fn pindah_folder() {
     assert_d4(&err, "move_file folder (rename_doc File)");
 }
 
-/// `file/attach.rs` (STUB S-DOC-17): insert File untuk field Attach gagal -> upstream `log_error("Error Attaching
-/// File")` lalu simpan tetap berhasil; Karat menolak.
+/// `file/attach.rs` (M5 S9, S-DOC-17 dipecah): insert File untuk field Attach gagal -> `del
+/// frappe.local.message_log[messages:]` lalu `doc.log_error("Error Attaching File")`
+/// (`core/doctype/file/utils.py:attach_files_to_document`), simpan dokumen tetap berhasil. `tabError Log` MyISAM
+/// bertahan lintas rollback, jadi barisnya dihapus di akhir uji.
 #[tokio::test]
 async fn attach_gagal() {
     let mut ctx = db_ctx!();
-    let err = insert_err(
+    let doc = json!({"doctype": "KT Attach", "title": "d4-paths-attach", "attach": "/files/d4-paths-tidak-ada.txt"});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    let messages = ctx.message_log.len();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    let name = st.doc.get("name").cloned().unwrap();
+    let where_ = "FROM `tabError Log` WHERE `reference_doctype` = 'KT Attach' AND `reference_name` = ?";
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        &format!("SELECT `method`, `error` {where_}"),
+        std::slice::from_ref(&name),
+    )
+    .await
+    .unwrap();
+    karat_db::execute(
+        &mut ctx.db,
+        &format!("DELETE {where_}"),
+        std::slice::from_ref(&name),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].get("method"),
+        Some(&Value::from("Error Attaching File"))
+    );
+    assert!(
+        rows[0].get("error").is_some_and(|v| !v.is_null()),
+        "{rows:?}"
+    );
+    // Pesan validasi File dibuang (`del message_log[messages:]`), File tidak tersimpan.
+    assert_eq!(ctx.message_log.len(), messages);
+    let files = count(
         &mut ctx,
-        json!({"doctype": "KT Attach", "title": "d4-paths-attach", "attach": "/files/d4-paths-tidak-ada.txt"}),
+        "SELECT COUNT(*) AS n FROM `tabFile` WHERE `attached_to_doctype` = 'KT Attach' AND `attached_to_name` = ?",
+        std::slice::from_ref(&name),
     )
     .await;
-    assert_d4(&err, "log_error Error Attaching File KT Attach.attach");
+    assert_eq!(files, 0);
 }
 
 /// Hapus baris konfigurasi uji (commit).

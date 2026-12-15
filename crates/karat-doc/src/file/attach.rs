@@ -126,7 +126,7 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
         }
         let mut values = IndexMap::new();
         values.insert("file_url".to_owned(), Value::Str(url));
-        values.insert("attached_to_name".to_owned(), docname);
+        values.insert("attached_to_name".to_owned(), docname.clone());
         values.insert(
             "attached_to_doctype".to_owned(),
             Value::Str(doctype.clone()),
@@ -138,16 +138,30 @@ pub async fn attach_files_to_document(ctx: &mut Ctx, st: &DocState) -> FrappeRes
         values.insert("folder".to_owned(), Value::from("Home/Attachments"));
         let mut file = DocState::from_values(ctx, "File", values).await?;
         file.flags.ignore_permissions = true;
+        let messages = ctx.message_log.len();
         match Box::pin(crate::lifecycle::insert(ctx, &mut file)).await {
             Ok(()) => {}
+            // D-4 dari dalam insert tetap fail-closed (bukan galat upstream).
             Err(e) if e.exc == ExcType::NotImplementedError => return Err(e),
             Err(e) => {
-                // STUB S-DOC-17: `except Exception: doc.log_error("Error Attaching File")` menulis Error Log berisi
-                // traceback Python lalu simpan dokumen tetap berhasil; Karat menolak (D-4).
-                return Err(FrappeError::not_implemented(format!(
-                    "log_error Error Attaching File {doctype}.{fieldname}: {}",
-                    e.message
-                )));
+                // STUB S-DOC-17: tanda sinkron registri saja. Lokasi ini menunggu agen gerbang G2 mencabutnya dari
+                // baris multi-tahap S-DOC-17 (M5-D22 a, handoff-s09 bagian "Registri"); cabangnya sudah nyata.
+                // M5 S9 (S-DOC-17 dipecah): `except Exception: del frappe.local.message_log[messages:];
+                // doc.log_error("Error Attaching File")` (`model/document.py:Document.log_error` ->
+                // `frappe.log_error(title, reference_doctype, reference_name)`), lalu simpan dokumen tetap berhasil.
+                ctx.message_log.truncate(messages);
+                let reference_name = pyval::cstr(&docname);
+                crate::error_log::log_error_with(
+                    ctx,
+                    crate::error_log::LogErrorArgs {
+                        title: Some("Error Attaching File"),
+                        reference_doctype: Some(doctype.as_str()),
+                        reference_name: (!docname.is_null()).then_some(reference_name.as_str()),
+                        exc: Some(&e),
+                        ..Default::default()
+                    },
+                )
+                .await?;
             }
         }
     }
