@@ -2,8 +2,9 @@
 
 S13 mengerjakan validasi meta DocType dan prasyaratnya ([plan.md](plan.md) bagian 3.2 S13, FR-DESK-8 prasyarat, dipakai
 ulang M6 FR-DESK-10): `crates/karat-doc/src/doctype_validate.rs` (port `core/doctype/doctype/doctype.py`:
-`validate_fields_for_doctype`, `validate_fields` 30 pemeriksaan dengan pesan persis, `validate_links_table_fieldnames`,
-`validate_series`, `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`,
+`validate_fields_for_doctype`, `validate_fields` 31 pemeriksaan yang dipanggil upstream (plan: 30) dengan pesan
+persis, `validate_links_table_fieldnames`, `validate_series`, `validate_autoincrement_autoname`,
+`validate_decimal_length`, `check_email_append_to`,
 `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts`), predikat Unicode CPython di
 `crates/karat-core/src/pystr.rs` (`py_isalpha`, `py_isdigit`, `py_isalnum`, `py_word_char`) dari tabel yang
 dibangkitkan `oracle/scripts/gen_unicode_tables.py` ke `crates/karat-core/data/`, dan manifest atribut kelas `dir()`
@@ -20,8 +21,9 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
 | Manifest `dir()` per controller: `oracle/scripts/gen_core_controllers.py` diperluas (kunci `dir_base` Document lengkap 9 property + 183 callable dan delta NestedSet; per DocType `dir_delta`, `dir_init_attrs`, `dir_error`) dan kini dijalankan di container sandbox `--network none` (meng-import modul controller tanpa DB); `crates/karat-doc/data/core_controllers.v16.63.1.json` dibangkitkan ulang (kunci lama per DocType identik dengan manifest sebelumnya; 1 `dir_error`: Connected App `import: RuntimeError`); `tests/core_controllers.rs` 12 lulus | selesai | `2252879` |
 | Manifest `dir()` lengkap: `gen_core_controllers.py` mengisi `frappe.local.conf` kosong sebelum meng-import modul controller (Connected App membaca `frappe.conf.developer_mode` saat di-import, `integrations/doctype/connected_app/connected_app.py`); manifest dibangkitkan ulang (beda hanya Connected App: `dir_error` `import: RuntimeError` -> null, `dir_delta` 10 callable), kini 0 `dir_error`; `tests/core_controllers.rs` 12 lulus, `karat-doc --lib` 272 lulus | selesai | `c9968f3` |
 | `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | selesai (uji DB vs oracle: baris berikut) | `1143416` |
-| Uji DB vs oracle (OE): `kasus_sama_dengan_oracle_db` (116 kasus `CASES`: 72 mutasi meta/field/links untuk `validate_links_table_fieldnames` + `validate_fields`, 10 `validate_series`, 7 `validate_autoincrement_autoname` (2 lewat dokumen Customize Form), 19 `check_fieldname_conflicts` termasuk Connected App, 3 `validate_decimal_length`, 5 `check_email_append_to`; hasil oracle: 41 lulus, 47 `ValidationError`, 10 `InvalidFieldNameError`, 18 kelas lain termasuk `IndexError`/`TypeError`/`AttributeError` Python) dan `semua_doctype_sama_dengan_oracle_db` (`validate_fields_for_doctype` atas 383 DocType snapshot v5; di oracle hanya Automation Action memberi toast `Invalid Data Field`, Data Import Value Mapping `HiddenAndMandatoryWithoutDefaultError`, Flow Provider `NonUniqueError`); kelas, `str(e)`, dan `message_log` sama persis dengan konstanta `ORACLE` (keluaran OE 15 Des 13.20-13.30 WIB, frappe 16.63.1, dua run identik); mutasi satu pesan dan satu nama DocType di `ORACLE` membuat kedua uji gagal | selesai | (commit ini) |
-| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | draf; hasil OE dan cara uji final di commit uji DB | `6abe36a`, `ab79de1`, (commit ini) |
+| Uji DB vs oracle (OE): `kasus_sama_dengan_oracle_db` (116 kasus `CASES`: 72 mutasi meta/field/links untuk `validate_links_table_fieldnames` + `validate_fields`, 10 `validate_series`, 7 `validate_autoincrement_autoname` (2 lewat dokumen Customize Form), 19 `check_fieldname_conflicts` termasuk Connected App, 3 `validate_decimal_length`, 5 `check_email_append_to`; hasil oracle: 41 lulus, 47 `ValidationError`, 10 `InvalidFieldNameError`, 18 kelas lain termasuk `IndexError`/`TypeError`/`AttributeError` Python) dan `semua_doctype_sama_dengan_oracle_db` (`validate_fields_for_doctype` atas 383 DocType snapshot v5; di oracle hanya Automation Action memberi toast `Invalid Data Field`, Data Import Value Mapping `HiddenAndMandatoryWithoutDefaultError`, Flow Provider `NonUniqueError`); kelas, `str(e)`, dan `message_log` sama persis dengan konstanta `ORACLE` (keluaran OE 15 Des 13.19-13.31 WIB, frappe 16.63.1, dua run identik); mutasi satu pesan dan satu nama DocType di `ORACLE` membuat kedua uji gagal | selesai | `16db027` |
+| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | selesai | `6abe36a`, `ab79de1`, `16db027`, (commit ini) |
+| Cek akhir di HEAD `16db027` (worktree bersih tanpa perubahan belum di-commit tahap lain): `make check` hijau (1734 lulus, 0 gagal, 3 ignored; 8 menit), `cargo deny check` ok (advisories, bans, licenses, sources), `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` 13 lulus, `KARAT_TEST_SITES` (`karat_m5s13`, snapshot v5) `cargo test -p karat-doc --lib doctype_validate` 30 lulus dan `karat-core --lib pystr` 9 lulus; syarat selesai plan 3.2 S13 terpenuhi (uji per pemeriksaan dengan pesan persis, tabel Unicode = CPython, manifest baru lolos `tests/core_controllers.rs`); pembersihan (bagian Lingkungan) | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain, ORCH, dan G2
 
@@ -30,12 +32,16 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
    untuk semua nama. `doctype_validate::check_illegal_characters` memanggil `karat_db::schema::validate_column_name`,
    jadi ikut benar tanpa perubahan S13.
 2. **G2 (K-M5-27, konsolidasi tabel Unicode)**: tabel S13 (`crates/karat-core/data/unicode_tables.rs`: ALPHA, DECIMAL,
-   DIGIT, NUMERIC; Python 3.14.8, Unicode 16.0.0) hanya predikat `str.is*`. `crates/karat-zxcvbn/data/unicode.json`
-   (S6; kunci `decimal`, `space`, `assigned`) dan tabel casing G1D-1 (G1-fix) memuat pemetaan huruf besar/kecil yang
-   tidak ada di tabel S13. Yang bisa digantikan hanya `decimal` (sama-sama `str.isdecimal`, Unicode 16.0.0); `space`
-   sudah dipenuhi `karat_core::pystr::is_py_space`; casing dan `assigned` tidak. Usul: bila G2 mau satu sumber, tabel
-   casing G1-fix dipindah ke `crates/karat-core/data/unicode_*` dengan generator S13 diperluas (path S13), bukan
-   sebaliknya. S13 tidak menyentuh `crates/karat-zxcvbn`.
+   DIGIT, NUMERIC; Python 3.14.8, Unicode 16.0.0) hanya predikat `str.is*` (himpunan code point, tanpa nilai).
+   Keadaan `karat-zxcvbn` sesudah G1-fix `c881f0f`: `data/unicode.json` berkunci `decimal` dan `space` (`assigned`
+   dibuang), `data/unicode_case.json` berkunci `lower`, `upper`, `case_ignorable`, `cased`, `lower_map` (dibangkitkan
+   `scripts/gen-zxcvbn-data.sh` dari CPython image oracle). Diperiksa 15 Des: himpunan `decimal` zxcvbn (76 entri
+   `[awal, akhir, nilai_awal]`) sama persis dengan DECIMAL S13 (71 rentang tergabung; keduanya 760 code point), tetapi
+   zxcvbn butuh nilai digit (`int(c)`) yang tidak dimuat tabel S13; `space` sudah dipenuhi
+   `karat_core::pystr::is_py_space`; tabel casing tidak punya padanan di S13. Jadi tabel S13 **tidak bisa langsung
+   menggantikan** tabel G1-fix. Usul untuk G2 bila ingin satu sumber: generator S13 (`oracle/scripts/
+   gen_unicode_tables.py`, path S13) diperluas dengan nilai digit dan tabel casing, lalu `karat-zxcvbn` memakai
+   `karat_core::pystr`; bukan sebaliknya. S13 tidak menyentuh `crates/karat-zxcvbn`.
 3. **ORCH (interfaces.md bagian 11)**: catat nama aditif S13 dari bagian 1 di bawah (signature terkunci tidak berubah).
 4. **ORCH/G2 (THIRD_PARTY_NOTICES.md)**: lihat bagian Notice.
 5. **S16**: pemakaian per pemanggil upstream di bagian 1; `Fail::into_error(ctx)` untuk fungsi murni
@@ -316,6 +322,12 @@ terbangkit 229 baris, generator Unicode 99 baris.
   `karat-oracle:v16.63.1` (tanpa DB, 17 detik), seperti docstring generator.
 - Worktree tahap `target/wt-s13` (target dir sendiri ±7,5 GB) dipakai untuk build dan uji tanpa perubahan belum
   di-commit tahap lain; working tree utama dan worktree diselaraskan dengan menyalin berkas S13.
+- Pembersihan 15 Des ±13.55 WIB: `DROP DATABASE karat_m5s13`, `DROP USER 'karat_m5s13'@'%'` dan `@'10.0.2.1'`,
+  `rm -rf var/sites-karat_m5s13`, `flush_karat_redis karat_m5s13` (8 kunci), OE `down --drop` (DB `karat_m5s13_oe`,
+  user-nya, dan `target/oe/s13` terhapus; slot `oe` dilepas), `git worktree remove --force target/wt-s13` (beserta
+  target dir ±7,5 GB; `/home` bebas 25 GB sesudahnya). Tidak ada `karat serve`, worker, atau salinan binary S13 yang
+  tersisa; tidak ada dokumen e2e-/research-m5- di oracle hidup (oracle hidup tidak dipakai S13). Berkas kecil di scratch
+  `m5-s13/` (skrip verifikasi, keluaran OE `oracle_vf2.json`) dibiarkan untuk G2.
 - Pengamatan (bukan milik S13, tidak disentuh): container `jolly_goldwasser` (image oracle, `--network none`, `bash -c
   'cd sites && ../env/bin/python -I -'`, dibuat 15 Des 09.32 WIB, bersamaan dengan berkas scratch G1-fix
   `json_fixtures.cur.json`) masih hidup 13.20 WIB dengan proses python 99% CPU selama ±3 jam 44 menit; dilaporkan ke
