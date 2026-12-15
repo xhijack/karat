@@ -383,13 +383,61 @@ pub struct SjtRow {
 }
 
 /// Keadaan site yang dibaca setiap tick.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SiteSnapshot {
     /// `System Settings.enable_scheduler` dari `tabSingles`.
     pub enable_scheduler: bool,
     /// `System Settings.time_zone` (`get_system_timezone`: kosong = Asia/Kolkata).
     pub time_zone: Option<String>,
     pub jobs: Vec<SjtRow>,
+    /// Masukan `schedule_jobs_based_on_activity` (hanya dibaca bila `dormant_days` > 0).
+    pub activity: Activity,
+}
+
+/// Domain Frappe Cloud (`utils/frappecloud.py:FRAPPE_CLOUD_DOMAINS`).
+pub const FRAPPE_CLOUD_DOMAINS: [&str; 4] =
+    ["frappe.cloud", "erpnext.com", "frappehr.com", "frappe.dev"];
+
+/// Masukan `utils/scheduler.py:schedule_jobs_based_on_activity` dari DB.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Activity {
+    /// `cint(System Settings.dormant_days)`.
+    pub dormant_days: i64,
+    /// `User.last_active` terbaru (`get_value("User", {}, "last_active", order_by="last_active desc")`).
+    pub last_active: Option<PrimitiveDateTime>,
+    /// `Scheduled Job Log.creation` terbaru (`_get_last_creation_timestamp`).
+    pub last_job_log: Option<PrimitiveDateTime>,
+}
+
+/// `utils/scheduler.py:schedule_jobs_based_on_activity` + `is_dormant`: `false` = site dorman yang sudah menjalankan
+/// job dalam 24 jam terakhir, jadi tick ini tidak meng-enqueue apa pun. `is_dormant` hanya berlaku di site berdomain
+/// Frappe Cloud (`on_frappecloud`) tanpa `developer_mode`. `now_local` = `now_datetime()` zona sistem. Cache
+/// `@redis_cache(ttl=3600)` `is_dormant` tidak ditiru (dibaca setiap tick; ambangnya dalam hari).
+pub fn schedule_based_on_activity(
+    site: &str,
+    conf: &SiteConfig,
+    act: &Activity,
+    now_local: PrimitiveDateTime,
+) -> bool {
+    let on_frappecloud = FRAPPE_CLOUD_DOMAINS.iter().any(|d| site.ends_with(d));
+    if conf.truthy("developer_mode") || !on_frappecloud {
+        return true;
+    }
+    let threshold = act.dormant_days.saturating_mul(86400);
+    if threshold == 0 {
+        return true;
+    }
+    let dormant = match act.last_active {
+        None => true,
+        Some(t) => (now_local - t).whole_seconds() >= threshold,
+    };
+    if !dormant {
+        return true;
+    }
+    match act.last_job_log {
+        None => true,
+        Some(t) => (now_local - t).whole_seconds() >= 86400,
+    }
 }
 
 /// Alasan site tidak aktif (`is_scheduler_inactive`), `None` = aktif. `conf` = config site yang dibaca ulang.
@@ -615,6 +663,11 @@ impl Engine {
         };
         let tz_offset_s =
             (now_local.assume_utc() - now_utc.replace_offset(time::UtcOffset::UTC)).whole_seconds();
+        if !schedule_based_on_activity(site, conf, &snap.activity, now_local) {
+            tracing::debug!(target: "scheduler", site = %site, "site dorman sudah menjalankan job dalam 24 jam");
+            out.inactive = Some("dormant");
+            return out;
+        }
         let interval = conf.get("scheduler_interval").cloned();
         self.shuffler.shuffle(&mut snap.jobs);
         for row in &snap.jobs {
@@ -770,16 +823,20 @@ fn abort(out: &mut SiteTick, site: &str, err: String) {
 pub async fn load_snapshot(pool: &sqlx::MySqlPool) -> Result<SiteSnapshot, sqlx::Error> {
     let singles: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT `field`, `value` FROM `tabSingles` WHERE `doctype` = 'System Settings' \
-         AND `field` IN ('enable_scheduler', 'time_zone')",
+         AND `field` IN ('enable_scheduler', 'time_zone', 'dormant_days')",
     )
     .fetch_all(pool)
     .await?;
     let mut enable = false;
     let mut tz = None;
+    let mut dormant_days = 0;
     for (field, value) in singles {
         match field.as_str() {
             "enable_scheduler" => {
                 enable = value.as_deref().map_or(0, karat_core::pystr::cint_str) != 0;
+            }
+            "dormant_days" => {
+                dormant_days = value.as_deref().map_or(0, karat_core::pystr::cint_str)
             }
             "time_zone" => tz = value,
             _ => {}
@@ -812,10 +869,30 @@ pub async fn load_snapshot(pool: &sqlx::MySqlPool) -> Result<SiteSnapshot, sqlx:
             },
         )
         .collect();
+    let mut activity = Activity {
+        dormant_days,
+        ..Activity::default()
+    };
+    if dormant_days != 0 {
+        // `is_dormant`/`_get_last_creation_timestamp`: hanya relevan di site Frappe Cloud, dibaca bila ambang ada.
+        let last: Option<(Option<PrimitiveDateTime>,)> = sqlx::query_as(
+            "SELECT `last_active` FROM `tabUser` ORDER BY `last_active` DESC LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await?;
+        activity.last_active = last.and_then(|(t,)| t);
+        let log: Option<(Option<PrimitiveDateTime>,)> = sqlx::query_as(
+            "SELECT `creation` FROM `tabScheduled Job Log` ORDER BY `creation` DESC LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await?;
+        activity.last_job_log = log.and_then(|(t,)| t);
+    }
     Ok(SiteSnapshot {
         enable_scheduler: enable,
         time_zone: tz,
         jobs,
+        activity,
     })
 }
 
@@ -1096,11 +1173,102 @@ mod tests {
     }
 
     #[test]
+    fn site_dorman_hanya_di_domain_frappe_cloud() {
+        let conf = |v: Json| SiteConfig(serde_json::from_value(v).unwrap());
+        let t = |s: &str| {
+            PrimitiveDateTime::parse(
+                s,
+                time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]"),
+            )
+            .unwrap()
+        };
+        let now = t("2026-12-15 12:00:00");
+        let dorman = Activity {
+            dormant_days: 4,
+            last_active: Some(t("2026-12-01 00:00:00")),
+            last_job_log: Some(t("2026-12-15 01:00:00")),
+        };
+        let none = conf(serde_json::json!({}));
+        // Bukan domain Frappe Cloud atau developer_mode: selalu dijadwalkan.
+        assert!(schedule_based_on_activity(
+            "karat.localhost",
+            &none,
+            &dorman,
+            now
+        ));
+        assert!(schedule_based_on_activity(
+            "a.frappe.cloud",
+            &conf(serde_json::json!({"developer_mode": 1})),
+            &dorman,
+            now
+        ));
+        // Dorman dan job terakhir < 24 jam: tidak dijadwalkan.
+        assert!(!schedule_based_on_activity(
+            "a.frappe.cloud",
+            &none,
+            &dorman,
+            now
+        ));
+        // Job terakhir >= 24 jam, atau belum ada: dijadwalkan.
+        let lama = Activity {
+            last_job_log: Some(t("2026-12-14 12:00:00")),
+            ..dorman.clone()
+        };
+        assert!(schedule_based_on_activity(
+            "a.erpnext.com",
+            &none,
+            &lama,
+            now
+        ));
+        let kosong = Activity {
+            last_job_log: None,
+            ..dorman.clone()
+        };
+        assert!(schedule_based_on_activity(
+            "a.frappe.dev",
+            &none,
+            &kosong,
+            now
+        ));
+        // Aktif (last_active dalam ambang) atau ambang 0: dijadwalkan.
+        let aktif = Activity {
+            last_active: Some(t("2026-12-14 00:00:00")),
+            ..dorman.clone()
+        };
+        assert!(schedule_based_on_activity(
+            "a.frappehr.com",
+            &none,
+            &aktif,
+            now
+        ));
+        let nol = Activity {
+            dormant_days: 0,
+            ..dorman.clone()
+        };
+        assert!(schedule_based_on_activity(
+            "a.frappe.cloud",
+            &none,
+            &nol,
+            now
+        ));
+        // last_active kosong = dorman.
+        let tanpa_user = Activity {
+            last_active: None,
+            ..dorman
+        };
+        assert!(!schedule_based_on_activity(
+            "a.frappe.cloud",
+            &none,
+            &tanpa_user,
+            now
+        ));
+    }
+
+    #[test]
     fn inactive_menurut_urutan_upstream() {
         let snap = SiteSnapshot {
             enable_scheduler: true,
-            time_zone: None,
-            jobs: vec![],
+            ..SiteSnapshot::default()
         };
         let conf = |v: Json| SiteConfig(serde_json::from_value(v).unwrap());
         assert_eq!(inactive_reason(&conf(serde_json::json!({})), &snap), None);
@@ -1205,6 +1373,7 @@ mod tests {
                     enable_scheduler: true,
                     time_zone: Some("UTC".into()),
                     jobs: self.rows.clone(),
+                    activity: Activity::default(),
                 }
             }
 
