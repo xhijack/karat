@@ -107,3 +107,5 @@ Harapan: self-check 5 PASS dan 4 PASS; oracle vs Karat `remove_attach_non_str` 3
   container atau slot yang tertinggal). OE G1-fix-b: `SANDBOX_STAGE=g1`, `SANDBOX_DB=karat_m5g12_oe` (pola
   `karat_m5g[0-9]{2}_oe` skrip; `karat_m5g1b_oe` ditolak), `SANDBOX_WORK=target/oe/g1b`,
   `SANDBOX_KARAT_SITES=var/sites-karat_m5g1b`, port 19793/19893/19993.
+- Pembersihan: `rm -rf` direktori scratch tahap `/tmp/claude-1001/s/655688306844/scratchpad/m5-g1b` (169 MB di disk root:
+  salinan biner `karat` dan `karat-difftest`, log run) ditolak izin sesi; tindakan manual user (hapus direktori itu).
