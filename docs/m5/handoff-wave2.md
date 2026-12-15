@@ -12,9 +12,9 @@ adversarial G2 dan regenerasi `owners.tsv` dijalankan orchestrator sesudah dokum
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty` | berjalan | |
-| (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh`, self-test harness `--repeat 2`, permintaan handoff ke G2 | belum | |
-| (2) Jendela `G2-wave2` | belum | |
+| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty` | selesai 18.13: HEAD `06a6872` bersih, tanpa proses tahap atau container `karat-m5-*`, tanpa `.dirty`/`.window`; 24 kunci Redis bocor `karat_test_s11mm_*`/`karat_test_s11sjt_*` (`defaults::*`, uji DB S11) dihapus; prune awal: target 8,3 GB tetap, `/` 10 GB bebas | |
+| (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, `test-cost.sh`, self-test harness `--repeat 2`, permintaan handoff ke G2 | sebagian: `make check` rc 0 (1757 lulus, 0 gagal, 3 diabaikan, 5m43s), `cargo deny` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/0, `res-lock --self-test` 40/0, `commit-own-test` 495/0, `test-cost.sh` 66/0, `ci-stats --self-test` 0 gagal, `check-m4-docs` LULUS; `scripts/ci.sh rust` `20261215T113448Z` (`d80d718`) GAGAL di `stub_registry` (penanda STUB di komentar uji G2), diperbaiki `b99a3d1`; run ulang `20261215T113903Z` (`b99a3d1`) LULUS (`rust` ok 252 dtk, `check-m4-docs` final LULUS); self-test harness `--repeat 2` di jendela | `d2446cc`, `f66dcc9`, `d80d718`, `b99a3d1` |
+| (2) Jendela `G2-wave2` | berjalan (bagian "Progres jendela") | |
 | (3) Notice dan baris registri multi-tahap, "Upstream map" | belum | |
 | (4) `interfaces.md` dicocokkan dengan HEAD | belum | |
 | (5) Butir unchecked review G1 (review-g1.md 4.3) | belum | |
