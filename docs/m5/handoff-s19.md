@@ -14,7 +14,8 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff (bagian Progres) | selesai | (commit ini) |
+| Kerangka handoff (bagian Progres) | selesai | 070181e |
+| Subset markdown2 2.5.5 dan `frappe.utils.markdown` (`crates/karat-core/src/markdown/`: paragraf, hard break, judul ATX + `header-ids`, daftar rapat, code span, `&`, emphasis GFM port penuh `GFMItalicAndBoldProcessor`; di luar subset `MarkdownError::Unsupported` -> D-4 S-DESK-09), generator `oracle/scripts/gen_markdown2_corpus.py` (container sekali pakai image oracle), korpus 348 kasus `crates/karat-core/tests/data/markdown2_corpus.jsonl`: `md_to_html` cocok 249, `frappe.utils.markdown` atas isi tersimpan cocok 270, 0 beda, sisanya D-4 (uji `markdown::corpus_tests`) | selesai (baris S-DESK-09 menyusul bersama pemakai docinfo) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 

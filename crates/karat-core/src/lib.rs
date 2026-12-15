@@ -15,6 +15,7 @@ pub mod extensions;
 pub mod html;
 pub mod jobs;
 pub mod json;
+pub mod markdown;
 pub mod messages;
 pub mod meta;
 pub mod model;

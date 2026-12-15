@@ -1,0 +1,349 @@
+"""Pembangkit korpus emas markdown2 2.5.5 dan `frappe.utils.markdown` untuk Karat (FR-DESK-7, S-DESK-09,
+docs/m5/plan.md bagian 3.2 S19, timeline.md 2.5).
+
+Komputasi murni (tanpa site, tanpa DB, tanpa jaringan), jadi dijalankan di container sekali pakai dari image oracle
+terpatok, bukan di container oracle hidup (plan bagian 9 "Oracle, Redis, port, DB, disk, docker"):
+
+    docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
+      karat-oracle:v16.63.1 -I - < oracle/scripts/gen_markdown2_corpus.py \
+      > crates/karat-core/tests/data/markdown2_corpus.jsonl
+
+Jalur upstream yang ditiru `crates/karat-core/src/markdown/`:
+
+- `frappe/utils/data.py:md_to_html(text)` = `markdown2.markdown(text or "", extras={fenced-code-blocks, tables,
+  header-ids, toc, highlightjs-lang, html-classes {table, img}})`;
+- `frappe/utils/__init__.py:markdown(text, sanitize=True, linkify=True)`: `is_html` dan penanda `<!-- markdown -->`,
+  lalu `sanitize_html(html, linkify=True)`;
+- `frappe/core/doctype/comment/comment.py:Comment.validate`: isi tersimpan = `sanitize_html(content,
+  always_sanitize=True, disallowed_tags=["form", "input", "button"])`. docinfo (`frappe/desk/form/load.py:
+  add_comments`) memanggil `frappe.utils.markdown` atas isi tersimpan itu.
+
+Setiap baris JSON: `text` (masukan), `md` (`md_to_html(text)`, string atau null), `stored` (isi tersimpan), `docinfo`
+(`frappe.utils.markdown(stored)`). Kasus tetap ditulis tangan (timeline.md 2.5 dan sintaks di dalam serta di luar subset
+Karat); kasus kombinasi dibangkitkan dengan benih tetap supaya korpus bisa dibangkitkan ulang identik.
+"""
+
+import json
+import random
+import sys
+
+from frappe.utils import markdown as frappe_markdown
+from frappe.utils.data import md_to_html
+from frappe.utils.html_utils import sanitize_html
+
+SEED = 0x519D0C2
+DISALLOWED = ["form", "input", "button"]
+
+FIXED = [
+    # timeline.md 2.5 (korpus riset md.py, 13 Des 2026)
+    "halo",
+    "halo dunia\nbaris dua",
+    "a\n\nb",
+    "a  \nb",
+    "*miring* **tebal** `kode`",
+    "# judul",
+    "- satu\n- dua",
+    "x_y_z dan snake_case",
+    "a < b & c",
+    "http://example.com",
+    "<p>sudah html</p>",
+    "teks <!-- markdown --> lagi",
+    "",
+    "    indent kode",
+    "> kutip",
+    "[tautan](http://a.b)",
+    "a\tb",
+    "baris1\r\nbaris2",
+    "<b>x</b> *y*",
+    # fixture v5 kt5-cmt-markdown dan kt5-cmt-published
+    "## Judul komentar\n\nParagraf *miring* dan **tebal**.\n\n- butir satu\n- butir dua",
+    "Komentar terbit kt5",
+    # paragraf dan baris
+    "satu kalimat saja.",
+    "dua\nbaris",
+    "tiga\nbaris\nteks",
+    "para satu\n\npara dua\n\npara tiga",
+    "para satu\n\n\n\npara dua",
+    "\n\nawal kosong",
+    "akhir kosong\n\n\n",
+    "spasi akhir   ",
+    "  spasi awal",
+    "   tiga spasi awal",
+    "baris  \nbreak  \nlagi",
+    "baris   \ntiga spasi",
+    "baris \nsatu spasi",
+    "a\r\rb",
+    "a\rb",
+    "tab\tdi\ttengah",
+    "\ttab awal",
+    "teks dengan    banyak   spasi",
+    "unicode: café naïve ümlaut",
+    "emoji 🎉 dan 日本語",
+    "angka 1. bukan daftar",
+    "teks\n1. setelah teks",
+    "teks\n- setelah teks",
+    "100% benar",
+    "a & b",
+    "a &amp; b",
+    "&copy; 2026",
+    "&#169; &#xA9;",
+    "& sendiri",
+    "AT&T",
+    "a&b;c",
+    "tanya? seru! titik.",
+    "kurung (biasa) dan {kurawal}",
+    "tanda $ dan ^ dan ~",
+    "garis - tengah",
+    "garis -- dua",
+    "plus + tanda",
+    "pagar # tengah",
+    "titik dua: nilai",
+    "kutip \"ganda\" dan 'tunggal'",
+    "garis miring / dan |",
+    # header ATX
+    "# satu",
+    "## dua",
+    "### tiga",
+    "#### empat",
+    "##### lima",
+    "###### enam",
+    "####### tujuh",
+    "#tanpa spasi",
+    "# judul #",
+    "# judul ##",
+    "# judul#",
+    "#   banyak spasi",
+    "# Judul Dengan Huruf Besar",
+    "# judul: dengan tanda!",
+    "# judul\n\nparagraf",
+    "# judul\nparagraf langsung",
+    "paragraf\n# judul langsung",
+    "# judul\n# judul",
+    "# satu\n\n## dua\n\n### tiga",
+    "# café",
+    "# 日本",
+    "# *miring* judul",
+    "# a_b_c",
+    "#",
+    "##",
+    "# ",
+    "# #",
+    "#hashtag di awal",
+    "teks #hashtag",
+    # setext dan hr
+    "judul\n=====",
+    "judul\n-----",
+    "judul\n=",
+    "---",
+    "***",
+    "___",
+    "* * *",
+    "- - -",
+    "a\n\n---\n\nb",
+    # emphasis
+    "*a*",
+    "_a_",
+    "**a**",
+    "__a__",
+    "***a***",
+    "___a___",
+    "*a* *b*",
+    "**a** **b**",
+    "*a **b** c*",
+    "**a *b* c**",
+    "*tidak tertutup",
+    "**tidak tertutup",
+    "tidak *tertutup",
+    "a * b * c",
+    "a*b*c",
+    "a**b**c",
+    "a_b_c",
+    "a__b__c",
+    "snake_case_name",
+    "_awal",
+    "akhir_",
+    "*  spasi*",
+    "* spasi*",
+    "*spasi *",
+    "**a*",
+    "*a**",
+    "*a*b*",
+    "**strong***em*",
+    "*(**foo**)*",
+    "_*campur*_",
+    "*_campur_*",
+    "**multi\nbaris**",
+    "*miring\nbaris*",
+    "2 * 3 * 4",
+    "2*3*4",
+    "*,koma*",
+    "*a*.",
+    "(*a*)",
+    "\"*a*\"",
+    "*a*b",
+    "a*b*",
+    "_a_b",
+    "a_b_",
+    "__init__",
+    "kata_kata_kata",
+    "**bold**text",
+    "text**bold**",
+    "*1*",
+    "*é*",
+    # code span
+    "`kode`",
+    "``kode ` dalam``",
+    "a `b` c",
+    "`*bukan miring*`",
+    "`a & b`",
+    "`<tag>`",
+    "`belum tertutup",
+    # fenced code
+    "```\nkode\n```",
+    "```python\nprint(1)\n```",
+    "~~~\nkode\n~~~",
+    "teks\n```\nkode\n```",
+    # list
+    "- a",
+    "* a",
+    "+ a",
+    "- a\n- b\n- c",
+    "* a\n* b",
+    "+ a\n+ b",
+    "- a\n* b",
+    "1. a",
+    "1. a\n2. b",
+    "2. a\n3. b",
+    "1. a\n1. b\n1. c",
+    "10. sepuluh",
+    "- a\n\n- b",
+    "- a\n\nparagraf",
+    "paragraf\n\n- a\n- b",
+    "- a\n  lanjut",
+    "- a\nlanjut malas",
+    "- a\n    - anak",
+    "- *miring*\n- **tebal**",
+    "- a_b_c",
+    "1. a\n- b",
+    "- a\n1. b",
+    "-tanpa spasi",
+    "1.tanpa spasi",
+    "- ",
+    "-",
+    "- - x",
+    "* * x",
+    "- [ ] tugas",
+    "- [x] selesai",
+    "- `kode`",
+    "- a & b",
+    "- # bukan judul",
+    # blockquote, kode indent, tabel, tautan, gambar, html, escape
+    "> a\n> b",
+    ">kutip",
+    "    kode\n    lagi",
+    "        dalam",
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "a | b",
+    "[a](http://x.y \"judul\")",
+    "[a][1]\n\n[1]: http://x.y",
+    "![alt](http://x.y/g.png)",
+    "<http://x.y>",
+    "<a@b.c>",
+    "<div>blok</div>",
+    "<span>inline</span> teks",
+    "teks <br> teks",
+    "\\*bukan miring\\*",
+    "\\# bukan judul",
+    "a\\\\b",
+    "\\_x\\_",
+    "<script>alert(1)</script>",
+    "<!-- markdown -->**tebal**",
+    "<!-- markdown -->\n# judul",
+    "teks dengan <!-- komentar -->",
+    "<p>a</p><!-- markdown -->",
+    "{\"a\": 1}",
+    "[1, 2]",
+    "null",
+    "123",
+    "true",
+    "<div class=\"ql-editor read-mode\"><p>komentar Quill</p></div>",
+    "<div class=\"ql-editor read-mode\"><p>Halo <span class=\"mention\" data-id=\"user_limited@example.com\" data-value=\"User Terbatas\" data-denotation-char=\"@\">@User Terbatas</span></p></div>",
+    "<p><img src=\"x\" onerror=\"alert(1)\"></p>",
+    "<form><input name=\"a\"></form>",
+    "<a href=\"javascript:alert(1)\">x</a>",
+    "<a href=\"http://x.y\">tautan</a>",
+    "a\n\n<div>blok</div>\n\nb",
+]
+
+FRAGMENTS = [
+    "kata",
+    "Kata Besar",
+    "*miring*",
+    "**tebal**",
+    "_garis_",
+    "__dobel__",
+    "snake_case",
+    "a & b",
+    "1.",
+    "café",
+    "#tag",
+    "`kode`",
+    "x*y",
+    "100%",
+    "(kurung)",
+    ":",
+    "!",
+    "?",
+    "-",
+]
+
+
+def generated(rng):
+    out = []
+    for _ in range(120):
+        lines = []
+        for _ in range(rng.randint(1, 4)):
+            kind = rng.random()
+            words = " ".join(rng.choice(FRAGMENTS) for _ in range(rng.randint(1, 5)))
+            if kind < 0.15:
+                lines.append("#" * rng.randint(1, 3) + " " + words)
+            elif kind < 0.3:
+                marker = rng.choice(["-", "*", "+", "1."])
+                lines.append("\n".join(f"{marker} {rng.choice(FRAGMENTS)}" for _ in range(rng.randint(1, 3))))
+            elif kind < 0.4:
+                lines.append(words + "  \n" + rng.choice(FRAGMENTS))
+            else:
+                lines.append(words)
+        sep = rng.choice(["\n\n", "\n\n", "\n"])
+        out.append(sep.join(lines))
+    return out
+
+
+def record(text):
+    try:
+        md = md_to_html(text)
+        md = None if md is None else str(md)
+    except Exception as e:  # noqa: BLE001 - dicatat di korpus
+        md = {"error": type(e).__name__}
+    stored = sanitize_html(text, always_sanitize=True, disallowed_tags=DISALLOWED)
+    try:
+        docinfo = frappe_markdown(stored)
+    except Exception as e:  # noqa: BLE001 - dicatat di korpus
+        docinfo = {"error": type(e).__name__}
+    return {"text": text, "md": md, "stored": stored, "docinfo": docinfo}
+
+
+def main():
+    rng = random.Random(SEED)
+    seen = set()
+    cases = []
+    for text in FIXED + generated(rng):
+        if text in seen:
+            continue
+        seen.add(text)
+        cases.append(text)
+    for text in cases:
+        sys.stdout.write(json.dumps(record(text), ensure_ascii=False, sort_keys=True) + "\n")
+
+
+main()
