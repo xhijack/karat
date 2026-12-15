@@ -580,3 +580,295 @@ async fn custom_docperm_permission_manager_lintas_proses() {
     delete_user(&mut ctx, &sysmgr).await;
     delete_user(&mut ctx, &target).await;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// M5 G2-fix G2D-1 (K-M5-31, DEV-55): revoke Custom DocPerm lewat `permission_manager.update` di A tidak meninggalkan
+// meta basi di L1 B. Penyebab review G2 (D5/D6): transaksi request B (REPEATABLE READ) sudah punya read view sebelum
+// commit A (auth token membaca `tabUser` lewat `ctx.db`), lalu `get_meta` B sesudah pesan invalidasi tiba memuat meta
+// dari read view lama dan menyimpannya ke L1 dengan stamp epoch yang sudah baru. Kasus memakai KT Series (Custom
+// DocPerm fixture `KT User` read) dan user uji acak ber-role KT User; dua kasus lain di biner ini memakai KT Simple
+// dan KT Perm Target, jadi Custom DocPerm yang diubah tidak bertabrakan. Akhir uji (juga sisa run gagal) memulihkan
+// `read` = 1 lewat SQL lalu `clear_doctype_cache` (kunci Redis `*KT Series*` site uji, A9).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Pulihkan Custom DocPerm KT Series `KT User` (`read` 1, seperti fixture) dan buang Permission Log user uji.
+async fn g2d1_cleanup(ctx: &mut Ctx, sysmgr: &str) {
+    // Read view lama transaksi `ctx` (mis. dari antrean after-commit) membuat UPDATE baris yang diubah A gagal 1020.
+    ctx.db.rollback_and_chain().await.unwrap();
+    exec(
+        ctx,
+        "UPDATE `tabCustom DocPerm` SET `read` = 1 WHERE `parent` = 'KT Series' AND `role` = 'KT User' \
+         AND `permlevel` = 0",
+        &[],
+    )
+    .await;
+    exec(
+        ctx,
+        "DELETE FROM `tabPermission Log` WHERE `owner` = ?",
+        &[Value::from(sysmgr)],
+    )
+    .await;
+    karat_meta::cache::clear_doctype_cache(ctx, "KT Series")
+        .await
+        .unwrap();
+    commit(ctx).await;
+}
+
+/// `permission_manager.update(KT Series, KT User, 0, read, value)` di A sebagai System Manager uji.
+async fn g2d1_set_read(a: &Proc, sys_token: &str, value: &str) {
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.core.page.permission_manager.permission_manager.update",
+        sys_token,
+        &[
+            ("doctype", "KT Series"),
+            ("role", "KT User"),
+            ("permlevel", "0"),
+            ("ptype", "read"),
+            ("value", value),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200, "update read {value}: {body}");
+}
+
+/// `Ctx` user `user` di proses `p` (transaksi seperti request B).
+async fn user_ctx(p: &Proc, user: &str) -> Ctx {
+    let mut ctx = admin_ctx(p).await;
+    ctx.set_user(user, Some("System User".into()));
+    ctx
+}
+
+/// Tunggu epoch `Meta` site di `p` naik dari `from` lalu tenang 300 ms (pesan sebelum dan sesudah commit sudah tiba).
+async fn g2d1_wait_invalidated(p: &Proc, from: u64) {
+    let site = p.state.sites.get(SITE).await.unwrap();
+    let t0 = Instant::now();
+    let mut last = site.epochs.current(karat_core::cache::CacheKind::Meta);
+    let mut quiet = Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let now = site.epochs.current(karat_core::cache::CacheKind::Meta);
+        if now != last {
+            last = now;
+            quiet = Instant::now();
+        }
+        if last > from && quiet.elapsed() >= Duration::from_millis(300) {
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "pesan invalidasi meta tidak tiba di B dalam 10 detik (epoch {from} -> {last})"
+        );
+    }
+}
+
+/// Dua kasus G2D-1 mengubah baris Custom DocPerm yang sama, jadi dijalankan bergantian (uji di satu biner berjalan
+/// paralel; tanpa kunci ini `permission_manager.update` satu kasus menjawab 1020 karena kasus lain).
+static G2D1_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Proses A dan B serta System Manager dan user KT User uji ber-awalan `prefix` (unik per kasus).
+struct G2d1Env {
+    a: Proc,
+    b: Proc,
+    sysmgr: String,
+    target: String,
+    sys_token: String,
+    tg_token: String,
+}
+
+impl G2d1Env {
+    /// Bersihkan sisa run gagal ber-awalan sama (kunci [`G2D1_LOCK`] dipegang, jadi bukan milik run berjalan), lalu
+    /// buat user uji baru.
+    async fn new(sites: &Path, prefix: &str) -> Self {
+        let tag = karat_core::random::generate_hash(8).unwrap();
+        let env = Self {
+            a: s15_start(sites),
+            b: s15_start(sites),
+            sysmgr: format!("{prefix}sm{tag}@example.com"),
+            target: format!("{prefix}tg{tag}@example.com"),
+            sys_token: format!("{prefix}sm{tag}:ktlimitedsec001"),
+            tg_token: format!("{prefix}tg{tag}:ktlimitedsec001"),
+        };
+        let mut ctx = admin_ctx(&env.a).await;
+        g2d1_purge(&mut ctx, prefix).await;
+        g2d1_cleanup(&mut ctx, &env.sysmgr).await;
+        s15_create_user(
+            &mut ctx,
+            &env.sysmgr,
+            &format!("{prefix}sm{tag}"),
+            "System Manager",
+        )
+        .await;
+        s15_create_user(
+            &mut ctx,
+            &env.target,
+            &format!("{prefix}tg{tag}"),
+            "KT User",
+        )
+        .await;
+        env
+    }
+
+    /// Pulihkan Custom DocPerm dan hapus user uji (juga sesudah badan uji panik).
+    async fn teardown(&self) {
+        let mut ctx = admin_ctx(&self.a).await;
+        g2d1_cleanup(&mut ctx, &self.sysmgr).await;
+        delete_user(&mut ctx, &self.sysmgr).await;
+        delete_user(&mut ctx, &self.target).await;
+    }
+}
+
+/// Jalankan badan uji G2D-1 di task sendiri supaya panik di tengah tetap diikuti teardown (user uji yang tertinggal
+/// mengubah hasil uji DB lain di site yang sama, mis. `perm_db`), lalu teruskan panik atau periksa daftar basi.
+async fn g2d1_run<F, Fut>(prefix: &str, body: F)
+where
+    F: FnOnce(Arc<G2d1Env>) -> Fut,
+    Fut: std::future::Future<Output = Vec<String>> + Send + 'static,
+{
+    let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let _serial = G2D1_LOCK.lock().await;
+    let env = Arc::new(G2d1Env::new(&sites, prefix).await);
+    let res = tokio::spawn(body(env.clone())).await;
+    env.teardown().await;
+    match res {
+        Ok(stale) => assert!(stale.is_empty(), "perubahan izin basi: {stale:#?}"),
+        Err(e) => match e.try_into_panic() {
+            Ok(p) => std::panic::resume_unwind(p),
+            Err(e) => panic!("badan uji G2D-1 batal: {e}"),
+        },
+    }
+}
+
+/// Sisa run G2D-1 ber-awalan `prefix` yang gagal sebelum teardown (user uji dan Custom DocPerm KT Series).
+async fn g2d1_purge(ctx: &mut Ctx, prefix: &str) {
+    let stale = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabUser` WHERE `name` LIKE ? OR `name` LIKE ?",
+        &[
+            Value::from(format!("{prefix}sm%@example.com")),
+            Value::from(format!("{prefix}tg%@example.com")),
+        ],
+    )
+    .await
+    .unwrap();
+    for row in stale {
+        if let Some(Value::Str(old)) = row.get("name") {
+            let old = old.clone();
+            g2d1_cleanup(ctx, &old).await;
+            delete_user(ctx, &old).await;
+        }
+    }
+}
+
+/// Interleaving deterministik race G2D-1: B membuka transaksi dan membaca (read view R0), A mencabut `read` dan
+/// meng-commit, pesan invalidasi tiba di B, lalu transaksi B yang sama memanggil `get_meta` (L1 kosong). Sebelum
+/// perbaikan meta dari R0 (`read` 1) tersimpan di L1 B dan request B berikutnya 200 sampai TTL L1 600 detik; sesudah
+/// perbaikan meta dimuat lewat read view segar (`karat_meta::get_meta_uncached`) sehingga request berikutnya 403.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn g2d1_revoke_tidak_basi_dari_read_view_lama() {
+    g2d1_run("g2dd", |env| async move {
+        let list = "/api/resource/KT%20Series?limit_page_length=0";
+        let b_site = env.b.state.sites.get(SITE).await.unwrap();
+        let mut stale = Vec::new();
+        for iter in 0..3 {
+            g2d1_set_read(&env.a, &env.sys_token, "1").await;
+            s15_eventually(&env.b, list, &env.tg_token, 200, "grant read").await;
+            // Transaksi B dengan read view sebelum commit A.
+            let mut bctx = user_ctx(&env.b, &env.target).await;
+            karat_db::sql(
+                &mut bctx.db,
+                "SELECT `name` FROM `tabUser` WHERE `name` = ?",
+                &[Value::from(env.target.as_str())],
+            )
+            .await
+            .unwrap();
+            let from = b_site.epochs.current(karat_core::cache::CacheKind::Meta);
+            g2d1_set_read(&env.a, &env.sys_token, "0").await;
+            g2d1_wait_invalidated(&env.b, from).await;
+            let meta = karat_meta::get_meta(&mut bctx, "KT Series").await.unwrap();
+            let read_in_meta = meta
+                .permissions
+                .iter()
+                .any(|p| p.get_str("role") == Some("KT User") && p.get_int("read") != 0);
+            bctx.db.rollback_and_chain().await.unwrap();
+            drop(bctx);
+            let (status, body) = get(&env.b, list, &env.tg_token).await;
+            if status != 403 {
+                stale.push(format!(
+                    "iterasi {iter}: B {status} sesudah revoke (meta dari transaksi lama read={read_in_meta}) {body}"
+                ));
+            }
+        }
+        stale
+    })
+    .await;
+}
+
+/// Skenario reviewer G2 (D6) dengan pengulangan: empat task user uji terus GET list KT Series di B selama A memberi
+/// dan mencabut `read` lewat `permission_manager.update`. Sesudah setiap perubahan dan jeda 1 detik, request B dan A
+/// wajib sesuai (200 sesudah grant, 403 sesudah revoke). Review G2: revoke basi persisten 2/10 dan 1/10 sebelum
+/// perbaikan; grant basi (403 tertinggal) adalah race yang sama ke arah sebaliknya. Keadaan basi dipulihkan dengan
+/// `clear_doctype_cache` di A supaya iterasi berikutnya tetap bermakna. Jumlah iterasi `G2D1_ITER` (bawaan 6, sekitar
+/// 20 detik); laju basi dicetak. Kode sebelum perbaikan: 9 dari 20 perubahan basi (`G2D1_ITER=10`, handoff-g2fix).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn g2d1_revoke_serentak_di_bawah_beban() {
+    let iterations: usize = std::env::var("G2D1_ITER")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    g2d1_run("g2dl", move |env| async move {
+        let list = "/api/resource/KT%20Series?limit_page_length=0";
+        s15_eventually(&env.b, list, &env.tg_token, 200, "awal").await;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut loaders = Vec::new();
+        for _ in 0..4 {
+            let (env, stop) = (env.clone(), stop.clone());
+            loaders.push(tokio::spawn(async move {
+                let mut n = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = get(&env.b, list, &env.tg_token).await;
+                    n += 1;
+                }
+                n
+            }));
+        }
+        let mut ctx = admin_ctx(&env.a).await;
+        let mut stale = Vec::new();
+        let mut changes = 0;
+        for iter in 0..iterations {
+            for (value, want, what) in [("1", 200, "grant"), ("0", 403, "revoke")] {
+                g2d1_set_read(&env.a, &env.sys_token, value).await;
+                changes += 1;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let (status_b, _) = get(&env.b, list, &env.tg_token).await;
+                let (status_a, _) = get(&env.a, list, &env.tg_token).await;
+                if status_b != want || status_a != want {
+                    stale.push(format!(
+                        "iterasi {iter} {what}: B {status_b}, A {status_a} 1 detik sesudahnya (harus {want})"
+                    ));
+                    // Pulihkan supaya iterasi berikutnya bermakna: invalidasi tanpa commit serentak.
+                    ctx.db.rollback_and_chain().await.unwrap();
+                    karat_meta::cache::clear_doctype_cache(&mut ctx, "KT Series")
+                        .await
+                        .unwrap();
+                    commit(&mut ctx).await;
+                    s15_eventually(&env.b, list, &env.tg_token, want, "pulih").await;
+                }
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut requests = 0;
+        for l in loaders {
+            requests += l.await.unwrap();
+        }
+        eprintln!(
+            "G2D-1 beban: {} dari {changes} perubahan izin basi, {requests} request beban di B",
+            stale.len()
+        );
+        stale
+    })
+    .await;
+}

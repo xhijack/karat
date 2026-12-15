@@ -87,6 +87,133 @@ fn global_cache_hook<'a>(
     Box::pin(async move { clear_global_cache(ctx).await.map_err(FrappeError::from) })
 }
 
+// --- Pemuatan segar untuk L1 (G2D-1, K-M5-31, DEV-55) ------------------------------------------------------------
+//
+// Transaksi request (REPEATABLE READ, `karat_core::Tx`) membentuk read view pada SELECT pertamanya, mis. bacaan
+// `tabUser` auth token, jauh sebelum `get_meta`. Bila proses lain meng-commit perubahan izin (Custom DocPerm lewat
+// `permission_manager.update`) dan pesan invalidasinya tiba di antara bacaan pertama itu dan `get_meta`, stamp epoch
+// yang diambil saat L1 kosong sudah baru tetapi data yang dimuat lewat `ctx.db` berasal dari read view lama, sehingga
+// meta basi tersimpan di L1 sampai TTL 600 detik (review G2 D5/D6: 2/10 revoke basi di bawah beban). Upstream punya race
+// yang sama dengan akibat lebih parah: `frappe/model/meta.py:get_meta` menyimpan meta dari koneksi request ke
+// `client_cache` tanpa TTL Redis (`utils/redis_wrapper.py:ClientCache.set_value`), basi untuk semua worker sampai
+// invalidasi berikutnya (OE 2/10). Karat memilih fail-safe (DEV-55): saat L1 kosong, meta dimuat lewat read view yang
+// pasti lebih baru dari stamp, yaitu transaksi baru di pool lepas (`karat_db::detached::pool`, autocommit di sisi server,
+// BEGIN sqlx membuka transaksi baca yang read view-nya terbentuk pada SELECT pertamanya, sesudah stamp), dengan
+// pemeriksaan epoch ganda: stamp dicatat sebelum memuat dan nilai hanya disimpan bila epoch tidak berubah selama
+// memuat ([`EpochMap::insert`]); selain itu nilai dipakai request itu saja.
+//
+// - Transaksi request yang sudah menulis ([`karat_core::Tx::has_writes`]) memuat lewat transaksi itu sendiri (melihat
+//   tulisannya yang belum di-commit, seperti upstream) dan tidak mengisi L1 ([`Fill::RequestOnly`], pola L5-02/M4-D17
+//   `karat_db::singles::get`).
+// - Pemuatan bersarang di dalam cakupan segar (mis. `is_table` dari dalam `load_meta`) memakai transaksi segar yang
+//   sama dan stamp cakupan terluar, tanpa koneksi lepas kedua (pool lepas berbatas; tidak ada tunggu melingkar).
+// - `ctx.db` ditukar selama memuat dan selalu dipulihkan, juga bila future dibatalkan ([`FreshRead`] `Drop`).
+//
+// Pola yang sama berlaku untuk cache lain yang diisi dari DB lalu dibuang lintas proses sesudah commit (cache user
+// dan role S17, K-M5-31): ambil penanda sebelum memuat, muat lewat transaksi baru di pool lepas bila transaksi request
+// belum menulis, dan jangan simpan bila penanda berubah.
+
+/// Penanda cakupan pemuatan segar di `ctx.ext`: stamp epoch `Meta` yang diambil sebelum transaksi segar dibuka.
+#[derive(Debug, Clone, Copy)]
+struct FreshScope(EpochStamp);
+
+/// Cara menyimpan nilai L1 yang baru dimuat ([`FreshRead`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fill {
+    /// Simpan dengan stamp ini; [`EpochMap::insert`] menolaknya bila epoch berubah sejak stamp (nilai lalu dipakai
+    /// request itu saja).
+    Store(EpochStamp),
+    /// Dimuat lewat transaksi request yang sudah menulis: jangan isi L1.
+    RequestOnly,
+}
+
+/// Sumber bacaan pemuatan L1 menurut keadaan `ctx` (fungsi murni, diuji unit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FreshMode {
+    /// Sudah di dalam cakupan segar: transaksi segar yang sama, stamp terluar.
+    Nested(EpochStamp),
+    /// Transaksi request sudah menulis.
+    OwnWrites,
+    /// Buka transaksi segar di pool lepas dengan stamp baru.
+    Fresh,
+}
+
+fn fresh_mode(scope: Option<EpochStamp>, has_writes: bool) -> FreshMode {
+    match scope {
+        Some(stamp) => FreshMode::Nested(stamp),
+        None if has_writes => FreshMode::OwnWrites,
+        None => FreshMode::Fresh,
+    }
+}
+
+/// Cakupan pemuatan L1 dengan read view yang tidak lebih tua dari stamp-nya (G2D-1). Pakai:
+/// `let mut fr = FreshRead::begin(ctx); let v = muat(fr.ctx()).await; let fill = fr.finish().await;` lalu simpan
+/// `v` hanya bila `fill` = [`Fill::Store`] (lewat `EpochMap::insert`, yang memeriksa epoch lagi).
+pub(crate) struct FreshRead<'a> {
+    ctx: &'a mut Ctx,
+    /// Transaksi request yang ditukar keluar (hanya cakupan terluar yang membuka transaksi segar).
+    saved: Option<karat_core::Tx>,
+    fill: Fill,
+}
+
+impl<'a> FreshRead<'a> {
+    pub(crate) fn begin(ctx: &'a mut Ctx) -> Self {
+        let scope = ctx.ext.get::<FreshScope>().map(|s| s.0);
+        match fresh_mode(scope, ctx.db.has_writes()) {
+            FreshMode::Nested(stamp) => Self {
+                ctx,
+                saved: None,
+                fill: Fill::Store(stamp),
+            },
+            FreshMode::OwnWrites => Self {
+                ctx,
+                saved: None,
+                fill: Fill::RequestOnly,
+            },
+            FreshMode::Fresh => {
+                // Stamp lebih dulu, lalu transaksi segar: read view-nya terbentuk pada SELECT pertama sesudah ini.
+                let stamp = MetaCache::stamp(&ctx.site.epochs);
+                let fresh = karat_core::Tx::new(karat_db::detached::pool(&ctx.site));
+                let saved = std::mem::replace(&mut ctx.db, fresh);
+                ctx.ext.insert(FreshScope(stamp));
+                Self {
+                    ctx,
+                    saved: Some(saved),
+                    fill: Fill::Store(stamp),
+                }
+            }
+        }
+    }
+
+    /// `Ctx` untuk memuat (dengan `ctx.db` = transaksi segar di cakupan terluar).
+    pub(crate) fn ctx(&mut self) -> &mut Ctx {
+        self.ctx
+    }
+
+    /// Tutup cakupan: transaksi segar di-rollback (hanya baca) dan transaksi request dipulihkan.
+    pub(crate) async fn finish(mut self) -> Fill {
+        if let Some(saved) = self.saved.take() {
+            let mut fresh = std::mem::replace(&mut self.ctx.db, saved);
+            self.ctx.ext.remove::<FreshScope>();
+            // Transaksi hanya baca: rollback yang gagal berarti koneksinya putus, dan sqlx tidak mengembalikan koneksi
+            // rusak ke pool. Nilai yang sudah dimuat tetap sah (read view-nya sesudah stamp), jadi galat dibuang.
+            let _ = fresh.rollback_and_chain().await;
+        }
+        self.fill
+    }
+}
+
+impl Drop for FreshRead<'_> {
+    /// Future yang dibatalkan di tengah pemuatan: transaksi request tetap dipulihkan; transaksi segar dibuang (sqlx
+    /// me-rollback koneksinya saat kembali ke pool).
+    fn drop(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            drop(std::mem::replace(&mut self.ctx.db, saved));
+            self.ctx.ext.remove::<FreshScope>();
+        }
+    }
+}
+
 impl MetaCache {
     /// Penanda epoch `Meta` sekarang; diambil sebelum memuat dari DB.
     pub(crate) fn stamp(epochs: &CacheEpochs) -> EpochStamp {
@@ -686,6 +813,18 @@ mod tests {
         assert!(!same_except_links(&base, &DocMeta::new("KT Simple")));
     }
 
+    /// G2D-1: sumber bacaan pemuatan L1. Cakupan bersarang memakai stamp terluar walau transaksi request sudah
+    /// menulis (transaksi yang dipakai adalah transaksi segar); transaksi request yang menulis tidak mengisi L1.
+    #[test]
+    fn fresh_mode_memilih_sumber_bacaan() {
+        let ep = CacheEpochs::default();
+        let st = MetaCache::stamp(&ep);
+        assert_eq!(fresh_mode(None, false), FreshMode::Fresh);
+        assert_eq!(fresh_mode(None, true), FreshMode::OwnWrites);
+        assert_eq!(fresh_mode(Some(st), false), FreshMode::Nested(st));
+        assert_eq!(fresh_mode(Some(st), true), FreshMode::Nested(st));
+    }
+
     mod db {
         #![allow(clippy::unwrap_used, clippy::expect_used)]
         use super::super::*;
@@ -769,6 +908,119 @@ mod tests {
             assert!(!user.meta.links.is_empty());
             assert!(user.meta.links.iter().all(|l| l.get("added").is_some()));
             ctx.db.rollback_and_chain().await.unwrap();
+        }
+
+        /// G2D-1 (K-M5-31): [`FreshRead`] membaca lewat read view yang lebih baru dari read view transaksi request,
+        /// memeriksa epoch dua kali (stamp sebelum memuat, [`EpochMap::insert`] menolak bila epoch naik selama memuat),
+        /// cakupan bersarang tidak membuka transaksi kedua, transaksi request yang sudah menulis memuat lewat dirinya
+        /// tanpa mengisi L1, dan `ctx.db` selalu dipulihkan (juga saat cakupan di-drop tanpa `finish`). Baris uji
+        /// ditulis ke `tabToDo` (bukan data meta, tanpa kunci cache bersama; A9) dan dihapus lagi.
+        #[tokio::test]
+        async fn fresh_read_read_view_baru_dan_epoch_ganda() {
+            let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            let sites = karat_db::Sites::new(PathBuf::from(sites));
+            let site = sites.get("karat.localhost").await.unwrap();
+            let ss = karat_db::singles::get_detached(&site, "System Settings")
+                .await
+                .unwrap();
+            let new_ctx = |site: &Arc<Site>| {
+                Ctx::new(
+                    site.clone(),
+                    RequestHead::for_test("GET", "/api/method/x", &[]),
+                    Arc::new(SystemClock),
+                    ss.clone(),
+                )
+            };
+            let mut ctx = new_ctx(&site);
+            let mut writer = new_ctx(&site);
+            let name = format!("g2d1-{}", karat_core::random::generate_hash(10).unwrap());
+            let count = "SELECT COUNT(*) AS `n` FROM `tabToDo` WHERE `name` = ?";
+            let n = |rows: Vec<karat_db::Row>| rows.first().and_then(|r| r.get("n")?.as_i64());
+            // Read view transaksi request terbentuk sebelum baris uji di-commit.
+            let before = karat_db::sql(&mut ctx.db, count, &[Value::from(name.as_str())])
+                .await
+                .unwrap();
+            assert_eq!(n(before), Some(0));
+            karat_db::execute(
+                &mut writer.db,
+                "INSERT INTO `tabToDo` (`name`, `status`, `description`) VALUES (?, 'Open', 'g2d1')",
+                &[Value::from(name.as_str())],
+            )
+            .await
+            .unwrap();
+            writer.db.commit_and_chain().await.unwrap();
+            let request_queries = ctx.db.query_count();
+
+            let ep = site.epochs.clone();
+            let stamp = MetaCache::stamp(&ep);
+            let mut fr = FreshRead::begin(&mut ctx);
+            assert_eq!(fr.fill, Fill::Store(stamp));
+            assert_eq!(
+                fr.ctx().db.query_count(),
+                0,
+                "transaksi segar, bukan transaksi request"
+            );
+            let fresh = karat_db::sql(&mut fr.ctx().db, count, &[Value::from(name.as_str())])
+                .await
+                .unwrap();
+            assert_eq!(n(fresh), Some(1), "read view segar melihat commit lain");
+            // Bersarang: transaksi segar yang sama, stamp terluar.
+            {
+                let mut inner = FreshRead::begin(fr.ctx());
+                assert_eq!(inner.fill, Fill::Store(stamp));
+                assert_eq!(inner.ctx().db.query_count(), 1);
+                assert_eq!(inner.finish().await, Fill::Store(stamp));
+            }
+            assert!(
+                fr.ctx().ext.get::<FreshScope>().is_some(),
+                "cakupan terluar tetap"
+            );
+            // Invalidasi tiba selama memuat: stamp cakupan sudah tua, nilai tidak disimpan (dipakai request saja).
+            ep.bump(CacheKind::Meta);
+            let fill = fr.finish().await;
+            assert_eq!(fill, Fill::Store(stamp));
+            let c = MetaCache::default();
+            if let Fill::Store(st) = fill {
+                c.set_meta(&ep, st, Arc::new(DocMeta::new("KT Simple")));
+            }
+            assert!(c.meta(&ep, "KT Simple").is_none(), "epoch ganda menolak");
+            // `ctx.db` dipulihkan: transaksi request dengan read view lamanya.
+            assert_eq!(ctx.db.query_count(), request_queries);
+            assert!(ctx.ext.get::<FreshScope>().is_none());
+            let old = karat_db::sql(&mut ctx.db, count, &[Value::from(name.as_str())])
+                .await
+                .unwrap();
+            assert_eq!(n(old), Some(0), "read view transaksi request tidak berubah");
+
+            // Transaksi request yang sudah menulis: dimuat lewat dirinya, L1 tidak diisi.
+            ctx.db.record_query(
+                "UPDATE `tabToDo` SET `modified` = `modified` WHERE 0",
+                std::time::Duration::ZERO,
+                true,
+            );
+            let mut fr = FreshRead::begin(&mut ctx);
+            assert_eq!(fr.fill, Fill::RequestOnly);
+            assert_eq!(fr.ctx().db.query_count(), request_queries + 2);
+            assert_eq!(fr.finish().await, Fill::RequestOnly);
+            ctx.db.rollback_and_chain().await.unwrap();
+
+            // Future dibatalkan di tengah cakupan: `Drop` memulihkan transaksi request.
+            let queries = ctx.db.query_count();
+            drop(FreshRead::begin(&mut ctx));
+            assert_eq!(ctx.db.query_count(), queries);
+            assert!(ctx.ext.get::<FreshScope>().is_none());
+
+            karat_db::execute(
+                &mut writer.db,
+                "DELETE FROM `tabToDo` WHERE `name` = ?",
+                &[Value::from(name.as_str())],
+            )
+            .await
+            .unwrap();
+            writer.db.commit_and_chain().await.unwrap();
         }
     }
 

@@ -37,8 +37,9 @@ use std::sync::Arc;
 
 /// Crate ini tidak mendaftarkan method; endpoint meta ada di `karat-desk` (`karat_desk::register`). Memasang jembatan
 /// pembuangan cache `karat_http::after_commit_cache` (M5-D11, S7).
-pub fn register(_reg: &mut karat_http::Registry) {
+pub fn register(reg: &mut karat_http::Registry) {
     cache::register_hooks();
+    user_settings::register(reg);
 }
 
 /// `frappe.get_meta(doctype, cached=True)`: dari cache per site, atau dimuat lalu disimpan dengan key
@@ -51,11 +52,28 @@ pub async fn get_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, Meta
 }
 
 /// `frappe.get_meta(doctype, cached=False)`: selalu dibaca dari DB, hasilnya tetap disimpan ke cache.
+///
+/// G2D-1 (K-M5-31, DEV-55): dibaca lewat read view yang lebih baru dari stamp epoch ([`cache::FreshRead`]: transaksi
+/// segar di pool lepas, atau transaksi request bila sudah menulis) dan disimpan ke L1 hanya bila epoch tidak berubah
+/// selama memuat; meta dari read view transaksi request yang lebih tua dari invalidasi terakhir tidak pernah masuk L1.
 pub async fn get_meta_uncached(ctx: &mut Ctx, doctype: &str) -> Result<Arc<DocMeta>, MetaError> {
-    let stamp = cache::MetaCache::stamp(&ctx.site.epochs);
-    let meta = Arc::new(loader::load_meta(ctx, doctype).await?);
-    cache::of(&ctx.site).set_meta(&ctx.site.epochs, stamp, meta.clone());
+    let (meta, fill) = load_meta_fresh(ctx, doctype).await?;
+    let meta = Arc::new(meta);
+    if let cache::Fill::Store(stamp) = fill {
+        cache::of(&ctx.site).set_meta(&ctx.site.epochs, stamp, meta.clone());
+    }
     Ok(meta)
+}
+
+/// `loader::load_meta` di dalam [`cache::FreshRead`] (G2D-1): meta beserta cara menyimpannya ke L1.
+async fn load_meta_fresh(
+    ctx: &mut Ctx,
+    doctype: &str,
+) -> Result<(DocMeta, cache::Fill), MetaError> {
+    let mut fr = cache::FreshRead::begin(ctx);
+    let meta = loader::load_meta(fr.ctx(), doctype).await;
+    let fill = fr.finish().await;
+    Ok((meta?, fill))
 }
 
 /// `frappe.desk.form.meta.get_meta(doctype)`: `FormMeta` dari cache `doctype_form_meta::<doctype>`, atau dibangun
@@ -74,17 +92,33 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
     let epochs = ctx.site.epochs.clone();
     if ctx.site.config.truthy("developer_mode") {
         let stamp = cache::MetaCache::stamp(&epochs);
-        let meta = get_meta(ctx, doctype).await?;
+        // `get_meta` dengan cara simpan L1-nya (G2D-1): hit L1 sah untuk `stamp`; miss dimuat segar.
+        let (meta, fill) = match cache.meta(&epochs, doctype) {
+            Some(m) => (m, cache::Fill::Store(stamp)),
+            None => {
+                let (m, fill) = load_meta_fresh(ctx, doctype).await?;
+                let m = Arc::new(m);
+                if let cache::Fill::Store(s) = fill {
+                    cache.set_meta(&epochs, s, m.clone());
+                }
+                (m, fill)
+            }
+        };
         let form = Arc::new(form::build(ctx, (*meta).clone()).await?);
         // Upstream memutasi dokumen link meta ber-cache (atribut `added`); simpan meta hasil FormMeta.
-        cache.set_meta(&epochs, stamp, form.meta.clone());
+        if let cache::Fill::Store(s) = fill {
+            cache.set_meta(&epochs, s, form.meta.clone());
+        }
         return Ok(form);
     }
     if let Some(f) = cache.form(&epochs, doctype) {
         return Ok(f);
     }
-    let stamp = cache::MetaCache::stamp(&epochs);
-    let meta = loader::load_meta(ctx, doctype).await?;
+    // G2D-1: meta dari read view yang lebih baru dari stamp ([`load_meta_fresh`]). Bagian form lain (`form::build`:
+    // skrip, print format, workflow, dashboard) tetap dibaca lewat transaksi request, karena `form::build` memakai
+    // pembacaan lepas sendiri (`installed_apps`, hook site) yang akan menunggu koneksi lepas kedua di dalam cakupan
+    // segar; bagian itu bukan data izin.
+    let (meta, fill) = load_meta_fresh(ctx, doctype).await?;
     if meta.name != doctype
         && let Some(f) = cache.form(&epochs, &meta.name)
     {
@@ -95,9 +129,13 @@ pub async fn get_form_meta(ctx: &mut Ctx, doctype: &str) -> Result<Arc<FormMeta>
     // oracle: meta biasa (REST v2 `doctype/<dt>/meta`, `get_meta` konsumen lain) tanpa `added`, form meta dengan
     // `added` (docs/m2/meta.md 2.5, gaps V14). L1 proses pembangun upstream sempat memegang objek yang sama
     // (dengan `added`) paling lama 600 detik; Karat tidak meniru jendela itu.
-    cache.set_meta(&epochs, stamp, Arc::new(meta.clone()));
+    if let cache::Fill::Store(stamp) = fill {
+        cache.set_meta(&epochs, stamp, Arc::new(meta.clone()));
+    }
     let form = Arc::new(form::build(ctx, meta).await?);
-    cache.set_form(&epochs, stamp, form.clone());
+    if let cache::Fill::Store(stamp) = fill {
+        cache.set_form(&epochs, stamp, form.clone());
+    }
     Ok(form)
 }
 
@@ -133,13 +171,16 @@ pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
     let tables = match cache.is_table(&epochs) {
         Some(t) => t,
         None => {
-            let stamp = cache::MetaCache::stamp(&epochs);
+            // G2D-1: read view segar seperti `get_meta_uncached` (juga dari dalam `load_meta` bersarang).
+            let mut fr = cache::FreshRead::begin(ctx);
             let rows = karat_db::sql(
-                &mut ctx.db,
+                &mut fr.ctx().db,
                 "SELECT `name` FROM `tabDocType` WHERE `istable` = 1",
                 &[],
             )
-            .await?;
+            .await;
+            let fill = fr.finish().await;
+            let rows = rows?;
             let names: Vec<String> = rows
                 .into_iter()
                 .filter_map(|r| match r.get("name") {
@@ -148,7 +189,9 @@ pub async fn is_table(ctx: &mut Ctx, doctype: &str) -> Result<bool, MetaError> {
                 })
                 .collect();
             let names = Arc::new(names);
-            cache.set_is_table(&epochs, stamp, names.clone());
+            if let cache::Fill::Store(stamp) = fill {
+                cache.set_is_table(&epochs, stamp, names.clone());
+            }
             names
         }
     };

@@ -1,0 +1,85 @@
+# Serah terima M5 tahap G2-fix (gelombang 3): keamanan dan paritas
+
+G2-fix memperbaiki temuan review G2 kelas keamanan dan paritas (M5-D20, K-M5-30..K-M5-34;
+[review-g2.md](review-g2.md) bagian 2-4), paralel dengan gelombang 3. Port 19521 (proses kedua 19526; OE
+19795/19895/19995), DB `karat_m5g21` (DB OE `karat_m5g21_oe`). Path pemilik: baris `G2-fix` di `docs/m5/owners.tsv`
+(ORCH `753026a`).
+
+Butir (urut prioritas, prompt tahap):
+
+1. G2D-1 [major, keamanan] (K-M5-31, DEV-55): L1 meta tidak menyimpan meta dari read view transaksi lama.
+2. G2E-1 [major, keamanan] dan G2E-2 (K-M5-32): nilai Check Single di-cast seperti upstream; `parent_label` berawalan
+   `^` dicocokkan startswith.
+3. G2D-2/G2D-3 (K-M5-33): DISTINCT atas field ber-mask ditolak; ORDER BY atas field ber-mask diganti diam-diam ke urutan
+   bawaan upstream (`creation desc`); DEV-45 diperluas.
+4. G2C-1 (K-M5-34 opsi a): `unfollow_document` dengan argumen bukan str menjadi fail-safe DEV-46.
+5. Paritas strip login (Isu 2 handoff-g1fix, K-M5-34): `find_by_credentials` memangkas seperti `str.strip()` Python.
+6. Sisa A4: uji DB yang gagal bila pagar DEV-46 `get_open_count` dicabut.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| 1. G2D-1 (K-M5-31, DEV-55) | selesai. `crates/karat-meta/src/cache.rs` `FreshRead`: saat L1 miss stamp epoch `Meta` dicatat lebih dulu, lalu meta dimuat lewat transaksi baca baru di pool lepas (`karat_db::detached::pool`, read view terbentuk pada SELECT pertama sesudah stamp) dan disimpan hanya bila epoch tidak berubah selama memuat (`EpochMap::insert` memeriksa lagi); bila berubah, hasilnya untuk request itu saja. Transaksi request yang sudah menulis memuat lewat dirinya tanpa mengisi L1 (pola L5-02/M4-D17). Pemuatan bersarang (`is_table` dari dalam `load_meta`) memakai transaksi segar dan stamp yang sama, tanpa koneksi lepas kedua. `ctx.db` ditukar selama memuat dan selalu dipulihkan, juga lewat `Drop` bila future dibatalkan. Dipakai `get_meta_uncached` (jadi juga `get_meta`), `get_form_meta` (meta; `form::build` tetap lewat transaksi request karena memakai bacaan lepas sendiri), dan `is_table`. `crates/karat-core/src/tx.rs` tidak disentuh. Uji: `perm_two_appstate.rs` `g2d1_revoke_tidak_basi_dari_read_view_lama` (interleaving deterministik: kode lama gagal 3/3 "B 200 sesudah revoke (meta dari transaksi lama read=true)", kode baru lulus) dan `g2d1_revoke_serentak_di_bawah_beban` (dua AppState, empat task GET beban di B, grant/revoke bergantian lewat `permission_manager.update` di A; kode lama `G2D1_ITER=10` 9 dari 20 perubahan izin basi, 8 grant basi dan 1 revoke basi; kode baru `G2D1_ITER=10` 0 dari 20, bawaan 6 iterasi 0 dari 12 di biner sendiri dan lulus di `cargo test --workspace` ber-DB). Kedua kasus berjalan bergantian (`G2D1_LOCK`, baris Custom DocPerm sama) dan selalu memulihkan user/Custom DocPerm lewat teardown sesudah badan uji di task sendiri (sisa user uji membuat `perm_db` gagal). Unit `cache.rs`: `fresh_mode_memilih_sumber_bacaan`, `fresh_read_read_view_baru_dan_epoch_ganda` (DB: read view segar melihat commit lain, read view request tidak berubah, bersarang, epoch naik selama memuat ditolak, `has_writes`, `Drop`). Biaya NFR-2 di bawah | commit ini |
+
+### Biaya NFR-2 G2D-1
+
+Hanya L1 miss (sesudah invalidasi atau TTL 600 detik) yang membayar: satu koneksi pool lepas (paling banyak 4 per site
+per proses, sudah ada sejak M3-D5) dengan BEGIN dan ROLLBACK di sekitar query meta yang sama. Hit L1 tidak berubah.
+Pengukuran (build debug, DB `karat_m5g21`, transaksi request dengan read view terbuka, 40 sampel per DocType sesudah 3
+pemanasan; `loader::load_meta` lewat transaksi request = jalur lama, `get_meta_uncached` = jalur baru):
+
+| DocType | Lama median | Baru median | Selisih |
+| --- | --- | --- | --- |
+| KT Series | 11,174 ms | 12,250 ms | +1,076 ms |
+| User | 25,881 ms | 27,035 ms | +1,154 ms |
+| DocType | 14,745 ms | 15,227 ms | +0,482 ms |
+| KT Types | 13,383 ms | 13,836 ms | +0,453 ms |
+
+Pemuatan meta dingin yang serentak kini antre di pool lepas (4 koneksi) alih-alih memakai koneksi transaksi request
+masing-masing. Tidak ada tunggu melingkar: cakupan segar tidak pernah meminta koneksi lepas kedua (`load_meta` hanya
+membaca lewat `ctx.db`), dan `form::build` sengaja di luar cakupan. Bench release (`scripts/bench.sh`) tidak dijalankan
+G2-fix; G3 mengukur ulang NFR-2.
+
+### Pola untuk S17 (cache user/role) dan S18 (acceptance 2)
+
+K-M5-31/K-M5-35. Race G2D-1 berlaku untuk setiap cache per proses yang diisi dari DB lalu dibuang lintas proses
+sesudah commit: request yang read view-nya mendahului commit proses lain, lalu mengisi cache sesudah pesan
+invalidasinya tiba, menyimpan nilai basi di bawah stamp yang sudah baru. Pola G2-fix (`crates/karat-meta/src/cache.rs`,
+komentar blok "Pemuatan segar untuk L1"):
+
+1. Ambil stamp epoch jenis cache itu **sebelum** memuat.
+2. Bila transaksi request belum menulis (`!ctx.db.has_writes()`), muat lewat transaksi baru di
+   `karat_db::detached::pool(&ctx.site)` (`karat_core::Tx::new(pool)`, tukar ke `ctx.db` selama memuat, rollback dan
+   pulihkan sesudahnya, juga di `Drop`); bila sudah menulis, muat lewat transaksi request dan jangan isi cache.
+3. Simpan dengan `EpochMap::insert(epochs, stamp, ..)`, yang menolak nilai bila epoch berubah sejak stamp.
+4. Jangan meminta koneksi lepas kedua di dalam cakupan (pool lepas berbatas 4).
+
+`FreshRead` sendiri `pub(crate)` di `karat-meta` dan memakai epoch `Meta`. Cache user/role S17 ada di crate lain; S17
+bisa meniru pola di atas (sekitar 60 baris) atau meminta ORCH memindah helper generik ke `karat-db`/`karat-core` (bukan
+path G2-fix; `tx.rs` milik S21). S18: kasus revoke serentak sudah ada di `perm_two_appstate.rs` (`g2d1_*`, bawaan 6
+iterasi sekitar 20 detik, `G2D1_ITER=N`); spec acceptance 2 bisa memakai skenario yang sama (grant/revoke Custom DocPerm
+`KT Series` lewat `permission_manager.update` di proses A selama beban GET di proses B, cek status 1 detik sesudah tiap
+perubahan).
+
+## Antarmuka nyata
+
+- `karat_meta::get_meta_uncached`, `get_meta`, `get_form_meta`, `is_table`: signature tidak berubah. Perilaku baru: pada L1
+  miss query meta tidak lagi tercatat di transaksi request (`ctx.db.query_count()`, perekam `TxEvent`) bila transaksi
+  itu belum menulis; query itu berjalan di transaksi segar pool lepas.
+- `crates/karat-meta/src/cache.rs`: `FreshRead`, `Fill` (`pub(crate)`), tidak masuk kontrak `interfaces.md`.
+
+## Registri
+
+- `docs/deviations.md`: DEV-55 baru (K-M5-31).
+- `docs/stubs.md`: tidak berubah.
+- Pembaca lain dengan kelas race G2D-1 yang bukan path G2-fix: `karat_db::singles::get` (L1 Single tanpa TTL diisi
+  lewat transaksi request bila belum menulis) dan cache user/role (S17). Dicatat untuk ORCH; tidak diubah.
+
+## Lingkungan
+
+- Worktree build `target/wt-g2fix` (detached, symlink `var -> ../../var`) dan target `target/wt-g2fix-target`; berkas
+  milik G2-fix disalin dari working tree utama dengan skrip scratch (hanya untuk build dan uji).
+- DB pribadi `karat_m5g21` (`KARAT_DB=karat_m5g21 KARAT_SITES_DIR=var/sites-karat_m5g21 scripts/karat-env.sh`). Sisa
+  user uji `g2dsm*`/`g2dtg*` dari run kode lama yang panik dihapus manual dari DB pribadi (bukan oracle) sebelum teardown
+  panic-safe ditambahkan.
