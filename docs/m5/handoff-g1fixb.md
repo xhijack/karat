@@ -77,3 +77,14 @@ Butir:
   Sesudahnya patch berkas bersama disaring per hunk (penyaring di scratch tahap, menolak hunk tanpa penanda).
 - Pesan commit `54f65f5` keliru menyebut FR-DESK-8 (FR itu milik S13); FR yang tepat untuk K-M5-19 tidak ada
   (S-HTTP-02, method D-4 umum).
+- Pesan commit `55b49bc` (butir 4a) keliru menyebut FR-DESK-5 (Link field); `get_open_count` adalah dashboard form
+  (FR-DESK-3). Komentar `STUB S-QUERY-04` baru di `notifications.rs:none_fieldname_external_links` dari commit itu
+  membuat `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` gagal (aturan sinkron dua arah: kolom
+  Lokasi baris S-QUERY-04 belum menyebut berkasnya); S11 memperbaikinya di `6857ea6` (baris S-QUERY-04 milik S11).
+  Sejak itu `stub_registry` dijalankan sebelum setiap commit kode G1-fix-b.
+- Lanjutan keempat (15 Des sesudah reboot): worktree `target/wt-g1b` disinkronkan ke HEAD dengan `checkout -f --detach`
+  (hanya salinan berkas G1-fix-b yang sudah di-commit yang dibuang); slot `oe` 2/2 dipegang S10 dan S3b (s27) sejak
+  16.42 WIB, `oracle-sandbox.sh serve` G1-fix-b pertama habis waktu menunggu slot (`timeout 600`, rc 124, tanpa
+  container atau slot yang tertinggal). OE G1-fix-b: `SANDBOX_STAGE=g1`, `SANDBOX_DB=karat_m5g12_oe` (pola
+  `karat_m5g[0-9]{2}_oe` skrip; `karat_m5g1b_oe` ditolak), `SANDBOX_WORK=target/oe/g1b`,
+  `SANDBOX_KARAT_SITES=var/sites-karat_m5g1b`, port 19793/19893/19993.
