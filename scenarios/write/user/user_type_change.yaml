@@ -1,0 +1,69 @@
+# Perubahan user_type membuang sesi (M5 S17, FR-DESK-9; docs/m5/users.md 2.2): User ber-role KT User (System User)
+# login di langkah ber-Cookie eksplisit, lalu REST PUT mengosongkan roles: set_system_user -> Website User,
+# on_update has_value_changed("user_type") -> clear_sessions(user, keep_current=False, force=True) dan cache
+# users_for_mentions. Mengisi role lagi mengembalikan System User. user_type kiriman klien ditimpa set_system_user.
+# Karat dulu 501 (S-DOC-12). reset: menulis User, Has Role, Sessions, Activity Log, DocShare, Notification Settings,
+# Contact.
+name: write/user/user_type_change
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert User System User ber-password
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s17-type@example.com, first_name: "S17 Type", send_welcome_email: 0, new_password: "Karat#Test1-S17", roles: [{ role: KT User }] }
+    expect_same: ["status", "body.message.$keys", "body.message.name", "body.message.owner", "body.message.creation", "body.message.modified", "body.message.modified_by", "body.message.docstatus", "body.message.idx", "body.message.enabled", "body.message.email", "body.message.first_name", "body.message.last_name", "body.message.full_name", "body.message.username", "body.message.language", "body.message.time_zone", "body.message.send_welcome_email", "body.message.unsubscribed", "body.message.mute_sounds", "body.message.desk_theme", "body.message.code_editor_type", "body.message.search_bar", "body.message.notifications", "body.message.show_my_space", "body.message.dock_mode", "body.message.bulk_actions", "body.message.view_switcher", "body.message.form_sidebar", "body.message.form_navigation_buttons", "body.message.timeline", "body.message.dashboard", "body.message.show_absolute_datetime_in_timeline", "body.message.report_split_view", "body.message.new_password", "body.message.logout_all_sessions", "body.message.last_reset_password_key_generated_on", "body.message.document_follow_notify", "body.message.document_follow_frequency", "body.message.follow_created_documents", "body.message.follow_commented_documents", "body.message.follow_liked_documents", "body.message.follow_assigned_documents", "body.message.follow_shared_documents", "body.message.thread_notify", "body.message.send_me_a_copy", "body.message.send_read_receipt", "body.message.allowed_in_mentions", "body.message.simultaneous_sessions", "body.message.login_after", "body.message.user_type", "body.message.login_before", "body.message.bypass_restrict_ip_check_if_2fa_enabled", "body.message.api_key", "body.message.api_secret", "body.message.onboarding_status", "body.message.doctype", "body.message.role_profiles", "body.message.roles", "body.message.block_modules", "body.message.user_emails", "body.message.defaults", "body.message.active_sessions", "body.message.social_logins.$len", "body.message.social_logins[0].$keys", "body.message.social_logins[0].provider", "body.message.social_logins[0].name"]
+
+  - name: login User (sesi)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s17=1" }
+      json: { usr: s17-type@example.com, pwd: "Karat#Test1-S17" }
+    expect_same: [status, body]
+    capture:
+      usid: { path: cookies.sid, secret: USID }
+
+  - name: kosongkan roles (Website User, sesi dibuang)
+    request:
+      method: PUT
+      path: /api/resource/User/s17-type@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [] }
+    expect_same: [status, "body.data.name", "body.data.user_type", "body.data.roles", "body.data.active_sessions", "body.data.modified"]
+    db_check:
+      - { table: tabSessions, where: "user = 's17-type@example.com'", columns: [user, status] }
+      - { table: tabUser, where: "name = 's17-type@example.com'", columns: [name, user_type] }
+
+  - name: sid lama tidak berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${usid}" }
+    expect_same: [status, body]
+
+  - name: user_type kiriman klien ditimpa set_system_user
+    request:
+      method: PUT
+      path: /api/resource/User/s17-type@example.com
+      headers: { Origin: "${origin}" }
+      json: { user_type: System User }
+    expect_same: [status, "body.data.user_type", "body.data.roles"]
+
+  - name: isi role lagi (System User)
+    request:
+      method: PUT
+      path: /api/resource/User/s17-type@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: KT User }] }
+    expect_same: [status, "body.data.user_type", "body.data.roles"]
+    db_check:
+      - { table: tabUser, where: "name = 's17-type@example.com'", columns: [name, user_type] }
