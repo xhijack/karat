@@ -125,6 +125,12 @@ pub enum Atom {
     ListOf(&'static [Atom]),
     /// `dict[str, typing.Any]` (key JSON selalu string).
     DictStrAny,
+    /// `tuple` tanpa parameter (`tuple[Any, ...]`, K-M5-8; mis. `test_password_strength(user_data: tuple | None)`):
+    /// strict hanya instance `tuple` (nilai JSON tidak pernah tuple), lax menerima `list` lalu diubah menjadi tuple;
+    /// teks, angka, bool, dan dict ditolak (dicek ke oracle 15 Des 2026: `["x"]`, `[]`, `[[1, 2], {"a": 1}]`
+    /// diterima; `"x"`, `1`, `1.5`, `true`, `{}`, `{"a": 1}` `FrappeTypeError`). Isi tidak divalidasi; nilai tetap
+    /// array JSON.
+    Tuple,
 }
 
 impl Atom {
@@ -137,6 +143,7 @@ impl Atom {
             Atom::List => "list".into(),
             Atom::ListOf(inner) => format!("list[{}]", union_display(inner)),
             Atom::DictStrAny => "dict[str, typing.Any]".into(),
+            Atom::Tuple => "tuple".into(),
         }
     }
 
@@ -157,6 +164,9 @@ impl Atom {
                     .map(Json::Array)
             }
             Atom::DictStrAny => v.is_object().then(|| v.clone()),
+            // pydantic-core `TupleValidator`: strict = `PyTuple` saja; lax juga list (dan set/deque/generator yang
+            // tidak terwakili JSON).
+            Atom::Tuple => (!strict && v.is_array()).then(|| v.clone()),
             Atom::Int => match v {
                 Json::Number(n) if n.is_i64() || n.is_u64() => Some(v.clone()),
                 _ if strict => None,
@@ -1483,6 +1493,67 @@ mod tests {
             union_display(OR_FILTERS),
             "str | list[list] | dict[str, typing.Any] | None"
         );
+    }
+
+    /// `user_data: tuple | None` (K-M5-8, handoff-s06 bagian Registri; `typing_validations.py:
+    /// transform_parameter_types`): list diterima (tetap array JSON), `None` diterima, teks/angka/bool/dict
+    /// `FrappeTypeError` 417 berteks `tuple | None`. Validasi tipe mendahului cek argumen wajib, jadi
+    /// `new_password` hilang bersama `user_data` salah tipe = 417, bukan `TypeError` 500 (dicek ke oracle
+    /// `{"user_data": "x"}` 417, `{"user_data": ["x"]}` 500).
+    #[test]
+    fn tuple_atau_none_seperti_pydantic() {
+        let sp = MethodSpec::new("frappe.core.doctype.user.user.test_password_strength", noop)
+            .params(&[
+                Param::required("new_password", ParamType::Str),
+                Param::optional("user_data", ParamType::Union(&[Atom::Tuple])),
+            ]);
+        for ok in [json!(["x"]), json!([]), json!([[1, 2], {"a": 1}])] {
+            let args = sp
+                .bind(&form(
+                    json!({"new_password": "abc", "user_data": ok.clone()}),
+                ))
+                .unwrap();
+            assert_eq!(args.get("user_data"), Some(&ok));
+        }
+        let args = sp
+            .bind(&form(json!({"new_password": "abc", "user_data": null})))
+            .unwrap();
+        assert_eq!(args.get("user_data"), Some(&Json::Null));
+        for (bad, got) in [
+            (json!("x"), "str"),
+            (json!(1), "int"),
+            (json!(1.5), "float"),
+            (json!(true), "bool"),
+            (json!({}), "dict"),
+            (json!({"a": 1}), "dict"),
+        ] {
+            let e = sp
+                .bind(&form(json!({"new_password": "abc", "user_data": bad})))
+                .unwrap_err();
+            assert_eq!(e.exc, ExcType::FrappeTypeError);
+            assert_eq!(e.http_status_code(), 417);
+            assert_eq!(
+                e.message,
+                format!(
+                    "Argument 'user_data' in 'frappe.core.doctype.user.user.test_password_strength' should be \
+                     of type 'tuple | None' but got '{got}' instead."
+                )
+            );
+        }
+        let e = sp.bind(&form(json!({"user_data": "x"}))).unwrap_err();
+        assert_eq!(e.exc, ExcType::FrappeTypeError);
+        let e = sp.bind(&form(json!({"user_data": ["x"]}))).unwrap_err();
+        assert_eq!(e.exc, ExcType::TypeError);
+        assert_eq!(
+            e.message,
+            "test_password_strength() missing 1 required positional argument: 'new_password'"
+        );
+        // Anggota union lain: strict `list` menang atas lax `tuple`; `tuple` sendiri tidak pernah strict.
+        let v = |atoms: &[Atom], x: Json| validate_union(atoms, &x);
+        assert_eq!(v(&[Atom::Tuple, Atom::Str], json!("a")), Some(json!("a")));
+        assert_eq!(v(&[Atom::Tuple, Atom::List], json!([1])), Some(json!([1])));
+        assert_eq!(Atom::Tuple.validate(&json!([1]), true), None);
+        assert_eq!(union_display(&[Atom::Tuple, Atom::None]), "tuple | None");
     }
 
     /// `frappe.call(fn, *args, **kwargs)`: tipe divalidasi dulu (kwargs menang), lalu `got multiple values`.

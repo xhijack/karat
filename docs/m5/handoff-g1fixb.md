@@ -26,7 +26,7 @@ Butir:
 | --- | --- | --- |
 | Kerangka handoff | selesai | (commit ini) |
 | 1. K-M5-19 `get_country_timezone_info` | selesai: self-check oracle hidup `--repeat 2` 6 PASS; oracle vs Karat 3 PASS, 0 baris D-4; respons byte-identik (sha256 sama); spec `desk-password.spec.ts` TARGET=karat 1 passed, 0 baris `Karat M1:` | (commit ini) |
-| 2. K-M5-8 `Atom::Tuple` | belum | |
+| 2. K-M5-8 `Atom::Tuple` | selesai di `registry.rs` (uji `tuple_atau_none_seperti_pydantic`; perilaku oracle dicek ulang 15 Des 13.40 WIB, lihat Registri); pemakaian di `password_policy.rs` menunggu G1-fix (Permintaan lintas tahap 1) | (commit ini) |
 | 3. K-M5-17 tabel probe | belum | |
 | 4a. G1A-1 `get_open_count` fieldname None | belum | |
 | 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
@@ -49,7 +49,15 @@ Butir:
 
 ## Permintaan lintas tahap
 
-(diisi)
+1. **G1-fix (pemilik `crates/karat-auth/src/password_policy.rs`), atau ORCH bila G1-fix sudah selesai**: `Atom::Tuple`
+   kini ada di `karat_http::registry` (K-M5-8). Ganti `Param::optional("user_data", ParamType::Any)` di
+   `password_policy.rs:register` menjadi `Param::optional("user_data", ParamType::Union(&[Atom::Tuple]))` (pesan
+   `tuple | None` dari binding); `user_data_type_error` di handler boleh tinggal sebagai pertahanan, tetapi tidak
+   terjangkau lagi. Beda yang tertutup (diulang di oracle hidup, Guest, baca): `POST json {"user_data": "x"}` tanpa
+   `new_password` oracle **417** `{"exc_type":"FrappeTypeError"}`, Karat HEAD **500** `{"exc_type":"TypeError"}`
+   (validasi tipe `typing_validations.py:transform_parameter_types` mendahului panggilan fungsi). Usul langkah skenario
+   di `scenarios/read/auth/password_strength.yaml` (pemilik G1-fix): `json: {user_data: "x"}` dan
+   `json: {user_data: ["x"]}` (oracle 500 TypeError), keduanya `expect_same: [status, body]`.
 
 ## Lingkungan
 
