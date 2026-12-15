@@ -230,8 +230,9 @@ pub use karat_core::cache::USER_CACHE_KEYS;
 /// `frappe.clear_cache(user=user)` (`cache_manager.py:clear_cache` cabang `user` -> `clear_user_cache`): hapus field
 /// `user` dari hash [`USER_CACHE_KEYS`] dalam satu `MULTI` (`hdel_names`), kunci `user:<user>*`, dan
 /// `defaults::<user>`/`defaults::__default`/`defaults::__global` (`clear_defaults_cache`), lalu cache per request
-/// (`frappe.local.role_permissions`, `request_cache`). `clear_notifications(user)` (hash
-/// `notification_count:<grup>`) tidak punya padanan: Karat tidak menyimpan hitungan notifikasi di Redis.
+/// (`frappe.local.role_permissions`, `request_cache`). `clear_notifications(user)` (`desk/notifications.py` 139-154)
+/// membuang field `user` dari hash `notification_count:<grup>` lebih dulu
+/// ([`karat_core::cache::NOTIFICATION_COUNT_GROUPS`], ditulis `get_notification_info` sejak M5 S14).
 ///
 /// M5-D11 a (S7): pembuangan Redis yang sama diulang sesudah commit dan sesudah rollback
 /// ([`Invalidate::UserCache`](karat_core::after_commit::Invalidate::UserCache), runner
@@ -278,8 +279,16 @@ fn repeat_user_cache<'a>(
 /// `user:<user>*`, `defaults::<user>`/`__default`/`__global`; `None` = hash utuh dan `defaults::*`.
 async fn clear_user_cache_now(ctx: &mut Ctx, user: Option<&str>) -> FrappeResult<()> {
     let cache = ctx.site.cache.clone();
+    // `clear_notifications(user)` mendahului pembuangan lain (`cache_manager.py:clear_user_cache` 93-97):
+    // `hdel_names(["notification_count:<grup>"], user)`, atau `delete_value` semua grup tanpa user.
+    let counts: Vec<String> = karat_core::cache::NOTIFICATION_COUNT_GROUPS
+        .iter()
+        .map(|g| format!("notification_count:{g}"))
+        .collect();
+    let counts: Vec<&str> = counts.iter().map(String::as_str).collect();
     match user {
         Some(user) => {
+            cache.hdel_names(&counts, user).await?;
             cache.hdel_names(&USER_CACHE_KEYS, user).await?;
             cache.delete_keys(&format!("user:{user}")).await?;
             let defaults_user = format!("defaults::{user}");
@@ -292,6 +301,7 @@ async fn clear_user_cache_now(ctx: &mut Ctx, user: Option<&str>) -> FrappeResult
                 .await?;
         }
         None => {
+            cache.delete(&counts).await?;
             cache.delete(&USER_CACHE_KEYS).await?;
             cache.delete_keys("defaults::").await?;
         }
@@ -1135,5 +1145,47 @@ mod tests {
         ctx.db.rollback_and_chain().await.unwrap();
         karat_http::after_commit::run_ready(&mut ctx, &make).await;
         cache.clear_site(&[]).await.unwrap();
+    }
+
+    /// `clear_user_cache(user)` -> `desk/notifications.py:clear_notifications(user)` (G2, sesudah S14 menulis
+    /// `notification_count:<grup>`): field user dibuang dari setiap grup, field user lain tetap; tanpa user semua
+    /// kunci grup dibuang. Cache memori (tanpa Redis dan DB).
+    #[tokio::test]
+    async fn clear_notifications_membuang_hitungan_user() {
+        let opts = sqlx::mysql::MySqlConnectOptions::new().host("127.0.0.1");
+        let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy_with(opts);
+        let site = std::sync::Arc::new(karat_core::Site::with_memory_cache(
+            "uji.localhost",
+            karat_core::config::SiteConfig::default(),
+            pool,
+        ));
+        let cache = site.cache.clone();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("GET", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            std::sync::Arc::new(karat_core::SingleDoc::default()),
+        );
+        for g in karat_core::cache::NOTIFICATION_COUNT_GROUPS {
+            let key = format!("notification_count:{g}");
+            cache.hset(&key, "a@example.com", &3).await.unwrap();
+            cache.hset(&key, "b@example.com", &4).await.unwrap();
+        }
+        clear_user_cache_now(&mut ctx, Some("a@example.com"))
+            .await
+            .unwrap();
+        for g in karat_core::cache::NOTIFICATION_COUNT_GROUPS {
+            let key = format!("notification_count:{g}");
+            assert_eq!(
+                cache.hkeys(&key).await.unwrap(),
+                vec!["b@example.com"],
+                "{key}"
+            );
+        }
+        clear_user_cache_now(&mut ctx, None).await.unwrap();
+        for g in karat_core::cache::NOTIFICATION_COUNT_GROUPS {
+            let key = format!("notification_count:{g}");
+            assert!(!cache.exists(&key).await.unwrap(), "{key}");
+        }
     }
 }

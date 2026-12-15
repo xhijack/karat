@@ -1075,6 +1075,8 @@ mod notification_info_tests {
                 "Workflow Action"
             ]
         );
+        // Grup yang dibuang `clear_user_cache` (`karat_auth::session`, `clear_notifications`) = kunci yang ditulis.
+        assert_eq!(names, karat_core::cache::NOTIFICATION_COUNT_GROUPS);
         let sub = ["Event", "Note", "ToDo", "Event"].map(str::to_owned);
         let some = filter_subscribed(frappe_for_doctype(), &sub);
         assert_eq!(

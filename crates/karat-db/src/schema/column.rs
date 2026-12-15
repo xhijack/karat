@@ -140,21 +140,15 @@ pub(crate) fn bold(text: &str) -> String {
     format!("<strong>{text}</strong>")
 }
 
-/// Karakter `\w` (`re.UNICODE`) versi ASCII: huruf/digit ASCII dan `_`. Karakter non-ASCII selalu dianggap bukan
-/// karakter kata sampai predikat Unicode CPython S13 (`karat_core::pystr::py_word_char`, plan bagian 3.2 S12/S13)
-/// tersedia: fieldname non-ASCII yang diterima Frappe ditolak (fail-closed, tanpa DDL).
-fn is_word_char_ascii(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// `database/schema.py:validate_column_name(n)` (400-410): setiap karakter yang cocok `[\W]` dikumpulkan (urutan dan
 /// duplikat apa adanya, `re.findall`), lalu `frappe.throw(_("Fieldname {0} cannot have special characters like
-/// {1}").format(frappe.bold(cstr(n)), ...), frappe.db.InvalidColumnName)`. Versi ASCII (lihat
-/// [`is_word_char_ascii`]).
+/// {1}").format(frappe.bold(cstr(n)), ...), frappe.db.InvalidColumnName)`. `SPECIAL_CHAR_PATTERN` =
+/// `re.compile(r"[\W]", flags=re.UNICODE)`: karakter kata = [`karat_core::pystr::py_word_char`] (tabel CPython S13,
+/// K-M5-27; G2 mengganti predikat ASCII S12 atas permintaan S12/S13).
 pub fn validate_column_name(n: &str) -> Result<&str, FrappeError> {
     let special: Vec<String> = n
         .chars()
-        .filter(|c| !is_word_char_ascii(*c))
+        .filter(|c| !karat_core::pystr::py_word_char(*c))
         .map(|c| format!("\"{c}\""))
         .collect();
     if special.is_empty() {
@@ -485,8 +479,10 @@ mod tests {
         assert_eq!(escape_default("a\0b\r\u{1a}é"), "'a\\0b\\r\\Zé'");
     }
 
+    /// `SPECIAL_CHAR_PATTERN` `[\W]` `re.UNICODE`: huruf/digit Unicode lolos (golden `câmpo`, `名前`), tanda baca dan
+    /// spasi Unicode tidak.
     #[test]
-    fn validate_column_name_ascii() {
+    fn validate_column_name_unicode() {
         assert_eq!(validate_column_name("custom_x1").unwrap(), "custom_x1");
         let e = validate_column_name("a-b c-").unwrap_err();
         assert_eq!(e.exc, ExcType::InvalidColumnName);
@@ -494,7 +490,14 @@ mod tests {
             e.message,
             "Fieldname <strong>a-b c-</strong> cannot have special characters like \"-\", \" \", \"-\""
         );
-        assert!(validate_column_name("câmpo").is_err());
+        assert_eq!(validate_column_name("câmpo").unwrap(), "câmpo");
+        assert_eq!(validate_column_name("名前_2").unwrap(), "名前_2");
+        assert_eq!(validate_column_name("x\u{0663}").unwrap(), "x\u{0663}");
+        let e = validate_column_name("a\u{00a0}b\u{2013}").unwrap_err();
+        assert_eq!(
+            e.message,
+            "Fieldname <strong>a\u{00a0}b\u{2013}</strong> cannot have special characters like \"\u{00a0}\", \"\u{2013}\""
+        );
     }
 
     #[test]

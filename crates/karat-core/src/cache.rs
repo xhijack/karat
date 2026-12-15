@@ -76,6 +76,19 @@ pub const USER_CACHE_KEYS: [&str; 17] = [
     "contacts",
 ];
 
+/// Hash `notification_count:<grup>` (field user) yang ditulis `frappe.desk.notifications.get_notification_info`
+/// (M5 S14): grup = `get_notification_config()["for_doctype"]` frappe (`frappe/core/notifications.py` 9-15, tanpa
+/// `for_module`). Dibuang `cache_manager.py:clear_user_cache` -> `desk/notifications.py:clear_notifications(user)`
+/// (G2). Upstream memakai konfigurasi user sesi (tersaring `subscribed_documents`), Karat selalu kelima grup: hanya
+/// lebih segar (pola M5-D11 a), tidak pernah menyimpan hitungan yang upstream buang.
+pub const NOTIFICATION_COUNT_GROUPS: [&str; 5] = [
+    "Error Log",
+    "Communication",
+    "ToDo",
+    "Event",
+    "Workflow Action",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CacheError {
     /// `redis.exceptions.ConnectionError`: Redis tidak terjangkau, koneksi putus, atau batas waktu habis.

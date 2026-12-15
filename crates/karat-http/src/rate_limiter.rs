@@ -32,17 +32,9 @@ impl Num {
     fn py_str(self) -> String {
         match self {
             Num::Int(i) => i.to_string(),
-            Num::Float(f) => py_float_repr(f),
+            // `repr(float)` terpendek half-even, satu implementasi (G1D-3, permintaan handoff-g1fix).
+            Num::Float(f) => karat_core::json::py_float_repr(f),
         }
-    }
-}
-
-/// `repr(float)` untuk nilai bulat dan pecahan sederhana (`1234.0`, `34.5`).
-fn py_float_repr(f: f64) -> String {
-    if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e16 {
-        format!("{f:.1}")
-    } else {
-        format!("{f}")
     }
 }
 

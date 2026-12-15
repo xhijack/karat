@@ -405,7 +405,10 @@ mod tests {
         assert_eq!(meta["job_id"], job_id.as_str());
         assert_eq!(meta["job_name"], sjt_doc::RUN_SCHEDULED_JOB);
         assert_eq!(meta["scheduled"], true);
-        assert!(meta.get("job_type").is_some(), "{meta}");
+        assert_eq!(
+            meta["job_type"], "frappe.model.utils.user_settings.sync_user_settings",
+            "{meta}"
+        );
         assert_eq!(meta["user"], "Administrator");
         // Tanpa SJL dan `last_execution`: exception dilempar sebelum `get_doc(...).execute()`.
         let sjl = karat_db::sql(
@@ -433,5 +436,7 @@ mod tests {
         .await
         .unwrap();
         ctx.db.commit_and_chain().await.unwrap();
+        // Kunci prefix acak site job dibuang (aturan A9, K-M5-9).
+        site.cache.delete_pattern("*").await.unwrap();
     }
 }

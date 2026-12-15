@@ -63,8 +63,9 @@ mod tests {
 
     /// Syarat selesai S12 (plan bagian 3.2, M5-D10 b): tidak ada DDL di kode produksi di luar `sql_ddl`. Dipindai:
     /// `crates/*/src/**/*.rs` sebelum `#[cfg(test)]` pertama, tanpa baris komentar. Dikecualikan: modul
-    /// `karat_db::schema` (menyusun teks DDL yang hanya dijalankan lewat [`super::sql_ddl`]) dan `karat-difftest`
-    /// (harness: `reset-db`, klona pristine, bukan jalur request).
+    /// `karat_db::schema` (menyusun teks DDL yang hanya dijalankan lewat [`super::sql_ddl`]), `karat-difftest`
+    /// (harness: `reset-db`, klona pristine, bukan jalur request), dan baris yang meneruskan teks DDL langsung ke
+    /// `sql_ddl(` (mis. `clear_error_logs` = `frappe.db.truncate`, G2).
     #[test]
     fn tidak_ada_ddl_di_luar_sql_ddl() {
         let pat = regex::Regex::new(
@@ -86,14 +87,6 @@ mod tests {
             "pemindai menemukan {} berkas",
             files.len()
         );
-        // Pengecualian sementara (baris persis): `clear_error_logs` S9 (gelombang 2, belum ter-commit saat S12
-        // menulis uji ini) menjalankan `truncate` lewat `commit_and_chain` + `flush_after_commit` + `execute`, bukan
-        // `karat_db::schema::sql_ddl`. Permintaan S12 ke S9/G2 di docs/m5/handoff-s12.md bagian "Permintaan": ganti
-        // dengan `sql_ddl` lalu hapus entri ini.
-        let pending: [(&str, &str); 1] = [(
-            "karat-desk/src/misc/error_log.rs",
-            r#"karat_db::execute(&mut ctx.db, "truncate `tabError Log`", &[]).await?;"#,
-        )];
         let mut hits = Vec::new();
         for f in files {
             let rel = f
@@ -110,11 +103,7 @@ mod tests {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
-                if pat.is_match(line)
-                    && !pending
-                        .iter()
-                        .any(|(file, text)| rel == *file && line.trim() == *text)
-                {
+                if pat.is_match(line) && !line.contains("sql_ddl(") {
                     hits.push(format!("{rel}:{}: {}", n + 1, line.trim()));
                 }
             }

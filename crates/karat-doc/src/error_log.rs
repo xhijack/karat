@@ -193,10 +193,11 @@ fn metadata(ctx: &Ctx) -> String {
         m.insert("kwargs".into(), Json::Object(sanitized_dict(&queue_args)));
         if job.method.contains("run_scheduled_job") {
             m.insert("scheduled".into(), Json::Bool(true));
+            // `job.kwargs.get("kwargs", {}).get("job_type", "")`: `job.kwargs` RQ = `queue_args`, jadi `["kwargs"]` =
+            // kwargs method = `JobInfo.kwargs` Karat (bukan `queue_args`).
             let job_type = job
                 .kwargs
-                .get("kwargs")
-                .and_then(|k| k.get("job_type"))
+                .get("job_type")
                 .cloned()
                 .unwrap_or_else(|| Json::String(String::new()));
             m.insert("job_type".into(), job_type);
@@ -529,7 +530,7 @@ mod tests {
         assert_eq!(http["form_dict"]["cmd"], "frappe.x.y");
 
         let mut kwargs = Map::new();
-        kwargs.insert("kwargs".into(), serde_json::json!({"job_type": "x.y"}));
+        kwargs.insert("job_type".into(), Json::String("x.y".into()));
         kwargs.insert("api_key".into(), Json::String("rahasia".into()));
         ctx.ext.insert(karat_core::jobs::JobInfo {
             id: karat_core::jobs::JobId("job-1".into()),
@@ -545,6 +546,10 @@ mod tests {
         assert_eq!(job["type"], "background_job");
         assert_eq!(job["job_id"], "job-1");
         assert_eq!(job["scheduled"], true);
+        assert_eq!(
+            job["job_type"], "x.y",
+            "kwargs method, bukan queue_args bersarang"
+        );
         assert!(job["queue"].as_str().unwrap().ends_with(":long"));
         assert_eq!(
             job["kwargs"]["kwargs"]["api_key"], "rahasia",

@@ -31,10 +31,10 @@ const FINGERPRINT_CACHE_CONTROL: &str = "private,max-age=300";
 fn clear_error_logs<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         karat_perm::roles::only_for(ctx, &["System Manager"], false).await?;
-        // `frappe.db.truncate` -> `sql_ddl`: `self.commit()` (after-commit ikut dijalankan), lalu DDL.
-        ctx.db.commit_and_chain().await?;
-        ctx.flush_after_commit().await;
-        karat_db::execute(&mut ctx.db, "truncate `tabError Log`", &[]).await?;
+        // `frappe/database/database.py:Database.truncate` -> `sql_ddl`: `self.commit()` (after-commit ikut
+        // dijalankan), lalu DDL (M5-D10 b: semua DDL lewat satu `karat_db::schema::sql_ddl`, yang juga membuka
+        // transaksi lagi sesudah DDL seperti mysqlclient `autocommit=False`).
+        karat_db::schema::sql_ddl(ctx, "truncate `tabError Log`").await?;
         Ok(None)
     })
 }

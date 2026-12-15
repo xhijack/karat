@@ -194,19 +194,14 @@ fn golden_default_changed() {
     assert!(beda.is_empty(), "{} beda:\n{}", beda.len(), beda.join("\n"));
 }
 
-/// `validate_column_name` versi ASCII (plan bagian 3.2 S12, sampai tabel Unicode S13): nama ASCII sama persis
-/// dengan Frappe; nama yang memuat karakter non-ASCII selalu ditolak Karat (fail-closed) walau Frappe menerima huruf
-/// Unicode.
+/// `validate_column_name` sama persis dengan Frappe untuk semua nama golden, termasuk huruf Unicode yang diterima
+/// (`câmpo`, `名前`; predikat `karat_core::pystr::py_word_char`, permintaan S12/S13 diterapkan G2).
 #[test]
 fn golden_validate_column_name() {
     let g = data("get_definition.v16.63.1.json");
     for case in g["validate_column_name"].as_array().unwrap() {
         let name = case[0].as_str().unwrap();
         let got = validate_column_name(name);
-        if !name.is_ascii() {
-            assert!(got.is_err(), "{case}: versi ASCII menolak non-ASCII");
-            continue;
-        }
         match (&case[1], got) {
             (Json::Null, Ok(_)) => {}
             (want, Err(e)) if !want.is_null() => {

@@ -229,10 +229,10 @@ pub async fn notification_filters_for(
 const NOTIFICATION_COUNT_PORTED: [&str; 2] = ["Error Log", "ToDo"];
 
 /// `desk/notifications.py:clear_doctype_notifications` (165-176): DocType di `get_notification_config().for_doctype`
-/// -> `delete_notification_count_for` (161-162) = `frappe.cache.delete_key("notification_count:<dt>")`. Karat tidak
-/// pernah menulis kunci itu (`get_notification_info` belum di-port), jadi penghapusan kunci berprefiks site di Redis
-/// Karat setara; saringan `subscribed_documents` (`get_notification_config` per user) hanya menentukan apakah kunci
-/// yang tidak ada itu dihapus, tanpa beda terlihat.
+/// -> `delete_notification_count_for` (161-162) = `frappe.cache.delete_key("notification_count:<dt>")`, kunci yang
+/// ditulis `get_notification_info` (M5 S14) per grup [`karat_core::cache::NOTIFICATION_COUNT_GROUPS`]. Saringan
+/// `subscribed_documents` (`get_notification_config` user sesi) upstream hanya menentukan apakah kunci dihapus; Karat
+/// menghapusnya untuk DocType [`NOTIFICATION_COUNT_PORTED`] tanpa melihat langganan (hanya lebih segar).
 fn clear_doctype_notifications<'a>(ctx: &'a mut Ctx, st: &'a mut DocState, _ev: Event) -> Out<'a> {
     Box::pin(async move {
         let hooks = guard::hooks(ctx).await?;
