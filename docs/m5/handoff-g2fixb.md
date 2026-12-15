@@ -193,5 +193,6 @@ lulus**. Ulangi di jendela G3 dengan `--repeat 3` bersama gerbang flake.
 - Pembersihan selesai 15 Des 2026: kunci Redis `karat_m5g22|*` di-flush (`flush_karat_redis`), DB `karat_m5g22` dan
   `karat_m5g22_pristine` serta user `karat_m5g22@'%'` di-DROP (user `@'10.0.2.1'` tidak ada), `var/sites-karat_m5g22`
   dihapus, worktree `target/wt-g2fixb` dilepas (`git worktree remove`, symlink dicabut dulu) dan
-  `target/wt-g2fixb-target` (13 GB) dihapus, isi scratch dihapus. Tidak ada proses, port 19522/19527/197xx-199xx, slot
+  `target/wt-g2fixb-target` (13 GB) dihapus. Direktori scratch sesi (`m5-g2fixb/`, ~750 KB log, pesan commit, dan
+  skrip bantu; tanpa salinan biner) belum terhapus karena `rm -rf` ditolak pemeriksa izin. Tidak ada proses, port 19522/19527/197xx-199xx, slot
   `res-lock`, atau container milik tahap yang tersisa. Dokumen `e2e-` di oracle hidup tidak dibuat.
