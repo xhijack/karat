@@ -5,7 +5,9 @@
 //! - antrean dicoba berurutan (`--queue`, bawaan `short,default,long`; urutan = prioritas seperti LPOP multi-kunci
 //!   RQ), site bergiliran (round-robin); konkurensi `--concurrency` (bawaan 1 = satu worker RQ);
 //! - setiap job dipegang lease `job_visibility_timeout` (config site, bawaan 60 detik) dengan token acak, diperpanjang
-//!   heartbeat setiap lease/3; ack (`finish` bertoken) segera sesudah commit job, sebelum antrean after-commit;
+//!   heartbeat setiap lease/3; ack (`finish` bertoken) sesudah commit job dan antrean after-commit commit terakhirnya
+//!   (G2A-1, K-M5-34: `enqueue_after_commit` anak, invalidasi, realtime, callback berkas), jadi job yang terputus
+//!   sebelum ack (abort grace, proses mati) diulang reaper beserta efek sampingnya;
 //! - reaper (setiap detik) mengantre ulang job yang lease-nya kedaluwarsa (worker mati atau macet) sampai
 //!   `job_max_attempts` (config site, bawaan 3), lalu `failed` "AbandonedJobError" dengan Error Log;
 //! - job gagal: Error Log (`frappe.log_error(title=method_name)`) lewat [`JobErrorLog`], `failed` dengan TTL
@@ -134,8 +136,8 @@ enum TaskEnd {
     Lost,
 }
 
-/// Jalankan satu job yang sudah dipegang lease: heartbeat setiap lease/3 selama eksekusi, ack bertoken, lalu antrean
-/// after-commit `Ctx` job dan `truncate_failed_registry` bila gagal.
+/// Jalankan satu job yang sudah dipegang lease: heartbeat setiap lease/3 selama eksekusi dan antrean after-commit
+/// `Ctx` job, ack bertoken, lalu `truncate_failed_registry` bila gagal.
 async fn run_job(
     state: AppState,
     site: Arc<Site>,
@@ -149,11 +151,20 @@ async fn run_job(
     let every = Duration::from_millis((lease / 3).max(100));
     let started = Instant::now();
     let id = job.env.id.clone();
-    let run = execute::execute(&state, site.clone(), &job.env, log.as_ref(), exec);
+    let run = async {
+        let mut executed =
+            execute::execute(&state, site.clone(), &job.env, log.as_ref(), exec).await;
+        // G2A-1 (K-M5-34): sebelum ack, di bawah heartbeat (`Database.commit` menjalankan after_commit di dalam
+        // commit akhir `execute_job`, RQ menandai finished sesudahnya).
+        if let Some(ctx) = executed.after_commit.as_mut() {
+            jobs_bridge::run_after_commit(&state, ctx).await;
+        }
+        executed
+    };
     tokio::pin!(run);
     let mut tick = tokio::time::interval(every);
     tick.tick().await;
-    let mut executed = loop {
+    let executed = loop {
         tokio::select! {
             done = &mut run => break done,
             _ = tick.tick() => {
@@ -174,9 +185,6 @@ async fn run_job(
             now_ms(state.clock.as_ref()),
         )
         .await;
-    if let Some(ctx) = executed.after_commit.as_mut() {
-        jobs_bridge::run_after_commit(&state, ctx).await;
-    }
     let status = match &executed.outcome {
         Outcome::Finished => "finished",
         Outcome::Failed(_) => "failed",
@@ -442,6 +450,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::RedisJobQueue;
+    use karat_core::after_commit::{AfterCommit, AfterRollback, FsUndo, Job};
     use karat_core::jobs::{EnqueueRequest, JobEnvelope, JobId, JobStatus};
     use karat_core::{BoxFuture, Ctx, ExcType, FrappeError};
     use karat_http::registry::{JobSpec, Registry, WebMatch};
@@ -574,6 +583,109 @@ mod tests {
         })
     }
 
+    fn dir_of(kw: &Map<String, Json>) -> PathBuf {
+        PathBuf::from(kw.get("dir").and_then(Json::as_str).unwrap_or_default())
+    }
+
+    /// Callback in-process sesudah commit yang menghapus berkas (padanan `File._delete_file_on_disk`).
+    fn hapus_berkas(user: &str, path: PathBuf) -> AfterCommit {
+        AfterCommit::Job(Job::new("uji.hapus_berkas", user, move |_ctx: &mut Ctx| {
+            Box::pin(async move {
+                std::fs::remove_file(&path).map_err(FrappeError::internal)?;
+                Ok(())
+            })
+        }))
+    }
+
+    /// G2A-2: percobaan pertama meng-commit di tengah tanpa flush (item `Job` dan `Fs` siap), mendaftarkan
+    /// `after_rollback`, lalu deadlock; percobaan kedua sukses.
+    fn ulang_dengan_efek<'a>(
+        ctx: &'a mut Ctx,
+        kw: Map<String, Json>,
+    ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+        Box::pin(async move {
+            let tag = tag_of(&kw);
+            let n = bump(&tag);
+            record(&tag, ctx, n);
+            if n > 1 {
+                return Ok(None);
+            }
+            let dir = dir_of(&kw);
+            let user = ctx.user.clone();
+            ctx.db
+                .after_commit(hapus_berkas(&user, dir.join("commit-job.txt")));
+            ctx.db
+                .after_commit(AfterCommit::Fs(FsUndo::Remove(dir.join("commit-fs.txt"))));
+            ctx.db
+                .commit_and_chain()
+                .await
+                .map_err(jobs_bridge::db_err)?;
+            ctx.db
+                .after_rollback(AfterRollback::Fs(FsUndo::Remove(dir.join("rollback.txt"))));
+            Err(FrappeError::new(
+                ExcType::QueryDeadlockError,
+                "(1213, 'Deadlock found when trying to get lock')",
+            ))
+        })
+    }
+
+    /// G2A-1: meng-enqueue anak `enqueue_after_commit`, lalu callback after-commit yang macet (worker diabort di
+    /// dalamnya).
+    fn after_commit_macet<'a>(
+        ctx: &'a mut Ctx,
+        kw: Map<String, Json>,
+    ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+        Box::pin(async move {
+            let tag = tag_of(&kw);
+            record(&tag, ctx, bump(&tag));
+            let mut r = EnqueueRequest::new("uji.rekam");
+            r.enqueue_after_commit = true;
+            r.kwargs.insert("tag".into(), json!(format!("{tag}-anak")));
+            ctx.enqueue(r).await?;
+            let user = ctx.user.clone();
+            ctx.db.after_commit(AfterCommit::Job(Job::new(
+                "uji.macet",
+                user,
+                move |_ctx: &mut Ctx| {
+                    Box::pin(async move {
+                        log(&tag, "callback mulai".into());
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        Ok(())
+                    })
+                },
+            )));
+            Ok(None)
+        })
+    }
+
+    /// G2A-1: padanan `delete_bulk` (`desk/reportview.py` 819-859): per dokumen callback hapus berkas, commit, flush
+    /// (`frappe.db.commit()`); macet sesudah dokumen kedua.
+    fn hapus_bertahap<'a>(
+        ctx: &'a mut Ctx,
+        kw: Map<String, Json>,
+    ) -> BoxFuture<'a, Result<Option<Json>, FrappeError>> {
+        Box::pin(async move {
+            let tag = tag_of(&kw);
+            record(&tag, ctx, bump(&tag));
+            let dir = dir_of(&kw);
+            let user = ctx.user.clone();
+            for i in 0..3 {
+                ctx.db
+                    .after_commit(hapus_berkas(&user, dir.join(format!("berkas-{i}.txt"))));
+                ctx.db
+                    .commit_and_chain()
+                    .await
+                    .map_err(jobs_bridge::db_err)?;
+                ctx.flush_after_commit().await;
+                if i == 1 {
+                    log(&tag, "macet".into());
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            }
+            Ok(None)
+        })
+    }
+
     /// Penulis Error Log uji: mencatat (judul, pesan, id job).
     #[derive(Default)]
     struct RecLog(Mutex<Vec<(String, String, String)>>);
@@ -619,6 +731,9 @@ mod tests {
         reg.job(JobSpec::new("uji.gagal", fail));
         reg.job(JobSpec::new("uji.bertingkat", nested));
         reg.job(JobSpec::new("uji.rekam", rekam));
+        reg.job(JobSpec::new("uji.ulang_dengan_efek", ulang_dengan_efek));
+        reg.job(JobSpec::new("uji.after_commit_macet", after_commit_macet));
+        reg.job(JobSpec::new("uji.hapus_bertahap", hapus_bertahap));
         let q = RedisJobQueue::from_registry(&reg, 1);
         reg.job_queue(Arc::new(q));
         let config = AppConfig {
@@ -891,6 +1006,172 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status, Some(JobStatus::Failed));
+        clean(&sq).await;
+    }
+
+    /// Direktori sementara per uji, dihapus saat drop.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("karat-jobs-{tag}"));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn touch(&self, name: &str) -> PathBuf {
+            let p = self.0.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Tunggu sampai `tag` mencatat `what` (paling lama 20 detik).
+    async fn wait_seen(tag: &str, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !seen(tag).iter().any(|w| w == what) {
+            assert!(Instant::now() < deadline, "{tag}: {what} tidak tercatat");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Dorong `e` lalu pegang lease-nya seperti worker (`dequeue` bertoken).
+    async fn take(
+        state: &AppState,
+        site: &Site,
+        sq: &SiteQueue,
+        e: &JobEnvelope,
+    ) -> (Dequeued, String) {
+        push(state, site, e).await;
+        let token = format!("token-{}", e.id);
+        let d = sq
+            .dequeue(
+                &[e.queue],
+                now_ms(state.clock.as_ref()),
+                lease_ms(site),
+                &token,
+                "w-uji",
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.env.id, e.id);
+        (d, token)
+    }
+
+    /// G2A-2 (K-M5-34): jalur ulang deadlock menjalankan item siap percobaan yang gagal sebelum `Ctx` dibuang:
+    /// `after_rollback` (`database.py:Database.rollback` 1260-1279) serta `Job` dan `Fs` dari commit tengah yang
+    /// sudah ter-commit. Sebelum perbaikan ketiga berkas tetap ada dan callback tidak pernah berjalan.
+    #[tokio::test]
+    async fn ulang_deadlock_menjalankan_after_rollback_dan_commit_tengah() {
+        let _g = SERIAL.lock().await;
+        let Some((state, site, sq)) = setup().await else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            return;
+        };
+        let t = uniq("g2a2");
+        let dir = TempDir::new(&t);
+        let files = ["commit-job.txt", "commit-fs.txt", "rollback.txt"].map(|f| dir.touch(f));
+        let mut e = env("uji.ulang_dengan_efek", &t, "Administrator", 60);
+        e.kwargs
+            .insert("dir".into(), json!(dir.0.to_string_lossy()));
+        let rec = RecLog::default();
+        let out = execute::execute(&state, site.clone(), &e, &rec, fast()).await;
+        assert_eq!(out.outcome, Outcome::Finished);
+        assert_eq!(out.retries, 1);
+        for f in &files {
+            assert!(!f.exists(), "{} masih ada", f.display());
+        }
+        assert!(rec.0.lock().unwrap().is_empty());
+        clean(&sq).await;
+    }
+
+    /// G2A-1 (K-M5-34): antrean after-commit commit terakhir job berjalan sebelum ack. Saat callback after-commit
+    /// berjalan, anak `enqueue_after_commit` sudah antre dan induk masih `started` dengan lease; worker yang diabort
+    /// di situ (grace habis, proses mati) meninggalkan job `started` yang diantre ulang reaper (at-least-once, DEV-47).
+    /// Sebelum perbaikan induk sudah `finished` (ack lebih dulu) sehingga efek yang terputus hilang permanen.
+    #[tokio::test]
+    async fn worker_abort_saat_after_commit_belum_ack() {
+        let _g = SERIAL.lock().await;
+        let Some((state, site, sq)) = setup().await else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            return;
+        };
+        let t = uniq("g2a1-ack");
+        let e = env("uji.after_commit_macet", &t, "Administrator", 60);
+        let (job, token) = take(&state, &site, &sq, &e).await;
+        let task = tokio::spawn(run_job(
+            state.clone(),
+            site.clone(),
+            sq.clone(),
+            job,
+            token,
+            Arc::new(RecLog::default()),
+            fast(),
+        ));
+        wait_seen(&t, "callback mulai").await;
+        assert_eq!(sq.status(&e.id).await.unwrap(), Some(JobStatus::Started));
+        assert_eq!(
+            sq.len(QueueName::Default).await.unwrap(),
+            1,
+            "anak sudah didorong sebelum ack"
+        );
+        task.abort();
+        assert!(matches!(task.await, Err(e) if e.is_cancelled()));
+        let r = sq.record(&e.id).await.unwrap();
+        assert_eq!(r.status, Some(JobStatus::Started));
+        assert!(r.lease_token.is_some());
+        let later = now_ms(state.clock.as_ref()) + lease_ms(&site) + 1_000;
+        let reaped = sq.reap(later, DEFAULT_MAX_ATTEMPTS).await.unwrap();
+        assert!(reaped.requeued.contains(&e.id), "{reaped:?}");
+        clean(&sq).await;
+    }
+
+    /// G2A-1 (K-M5-34, `delete_bulk`): di `Ctx` job callback `frappe.db.after_commit` berjalan di setiap commit
+    /// tengah, jadi worker yang diabort sesudah dua dokumen ter-commit tidak meninggalkan berkas keduanya di disk
+    /// (yatim: ulangan reaper tidak memanggil `on_trash` atas nama yang sudah terhapus). Sebelum perbaikan callback
+    /// ditunda ke akhir job dan hilang bersama task.
+    #[tokio::test]
+    async fn worker_abort_commit_tengah_tidak_meninggalkan_berkas() {
+        let _g = SERIAL.lock().await;
+        let Some((state, site, sq)) = setup().await else {
+            eprintln!("KARAT_TEST_SITES/KARAT_TEST_REDIS tidak diset, dilewati");
+            return;
+        };
+        let t = uniq("g2a1-berkas");
+        let dir = TempDir::new(&t);
+        let files: Vec<PathBuf> = (0..3)
+            .map(|i| dir.touch(&format!("berkas-{i}.txt")))
+            .collect();
+        let mut e = env("uji.hapus_bertahap", &t, "Administrator", 60);
+        e.kwargs
+            .insert("dir".into(), json!(dir.0.to_string_lossy()));
+        let (job, token) = take(&state, &site, &sq, &e).await;
+        let task = tokio::spawn(run_job(
+            state.clone(),
+            site.clone(),
+            sq.clone(),
+            job,
+            token,
+            Arc::new(RecLog::default()),
+            fast(),
+        ));
+        wait_seen(&t, "macet").await;
+        task.abort();
+        assert!(matches!(task.await, Err(e) if e.is_cancelled()));
+        assert!(
+            !files[0].exists() && !files[1].exists(),
+            "berkas dokumen ter-commit tertinggal"
+        );
+        assert!(files[2].exists());
+        assert_eq!(sq.status(&e.id).await.unwrap(), Some(JobStatus::Started));
         clean(&sq).await;
     }
 }

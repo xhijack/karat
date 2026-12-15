@@ -24,8 +24,9 @@
 //! Juga implementasi bawaan dua kontrak M4 (M4-D1, M4-D10) yang dipasang [`crate::bridge::install`]: [`CommitFlush`]
 //! (`Ctx::flush_after_commit`: item siap selain `Job` dijalankan saat commit itu, seperti
 //! `database.py:Database.commit` 1224-1243 yang memanggil `after_commit.run()` dan `flush_realtime_log` tepat setelah
-//! `COMMIT`; `Job` ditunda ke akhir request, DEV-29) dan [`DiscardSink`] (`RealtimeSink` bila komposisi tidak
-//! mendaftarkan penerbit, mis. uji di luar `karat-cli`).
+//! `COMMIT`; `Job` ditunda ke akhir request, DEV-29, kecuali di `Ctx` job yang menjalankan `Job` di commit itu juga,
+//! G2A-1/K-M5-34) dan [`DiscardSink`] (`RealtimeSink` bila komposisi tidak mendaftarkan penerbit, mis. uji di luar
+//! `karat-cli`).
 
 use crate::bridge::RealtimeSink;
 use crate::state::AppState;
@@ -159,6 +160,14 @@ pub async fn run_ready(ctx: &mut Ctx, make_ctx: &(dyn Fn(&Ctx, &str) -> Ctx + Se
     }
 }
 
+/// [`job_ctx`] dengan jembatan `parent` diwarisi ([`crate::after_commit_jobs::inherit_bridges`]): pembangun `Ctx`
+/// item `Job` bagi pemanggil tanpa `AppState` ([`CommitFlush`] di `Ctx` job), setara pembangun [`run_ready_in`].
+pub fn bridged_job_ctx(parent: &Ctx, user: &str) -> Ctx {
+    let mut job = job_ctx(parent, user);
+    crate::after_commit_jobs::inherit_bridges(parent, &mut job);
+    job
+}
+
 /// [`run_ready`] dengan `Ctx` job berjembatan `karat-http` (sama dengan `pipeline.rs:cycle`).
 pub(crate) async fn run_ready_in(state: &AppState, ctx: &mut Ctx) {
     if ctx.db.after_commit_queue().ready_len() == 0 && ctx.ext.get::<DeferredJobs>().is_none() {
@@ -226,13 +235,25 @@ async fn apply_fs_logged(undo: FsUndo) {
 /// Penjalan flush per commit (`Ctx::flush_after_commit`, M4-D10): `database.py:Database.commit` (1224-1243) memanggil
 /// `after_commit.run()` lalu `flush_realtime_log()` tepat setelah `COMMIT`, sehingga `progress` (langsung) dan
 /// `list_update` (after-commit) `delete_bulk` berselang-seling. Item siap batch ini di-dedup ([`dedup_realtime`]);
-/// `Realtime`, `Invalidate`, dan `Fs` dijalankan saat itu, `Job` ditunda ke [`run_ready`] di akhir request (DEV-29).
+/// `Realtime`, `Invalidate`, `Enqueue`, dan `Fs` dijalankan saat itu, `Job` ditunda ke [`run_ready`] di akhir request
+/// (DEV-29).
+///
+/// Di `Ctx` job (`Ctx::job` terisi: worker `karat worker` dan job antrean Inline) `Job` ikut dijalankan saat commit itu
+/// lewat [`run_ready`] dengan [`bridged_job_ctx`] (G2A-1, K-M5-34): upstream menjalankan callback
+/// `frappe.db.after_commit` (`File._delete_file_on_disk`) di setiap `frappe.db.commit()` job, dan `Ctx` job tidak
+/// punya "akhir request" yang pasti tercapai. Tanpa ini berkas dokumen yang sudah ter-commit `delete_bulk` tertinggal
+/// di disk (yatim) bila job terputus sesudah commit tengah: diulang reaper, `delete_doc` atas nama yang sudah terhapus
+/// tidak memanggil `on_trash` lagi.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommitFlush;
 
 impl AfterCommitFlush for CommitFlush {
     fn flush<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a, ()> {
         Box::pin(async move {
+            if ctx.job().is_some() {
+                run_ready(ctx, &bridged_job_ctx).await;
+                return;
+            }
             let mut jobs = Vec::new();
             for item in dedup_realtime(ctx.db.take_ready()) {
                 match item {
@@ -505,6 +526,58 @@ mod tests {
         assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(sink.seen.lock().unwrap().len(), 2);
         assert!(c.ext.get::<DeferredJobs>().is_none());
+    }
+
+    /// G2A-1 (K-M5-34): di `Ctx` job `CommitFlush` menjalankan `Job` saat commit itu juga (callback
+    /// `frappe.db.after_commit` upstream per `frappe.db.commit()`), termasuk `Job` yang didaftarkan `Job` itu dan
+    /// di-commit runner; tidak ada `DeferredJobs` yang menunggu akhir job.
+    #[tokio::test]
+    async fn commit_flush_di_ctx_job_menjalankan_job_saat_commit() {
+        use karat_core::jobs::{JobEnvelope, JobId, QueueName};
+        let mut c = ctx();
+        let env = JobEnvelope {
+            id: JobId("test.localhost||g2a1".into()),
+            site: "test.localhost".into(),
+            method: "frappe.desk.reportview.delete_bulk".into(),
+            queue: QueueName::Default,
+            timeout: 300,
+            event: None,
+            job_name: None,
+            is_async: true,
+            at_front: false,
+            user: "Administrator".into(),
+            kwargs: serde_json::Map::new(),
+        };
+        crate::after_commit_jobs::as_job_ctx(&mut c, &env);
+        let order = Arc::new(std::sync::Mutex::new(Vec::<&str>::new()));
+        let outer = order.clone();
+        c.db.after_commit(AfterCommit::Job(karat_core::after_commit::Job::new(
+            "frappe.karat_test.satu",
+            "Administrator",
+            move |jctx: &mut Ctx| {
+                Box::pin(async move {
+                    outer.lock().unwrap().push("satu");
+                    let inner = outer.clone();
+                    jctx.db
+                        .after_commit(AfterCommit::Job(karat_core::after_commit::Job::new(
+                            "frappe.karat_test.dua",
+                            "Administrator",
+                            move |_ctx: &mut Ctx| {
+                                Box::pin(async move {
+                                    inner.lock().unwrap().push("dua");
+                                    Ok(())
+                                })
+                            },
+                        )));
+                    Ok(())
+                })
+            },
+        )));
+        c.db.commit_and_chain().await.unwrap();
+        CommitFlush.flush(&mut c).await;
+        assert_eq!(*order.lock().unwrap(), ["satu", "dua"]);
+        assert!(c.ext.get::<DeferredJobs>().is_none());
+        assert_eq!(c.db.after_commit_queue().ready_len(), 0);
     }
 
     /// Item `Realtime` siap diteruskan ke `RealtimeSink` request; tanpa sink terpasang dibuang tanpa galat.

@@ -7,16 +7,20 @@
 //! 3. `retval = method(**kwargs)` dibatasi `timeout` job (`tokio::time::timeout`; RQ mengirim `JobTimeoutException`
 //!    yang ditangkap cabang `except Exception`).
 //! 4. `QueryDeadlockError`/`QueryTimeoutError`/`RetryBackgroundJobError` (errno 1213/1020/1205 sudah dipetakan
-//!    `FrappeError::from_db_error`): rollback, `time.sleep(retry + 1)`, `Ctx` baru (`frappe.destroy` + init ulang),
-//!    ulang dengan user yang sama sampai `retry` 5; sesudah itu `frappe.log_error(title=method_name)` lalu `raise`
-//!    tanpa commit (`tabError Log` MyISAM tetap tersimpan, sama dengan upstream).
+//!    `FrappeError::from_db_error`): rollback beserta antrean siapnya (item `after_rollback` dan sisa commit tengah,
+//!    G2A-2), `time.sleep(retry + 1)`, `Ctx` baru (`frappe.destroy` + init ulang), ulang dengan user yang sama sampai
+//!    `retry` 5; sesudah itu `frappe.log_error(title=method_name)` lalu `raise` tanpa commit (`tabError Log` MyISAM
+//!    tetap tersimpan, sama dengan upstream).
 //! 5. Exception lain: rollback, `frappe.log_error(title=method_name)`, commit, `raise` (job `failed`).
 //! 6. Sukses: commit, job `finished`.
 //!
 //! `before_job`/`after_job` hook app (recorder, monitor, `release_document_locks`) dan `frappe.local.job.after_job`
 //! (`CallbackManager`, hanya dipakai `email/smtp.py`) tidak di-port di M5 (jobs.md 5.2). Hasil job (`retval`) tidak
-//! disimpan (`result` RQ hanya dibaca DocType RQ Job, M7 S-QUERY-04). Antrean after-commit `Ctx` job (realtime,
-//! invalidasi, `enqueue_after_commit` bertingkat) dijalankan worker sesudah ack ([`Executed::after_commit`]).
+//! disimpan (`result` RQ hanya dibaca DocType RQ Job, M7 S-QUERY-04). Antrean after-commit commit terakhir `Ctx` job
+//! (realtime, invalidasi, `enqueue_after_commit` bertingkat, callback `frappe.db.after_commit`) dijalankan worker
+//! sebelum ack, masih di bawah heartbeat ([`Executed::after_commit`], G2A-1): upstream menjalankannya di dalam
+//! `frappe.db.commit()` `execute_job`, sebelum RQ menandai job selesai; commit tengah menjalankannya saat itu juga
+//! (`karat_http::after_commit::CommitFlush` di `Ctx` job).
 
 use crate::queue::{Outcome, unknown_job};
 use karat_core::jobs::JobEnvelope;
@@ -45,7 +49,7 @@ impl Default for ExecOptions {
     }
 }
 
-/// Hasil satu job: status untuk ack, dan `Ctx` job yang antrean after-commit-nya dijalankan sesudah ack.
+/// Hasil satu job: status untuk ack, dan `Ctx` job yang antrean after-commit-nya dijalankan sebelum ack (G2A-1).
 pub struct Executed {
     pub outcome: Outcome,
     /// Jumlah ulang karena deadlock/lock wait/`RetryBackgroundJobError`.
@@ -155,6 +159,10 @@ pub async fn execute(
                 rollback(&mut ctx, method).await;
                 if retry < MAX_RETRY {
                     tracing::warn!(%method, job_id = %env.id, retry, error = %err, "job diulang (deadlock/lock wait)");
+                    // G2A-2 (K-M5-34): `frappe.db.rollback(chain=True)` menjalankan `after_rollback` seketika
+                    // (`database.py:Database.rollback` 1260-1279) sebelum `frappe.destroy()`; item siap commit tengah
+                    // yang belum di-flush ikut dijalankan, tidak dibuang bersama `Ctx`.
+                    jobs_bridge::run_after_commit(state, &mut ctx).await;
                     drop(ctx);
                     tokio::time::sleep(opts.retry_unit * (retry + 1)).await;
                     retry += 1;
