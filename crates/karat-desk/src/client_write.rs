@@ -1230,7 +1230,7 @@ mod tests {
             assert_eq!(out["failed_docs"].as_array().map(Vec::len), Some(1));
 
             // D-4 pada dokumen kedua sesudah db_update dokumen pertama: diteruskan, dokumen pertama ikut di-rollback
-            // pipeline. Pemicu: Int float >= 2^63 (STUB S-DOC-20, `serialize.rs:cint_exact` lewat `get_valid_dict`).
+            // pipeline. Pemicu: Int float >= 2^63 (baris registri S-DOC-20, `serialize.rs:cint_exact` lewat `get_valid_dict`).
             // Sejak `9566f0d` (S9, S-DOC-17) lampiran URL yang insert File-nya gagal tidak lagi D-4
             // (`file/utils.py:attach_files_to_document` -> `log_error("Error Attaching File")`), jadi tidak bisa
             // dipakai sebagai pemicu.
