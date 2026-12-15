@@ -140,8 +140,9 @@ Fixture v5 (M5 U1, snapshot sejak G1 M5 14 Des 2026, image label `karat.fixture-
 Customize + KT Customize Row (`code` ganda `KT5-DUP`, `description` 175 karakter; acceptance 1), KT Customized + KT
 Customized Row (Property Setter dan Custom Field `custom_note`/`custom_score`/`custom_grade`/`custom_row_note`), KT Perm
 Target (hanya System Manager, `secret` permlevel 1, tanpa `track_changes`), KT Timeline (`kt5-timeline-1/-2` dengan
-Comment, Like, ToDo, DocShare, Version, Communication `kt5-comm-1` + File URL remote), KT Queued Submit
-(`queue_in_background`, draf `kt5-queued-1`); KT Types `kt5-badtoken` (token Fernet key lain, `get_password` 417); role
+Comment, Like, ToDo, DocShare, Version, Communication `kt5-comm-1`..`kt5-comm-3` di `kt5-timeline-2` + File URL
+remote), KT Queued Submit (`queue_in_background`, draf `kt5-queued-1`); KT Types `kt5-badtoken` (token Fernet key
+lain, `get_password` 417); role
 `KT Manager`, `KT Custom Role`; Role Profile `KT Profile`; User Group `kt5-group`; Session Default `kt5-session-default-1`
 (KT Simple); Document Follow `kt5-follow-1`. User v5 (password sama): `user_sysmgr@example.com` (System Manager + KT
 User, API key `ktsysmgrkey0001:ktsysmgrsec0001`), `user_follow@example.com` (follow semua, Daily),

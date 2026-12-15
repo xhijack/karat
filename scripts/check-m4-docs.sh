@@ -3,7 +3,9 @@
 # K-G4-7). Dipanggil tahap `rust` scripts/ci.sh bila KARAT_MILESTONE >= M4 (sesudah `--self-test`).
 #
 #   scripts/check-m4-docs.sh [--mode auto|draf|pra-stempel|final] [--final] [--root DIR] [--stamp-rev REV]
-#                                               (--stamp-rev hanya untuk --self-test; bawaan commit stempel M4)
+#                                               (--stamp-rev hanya untuk kasus --self-test, yang mengisi
+#                                               CHECK_M4_DOCS_SELF_TEST=1; di luar itu ditolak kode 2, review G1
+#                                               B11; bawaan commit stempel M4)
 #   scripts/check-m4-docs.sh --self-test        uji negatif: dokumen palsu harus ditolak, dokumen sah diterima
 #                                               (CHECK_M4_DOCS_VERBOSE=1 mencetak keluaran setiap kasus)
 #
@@ -65,7 +67,14 @@ while [ $# -gt 0 ]; do
     --root) root="$2"; shift 2 ;;
     --mode) args+=(--mode "$2"); shift 2 ;;
     --final) args+=(--mode final); shift ;;
-    --stamp-rev) args+=(--stamp-rev "$2"); shift 2 ;;
+    --stamp-rev)
+      # Review G1 B11: commit stempel M4 hanya boleh diganti uji negatif --self-test (repo sementara), supaya
+      # pemeriksaan K-M5-5 di ci.sh tidak bisa diarahkan ke commit lain.
+      if [ "${CHECK_M4_DOCS_SELF_TEST:-}" != 1 ]; then
+        echo "check-m4-docs: --stamp-rev hanya untuk --self-test" >&2
+        exit 2
+      fi
+      args+=(--stamp-rev "$2"); shift 2 ;;
     *) echo "check-m4-docs: argumen tidak dikenal: $1" >&2; exit 2 ;;
   esac
 done
@@ -712,13 +721,23 @@ def self_test(script):
                 f.write(rep)
             argv = ["bash", script, "--root", tmp, "--stamp-rev", kw.get("stamp_rev", rev)]
             argv += ["--mode", cli] if cli != "auto" else []
-            p = subprocess.run(argv, capture_output=True, text=True)
+            p = subprocess.run(argv, capture_output=True, text=True, env=dict(os.environ, CHECK_M4_DOCS_SELF_TEST="1"))
             if os.environ.get("CHECK_M4_DOCS_VERBOSE") == "1":
                 print(f"--- {name}: rc {p.returncode}\n{p.stderr}{p.stdout}", file=sys.stderr)
             if p.returncode != want_rc:
                 fails += 1
                 print(f"GAGAL: {name}: rc {p.returncode}, harap {want_rc}\n{p.stderr}{p.stdout}", file=sys.stderr)
-    print(f"check-m4-docs --self-test: {len(cases) - fails} lulus, {fails} gagal")
+    # Review G1 B11: --stamp-rev di luar --self-test (tanpa CHECK_M4_DOCS_SELF_TEST=1) ditolak kode 2.
+    env = {k: v for k, v in os.environ.items() if k != "CHECK_M4_DOCS_SELF_TEST"}
+    with tempfile.TemporaryDirectory() as tmp:
+        p = subprocess.run(["bash", script, "--root", tmp, "--stamp-rev", "0123abc"], capture_output=True,
+                           text=True, env=env)
+    total = len(cases) + 1
+    if p.returncode != 2 or "hanya untuk --self-test" not in p.stderr:
+        fails += 1
+        print(f"GAGAL: --stamp-rev di luar --self-test: rc {p.returncode}, harap 2\n{p.stderr}{p.stdout}",
+              file=sys.stderr)
+    print(f"check-m4-docs --self-test: {total - fails} lulus, {fails} gagal")
     return 1 if fails else 0
 
 

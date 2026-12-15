@@ -5,8 +5,13 @@
 # (`set_user("Administrator")`). Login gagal pertama memuat `exception` + `exc` traceback (`utils/response.py:report_error`,
 # `is_traceback_allowed` -> `is_system_user()`), dan Activity Log `auth.py:LoginManager.fail` ber-owner/modified_by
 # Administrator. Karat Guest sejak awal request (DEV-54, fail-safe). Langkah 2 (cache hangat) wajib sama persis. User
-# tidak ada, jadi hanya tracker IP yang naik (2 kali); login Administrator langkah 3 mereset tracker IP. Satu-satunya
-# tulisan skenario adalah dua baris Activity Log yang sudah diperiksa `db_check`, jadi dbdiff skenario `off` (DEV-54).
+# tidak ada, jadi hanya tracker IP yang naik (2 kali); login Administrator langkah 3 mereset tracker IP.
+# dbdiff skenario `off` (DEV-54): baris Activity Log langkah 1 berbeda owner/modified_by (Administrator vs Guest) dan
+# dbdiff tidak bisa memaafkan satu baris saja. Akibatnya tulisan lain skenario ini tidak dibandingkan dbdiff:
+# langkah 3-4 juga menulis Activity Log Login/Logout (`activity_log/feed.py:login_feed`/`logout_feed`), baris
+# `tabSessions` (dibuat lalu dihapus logout), dan `tabUser.last_login`/`last_ip`/`last_active`
+# (`auth.py:LoginManager.post_login` -> `sessions.py:Session.start`). Yang dibandingkan hanya kolom `db_check` langkah
+# 1-2. Login/logout Administrator tetap dijaga dbdiff di `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5.
 name: write/auth/login_fail_cold_cache
 milestone: M5
 isolation: reset

@@ -22,8 +22,16 @@
 //! ```
 //!
 //! Tanpa `KARAT_TEST_SITES` uji ini dilewati. User uji bernama acak (`s7two<hex>@example.com`, API key acak dengan
-//! `api_secret` salinan `user_limited`, role KT User) di-commit lalu dihapus di akhir; kunci Redis-nya hanya field
-//! user itu (aturan A9 review pembuka). Kasus meta mengubah lalu memulihkan `tabDocType.description` KT Simple.
+//! `api_secret` salinan `user_limited`, role KT User) di-commit lalu dihapus di akhir. Kunci Redis bersama yang
+//! disentuh (aturan A9 review pembuka, K-M5-9; review G1 A10): field user itu di hash `roles`/`user_permissions` dan
+//! `defaults::<user>`, `defaults::__default`, `defaults::__global` (`clear_user_cache` ->
+//! `clear_defaults_cache`), serta lewat `clear_doctype_cache` semua kunci site yang memuat `KT Simple` atau
+//! `KT Perm Target` (`delete_keys("*{dt}*")`) dan `notifications::*`. Syarat serial A9 terpenuhi karena biner ini
+//! hanya berisi satu `#[tokio::test]` dan biner uji berjalan berurutan. Kasus meta meng-commit perubahan
+//! `tabDocType.description` KT Simple selama polling B (paling lama ±10 detik) lalu memulihkannya; agen lain yang
+//! membaca meta KT Simple dari DB yang sama dalam jendela itu melihat deskripsi uji. Interleaving commit dengan
+//! pengisian ulang cache yang menjadi alasan pengulangan sesudah commit (M5-D11 a) dibuktikan uji unit antrean
+//! after-commit, bukan uji ini.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

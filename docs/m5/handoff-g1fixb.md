@@ -32,8 +32,11 @@ Butir:
 | 4b. G1A-2 skenario `remove_attach_non_str` | belum | |
 | 5a. G1B-1 `ci-stats.py` | selesai: spec peta hilang = `belum ada`, spec yang semua test-nya dilewati = `dilewati`, `GAGAL` menang; dua kasus self-test baru (laporan rakitan reviewer); `ci-stats --self-test` 0 gagal, `ci-e2e-report-test.sh` 105/0 | (commit ini) |
 | 5b. G1C-2 notice filelock (K-M5-26) | selesai: 4.2.12 MIT di `THIRD_PARTY_NOTICES.md` (bagian yang ada), ADR 0006, handoff-s05; diverifikasi dari dist-info image oracle (sandbox `--rm --network none`) | (commit ini) |
-| 5c-f. G1C-3, G1D-5, G1E-2, G1E-3 | belum | |
-| 6. Dokumen kecil 4.4 | belum | |
+| 5c. G1C-3 galat CLI tunggal | kode di working tree, menunggu uji | |
+| 5d. G1D-5 komentar `login_fail_cold_cache` | selesai: komentar kepala dikoreksi (alasan dbdiff off = baris Activity Log langkah 1 beda owner; langkah 3-4 juga menulis Activity Log Login/Logout, `tabSessions`, `tabUser.last_*` lewat `sessions.py:Session.start`, tidak dibandingkan dbdiff; dijaga `write/auth/login_lockout`). db_check langkah 3-4 tidak ditambah (butuh bukti OE; opsional menurut review) | (commit ini) |
+| 5e. G1E-2 guard S-META-09 | selesai: "Snapshot v5: 10 Property Setter, semuanya di KT Customized (F2), Check 2/Data 6/Text 2" (dihitung di DB pristine v5) | (commit ini) |
+| 5f. G1E-3 penjaga seed v5 (K-M5-28) | kode di working tree, menunggu build dan `seed-docs` ulang | |
+| 6. Dokumen kecil 4.4 | selesai: `CLAUDE.md` `kt5-comm-1`..`kt5-comm-3` (E15, dicek di DB pristine v5); `check-m4-docs.sh --stamp-rev` hanya dengan `CHECK_M4_DOCS_SELF_TEST=1` yang diisi kasus self-test, di luar itu kode 2 (B11; self-test 50/0 termasuk kasus baru, run repo LULUS; diedit baca-ubah-mv di bawah `flock target/locks/check-m4-docs.lock`); dok kepala `perm_two_appstate.rs` (A10: kunci bersama yang disentuh, jendela deskripsi KT Simple, interleaving dibuktikan uji antrean) | (commit ini) |
 | Cek akhir, pembersihan | belum | |
 
 ## Registri
