@@ -23,7 +23,8 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | Baris owners.tsv hunk `crates/karat-meta/src/sort.rs` (berkas tanpa pemilik, izin orchestrator) | selesai | 4618a89 |
 | `sort.rs`: `idx` fieldname ganda di `field_order` mengikuti kemunculan terakhir (objek yang sama di upstream `_update_fields_based_on_order`) | selesai | 9e17618 |
 | Skenario `write/customize/{unique_orphan,property_setters,doctype_properties,fieldtype_change,precision_quirk,validation_errors,remove_reset_trim}`; `add_field_types` dibangkitkan ulang dari payload pristine (sebelumnya memuat dua Custom Field `add_field_desk`); OE vs Karat 9/9 lulus (dbdiff, skema) | selesai | 7e6b4c0 |
-| Skenario `write/customize/{links_actions_states,child_table}` (11 berkas lengkap, OE vs Karat 11/11 lulus); bagian customize `scenarios/write/dbdiff.yaml` (komentar: tanpa aturan, Permission Log dibandingkan utuh) | selesai | (commit ini) |
+| Skenario `write/customize/{links_actions_states,child_table}` (11 berkas lengkap, OE vs Karat 11/11 lulus); bagian customize `scenarios/write/dbdiff.yaml` (komentar: tanpa aturan, Permission Log dibandingkan utuh) | selesai | e1ab2c7 |
+| Skenario `write/custom_field/{form,rename_fieldname}`, `write/property_setter/rest`, `desk/customize_form_open`; baris DEV-48 dan DEV-49 `docs/deviations.md`; `unique_orphan` diberi langkah akhir (P3). OE vs Karat 24 skenario S16+harness DDL: 22 lulus, `desk/customize_form_open` dan `read/customize/meta_merged` menunggu P1 | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -37,6 +38,13 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
   tidak ada belum memuat saran CPython `. Did you mean: '<kandidat>'?` atas `dir(doc)` (OE: `nope_method` ->
   `'run_method'`). Berlaku untuk semua kelas controller, bukan hanya Customize Form; skenario S16 memakai nama tanpa
   kandidat (`nope`, sama dengan `write/api/run_doc_method`).
+- **P3 (G2-fix-c, pemilik `crates/karat-difftest/src/runner.rs`)**: `DdlSnapshot::finish` membaca isi "sebelum" dari
+  pristine hanya untuk tabel di `SchemaReport.tables` (skema akhir beda pristine). Tabel yang di-ALTER lalu kembali
+  ke skema pristine selama skenario (ADD COLUMN + `trim_table`, ADD/DROP UNIQUE) dibaca lewat snapshot lama dan dbdiff
+  isi gagal `1412 Table definition has changed` di kedua sisi (deterministik di `write/customize/unique_orphan` tanpa
+  langkah akhir). Usul: tabel yang `CREATE_TIME`/definisinya berubah sejak `begin`, atau yang membalas 1412, dibaca
+  "sebelum"-nya dari pristine (sisi baru saja di-reset). Sampai itu masuk, `unique_orphan` menambah satu Custom Field
+  di langkah akhir supaya `tabKT Customize` tercatat ber-DDL.
 
 ## 1. Antarmuka nyata
 

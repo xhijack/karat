@@ -1,0 +1,119 @@
+# Property Setter lewat REST (plan.md 3.2 S16; `custom/doctype/property_setter/property_setter.py`): `autoname`
+# (`<doc_type>-<field_name|main>-<property>`), `validate` (`validate_fieldtype_change`: `naming_series` ditolak; Property
+# Setter baru menghapus setter lama yang sama lewat `delete_property_setter`, lalu `frappe.clear_cache(doctype=)`),
+# `on_update` (`validate_fields_for_doctype` kecuali `flags.validate_fields_for_doctype` False), `on_trash`
+# (`clear_cache`), Permission Log hanya untuk `permlevel`/`ignore_user_permissions` (`get_permission_log_options`),
+# meta yang memuat setter (`model/meta.py: apply_property_setters`), dan akses user tanpa izin Property Setter.
+name: write/property_setter/rest
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+steps:
+  - name: Property Setter bold title
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: title, property: bold, property_type: Check, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
+
+  - name: GET Property Setter
+    request:
+      method: GET
+      path: /api/resource/Property Setter/KT Customize-title-bold
+    expect_same: [status, body]
+
+  - name: PUT nilai 0
+    request:
+      method: PUT
+      path: /api/resource/Property Setter/KT Customize-title-bold
+      json: { value: "0" }
+    expect_same: [status, body]
+
+  - name: POST setter yang sama lagi (setter lama dihapus dulu)
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: title, property: bold, property_type: Check, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
+
+  - name: Property Setter permlevel (Permission Log)
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: flag, property: permlevel, property_type: Int, value: "1" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
+
+  - name: Property Setter tingkat DocType title_field
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocType, doc_type: KT Customize, property: title_field, property_type: Data, value: code }
+    expect_same: [status, body]
+
+  - name: Property Setter title_field ke field yang tidak ada (validate_fields_for_doctype)
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocType, doc_type: KT Customize, property: sort_field, property_type: Data, value: nope_field }
+    expect_same: [status, body]
+
+  - name: Property Setter fieldtype naming_series ditolak
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: naming_series, property: fieldtype, property_type: Select, value: Data }
+    expect_same: [status, body]
+
+  - name: getdoctype KT Customize memuat setter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize
+    expect_same: [status, body]
+
+  - name: list Property Setter KT Customize
+    request:
+      method: GET
+      path: /api/resource/Property Setter
+      query: { filters: '[["doc_type","=","KT Customize"]]', fields: '["name","property","value","field_name"]', order_by: "name asc" }
+    expect_same: [status, body]
+
+  - name: DELETE Property Setter permlevel (Permission Log Removed)
+    request:
+      method: DELETE
+      path: /api/resource/Property Setter/KT Customize-flag-permlevel
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customize'" }
+      - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
+
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body]
+
+  - name: user_limited list Property Setter ditolak
+    request:
+      method: GET
+      path: /api/resource/Property Setter
+    expect_same: [status, body]
+
+  - name: user_limited buat Property Setter ditolak
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json: { doctype_or_field: DocField, doc_type: KT Customize, field_name: title, property: hidden, property_type: Check, value: "1" }
+    expect_same: [status, body]
+
+  - name: logout user_limited
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status]

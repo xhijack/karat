@@ -1,0 +1,133 @@
+# `rename_fieldname` Custom Field (plan.md 3.2 S16, DEV-49; `custom/doctype/custom_field/custom_field.py:
+# rename_fieldname`): `frappe.only_for("System Manager")`, `set_fieldname` (huruf kecil, `restricted`), kolom sudah ada
+# -> "Can not rename as column {0} is already present on DocType.", nama sama -> alert, `frappe.db.rename_column`
+# (`ALTER TABLE ... CHANGE COLUMN`, commit implisit), `db_set("fieldname", notify=True)`, `update_fieldname_references`
+# (`insert_after` Custom Field lain), alert sukses, `frappe.clear_cache()`. DEV-49: fieldname yang tidak lolos
+# `validate_column_name` (spasi, tanda baca) ditolak Karat sebelum DDL; upstream mengeksekusi `CHANGE COLUMN` dengan nama
+# itu (kolom ber-spasi, meta rusak).
+name: write/custom_field/rename_fieldname
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+vars:
+  t: "e2e-${uniq}-rename"
+steps:
+  - name: Custom Field Data lewat REST
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: KT Customize, label: "E2E Lama", fieldname: custom_e2e_lama, fieldtype: Data, insert_after: code }
+    expect_same: [status, body]
+
+  - name: Custom Field kedua insert_after field pertama
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: KT Customize, label: "E2E Ikut", fieldname: custom_e2e_ikut, fieldtype: Int, insert_after: custom_e2e_lama }
+    expect_same: [status, body]
+
+  - name: dokumen dengan nilai field lama
+    request:
+      method: POST
+      path: /api/resource/KT Customize
+      json: { title: "${t}", custom_e2e_lama: "nilai ${uniq}", custom_e2e_ikut: 4 }
+    expect_same: [status, body]
+    capture: { n: body.data.name }
+
+  - name: rename ke kolom yang sudah ada ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_lama, fieldname: code }
+    expect_same: [status, body]
+
+  - name: rename ke nama yang sama (cek kolom ada lebih dulu)
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_lama, fieldname: custom_e2e_lama }
+    expect_same: [status, body]
+
+  - name: rename huruf besar ke custom_e2e_baru
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_lama, fieldname: Custom_E2E_Baru }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+      - { table: tabKT Customize, where: "name = '${n}'" }
+
+  - name: getdoc dokumen membaca nilai di fieldname baru
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customize&name=${n}"
+    expect_same: [status, body]
+
+  - name: rename Custom Field yang tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_tidak_ada, fieldname: custom_x }
+    expect_same: [status, body]
+
+  - name: rename lewat GET ditolak (POST saja)
+    request:
+      method: GET
+      path: "/api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname?custom_field=KT%20Customize-custom_e2e_lama&fieldname=custom_y"
+    expect_same: [status, body]
+
+  - name: rename ke nama berspasi (DEV-49 fail-safe)
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_ikut, fieldname: "custom e2e ikut!" }
+    expect_same: [status, body]
+    deviation: DEV-49
+
+  # Bersihkan (DEV-49): oracle mengembalikan kolom dan fieldname `custom e2e ikut!` ke `custom_e2e_ikut` (200), Karat
+  # menolak karena kolom itu masih ada (417); sesudahnya Custom Field disimpan ulang di kedua sisi (`modified` baru
+  # menimpa jejak `db_set` oracle) sehingga isi DB dan skema kembali sama.
+  - name: bersihkan rename balik ke custom_e2e_ikut (DEV-49)
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_ikut, fieldname: custom_e2e_ikut }
+    expect_same: [status, body]
+    deviation: DEV-49
+
+  - name: bersihkan simpan ulang Custom Field custom_e2e_ikut
+    request:
+      method: PUT
+      path: /api/resource/Custom Field/KT Customize-custom_e2e_ikut
+      json: { label: "E2E Ikut Lagi" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+
+  - name: login user_limited
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body]
+
+  - name: user_limited rename ditolak (only_for)
+    request:
+      method: POST
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
+      headers: { Origin: "${origin}" }
+      json: { custom_field: KT Customize-custom_e2e_baru, fieldname: custom_e2e_lagi }
+    expect_same: [status, body]
+
+  - name: logout user_limited
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status]

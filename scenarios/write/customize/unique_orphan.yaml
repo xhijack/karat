@@ -159,3 +159,13 @@ steps:
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
+  - name: Custom Field akhir (tabel tetap tercatat ber-DDL)
+    request:
+      method: POST
+      path: "/api/resource/Custom Field"
+      headers: { Origin: "${origin}" }
+      json: { dt: KT Customize, label: "E2E Akhir", fieldname: custom_e2e_akhir, fieldtype: Int, insert_after: qty }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+

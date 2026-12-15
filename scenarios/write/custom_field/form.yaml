@@ -1,0 +1,115 @@
+# Form Custom Field di Desk (plan.md 3.2 S16, W8): `savedocs` insert dan update Custom Field
+# (`custom/doctype/custom_field/custom_field.py`: `autoname` `<dt>-<fieldname>`, `set_fieldname` (label -> `custom_`
+# + fieldname huruf kecil), `before_insert`, `validate` (`insert_after`, `idx`), `on_update` (`validate_fields_for_doctype`,
+# `frappe.clear_cache(doctype=)`, `frappe.db.updatedb` ADD COLUMN), Permission Log (`get_permission_log_options`)),
+# `getdoc` form, `get_fields_label` untuk pilihan `insert_after`, hapus oleh System Manager non-Administrator atas
+# Custom Field milik Administrator (`on_trash`: ditolak), lalu hapus oleh Administrator (kolom tetap,
+# `delete_property_setter` field itu, Permission Log "Removed").
+name: write/custom_field/form
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: Custom%20Field
+steps:
+  - name: getdoctype Custom Field (meta form)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Custom Field, with_parent: "1", _: "1797350000101" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_fields_label KT Customize (pilihan insert_after)
+    request:
+      method: GET
+      path: /api/method/frappe.custom.doctype.custom_field.custom_field.get_fields_label
+      query: { doctype: KT Customize }
+    expect_same: [status, body]
+
+  - name: savedocs insert Custom Field
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { docstatus: 0, doctype: Custom Field, name: new-custom-field-e2e1, __islocal: 1, __unsaved: 1, owner: Administrator, is_system_generated: 0, dt: KT Customize, label: "E2E Form Field", fieldtype: Data, insert_after: code, permlevel: 0, translatable: 1, in_list_view: 0, reqd: 0, description: "dibuat lewat form" }
+        action: Save
+    expect_same: [status, body]
+    capture: { mod: "body.docs[0].modified", cr: "body.docs[0].creation" }
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+      - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
+
+  - name: getdoc Custom Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Custom Field, name: KT Customize-custom_e2e_form_field, _: "1797350000102" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: savedocs update Custom Field (label, reqd, permlevel)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { name: KT Customize-custom_e2e_form_field, owner: Administrator, creation: "${cr}", modified: "${mod}", modified_by: Administrator, docstatus: 0, idx: 2, is_system_generated: 0, dt: KT Customize, label: "E2E Form Field Baru", fieldname: custom_e2e_form_field, insert_after: code, fieldtype: Data, permlevel: 1, reqd: 1, translatable: 1, description: "diubah lewat form", doctype: Custom Field, __unsaved: 1 }
+        action: Save
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+      - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
+
+  - name: getdoctype KT Customize memuat Custom Field
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: KT Customize, _: "1797350000103" }
+    expect_same: [status, body]
+
+  - name: login user_sysmgr
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: user_sysmgr@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body]
+
+  - name: user_sysmgr hapus Custom Field milik Administrator ditolak
+    request:
+      method: DELETE
+      path: /api/resource/Custom Field/KT Customize-custom_e2e_form_field
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+
+  - name: logout user_sysmgr
+    request: { method: POST, path: /api/method/logout }
+    expect_same: [status]
+
+  - name: login Administrator lagi
+    request:
+      method: POST
+      path: /api/method/login
+      json: { usr: Administrator, pwd: admin }
+    expect_same: [status, body]
+
+  - name: Administrator hapus Custom Field (kolom tetap)
+    request:
+      method: DELETE
+      path: /api/resource/Custom Field/KT Customize-custom_e2e_form_field
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+      - { table: tabPermission Log, where: "for_document = 'KT Customize'" }
+
+  - name: get_orphaned_columns sesudah hapus
+    request:
+      method: GET
+      path: /api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns
+      query: { doctype: KT Customize }
+    expect_same: [status, body]
