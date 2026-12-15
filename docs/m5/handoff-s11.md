@@ -24,32 +24,199 @@ Port 19311 (proses kedua 19411), DB `karat_m5s11`, OE 19711/19811/19911.
 
 ## 1. Antarmuka nyata
 
-(diisi)
+Semua di HEAD; tanpa perubahan signature `interfaces.md` (S11 tidak menyediakan kontrak bagian 1-10 untuk tahap lain
+selain yang di bawah, semuanya baru).
+
+- `karat_jobs::cron` (port croniter 6.0.0): `Cron::parse(expr) -> Result<Cron, CronError>` (= `croniter(expr)`),
+  `Cron::get_next(start: PrimitiveDateTime) -> Result<PrimitiveDateTime, CronError>` (= `get_next(datetime,
+  start_time=<naive>)`), `Cron::expanded()`; `CronError::{BadCron, NotAlpha, UnsupportedSyntax, BadDate,
+  OutOfRange}` + `class_name()`, `qualified_name()`, `is_bad_cron()` (BadCron dan turunannya, yang ditangkap
+  `ScheduledJobType.validate`).
+- `karat_jobs::sjt`: `RUN_SCHEDULED_JOB` (path job), `CRON_MAP`, `cron_map(frequency, interval)`,
+  `all_cron_format(interval)` (`*/{(scheduler_interval or 240) // 60} * * * *`), `maintenance_offset(site)` (`sha1(site)
+  % 60`: `oracle.localhost` 38, `karat.localhost` 34), `rq_job_id(name)` (`scheduled_job||<name>`),
+  `get_queue_name(frequency)`, `is_event_due(next, now)`, `parse_cron(expr)` (cache `lru_cache(croniter)`),
+  `get_next_execution(site, frequency, cron_format, start, interval) -> Result<NextExecution, SjtError>`
+  (`NextExecution { next, mutated_cron_format }`, asimetri Hourly/Daily Maintenance), `SjtError::{Cron, NoneCron,
+  Type, Overflow}`.
+- `karat_doc::scheduled_job_type` (controller `Ported`, `EVENTS` = validate, on_trash): `get_next_execution(ctx, doc)
+  -> NextExecution { value, naive, mutated_cron_format }`, `refresh_next_execution`, `next_execution_field` (penyedia
+  field virtual, registri `karat_doc::virtuals`), `is_job_in_queue`, `is_event_due`, `enqueue(ctx, doc, force)`,
+  `execute(ctx, st)`, job `run_scheduled_job(ctx, kwargs)`, `doc_arg(raw)`, badan method `execute_event(ctx, raw) ->
+  Json` dan `skip_next_execution(ctx, raw) -> DocState`, `cron_error`/`sjt_error` (galat croniter sebagai
+  `ExcType::Croniter*`, kelas di `karat-core/src/error.rs` lewat baris owners ORCH `778dd58`), konstanta
+  `STATUS_START/COMPLETE/FAILED`.
+- `karat_doc::scheduled_job_log`: `Plain` (M5-D17), `DOCTYPE`.
+- `karat_desk::misc::scheduler`: method `GET_SCHEDULER_STATUS` (`frappe.utils.scheduler.get_scheduler_status`),
+  `ACTIVATE_SCHEDULER`, `GET_CUSTOM_QUEUES` (`frappe.core.doctype.rq_job.rq_job.get_custom_queues`), `EXECUTE_EVENT`,
+  `SKIP_NEXT_EXECUTION` (param `doc` str wajib), job `run_scheduled_job` di `Registry::job`; fungsi publik
+  `is_scheduler_disabled(ctx)`, `is_scheduler_inactive(ctx)`, `scheduler_disabled(config, system_settings)`,
+  `scheduler_inactive(config, system_settings)`, `custom_queues(config)`. **Untuk S20** (`karat scheduler
+  enable/disable/pause/resume/status`, tick scheduler): pakai `scheduler_inactive`/`scheduler_disabled` dan
+  `karat_doc::scheduled_job_type::{enqueue, is_event_due}` alih-alih menulis ulang.
 
 ## 2. Cara uji
 
-(diisi)
+DB pribadi `karat_m5s11` (`FORCE=1 KARAT_DB=karat_m5s11 KARAT_SITES_DIR=var/sites-karat_m5s11 scripts/karat-env.sh`),
+lalu dengan `KARAT_TEST_SITES=$PWD/var/sites-karat_m5s11`:
+
+```text
+cargo test -p karat-jobs --test cron_golden          # korpus croniter 6.0.0 (407 ekspresi, 2.380 get_next)
+cargo test -p karat-jobs --lib sjt                   # offset, CRON_MAP, asimetri Maintenance, port test_scheduled_job_type.py
+KARAT_TEST_SITES=... cargo test -p karat-doc --lib scheduled_job_type
+    # next_execution_dari_snapshot_db, validate_seperti_oracle_db, skip_next_execution_menyimpan_cron_map_db,
+    # execute_dan_run_scheduled_job_db (SJL Complete/Failed, create_log 0, run_scheduled_job, execute_event dedup,
+    # maintenance_mode InReadOnlyMode, on_trash)
+KARAT_TEST_SITES=... cargo test -p karat-desk --lib misc::scheduler
+    # status_scheduler_dari_config_dan_system_settings, custom_queues_kunci_workers,
+    # run_scheduled_job_maintenance_lewat_worker_db (karat_jobs::execute: Error Log background_job scheduled, failed)
+oracle/scripts/gen_croniter_golden.py                # bangkitkan ulang korpus (perintah docker run --rm di kepala berkas)
+```
+
+Skenario baca (oracle hidup, kunci bersama otomatis di runner; `--only-exact` wajib, M5-D21):
+
+```text
+KARAT_DB_MAX_CONNECTIONS=4 karat serve --bind 127.0.0.1:19311 --sites var/sites-karat_m5s11
+karat-difftest --self-check --only-exact read/jobs/scheduler_status --only-exact read/jobs/rq_permissions \
+  --only-exact read/jobs/scheduled_job_type_getdoc --only-exact read/jobs/scheduled_job_type_list \
+  --only-exact read/jobs/scheduled_job_log_list
+# oracle vs Karat: tambah DIFFTEST_KARAT_URL=http://127.0.0.1:19311
+#   DIFFTEST_KARAT_DB=mysql://root:karat-oracle@127.0.0.1:3320/karat_m5s11 DIFFTEST_KARAT_SITES=var/sites-karat_m5s11
+```
+
+Skenario `reset` dan `desk/` (OE, prosedur [handoff-s02.md](handoff-s02.md) "Prosedur OE terbukti"; worker kedua sisi
+untuk `write/jobs/execute_event` dan `desk/jobs_scheduled_job_type_form`):
+
+```text
+export SANDBOX_STAGE=s11 SANDBOX_DB=karat_m5s11_oe SANDBOX_HTTP_PORT=19711 SANDBOX_REDIS_PORT=19811 \
+  SANDBOX_SOCKETIO_PORT=19911
+scripts/oracle-sandbox.sh serve > oe.env; eval "$(grep '^export ' oe.env)"; scripts/oracle-sandbox.sh worker
+KARAT_DIFFTEST_BIN=<salinan> bash -c 'source scripts/harness.sh; ensure_pristine_db karat_m5s11_pristine'
+karat worker --sites var/sites-karat_m5s11          # KARAT_JOBS_BACKEND bawaan redis (S10), bersama karat serve
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s11_pristine \
+DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+DIFFTEST_KARAT_SITES=var/sites-karat_m5s11 karat-difftest --self-check \
+  --only-exact write/jobs/scheduled_job_type_stop --only-exact write/jobs/skip_next_execution \
+  --only-exact write/jobs/execute_event --only-exact desk/jobs_rq_job_list \
+  --only-exact desk/jobs_scheduled_job_type_form
+# OE vs Karat: tambah DIFFTEST_KARAT_URL dan DIFFTEST_KARAT_DB, tanpa --self-check
+scripts/oracle-sandbox.sh down --drop
+```
 
 ## 3. Skenario
 
-(diisi)
+| Skenario | Isolasi | Status |
+| --- | --- | --- |
+| `read/jobs/scheduler_status` | shared | self-check oracle hidup lulus; oracle hidup vs Karat lulus (5 PASS) |
+| `read/jobs/rq_permissions` | shared | self-check lulus; vs Karat lulus (3 PASS) |
+| `read/jobs/scheduled_job_type_getdoc` | shared | self-check lulus; vs Karat lulus (24 PASS; job Maintenance tanpa nilai `next_execution`, beda nama site) |
+| `read/jobs/scheduled_job_type_list` | shared | self-check lulus; vs Karat lulus (8 PASS; `get_group_by_count` multiset) |
+| `read/jobs/scheduled_job_log_list` | shared | self-check lulus; vs Karat lulus (6 PASS) |
+| `write/jobs/scheduled_job_type_stop` | reset | (OE: lihat Progres) |
+| `write/jobs/skip_next_execution` | reset | (OE: lihat Progres) |
+| `write/jobs/execute_event` | reset, worker | (OE: lihat Progres); verifikasi otoritatif di jendela G2 dengan worker kedua sisi (plan S11) |
+| `desk/jobs_rq_job_list` | shared (desk/, OE/jendela) | (OE: lihat Progres); daftar RQ Job ditunda bersama D-4 S-QUERY-04 |
+| `desk/jobs_scheduled_job_type_form` | reset, worker | (OE: lihat Progres) |
+
+**Untuk jendela G2** (plan 3.3 G2, butir `execute_event` dengan worker di kedua sisi): jalankan kelima skenario
+`write/jobs/*` dan `desk/jobs_*` di run berpemulihan dengan worker oracle dan `karat worker`. `write/jobs/execute_event`
+dan `desk/jobs_scheduled_job_type_form` memakai `settle: 5000` pada db_check sesudah `execute_event`.
 
 ## Registri
 
-(diisi)
+Baris milik S11 yang diubah langsung: **S-QUERY-04** (teks: daftar RQ Job dan RQ Worker di Desk disebut eksplisit,
+tetap M7; method lain di halaman RQ Job di-port S11), commit penutup S11.
+
+Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
+
+- **S-DOC-12**: Scheduled Job Type `Ported` (`crates/karat-doc/src/scheduled_job_type.rs`, `validate`, `on_trash`) dan
+  Scheduled Job Log `Plain` (`scheduled_job_log.rs`, M5-D17) keluar dari daftar controller Unported M5.
+- **S-DOC-16**: `Scheduled Job Type.next_execution` nyata (penyedia `karat_doc::scheduled_job_type::next_execution_field`
+  di `karat_doc::virtuals::VirtualRegistry::builtin`, dihitung saat dokumen dimuat dan di akhir `validate`; `cron_format`
+  tidak dimutasi di jalur muat karena `as_dict` upstream menyerialkan `cron_format` lebih dulu, jobs.md 3.2). Uji
+  `crates/karat-doc/tests/d4_paths.rs:as_dict_field_virtual` kini memakai field virtual yang tidak terdaftar (hunk S11,
+  baris owners ORCH `667f4bd`).
+- **S-HTTP-02**: keluar dari daftar method 501: `frappe.utils.scheduler.get_scheduler_status`, `activate_scheduler`,
+  `frappe.core.doctype.rq_job.rq_job.get_custom_queues`, `frappe.core.doctype.scheduled_job_type.scheduled_job_type.
+  execute_event`, `skip_next_execution` (bila disebut).
+- **DEV-37** (perluasan lewat gerbang, baris S9): `details` Scheduled Job Log `Failed` (`ScheduledJobType.
+  update_scheduler_log`, `frappe.get_traceback(with_context=True)`) berisi teks galat gaya Karat
+  (`FrappeError::to_string`), bukan traceback Python; `debug_log` tidak ditulis (`frappe.debug_log` hanya terisi mode
+  debug upstream). Error Log job `run_scheduled_job` (jalur maintenance) bermetadata `background_job` dengan
+  `scheduled: true`.
+- **Untuk S20 (S-JOB-01, plan 4.2)**: `execute_event` untuk Scheduled Job Type ber-method `scheduler_events` yang belum
+  di-port saat ini meng-enqueue `run_scheduled_job`, lalu `frappe.get_attr` padanan (`JobQueue::call_now`) gagal
+  `ImportError` sehingga SJL `Failed` (bila `create_log`) atau hanya `last_execution` (bila tidak); oracle menjalankan
+  method itu. Baris S-JOB-01 S20 ("`execute_event` untuk method itu D-4") menutup beda ini. Skenario S11 menghindarinya
+  (method tidak ada di kedua sisi, atau `sync_global_search` yang sudah di-port S9).
+
+## Permintaan ke tahap lain
+
+- **S9 (pemilik `crates/karat-doc/src/error_log.rs`) atau gerbang G2**: `metadata()` cabang `background_job` membaca
+  `job_type` dari `job.kwargs["kwargs"]["job_type"]` (bentuk `queue_args` RQ upstream, `utils/error.py:
+  get_error_metadata` 146-148), padahal `JobInfo.kwargs` Karat = kwargs method (`karat-http/src/after_commit_jobs.rs:
+  as_job_ctx` mengisi `kwargs: env.kwargs`). Akibatnya Error Log job `run_scheduled_job` Karat ber-`job_type` `""`,
+  oracle berisi path method (mis. `frappe.model.utils.user_settings.sync_user_settings`). Perbaikan satu baris:
+  `job.kwargs.get("job_type")`; uji `metadata_job_dan_fingerprint` membangun `JobInfo.kwargs` dengan kunci `kwargs`
+  bersarang (bentuk queue_args) sehingga tidak menangkapnya. Uji S11 `run_scheduled_job_maintenance_lewat_worker_db`
+  sengaja hanya memeriksa ada-tidaknya kunci `job_type`.
 
 ## Notice
 
-(diisi)
+croniter 6.0.0 (port `crates/karat-jobs/src/cron.rs`; korpus emas `crates/karat-jobs/tests/data/croniter.v6.0.0.json`
+dibangkitkan dari pustaka yang terpasang di image oracle). Lisensi MIT, berkas `croniter-6.0.0.dist-info/LICENSE` di
+image `karat-oracle:v16.63.1` (`env/lib/python3.14/site-packages`), METADATA `Author: Matsumoto Taichi, kiorky`,
+`License: MIT License`. Teks untuk `THIRD_PARTY_NOTICES.md` (agen gerbang):
+
+```text
+croniter 6.0.0 (https://github.com/kiorky/croniter)
+
+Copyright (C) 2010-2012 Matsumoto Taichi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Dependency `sha1` dan `time` di karat-jobs sudah ada di workspace (tanpa crate baru; `docs/deps.md` kolom "Dipakai di").
 
 ## Upstream map
 
-(diisi)
+| Upstream | Karat |
+| --- | --- |
+| `croniter/croniter.py:croniter.__init__`, `_expand`, `expand` | `karat_jobs::cron::Cron::parse` |
+| `croniter/croniter.py:croniter.get_next`, `_get_next`, `_calc` (naive, `day_or=True`) | `karat_jobs::cron::Cron::get_next` |
+| `croniter/croniter.py:CroniterError`, `CroniterBadCronError`, `CroniterNotAlphaError`, `CroniterUnsupportedSyntaxError`, `CroniterBadDateError` | `karat_jobs::cron::CronError`, `karat_core::ExcType::Croniter*` |
+| `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:parse_cron` (`lru_cache(croniter)`) | `karat_jobs::sjt::parse_cron` |
+| `scheduled_job_type.py:ScheduledJobType.get_next_execution` (CRON_MAP, `maintenance_offset`, asimetri Maintenance) | `karat_jobs::sjt::get_next_execution`, `karat_doc::scheduled_job_type::get_next_execution` |
+| `scheduled_job_type.py:ScheduledJobType.next_execution` (properti) | `karat_doc::scheduled_job_type::next_execution_field` (registri `karat_doc::virtuals`) |
+| `scheduled_job_type.py:ScheduledJobType.validate`, `on_trash` | `karat_doc::scheduled_job_type::{validate, on_trash}` |
+| `scheduled_job_type.py:ScheduledJobType.enqueue`, `is_event_due`, `is_job_in_queue`, `rq_job_id`, `get_queue_name` | `karat_doc::scheduled_job_type::{enqueue, is_event_due, is_job_in_queue}`, `karat_jobs::sjt::{rq_job_id, get_queue_name, is_event_due}` |
+| `scheduled_job_type.py:ScheduledJobType.execute`, `log_status`, `update_scheduler_log` | `karat_doc::scheduled_job_type::{execute, log_status, update_scheduler_log}` |
+| `scheduled_job_type.py:execute_event`, `skip_next_execution` | `karat_desk::misc::scheduler::{execute_event, skip_next_execution}` -> `karat_doc::scheduled_job_type::{execute_event, skip_next_execution}` |
+| `scheduled_job_type.py:run_scheduled_job` | `karat_doc::scheduled_job_type::run_scheduled_job` (job terdaftar di `karat_desk::misc::scheduler::register`) |
+| `frappe/core/doctype/scheduled_job_log/scheduled_job_log.py:ScheduledJobLog` | `karat_doc::scheduled_job_log` (`Plain`) |
+| `frappe/utils/scheduler.py:get_scheduler_status`, `activate_scheduler`, `is_scheduler_inactive`, `is_scheduler_disabled`, `enable_scheduler`/`toggle_scheduler` | `karat_desk::misc::scheduler::{get_scheduler_status, activate_scheduler, is_scheduler_inactive, is_scheduler_disabled, scheduler_inactive, scheduler_disabled}` |
+| `frappe/installer.py:update_site_config` (dari `activate_scheduler`) | `karat_core::config::update_site_config` lewat `karat_desk::misc::scheduler::update_site_config` |
+| `frappe/core/doctype/rq_job/rq_job.py:get_custom_queues` | `karat_desk::misc::scheduler::{get_custom_queues, custom_queues}` |
 
 ## Ukuran dibanding plan bagian 8
 
-(diisi)
+Plan: 1.300-1.800 baris kode, 700-1.000 baris uji (+ korpus), ±10 skenario. Realisasi (baris berkas, kode = sebelum
+`#[cfg(test)]`): kode 2.006 (`cron.rs` 989, `sjt.rs` 233, `scheduled_job_type.rs` 592, `scheduled_job_log.rs` 15,
+`misc/scheduler.rs` 177), uji 1.039 (unit di berkas yang sama 939 + `tests/cron_golden.rs` 100), korpus
+`croniter.v6.0.0.json` 13.600 baris, generator 224 baris, 10 skenario (5 baca, 3 reset, 2 desk). Kode 11% di atas batas
+atas (croniter port lebih besar dari perkiraan: dua cabang `t1`/`t2`, `#`/`L<n>`, `R`, alias), jauh di bawah ambang 3x.
 
 ## Lingkungan
 
-(diisi)
+(diisi di akhir)
