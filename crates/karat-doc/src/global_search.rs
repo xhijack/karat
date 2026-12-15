@@ -97,11 +97,13 @@ fn py_str_timedelta(td: time::Duration) -> String {
 fn py_str(v: &Value) -> FrappeResult<String> {
     Ok(match v {
         Value::Time(td) => py_str_timedelta(*td),
-        Value::Json(j @ (Json::Array(_) | Json::Object(_))) => pyval::py_repr_json(j).ok_or_else(|| {
-            // `repr` str non-ASCII di dalam list/dict belum di-port (field JSON ber-`in_global_search`, tidak ada di
-            // DocType yang bisa disimpan Karat); bukan respons hardcode, galat internal yang terlihat (500).
-            FrappeError::internal("str(list/dict) berisi teks non-ASCII untuk global search")
-        })?,
+        Value::Json(j @ (Json::Array(_) | Json::Object(_))) => {
+            pyval::py_repr_json(j).ok_or_else(|| {
+                // `repr` str non-ASCII di dalam list/dict belum di-port (field JSON ber-`in_global_search`, tidak ada di
+                // DocType yang bisa disimpan Karat); bukan respons hardcode, galat internal yang terlihat (500).
+                FrappeError::internal("str(list/dict) berisi teks non-ASCII untuk global search")
+            })?
+        }
         other => pyval::cstr(other),
     })
 }
@@ -365,7 +367,13 @@ pub async fn sync_global_search(ctx: &mut Ctx) -> FrappeResult<usize> {
     loop {
         let mut batch = Vec::new();
         while batch.len() < SYNC_BATCH {
-            match ctx.site.cache.rpop_raw(QUEUE).await.map_err(FrappeError::from)? {
+            match ctx
+                .site
+                .cache
+                .rpop_raw(QUEUE)
+                .await
+                .map_err(FrappeError::from)?
+            {
                 Some(item) => batch.push(item),
                 None => break,
             }
@@ -687,7 +695,11 @@ mod tests {
         );
         assert_eq!(cache.lrange_raw(QUEUE, 0, -1).await.unwrap(), [want]);
         ctx.db.rollback_and_chain().await.unwrap();
-        assert_eq!(cache.llen(QUEUE).await.unwrap(), 1, "antrean bertahan sesudah rollback");
+        assert_eq!(
+            cache.llen(QUEUE).await.unwrap(),
+            1,
+            "antrean bertahan sesudah rollback"
+        );
 
         assert_eq!(sync_global_search(&mut ctx).await.unwrap(), 1);
         assert_eq!(cache.llen(QUEUE).await.unwrap(), 0);
@@ -705,7 +717,11 @@ mod tests {
         .await;
         ctx.db.commit_and_chain().await.unwrap();
         del.unwrap();
-        assert_eq!(rows.len(), 1, "MyISAM: baris sync bertahan sesudah rollback");
+        assert_eq!(
+            rows.len(),
+            1,
+            "MyISAM: baris sync bertahan sesudah rollback"
+        );
         assert_eq!(
             rows[0].get("content"),
             Some(&Value::from(
