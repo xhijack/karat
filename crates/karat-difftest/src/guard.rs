@@ -1215,7 +1215,9 @@ mod tests {
             ("tabSession Default", "kt5-session-default-1"),
         ] {
             assert!(
-                list.tables.get(table).is_some_and(|ns| ns.iter().any(|n| n == name)),
+                list.tables
+                    .get(table)
+                    .is_some_and(|ns| ns.iter().any(|n| n == name)),
                 "{table} {name}"
             );
         }
