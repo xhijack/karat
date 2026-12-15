@@ -19,6 +19,7 @@ pub mod desktop_page;
 pub mod dock;
 pub mod keys;
 pub mod layers;
+pub mod onboarding;
 pub mod shells;
 pub mod sidebar;
 pub mod widgets;
@@ -260,5 +261,6 @@ impl NavCtx {
 
 pub fn register(reg: &mut karat_http::Registry) {
     desktop_page::register(reg);
+    onboarding::register(reg);
     widgets::register(reg);
 }

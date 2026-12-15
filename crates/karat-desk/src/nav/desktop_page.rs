@@ -399,33 +399,9 @@ impl WorkspaceView {
         Ok(items)
     }
 
-    /// `get_onboardings()` (tanpa `handle_not_exist`).
+    /// `get_onboardings()` (tanpa `handle_not_exist`; M5 S10, S-DESK-05 c): [`super::onboarding::onboardings`].
     async fn onboardings(&self, ctx: &mut Ctx) -> FrappeResult<Vec<Json>> {
-        for name in &self.onboarding_list {
-            // `get_onboarding_doc(onboarding)`.
-            if !ctx.system_settings.truthy("enable_onboarding") {
-                continue;
-            }
-            let rows = karat_db::sql(
-                &mut ctx.db,
-                "SELECT `is_complete` FROM `tabModule Onboarding` WHERE `name` = ? LIMIT 1",
-                &[Value::from(name.as_str())],
-            )
-            .await?;
-            let complete = match rows.first().and_then(|r| r.get("is_complete")) {
-                None => true,
-                Some(v) => karat_core::meta::value_truthy(Some(v)),
-            };
-            if complete {
-                continue;
-            }
-            // STUB S-DESK-05: Module Onboarding yang belum selesai (`check_completion` meng-enqueue
-            // `mark_as_completed`, `get_step_details`).
-            return Err(ctx.not_implemented(format!(
-                "get_desktop_page onboarding {name} yang belum selesai"
-            )));
-        }
-        Ok(Vec::new())
+        super::onboarding::onboardings(ctx, &self.onboarding_list).await
     }
 
     /// `get_quick_lists()` (tanpa `handle_not_exist`).
@@ -635,8 +611,25 @@ pub async fn desktop_page(ctx: &mut Ctx, page: &Json) -> FrappeResult<Json> {
     let charts = not_exist_to_empty(ctx, r)?;
     let r = view.shortcuts(ctx, &mut nav).await;
     let shortcuts = not_exist_to_empty(ctx, r)?;
-    let r = view.onboardings(ctx).await;
-    let onboardings = not_exist_to_empty(ctx, r)?;
+    // `get_onboardings` tidak dibungkus `handle_not_exist`: DoesNotExistError (mis. Onboarding Step yang dirujuk
+    // tidak ada) naik ke `except DoesNotExistError: frappe.log_error("Workspace Missing"); return {}` (M5 S10).
+    let onboardings = match view.onboardings(ctx).await {
+        Ok(items) => items,
+        Err(mut e) if e.exc.is_a(ExcType::DoesNotExistError) => {
+            ctx.absorb_pending_message(&mut e);
+            karat_doc::error_log::log_error_with(
+                ctx,
+                karat_doc::error_log::LogErrorArgs {
+                    title: Some("Workspace Missing"),
+                    exc: Some(&e),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            return Ok(json!({}));
+        }
+        Err(e) => return Err(e),
+    };
     let r = view.quick_lists(ctx, &mut nav).await;
     let quick_lists = not_exist_to_empty(ctx, r)?;
     let r = view

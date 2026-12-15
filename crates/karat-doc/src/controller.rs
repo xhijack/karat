@@ -329,6 +329,8 @@ impl ControllerRegistry {
         // Jobs III (M5 S11): Scheduled Job Type `Ported`, Scheduled Job Log `Plain`.
         crate::scheduled_job_type::register(&mut reg);
         crate::scheduled_job_log::register(&mut reg);
+        // Jobs II (M5 S10, S-DESK-05 c): Module Onboarding `Ported` (`on_update`) untuk job `mark_as_completed`.
+        crate::module_onboarding::register(&mut reg);
         reg
     }
 

@@ -43,6 +43,7 @@ pub mod guard;
 pub mod lifecycle;
 pub mod links;
 pub mod load;
+pub mod module_onboarding;
 pub mod naming;
 pub mod notification_log;
 pub mod notification_settings;
