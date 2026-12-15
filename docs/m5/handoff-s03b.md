@@ -18,7 +18,7 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 | Resume 15 Des: uji O4 diulang di HEAD `f943eed` (worktree `target/wt-s3b`): `runner_o4` 5/0, `runner::tests::o4_` 4/0, `scripts/ci-parallel-test.sh` 125/0; rencana run bagian 4 (206 skenario, `--property 1000`, backend antrean Karat `redis` + `karat worker` sesuai peralihan S10 `658f1a7`) | selesai | `3a186c0` |
 | **Perbaikan jalan kembali**: `DIFFTEST_SERIAL_SIDES=1` ditolak biner `karat-difftest` (`invalid value '1' for '--serial-sides'`, kode 2, juga di `--fence-check` `scripts/difftest.sh`) karena `serial_sides: bool` memakai parser `bool` bawaan clap (hanya `true`/`false`); kini `FalseyValueParser` seperti `runner::env_flag`. Uji regresi biner `tests/runner_o4.rs::env_serial_sides_diterima_biner` (12 kombinasi env/flag lewat `--fence-check`; gagal sebelum perbaikan, lulus sesudahnya); `cargo test -p karat-difftest` lulus, clippy bersih. Ditemukan saat run `serial` pertama (bagian 4) | selesai | (commit ini) |
 | Pelengkap oracle hidup `read/` `--repeat 3` O4 vs berurutan (bagian 4a): O4 stabil, 0 beda antarputaran, D-4 identik; satu beda antarmode dijelaskan (jejak login oracle hidup); hemat ±10% di `read/` | selesai | (commit ini) |
-| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: resume kedua 15 Des, OE `s27` didapat 13.18 WIB (percobaan 6, `serve` memakai ulang DB OE, `worker` hidup), run O4 mulai 13.20 WIB (bagian 4) | |
+| OE + Karat pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1`; penghematan per skenario | berjalan: resume kedua 15 Des, OE `s27` didapat 13.18 WIB; run O4 pertama (13.20) dibuang karena bind aset OE basi oleh `karat-env.sh FORCE=1` agen lain (Lingkungan); binary HEAD `54f65f5`, 210 skenario, run O4 kedua mulai 13.53 WIB | |
 
 ## Pengukuran tahap `rust` vs `e2e-oracle` (G1, `target/ci/history.tsv`)
 
@@ -97,29 +97,32 @@ Semantik O4 yang perlu diketahui tahap lain:
 ## 3. Skenario
 
 S3b tidak menambah skenario (harness; plan bagian 3.2 S3b). Tidak ada skenario `reset`/`ddl` milik S3b untuk jendela G2.
-Permintaan jendela G2 (plan bagian 3.3 G2 "O4 (S3b) diukur dan diuji flake di jendela"): bagian 6.
+Permintaan jendela G2 (plan bagian 3.3 G2 "O4 (S3b) diukur dan diuji flake di jendela"): bagian 5.
 
 ## 4. Gerbang flake tahap: OE + Karat pribadi `--repeat 3`
 
 Syarat selesai plan bagian 3.2 S3b: oracle vs Karat terhadap OE + Karat pribadi `--repeat 3` stabil, dengan O4 aktif
-dan dengan `DIFFTEST_SERIAL_SIDES=1`. Rencana (15 Des, HEAD `f943eed`):
+dan dengan `DIFFTEST_SERIAL_SIDES=1`. Rencana (15 Des, HEAD `54f65f5`; semula `f943eed`, lihat Lingkungan):
 
-- Binary `karat` dan `karat-difftest` dari worktree bersih `target/wt-s3b` (HEAD, `CARGO_TARGET_DIR=target/wt-s3b-target`),
-  disalin ke scratch; skenario dan `docs/deviations.md` dari worktree yang sama.
+- Binary `karat` dan `karat-difftest` dari worktree bersih `target/wt-s3b-head` (HEAD `54f65f5`,
+  `CARGO_TARGET_DIR=target/wt-s3b-target`), disalin ke scratch; skenario dan `docs/deviations.md` dari worktree yang
+  sama.
 - OE `s27` (`SANDBOX_DB=karat_m5s27_oe`, 19727/19827/19927) lewat prosedur handoff-s02 "Prosedur OE terbukti", `worker`
   (job oracle), penjaga detak tiap 4 menit. Karat pribadi 19327 (`KARAT_DB_MAX_CONNECTIONS=4`, `KARAT_JOBS_BACKEND=redis`
   + `karat worker`, log keduanya satu berkas `O_APPEND` untuk H5 seperti `scripts/difftest.sh`).
 - Sebelum setiap mode: `reset-db` kedua DB dari `karat_m5s27_pristine` (cocok `fixtures/pristine-v5.sums`), cache OE dan
   prefix Redis Karat dikosongkan, Karat dinyalakan ulang.
-- Pilihan: 206 skenario `--only-exact` dari `auth/`, `desk/*.yaml`, `desk/limited/`, `read/perm/`, `write/{delete,file,
+- Pilihan: 210 skenario `--only-exact` dari `auth/`, `desk/*.yaml`, `desk/limited/`, `read/perm/`, `write/{delete,file,
   harness,jobs,lifecycle,naming,validate}/` tanpa 5 skenario ber-langkah `realtime` (OE tidak menyajikan `/socket.io` di
-  port HTTP-nya, jadi sisi oracle selalu gagal; bagian 6), ditambah `--property 1000` (sesi property), `--milestone M4`,
+  port HTTP-nya, jadi sisi oracle selalu gagal; bagian 5), ditambah `--property 1000` (sesi property), `--milestone M4`,
   `--karat-log` (atribusi H5 per sisi). Pilihan ini memuat semua jalur O4 kecuali realtime: request, login setup,
   reset `isolation: reset` (termasuk `ddl: true` `write/harness/ddl_*`), snapshot/akhir dbdiff, tunggu antrean kedua
   sisi (OE `LLEN`/`ZCARD`, Karat `<db>|karat:jobs:*`), logout teardown, sesi property.
 - Stabil = setiap skenario memberi status dan langkah gagal yang sama di ketiga putaran dan di kedua mode.
+- Penjaga aset OE: `assets.json` di container OE diperiksa sebelum run dan tiap 30 detik; run yang menemukannya basi
+  tidak sah (Lingkungan, insiden 13.25 WIB).
 
-Hasil OE: belum ada (slot `oe` tidak didapat, Lingkungan).
+Hasil OE: run O4 kedua berjalan (13.53 WIB).
 
 ### 4a. Pelengkap: oracle hidup `read/` vs Karat pribadi `--repeat 3` (15 Des)
 
@@ -150,6 +153,27 @@ gunicorn 2x4), tetapi tidak reset, dbdiff, tunggu antrean, atau sesi property (b
   (beban turun) 156,1 vs putaran 3 berurutan 174,3 dtk (±10,4%). Penghematan kecil di `read/` wajar: O4 hanya
   menyembunyikan waktu jawab sisi Karat (debug, puluhan ms) di balik sisi oracle (ratusan ms per langkah); jalur yang
   berat di kedua sisi (reset, snapshot dbdiff, login) ada di run OE.
+
+## 5. Permintaan jendela G2 (plan bagian 3.3 G2: "O4 (S3b) diukur dan diuji flake di jendela")
+
+Butir yang tidak bisa dibuktikan tahap di luar jendela, diserahkan ke agen gerbang G2 (bukan syarat selesai S3b):
+
+1. **Langkah realtime di bawah O4.** Lima skenario ber-langkah `realtime` di pilihan bagian 4 tidak bisa dijalankan
+   terhadap OE (gunicorn OE di `197NN` tidak menyajikan `/socket.io`; socket.io OE di `199NN` tanpa nginx penggabung,
+   dan runner memakai URL sisi yang sama untuk socket.io, `sio.rs:HANDSHAKE_PATH`): `desk/limited/realtime_doc`,
+   `desk/limited/realtime_list`, `desk/limited/submit_cancel`, `write/file/upload_admin`,
+   `write/harness/realtime_poll`. Di jendela G2 (oracle hidup dipulihkan): `scripts/difftest.sh --milestone M4
+   --repeat 3 --only-exact <lima skenario>` sekali bawaan (O4) dan sekali dengan `DIFFTEST_SERIAL_SIDES=1`; stabil =
+   status dan langkah gagal sama di ketiga putaran dan kedua mode (latensi realtime di bawah perebutan CPU K-G2-10).
+2. **Angka otoritatif O4.** `KARAT_MILESTONE=M4 scripts/ci.sh full` (O4 bawaan) mencatat `difftest:sisi serentak <n>
+   langkah serentak` di `target/ci/history.tsv`; `scripts/report/ci-stats.py` membandingkan durasi tahap `difftest`
+   dan per direktori dengan run G1 (berurutan, sebelum O4) untuk proyeksi M5-D4 dengan O4. Bila perlu pembanding
+   langsung di HEAD yang sama: satu `DIFFTEST_SERIAL_SIDES=1 scripts/difftest.sh --milestone M4` di jendela (baris
+   history ditandai `(DIFFTEST_SERIAL_SIDES=1)`).
+3. **Gerbang flake O4 penuh.** Suite oracle vs Karat `--repeat 3` dengan O4 (gerbang flake M5-D3 G2), termasuk
+   `read/` dengan pemulihan oracle (bagian 4a hanya tanpa pemulihan) dan sesi property `--property 1000`.
+4. Bila O4 menunjukkan beda antarputaran yang hilang dengan `DIFFTEST_SERIAL_SIDES=1`: jalan kembali dipakai di
+   `ci.sh` (env) sampai pemilik `runner.rs` gel. 3 memperbaikinya; catat di history.
 
 ## Registri
 
@@ -186,3 +210,23 @@ realtime di bawah perebutan CPU dinilai gerbang flake, K-G2-10).
   cocok `pristine-v5.sums` (dengan `KARAT_DIFFTEST_BIN` salinan scratch, karena `ensure_pristine_db` tanpa itu
   memanggil `cargo build` di working tree utama yang memuat WIP tahap lain). Percobaan 6 `serve` 13.18 WIB kode 0
   (slot `oe` 1, `MemAvailable` ±6,3 GiB, load ±2), `worker` hidup.
+- 15 Des 13.20-13.47 WIB, **run O4 pertama tidak sah, dibuang** (log disimpan di scratch `run-o4-rusak1.log`): mulai
+  putaran 2 (13.32) `/desk` OE 500 (`frappe/utils/jinja_globals.py:bundled_asset`, `AttributeError: 'NoneType' object
+  has no attribute 'get'`), login Administrator OE 500 sesudah 158 dtk, dan skenario berikutnya 36-100 dtk (tunggu
+  kunci baris `tabUser` 50 dtk: `innodb_lock_wait_timeout`). Penyebab di luar O4: pukul 13.25 WIB agen lain menjalankan
+  `scripts/karat-env.sh` dengan `FORCE=1` (`var/sites-karat_m5g1b`/`-g1f` 13.26), yang mengganti `var/assets` lewat
+  `rm -rf var/assets && mv var/assets.tmp var/assets` (`karat-env.sh` baris 74-83, juga saat tag sama). Bind mount
+  `var/assets:sites/assets:ro` container OE (`oracle-sandbox.sh` baris 252/342) tetap menunjuk direktori lama yang
+  sudah terhapus, jadi `sites/assets/assets.json` hilang di dalam OE; begitu reset skenario membuang cache OE,
+  `get_assets_json` (`frappe.read_file` -> `None`) membuat setiap halaman web 500. Thread gunicorn yang galatnya lolos
+  ke gunicorn (`Error handling request`) meninggalkan transaksi terbuka (update `last_active` `tabUser` dari
+  `Session.update`) sehingga request user yang sama menunggu kunci. Semua OE yang hidup saat itu (agen mana pun)
+  terkena. Permintaan ke ORCH (berkas tanpa pemilik gel. 2): `karat-env.sh` tidak mengganti `var/assets` bila tag
+  sama meski `FORCE=1`, atau `oracle-sandbox.sh` mengikat salinan aset per OE. Selama itu `oe-run2.sh` S3b memeriksa
+  `assets.json` di container OE sebelum run dan tiap 30 dtk (run ditandai TIDAK SAH bila basi).
+- 15 Des 13.48 WIB: binary dibangun ulang dari HEAD `54f65f5` (worktree baru `target/wt-s3b-head`, target dir sama
+  `target/wt-s3b-target`, 5 menit 7 dtk), karena binary `f943eed` belum memuat perbaikan izin direktori berkas OE S9
+  (`57e6024`, `fsrestore.rs` `RESET_SCRIPT` `chmod a+rwx`) sehingga 17 skenario `write/file/` gagal `PermissionError`
+  di sisi OE. Pilihan skenario dibangkitkan ulang dengan aturan yang sama dari HEAD: 210 skenario (+`desk/todo_form`,
+  `read/perm/mask_filter`, `write/file/settings_reset`, `write/harness/settle_job_karat`; 5 ber-`realtime` tetap
+  dikecualikan). OE `down` lalu `serve` ulang (percobaan 7, kode 0, bind aset baru), `worker` hidup.
