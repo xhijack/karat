@@ -211,17 +211,26 @@ pub fn update_field_order_based_on_insert_after(
     }
 }
 
-/// `_update_fields_based_on_order`: ambil `_fields[fieldname]` per nama, tulis ulang `idx`.
+/// `_update_fields_based_on_order`: ambil `_fields[fieldname]` per nama, tulis ulang `idx`. Upstream memasang `idx`
+/// pada objek yang sama, jadi fieldname yang muncul lebih dari sekali di `field_order` (Property Setter `field_order`
+/// dari payload Customize Form ber-fieldname ganda) berbagi `idx` kemunculan terakhirnya (`check_unique_fieldname`:
+/// "rows 4, 4").
 fn update_fields_based_on_order(
     fields: &[MetaRow],
     by_name: &HashMap<String, usize>,
     field_order: &[String],
 ) -> Vec<MetaRow> {
+    let last: HashMap<&str, usize> = field_order
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i))
+        .collect();
     let mut out = Vec::with_capacity(field_order.len());
     for (i, name) in field_order.iter().enumerate() {
         if let Some(f) = by_name.get(name).and_then(|i| fields.get(*i)) {
+            let pos = last.get(name.as_str()).copied().unwrap_or(i);
             let mut f = f.clone();
-            f.set("idx", Value::Int(i as i64 + 1));
+            f.set("idx", Value::Int(pos as i64 + 1));
             out.push(f);
         }
     }
@@ -279,6 +288,21 @@ mod tests {
         let out = sort_fields(f, None).unwrap();
         assert_eq!(names(&out), ["a", "c2", "c1", "b"]);
         assert_eq!(idxs(&out), [1, 2, 3, 4]);
+    }
+
+    /// `field_order` ber-fieldname ganda: semua salinan berbagi `idx` kemunculan terakhir (objek yang sama di
+    /// upstream `_update_fields_based_on_order`; `write/customize/validation_errors`).
+    #[test]
+    fn field_order_ganda_berbagi_idx_terakhir() {
+        let f = vec![
+            std_field("a", "Data"),
+            std_field("b", "Data"),
+            custom("c", "Data", Some("a")),
+        ];
+        let order = Value::from(r#"["a", "c", "c", "b"]"#);
+        let out = sort_fields(f, Some(&order)).unwrap();
+        assert_eq!(names(&out), ["a", "c", "c", "b"]);
+        assert_eq!(idxs(&out), [1, 3, 3, 4]);
     }
 
     #[test]
