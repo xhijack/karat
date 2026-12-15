@@ -162,6 +162,7 @@ S13	crates/karat-core/data/unicode_*	tabel predikat CPython terbangkit
 S13	oracle/scripts/gen_unicode_tables.py
 S13	oracle/scripts/gen_core_controllers.py	diperluas dengan atribut kelas dir()
 S13	crates/karat-doc/data/core_controllers.v16.63.1.json	gel. 2, dibangkitkan ulang
+S13	crates/karat-core/src/error.rs	hunk: kelas exception core/doctype/doctype/doctype.py (InvalidFieldNameError, UniqueFieldnameError, IllegalMandatoryError, DoctypeLinkError, WrongOptionsDoctypeLinkError, HiddenAndMandatoryWithoutDefaultError, NonUniqueError, CannotIndexedError) untuk exc_type validate_fields; ditambah S13 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S13	docs/m5/handoff-s13.md
 
 # --- S14 Timeline I: DocShare, ToDo, Notification Log, follow (plan bagian 3.2 S14) ---
