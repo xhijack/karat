@@ -9,6 +9,15 @@ pemindahan uji DB berat ke tahap latar O8 (bersyarat, M5-D4), serta permintaan l
 
 ## Progres
 
+> **Catatan resume ORCH ketiga (15 Des 2026 15.15 WIB, untuk agen S3b berikutnya; hapus sesudah ditindaklanjuti).** Sesi
+> orchestrator berakhir sekitar 14.15 WIB sehingga agen S3b berhenti di tengah run O4 kedua di OE `s27` (mulai 13.53
+> WIB, binary `54f65f5`). Tidak ada perubahan belum di-commit milik S3b. Tidak ada OE, proses karat, atau holder
+> res-lock yang tersisa; slot `oe` bebas. ORCH memangkas `target/debug/incremental` dan direktori `incremental` di
+> `target/wt-*-target` (disk `/home` kini sekitar 63 GB bebas; build pertama sedikit lebih lama). Ulangi run OE + Karat
+> pribadi `--repeat 3` dengan O4 dan dengan `DIFFTEST_SERIAL_SIDES=1` dari awal (binary HEAD terbaru), catat
+> penghematan per skenario, panggil `target-kind-selftest.ts` di `ci.sh` bila belum, cek akhir, laporkan `done`. Run
+> lanjutan di jendela G2 cukup dicatat sebagai permintaan.
+
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff; pengukuran `rust` vs `e2e-oracle` dari `history.tsv` G1 (syarat pemindahan uji DB berat terpenuhi) | selesai | `2bd0f4d` |
