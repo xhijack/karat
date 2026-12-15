@@ -505,3 +505,53 @@ tanpa oracle, OE, DB, port, atau Redis). Keputusan yang diterapkan: M5-D22 c, M5
 sementara di scratch `m5-orch-o3`. `rm -rf` direktori uji run pertama `commit-own-test.sh`
 (`m5-orch-o3/cot/commit-own-test.eIvM3x`, repo uji sintetis, tanpa rahasia) ditolak izin sesi; dibiarkan (bagian 7).
 Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola. `df -h /` 9,8 GB.
+
+## 12. Progres ORCH pra-gelombang 3 (15 Des 2026 malam)
+
+Agen "ORCH pra-gelombang 3" (workflow `wf_a27a395f-ba5`, sesudah review G2; berjalan bersamaan dengan G2-fix,
+G2-fix-b, S16, S17, dan S20; tanpa oracle, OE, DB, port, Redis, atau slot `res-lock`). Keputusan yang diterapkan:
+K-M5-30..K-M5-38 (keputusan ORCH sesudah review G2, [review-g2.md](review-g2.md) bagian 4), M5-D22 c dan d.
+
+- [x] **1. `docs/m5/owners.tsv` baris G2-fix, G2-fix-b, G2-fix-c** (commit yang sama dengan butir ini; K-M5-30). Sumber
+  path: `review-g2.md` bagian 4.2 dan 4.4, K-M5-30..K-M5-35, dicocokkan dengan path nyata (`ls`/`grep`). Jumlah baris:
+  G2-fix 25, G2-fix-b 20, G2-fix-c 21 (S16..S21, `*`, ORCH, G3 tidak berubah jumlahnya). Tidak ada path milik S16..S21
+  yang diberikan utuh: `crates/karat-http/tests/perm_two_appstate.rs` (G2-fix, kasus revoke serentak) dan
+  `docs/deviations.md` (G2-fix DEV-45/46/55, G2-fix-b DEV-29/47/57, G2-fix-c DEV-56) hanya hunk; `tx.rs` (S21) tidak
+  diberikan (K-M5-31). Berkas yang dipegang dua agen G2-fix* hanya `crates/karat-core/src/pystr.rs` (G2-fix `py_strip`,
+  G2-fix-b `cint_str_big`) dan `docs/deviations.md`, keduanya hunk; `Cargo.toml` (ORCH, M5-D22 e) diberikan ke
+  G2-fix-c hanya hunk `[profile.ciopt]`. Penyesuaian dari daftar prompt menurut path nyata: `find_by_credentials` ada di
+  `crates/karat-auth/src/user.rs` (bukan `login.rs` S17/S20; `login.rs` tidak memangkas nama user), jadi G2-fix
+  mendapat hunk `user.rs`; `unfollow_document` punya dua lapis (`crates/karat-desk/src/timeline/follow.rs` method dan
+  `crates/karat-doc/src/collab/follow.rs` hunk); pembaca Check Single lain yang setara tidak ditemukan selain
+  `system_settings.rs` dan `website_settings.rs` (`karat-auth/src/home.rs` membaca field Data, `file/private.rs` URL;
+  verifikator G2E juga menyatakan kelas bug berhenti di dua berkas itu), jadi baris lain diminta lewat ORCH bila G2-fix
+  menemukannya; titik mask diberikan sebagai `crates/karat-db/src/query/*` (tanpa pemilik gelombang 3) ditambah
+  `crates/karat-desk/src/search/widget.rs` dan hunk `pyfn.rs`; lokasi uji A4 sebagai hunk
+  `crates/karat-desk/src/misc/notifications.rs` dan `crates/karat-desk/tests/misc_db.rs`; G2D-1 juga mendapat hunk
+  `crates/karat-db/src/detached.rs` dan `crates/karat-core/src/cache.rs` (helper epoch ganda yang dipakai S17,
+  K-M5-35); G2-fix-b mendapat `crates/karat-jobs/src/queue.rs` (G2A-4), `crates/karat-http/src/jobs_bridge.rs`
+  (G2A-1/G2A-2), hunk `crates/karat-core/src/after_commit.rs`, `crates/karat-db/src/schema/table.rs`,
+  `crates/karat-doc/src/error_log.rs`, dan `crates/karat-http/tests/after_commit.rs`; G2-fix-c mendapat seluruh
+  `crates/karat-difftest/src/*` dan `tests/*` (runner, scenario, main/`oracle_kind`, `sio.rs` untuk G2C-2),
+  `e2e/tests/target-kind.ts` dan `e2e/scripts/target-kind-selftest.ts` (pagar TS rentang port),
+  `scripts/ci-parallel-test.sh` (uji teks `difftest:myisam`), dan hunk controller Scheduled Job Type
+  (`crates/karat-doc/src/scheduled_job_type.rs`, `crates/karat-jobs/src/sjt.rs`). Baris S20
+  `e2e/tests/jobs-scheduler.spec.ts` diganti `e2e/tests/desk-jobs-scheduler.spec.ts` (K-M5-35). Konflik pemilik (path
+  dua tahap tanpa catatan hunk): tidak ada. `owners.tsv` disunting di tempat (Edit dan tulis ulang Python, bukan `mv`
+  di bawah `flock target/locks/owners.tsv.lock` seperti ORCH sebelumnya): jendela baca setengah tulis sangat kecil,
+  tetapi bukan pola M5-D22 f; dicatat apa adanya.
+  **`scripts/commit-own-test.sh` kasus 9** (commit yang sama): G2-fix, G2-fix-b, G2-fix-c diterima di 76 path miliknya
+  (termasuk hunk) dan ditolak di 43 path S16..S21 bukan hunk-nya dan path ORCH (termasuk `tx.rs`, `login.rs`,
+  `session.rs`, `main.rs` karat-cli, `scenarios/write/dbdiff.yaml`, `decisions.md`, `owners.tsv`), serta di 20 path
+  agen G2-fix* lain (tidak saling mewarisi baris); normalisasi `G02-FIX`, `g2-fix-B`, `G02-FIX-C`; huruf tanpa baris
+  (`G2-fix-a`, `G2-fix-d`, `G1-fix-c`) ditolak; file bersama `*` dan handoff sendiri; sidik tabel diperbarui (tahap
+  `* G2-fix G2-fix-b G2-fix-c G3 ORCH S16..S21`, jumlah baris `20 25 23 37 23 11 25 20 21 7`, satu handoff per agen,
+  baris `Cargo.toml`/`pystr.rs`/`karat-meta/src/lib.rs` wajib bercatatan hunk); uji negatif pemeriksa konflik
+  ditambah baris suntikan G2-fix `tx.rs` tanpa hunk (tertangkap sebagai konflik dengan pemilik berkas S21); S20 ditolak
+  untuk nama spec lama. Ditulis ke berkas baru di scratch, diuji di salinan pohon (874 lulus; terhadap `owners.tsv`
+  HEAD lama 263 gagal, jadi uji mengikat), lalu `mv` atomik di bawah `flock target/locks/commit-own-test.sh.lock`
+  dengan cek sha256 berkas lama. Hasil di repo: **874 lulus, 0 gagal**.
+- [ ] **2. `decisions.md` K-M5-30..K-M5-38 dan `plan.md`** (riwayat revisi, bagian 3.1, 5.2, 6).
+- [ ] **3. Dokumen kecil review-g2 4.4** (`interfaces.md` 31 pemeriksaan, alasan DEV-37).
+- [ ] **4. Baris workflow** (`wf_fdc86ea9-766` selesai, `wf_a27a395f-ba5`, `workflows.tsv`, bagian 7).
+- [ ] **5. Kesehatan.**

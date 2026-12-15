@@ -23,12 +23,14 @@
 #   kewajiban M5-D11 d S16 (K-M5-24), dan G3. Baris bercatatan "plan bagian 9", "bagian 4.1", atau "bagian 5.1" adalah
 #   path yang tabel itu berikan ke tahap gelombang 3 di luar butir Pemilik. Baris bercatatan "tanpa nama di plan"
 #   memberi pola glob untuk berkas yang plan sebut tanpa nama (pola gen_common_timezones* S15 gelombang 2). Handoff
-#   gelombang 2 tidak mencatat permintaan path untuk S16..S21 di luar yang sudah disebut plan. Baris G2-fix belum ada:
-#   ORCH menambahkannya saat rute temuan review G2 diputuskan, tanpa path milik S16..S21 (M5-D22 c; berkas yang juga
-#   disentuh tahap gelombang 3 hanya sebagai hunk bercatatan "hunk"); G2-fix-c (O2b, bila M5-D4 memicunya) juga
-#   memakai barisnya sendiri. Reviewer G2 baca saja dan tidak punya baris. Di setiap gerbang ORCH meregenerasi tabel
-#   ini untuk gelombang berikutnya lewat commit `-s ORCH` (hanya tahap gelombang aktif ditambah G<n>). Path baru untuk
-#   suatu tahap juga lewat orchestrator.
+#   gelombang 2 tidak mencatat permintaan path untuk S16..S21 di luar yang sudah disebut plan. Baris G2-fix, G2-fix-b,
+#   dan G2-fix-c ditambahkan ORCH pra-gelombang 3 (K-M5-30, 15 Des 2026 malam) dari docs/m5/review-g2.md bagian 4.2
+#   dan 4.4 serta K-M5-30..K-M5-35, tanpa path milik S16..S21 (M5-D22 c): berkas yang juga dipegang tahap gelombang 3
+#   (perm_two_appstate.rs, docs/deviations.md) hanya sebagai hunk bercatatan "hunk", dan berkas lintas agen G2-fix*
+#   (pystr.rs, Cargo.toml milik ORCH, lib.rs) juga hunk. Ketiganya tidak berbagi berkas utuh: G2-fix memakai baris
+#   G2-fix saja, G2-fix-b dan G2-fix-c baris masing-masing (baris G2 sudah dihapus). Reviewer G2 baca saja dan tidak
+#   punya baris. Di setiap gerbang ORCH meregenerasi tabel ini untuk gelombang berikutnya lewat commit `-s ORCH`
+#   (hanya tahap gelombang aktif ditambah G<n>). Path baru untuk suatu tahap juga lewat orchestrator.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
 *	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap, mis. varian Command `karat schedule`/`karat dev`/`karat scheduler` (S20) dan `karat backup`/`karat restore`/`karat partial-restore` (S21) di crates/karat-cli/src/lib.rs, registrasi method crates/karat-desk/src/customize.rs (S16)
@@ -180,7 +182,7 @@ S20	scenarios/read/jobs/submission_queue_latest.yaml
 S20	docs/stubs.md	hunk: baris S-JOB-01 dan S-JOB-02 (plan bagian 4.2); baris yang dihapus S20 menurut bagian 4.1: S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04, S-DOC-18
 S20	docs/deviations.md	hunk: baris DEV-52 dan DEV-53 (plan bagian 6)
 S20	scripts/ci-acceptance-map.tsv	hunk: baris S20 (--patch, plan bagian 9)
-S20	e2e/tests/jobs-scheduler.spec.ts	@M5; langkah tulis hanya Karat, oracle hanya baca; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
+S20	e2e/tests/desk-jobs-scheduler.spec.ts	@M5; nama berawalan desk- supaya masuk proyek desk (K-M5-35, menggantikan jobs-scheduler.spec.ts plan bagian 5.2); langkah tulis hanya Karat, oracle hanya baca; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
 S20	docs/m5/handoff-s20.md
 
 # --- S21 CLI I: backup, restore, partial-restore, enkripsi, mode baca-saja (plan bagian 3.2 S21; port 19321, OE 19721/19821, karat_m5s21, karat_m5s21_a5*) ---
@@ -195,6 +197,78 @@ S21	crates/karat-http/tests/maintenance.rs	golden [C] 3.8
 S21	docs/deviations.md	hunk: baris DEV-51 (plan bagian 6)
 S21	docs/stubs.md	hunk: baris S-CLI-01 (plan bagian 4.2); bagian M5 S-HTTP-05 mode baca-saja (plan bagian 4.1; S22 gel. 4)
 S21	docs/m5/handoff-s21.md
+
+# --- G2-fix: keamanan dan paritas temuan review G2 (K-M5-30..K-M5-34; docs/m5/review-g2.md bagian 4.2; urutan G2D-1 lebih dulu, lalu G2E-1, G2E-2, G2D-2, G2D-3, G2C-1, strip login, uji A4 sisa) ---
+G2-fix	crates/karat-meta/src/loader.rs	G2D-1 (K-M5-31): saat L1 miss meta dimuat lewat koneksi lepas autocommit (read view baru)
+G2-fix	crates/karat-meta/src/cache.rs	G2D-1: epoch ganda, simpan ke L1 hanya bila epoch invalidasi tidak berubah selama memuat
+G2-fix	crates/karat-meta/src/lib.rs	hunk: get_meta_uncached/get_form_meta G2D-1 (baris mod/pub use tahap lain lewat baris *)
+G2-fix	crates/karat-auth/src/authz.rs	G2D-1: read view auth token vs get_meta (review-g2 G2D-1)
+G2-fix	crates/karat-db/src/detached.rs	hunk: helper baca autocommit G2D-1 bila dibutuhkan
+G2-fix	crates/karat-core/src/cache.rs	hunk: EpochMap/EpochStamp untuk epoch ganda G2D-1 dan helper yang dipakai S17 (race cache user/role, K-M5-31, K-M5-35); tanpa crates/karat-core/src/tx.rs (S21)
+G2-fix	crates/karat-http/tests/perm_two_appstate.rs	hunk: kasus revoke serentak G2D-1 (K-M5-31; --patch; kasus S16/S17/S18 milik tahapnya)
+G2-fix	crates/karat-doc/src/system_settings.rs	G2E-1 (K-M5-32): nilai Check Single di-cast seperti frappe.db.get_single_value (validate_user_pass_login)
+G2-fix	crates/karat-doc/src/website_settings.rs	G2E-1 (Google Settings ter-cast) dan G2E-2 (parent_label berawalan ^ = startswith); verifikator: kelas bug berhenti di dua berkas ini, pembaca Check Single lain yang ditemukan diminta lewat ORCH
+G2-fix	scenarios/write/file/settings_reset.yaml	G2E-1: langkah disable_user_pass_login dan enable_google_indexing beserta pemulihan
+G2-fix	scenarios/write/www/login_footer_topbar.yaml	G2E-2
+G2-fix	crates/karat-db/src/query/*	G2D-2, G2D-3 (K-M5-33): titik mask K-M5-6 (perm.rs, dbutil.rs, order.rs, plan.rs, fields.rs, dan berkas lain di query/); query/mod.rs juga lewat baris *
+G2-fix	crates/karat-desk/src/search/widget.rs	G2D-3: get_order_by search_widget atas sort_field ber-mask diganti diam-diam (K-M5-33)
+G2-fix	crates/karat-desk/src/search/pyfn.rs	hunk: sort_field ber-mask (G2D-3) bila jalurnya di sini
+G2-fix	scenarios/read/perm/mask*	G2D-2, G2D-3: langkah DISTINCT/ORDER BY ber-deviation DEV-45 (mask_filter.yaml, mask.yaml, mask_alias.yaml; diperbarui ber-deviation, bukan dilonggarkan)
+G2-fix	scenarios/write/perm/mask*	skenario OE baru sort_field ber-mask dengan Property Setter (mis. mask_sort_field.yaml) dan mask_restore.yaml
+G2-fix	crates/karat-desk/src/timeline/follow.rs	G2C-1 (K-M5-34 opsi a): DEV-46 fail-safe untuk argumen bukan str di unfollow_document
+G2-fix	crates/karat-doc/src/collab/follow.rs	hunk: G2C-1 bila pagar ada di lapisan dokumen
+G2-fix	scenarios/write/timeline/follow.yaml	G2C-1: langkah OE ber-deviation DEV-46
+G2-fix	crates/karat-auth/src/user.rs	hunk: find_by_credentials memangkas seperti str.strip() Python (K-M5-34, Isu 2 handoff-g1fix; paritas, bukan DEV)
+G2-fix	crates/karat-core/src/pystr.rs	hunk: py_strip (K-M5-34)
+G2-fix	crates/karat-desk/src/misc/notifications.rs	hunk: uji A4 sisa (pagar DEV-46 get_open_count, R0A-3 "Sisa"), tanpa perubahan perilaku lain
+G2-fix	crates/karat-desk/tests/misc_db.rs	hunk: uji A4 sisa (gagal bila pagar DEV-46 get_open_count dicabut)
+G2-fix	docs/deviations.md	hunk: baris DEV-45 (diperluas K-M5-33), DEV-46 (G2C-1), dan DEV-55 baru (K-M5-31)
+G2-fix	docs/m5/handoff-g2fix.md
+
+# --- G2-fix-b: schema dan antrean (K-M5-30, K-M5-34; review-g2.md bagian 4.2 dan 4.4; G2B-2, G2B-1, G2B-3 lebih dulu sebelum S16 menambah jalur DDL, lalu G2A-2, G2A-1, G2A-3, G2A-4, truncate.lua) ---
+G2-fix-b	crates/karat-db/src/schema/ddl.rs	G2B-2: pemindai DDL memindai kode produksi sesudah #[cfg(test)], pola diperluas, uji negatif
+G2-fix-b	crates/karat-db/src/schema/column.rs	G2B-1 (K-M5-34): default Int di luar i64 tidak diklem, DDL gagal 1067 seperti MariaDB
+G2-fix-b	crates/karat-db/src/schema/table.rs	hunk: G2B-2 bila pengecualian modul pemindai dipersempit
+G2-fix-b	crates/karat-core/src/pystr.rs	hunk: cint_str_big (G2B-1)
+G2-fix-b	crates/karat-db/tests/schema_db.rs	golden get_definition default besar (G2B-1) dan epoch Meta naik (G2B-3)
+G2-fix-b	crates/karat-meta/src/schema.rs	G2B-3: announce_schema_change di trim_table dan di updatedb yang gagal sesudah DDL pertama
+G2-fix-b	crates/karat-jobs/src/worker.rs	G2A-1 (K-M5-34): item after-commit dari commit terakhir job dijalankan sebelum ack; terputus sebelum ack = diulang at-least-once
+G2-fix-b	crates/karat-jobs/src/execute.rs	G2A-1, G2A-2: AfterRollback di jalur ulang dijalankan dan DeferredJobs commit tengah tidak dibuang
+G2-fix-b	crates/karat-jobs/src/queue.rs	G2A-4 (K-M5-34): enqueue saat Redis OOM menjadi galat (M5-D9 e)
+G2-fix-b	crates/karat-jobs/src/lua/enqueue.lua	G2A-4
+G2-fix-b	crates/karat-jobs/src/lua/truncate.lua	bersihkan entri kedaluwarsa sebelum ZRANGE seperti RQ get_job_ids cleanup=True (K-M5-30)
+G2-fix-b	crates/karat-jobs/tests/*	uji worker/execute/enqueue/truncate (baru)
+G2-fix-b	crates/karat-http/src/after_commit.rs	G2A-1, G2A-3
+G2-fix-b	crates/karat-http/src/after_commit_jobs.rs	G2A-3 (K-M5-34): Error Log deferred "Failed to run after transaction callback"
+G2-fix-b	crates/karat-http/src/jobs_bridge.rs	G2A-1, G2A-2: run_after_commit sebelum ack dan sebelum drop(ctx)
+G2-fix-b	crates/karat-core/src/after_commit.rs	hunk: runner AfterRollback di jalur ulang (G2A-2); tanpa crates/karat-core/src/tx.rs (S21)
+G2-fix-b	crates/karat-doc/src/error_log.rs	hunk: titik masuk Error Log deferred G2A-3 bila dibutuhkan
+G2-fix-b	crates/karat-http/tests/after_commit.rs	hunk: uji G2A-1/G2A-3
+G2-fix-b	docs/deviations.md	hunk: baris DEV-29 dan DEV-47 (teks diselaraskan, K-M5-34) dan DEV-57 (cadangan)
+G2-fix-b	docs/m5/handoff-g2fixb.md
+
+# --- G2-fix-c: CI dan harness (K-M5-30, K-M5-38; jalur bersyarat M5-D4 dipicu G2, handoff-wave2 bagian 6 dan 9 butir 2, 4, 5, 6) ---
+G2-fix-c	Cargo.toml	hunk: [profile.ciopt] (O2b, K-M5-38); dependency dan bagian lain tetap ORCH (M5-D22 e)
+G2-fix-c	scripts/ci.sh	O2b (KARAT_CI_PROFILE=ciopt, build latar, baris history), teks baris difftest:myisam menyebut mode
+G2-fix-c	scripts/ci-parallel-test.sh	uji teks baris difftest:myisam
+G2-fix-c	scripts/difftest.sh	O2b: binary ciopt, tolak binary basi
+G2-fix-c	scripts/e2e-karat.sh	O2b
+G2-fix-c	scripts/prune-target.sh	profil ciopt
+G2-fix-c	scripts/oracle-sandbox.sh	kelas v (verifikator gerbang, K-M5-37) dan pola DB/tahap G<n>-fix; skrip bersama: baca-ubah-mv di bawah flock (M5-D22 f)
+G2-fix-c	scripts/karat-env.sh	FORCE=1 tidak mengganti var/assets bila tag sama; skrip bersama: baca-ubah-mv di bawah flock (M5-D22 f)
+G2-fix-c	e2e/tests/target-kind.ts	rentang port OE TS dan Rust disatukan ke 19700-19999 (teks K-M5-20)
+G2-fix-c	e2e/scripts/target-kind-selftest.ts	uji pagar rentang port OE
+G2-fix-c	crates/karat-difftest/src/*	runner.rs (DIFFTEST_ORACLE_SOCKETIO, langkah redis_check), scenario.rs, main.rs (oracle_kind 19700-19999, teks myisam), sio.rs (G2C-2); baris mod lib.rs juga lewat baris *
+G2-fix-c	crates/karat-difftest/tests/*
+G2-fix-c	scenarios/desk/realtime/timeline_assign_events.yaml	G2C-2: langkah 3 menguji socket yang benar, notifikasi ASSIGN dikonsumsi di langkah 1
+G2-fix-c	scenarios/write/jobs/scheduled_job_type_stop.yaml	paritas dan biaya (handoff-wave2 bagian 9 butir 5, K-M5-38)
+G2-fix-c	crates/karat-doc/src/scheduled_job_type.rs	hunk: paritas respons scheduled_job_type_stop (next_execution) bila dipilih
+G2-fix-c	crates/karat-jobs/src/sjt.rs	hunk: paritas scheduled_job_type_stop bila dipilih
+G2-fix-c	scenarios/write/jobs/error_log_insert_limited.yaml	langkah redis_check (permintaan S9)
+G2-fix-c	docs/difftest.md	hunk: bagian runner (DIFFTEST_ORACLE_SOCKETIO, redis_check, myisam, O2b)
+G2-fix-c	docs/m5/ci.md	hunk: O2b dan ukuran ulang
+G2-fix-c	docs/deviations.md	hunk: baris DEV-56 (bila dipakai)
+G2-fix-c	docs/m5/handoff-g2fixc.md
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
 G3	*	Gerbang 3: semua path, khusus perbaikan integrasi gerbang 3, jendela G3-wave3 (skenario reset/ddl gelombang 3, spec acceptance 1/2/4 di oracle), penerapan baris registri multi-tahap dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b)
