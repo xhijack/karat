@@ -9,6 +9,20 @@ endpoint Desk Error Log. Port 19309 (proses kedua 19409), DB `karat_m5s09`, OE 1
 
 ## Progres
 
+> **Catatan resume ORCH (15 Des 2026, untuk agen S9 berikutnya; hapus sesudah ditindaklanjuti).** Agen S9 sebelumnya
+> terpotong batas pemakaian sekitar 21.50 WIB 14 Des; workflow gelombang 2 dilanjutkan dan semua tahap yang belum
+> selesai berjalan lagi bersamaan. Commit S9 sejauh ini: `0ca2458`, `b58bda6`, `87ece65` (ditambah ORCH `8c27693`,
+> `e2287bb`). Perubahan **belum di-commit** milik S9 dari agen sebelumnya (belum diverifikasi, periksa dulu apakah utuh
+> dan lulus uji): `crates/karat-doc/src/system_settings.rs` dan `website_settings.rs` (baru), dua baris register di
+> `crates/karat-doc/src/controller.rs`, baris `pub mod system_settings;`/`pub mod website_settings;` di
+> `crates/karat-doc/src/lib.rs` (berkas yang sama memuat `pub mod todo;` milik S14 yang juga belum di-commit: pakai
+> `--patch`), `crates/karat-doc/src/file/attach.rs`, dan baris `S-HTTP-24` di `docs/stubs.md`. Proses `karat serve`
+> sisa sudah dihentikan ORCH. OE `karat-m5-s09-oe-743633` (port 19709/19809/19909, DB `karat_m5s09_oe`) masih hidup
+> dengan loop heartbeat dari scratch `m5-s09/` (berhenti dengan membuat berkas `hb.stop` di direktori itu): pakai
+> ulang atau turunkan menurut prosedur `handoff-s02.md`. Disk `/home` sekitar 39 GB bebas dan satu `CARGO_TARGET_DIR`
+> tahap memakan 6-10 GB: buat target dir baru hanya bila sesudahnya masih >= 20 GB bebas, selain itu pakai
+> `target/debug` bersama; hapus target dir pribadi di pembersihan.
+
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | `0ca2458` |

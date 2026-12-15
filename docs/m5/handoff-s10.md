@@ -9,6 +9,17 @@ timeout, Error Log), `karat worker`, migrasi empat pemakai DEV-29 ke `ctx.enqueu
 
 ## Progres
 
+> **Catatan resume ORCH (15 Des 2026, untuk agen S10 berikutnya; hapus sesudah ditindaklanjuti).** Agen S10 sebelumnya
+> terpotong batas pemakaian sekitar 21.50 WIB 14 Des; workflow gelombang 2 dilanjutkan dan semua tahap yang belum
+> selesai berjalan lagi bersamaan. Commit S10 sejauh ini: `b00033b`, `67c427e`, `3f63665`, `8764c24`, `dada1a7`,
+> `cbaa075` (ditambah baris owners ORCH `118d2c4`, `800f6aa`, `0ce5040`, `84324f9`, `fa24a05`). Perubahan **belum
+> di-commit** milik S10 dari agen sebelumnya: **peralihan bawaan `KARAT_JOBS_BACKEND` ke `redis`** di
+> `crates/karat-jobs/src/lib.rs`, `crates/karat-difftest/src/jobs_karat.rs`, `scripts/difftest.sh`, dan
+> `scripts/e2e-karat.sh` (belum diverifikasi). Verifikasi dulu (uji, skenario lama ber-worker) lalu commit sebagai satu
+> commit peralihan dan umumkan di baris Progres-nya; S9 dan S14 menunggunya. Worktree `target/wt-s10` (detached
+> `5019818`) dan `CARGO_TARGET_DIR=target/wt-s10-target` dari agen sebelumnya boleh dipakai ulang (majukan worktree ke
+> HEAD). Disk `/home` sekitar 39 GB bebas; jangan membuat target dir baru selain itu; hapus di pembersihan.
+
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | `b00033b` |
