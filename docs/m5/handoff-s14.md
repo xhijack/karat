@@ -9,12 +9,9 @@ lewat job `make_notification_logs`, Document Follow (`_follow_document`, `follow
 
 ## Progres
 
-> **Catatan resume ORCH (15 Des 2026 13.20 WIB, untuk agen lanjutan S14; hapus sesudah ditindaklanjuti).** Laporan S14
-> sebelumnya: isi plan 3.2 sudah di HEAD `7d0eb0c`. Self-check sisi oracle `desk/realtime/timeline_assign_events` yang
-> butuh socket.io oracle (runner belum mendukung `DIFFTEST_ORACLE_SOCKETIO` untuk OE) dan penerapan Registri adalah
-> pekerjaan jendela G2, bukan syarat selesai tahap: catat prosedurnya di handoff. Permintaan lintas tahap
-> (`clear_notifications` di `karat-auth` session.rs, komentar basi `doc_events.rs`) cukup ditulis di handoff untuk G2.
-> Sesudah cek akhir dan pembersihan, laporkan status `done`.
+Catatan resume ORCH 15 Des 2026 13.20 WIB sudah ditindaklanjuti agen lanjutan kedua (lihat baris "Cek akhir" di bawah
+dan bagian 3 "Prosedur jendela G2"): self-check sisi oracle `desk/realtime/timeline_assign_events` dan penerapan
+Registri adalah pekerjaan jendela G2, bukan syarat selesai tahap; permintaan lintas tahap tercatat di bagian Registri.
 
 | Butir | Status | Commit |
 | --- | --- | --- |
@@ -26,8 +23,9 @@ lewat job `make_notification_logs`, Document Follow (`_follow_document`, `follow
 | Skenario `write/timeline/todo_rest` (POST/PUT/DELETE ToDo lewat REST: Comment `Assigned`/`Assignment Completed` dengan `get_fullname(None)` = user sesi, "removed their assignment." oleh assignee, PUT tanpa ubah status tanpa Comment, `_seen` getdoc limited dan Admin, 403 user_perm, `new_todo`, DELETE ToDo menyisakan assignee di `_assign` karena `on_trash` berjalan sebelum baris dihapus, dicek manual di OE): self-check OE 15/15, OE vs Karat 19314 16/16 termasuk dbdiff | selesai | `5b2ae2a` |
 | Skenario `write/timeline/assign_share` (assignee tanpa read di KT Owned: DocShare read + msgprint "Shared with", Notification Log Assignment; user_limited tanpa hak share 403 dan ToDo ikut rollback; assign ke Administrator tanpa Notification Log, T-12), `write/timeline/assign_bulk` (`add_multiple` dengan deskripsi kosong terbawa ke dokumen kedua T-14, duplikat, `name` bukan JSON 500 `JSONDecodeError`, `remove_multiple` dengan nama tanpa assignment), `write/timeline/delete_cascade` (hapus dokumen ber-ToDo/DocShare/Comment/Notification Log/Document Follow lewat `delete_dynamic_links`, Version DocShare tersisa, dicek di OE; Tag Link menunggu `add_tag` S19): self-check OE 8/8, 8/8, 5/5; OE vs Karat 19314 9/9, 9/9, 6/6 termasuk dbdiff | selesai | `f943eed` |
 | `frappe.desk.notifications.get_notification_info` (K-M5-8, R0B-2; hunk `misc/notifications.rs`): `get_notification_config` (hook frappe, saringan `subscribed_documents`, cache hash `notification_config` per user; hook app lain D-4 lewat pagar S-DOC-12 `doc_events::notification_filters_for` yang sudah ada), `get_notifications` (`can_read`, cache `notification_count:<dt>` per user, `get_list` COUNT berizin, `get_things_todo`, `get_todays_events` dengan resolusi Event berulang satu hari dari `event.py:get_events`, PermissionError -> `clear_messages`, 1412/1684 ditelan), `conditions`/`module_doctypes`; kondisi query Communication dan Workflow Action di `karat_perm::hooks::collab` (dipakai `get_list` hitungan; `has_permission` keduanya tetap D-4); skenario `read/timeline/notification_info` (self-check OE 6/6, OE vs Karat 6/6, oracle hidup vs Karat 6/6, counter tetap) dan `write/timeline/notification_info` (cache basi sesudah `delete_dynamic_links`, langganan Notification Settings; self-check OE 14/14, OE vs Karat 19314 15/15 termasuk dbdiff); baris owners kedua skenario ikut ter-commit di `f61d526` (commit ORCH atas permintaan S9) | selesai | `37a4fc6` |
-| Skenario `desk/todo_form` (getdoc ToDo seed `kt5-todo-1` oleh user_limited dua kali dan Administrator: docinfo, `_seen` settle; `get_docinfo` QUERY; 403 user_perm; savedocs ToDo baru lalu Closed; hapus oleh pemilik): self-check OE 8/8, OE vs Karat 19314 8/8. Skenario `desk/realtime/timeline_assign_events` (`docinfo_update` `assignment_logs` ke room dokumen, `notification` ke assignee sesudah job, self-assign tanpa `notification`): self-check sisi Karat 5/5 (`--self-check-target karat`, worker redis); **sisi oracle belum di-self-check**: runner mengarahkan socket.io ke `DIFFTEST_ORACLE_URL` (OE 19714 = gunicorn, handshake 500) dan tidak membaca `DIFFTEST_ORACLE_SOCKETIO` (19914), jadi diserahkan ke jendela G2 (oracle hidup lewat nginx 8020) | sebagian | `1cdf602` |
-| Handoff bagian 1-3, Registri, Upstream map, Ukuran, Lingkungan; pembersihan | selesai | (commit ini) |
+| Skenario `desk/todo_form` (getdoc ToDo seed `kt5-todo-1` oleh user_limited dua kali dan Administrator: docinfo, `_seen` settle; `get_docinfo` QUERY; 403 user_perm; savedocs ToDo baru lalu Closed; hapus oleh pemilik): self-check OE 8/8, OE vs Karat 19314 8/8. Skenario `desk/realtime/timeline_assign_events` (`docinfo_update` `assignment_logs` ke room dokumen, `notification` ke assignee sesudah job, self-assign tanpa `notification`): self-check sisi Karat 5/5 (`--self-check-target karat`, worker redis); **sisi oracle belum di-self-check**: runner mengarahkan socket.io ke `DIFFTEST_ORACLE_URL` (OE 19714 = gunicorn, handshake 500) dan tidak membaca `DIFFTEST_ORACLE_SOCKETIO` (19914), jadi diserahkan ke jendela G2 (oracle hidup lewat nginx 8020, prosedur bagian 3; keputusan ORCH resume 15 Des: bukan syarat selesai tahap) | sebagian (sisi oracle: jendela G2) | `1cdf602` |
+| Handoff bagian 1-3, Registri, Upstream map, Ukuran, Lingkungan; pembersihan | selesai | `7d0eb0c` |
+| Cek akhir agen lanjutan kedua (15 Des 2026 16.40-17.50 WIB, sesudah host reboot 16.27 WIB) pada HEAD `9338f76` di worktree `target/wt-s14`: `cargo fmt --all --check` 0 (berkas S9 `global_search.rs` sudah rapi), `cargo clippy --workspace --all-targets -- -D warnings` 0, `cargo test --workspace` 0 (92 biner, 1746 lulus, tanpa DB), `cargo deny check` ok, `KARAT_STUB_GATE=M4 stub_registry` 13/13, `karat-difftest --check` 0; uji DB terhadap `karat_m5s14` yang dipulihkan ulang dari snapshot: `karat-doc --test timeline_db` 3/3, `karat-doc --lib todo` 4/4, `karat-desk --lib timeline` 5/5, `karat-desk --lib notification_info` 3/3, `karat-perm --lib hooks` 33/33; `read/timeline/{share_get_users,notification_info}` oracle hidup vs Karat 19314 (worker redis) 17/17, counter 86 entri tetap, `tabSessions` oracle 0. Run OE ulang untuk skenario tulis tidak didapat (slot `oe` kode 3 tiga kali, lihat Lingkungan), jadi bukti OE vs Karat terakhir tetap HEAD `6abe36a` (path dan hunk S14 tidak berubah sesudahnya; satu-satunya commit di berkas S14 sejak itu adalah hunk `get_open_count` G1-fix-b `55b49bc` di `misc/notifications.rs`); prosedur jendela G2 di bagian 3 | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -90,6 +88,31 @@ Run gabungan terakhir (15 Des 09.0x WIB, worker Karat redis): `--only write/time
 semua baris di atas kecuali dua `read/`, ditambah self-check oracle `desk/realtime/timeline_assign_events` lewat nginx
 8020. Skenario `write/timeline/notification_info` dan `desk/todo_form` menulis Notification Settings dan `_seen` seed,
 jadi oracle dipulihkan sesudah jendela (prosedur gerbang biasa).
+
+### Prosedur jendela G2 (skenario S14)
+
+Untuk agen gerbang G2 di jendela `G2-wave2` (oracle hidup 8020 lewat nginx, jadi socket.io dan HTTP satu origin
+`oracle.localhost`; worker dan scheduler oracle hidup berjalan):
+
+```sh
+source scripts/harness.sh
+oracle_window_begin G2-wave2            # atau ambil alih: export KARAT_ORACLE_WINDOW="$(oracle_window_token)"
+export KARAT_ORACLE_WINDOW="$(oracle_window_token)"
+# 1. Self-check sisi oracle realtime (belum pernah dijalankan; sisi Karat 5/5):
+karat-difftest --self-check --only-exact desk/realtime/timeline_assign_events
+# 2. Self-check lalu oracle vs Karat (Karat gerbang + `karat worker`, KARAT_JOBS_BACKEND=redis) untuk skenario tulis S14:
+karat-difftest --self-check --only write/timeline/ --only desk/todo_form --only desk/realtime/timeline_assign_events
+karat-difftest --only write/timeline/ --only desk/todo_form --only desk/realtime/timeline_assign_events
+# 3. Pulihkan oracle sesudahnya (Notification Settings user_limited, `_seen` kt5-todo-1, Comment/ToDo/DocShare e2e-):
+#    restore_oracle + verify-v5 + counters --compare, lalu oracle_dirty_clear dan oracle_window_end.
+```
+
+Yang diharapkan di skenario realtime: `docinfo_update` (`assignment_logs` `add`, lalu `update` sesudah `remove`)
+diterima socket user_limited dalam 3 detik; `notification` hanya muncul sesudah worker oracle menjalankan
+`make_notification_logs` (event tanpa nama dokumen, jadi langkah itu tanpa `match`); self-assign Administrator tidak
+mengirim `notification`. Bila perintah 1 gagal karena selisih nyata (bukan handshake), skenario diperbaiki pemilik S14 atau G2
+lewat `-s S14`, bukan dilonggarkan. Di luar jendela, alternatif OE butuh runner yang membaca `DIFFTEST_ORACLE_SOCKETIO`
+(permintaan ke S3b/G2) atau proxy satu origin di depan OE (`/socket.io/` ke 199NN, lainnya ke 197NN).
 
 ## Registri
 
@@ -172,3 +195,17 @@ uji unit ±430.
 - Baris owners skenario `notification_info` (S14) ikut ter-commit di `f61d526` (commit ORCH atas permintaan S9 yang
   mengambil berkas utuh), bersama sidik `commit-own-test.sh` kasus 9 (S14 28 -> 30); isinya sesuai.
 - Disk root ±8,5 GB bebas selama tahap (scratch binary ±175 MB di root).
+- 15 Des 2026 sore (agen lanjutan kedua): host reboot 16.27 WIB; container `karat-oracle-*` sudah dinyalakan pihak lain
+  sebelum agen ini mulai (16.38 WIB, `oracle_is_dirty` bersih). Pendahulu yang terputus reboot meninggalkan worktree
+  `target/wt-s14` (52c08b7, target ±2,1 GB), DB `karat_m5s14` + user `@'%'`, dan `var/sites-karat_m5s14`, tanpa proses
+  atau OE yang hidup; semuanya dipakai ulang (worktree dimajukan ke `9338f76`, DB di-DROP lalu dipulihkan dari snapshot
+  tanpa `FORCE=1`), lalu dibersihkan.
+- Slot `oe` tidak didapat tiga kali berturut-turut (16.59-17.49 WIB, `res-lock.sh` kode 3 sesudah 900 detik): pemegang
+  `OE-s27` (S3b, sejak 16.42 WIB) dan `OE-s10` (sejak 16.44 WIB), lalu `OE-g1` (sejak 17.47 WIB); beberapa agen
+  lain ikut antre. Dilaporkan ke ORCH lewat laporan akhir; tidak ada ambang yang dilonggarkan.
+- Pembersihan 17.50 WIB: `karat serve`/`karat worker` 19314 dihentikan (port 19314/19714/19814/19914 bebas), DROP
+  `karat_m5s14` dan `karat_m5s14_pristine` serta user `karat_m5s14@'%'` (`@'10.0.2.1'` tidak ada), `rm -rf
+  var/sites-karat_m5s14`, `flush_karat_redis karat_m5s14` (24 kunci), `git worktree remove target/wt-s14` dan `rm -rf
+  target/wt-s14-target`; OE tidak pernah dinyalakan (tidak ada `target/oe/s14`). Berkas kunci
+  `target/locks/pristine-karat_m5s14_pristine.lock` dibiarkan (pola tahap lain). `rm -rf` salinan binary scratch
+  `/tmp/claude-1001/s/655688306844/scratchpad/m5-s14/bin` (±172 MB, disk root) ditolak izin sesi: tindakan manual user.
