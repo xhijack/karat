@@ -769,7 +769,9 @@ site.
 
 **`settle: <ms>`** (1..5000, M3-D12; H5). Untuk tulisan asinkron oracle: hapus dokumen meng-enqueue
 `delete_dynamic_links` setelah commit (`model/delete_doc.py`), dan worker RQ oracle menghapus Version, Comment, ToDo,
-DocShare, dan lainnya ±0,1–3 detik setelah respons (gaps V12). Karat menjalankannya sinkron sebelum respons (DEV-29).
+DocShare, dan lainnya ±0,1–3 detik setelah respons (gaps V12). Sejak peralihan `KARAT_JOBS_BACKEND=redis` (M5 S10)
+Karat juga menjalankannya di `karat worker` sesudah respons; runner menunggu kedua antrean (bagian "Worker Karat dan
+antrean job"). Dengan `KARAT_JOBS_BACKEND=inline` Karat menjalankannya sinkron sebelum respons (DEV-29).
 Runner lebih dulu menunggu antrean job oracle idle, lalu mengulang dump tiap 250 ms sampai kedua sisi sama atau
 waktunya habis:
 
@@ -1358,6 +1360,42 @@ statis path dan argumen request):
 - OE sebagai target Playwright: `TARGET=oracle E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:<197NN>`.
 - Laporan JSON (`E2E_JSON_REPORT`, diisi ci.sh) dipetakan `scripts/ci-acceptance-map.tsv` ke baris
   `acceptance:<n> <ok|GAGAL|belum ada> <metrik>` (`scripts/report/ci-stats.py acceptance`).
+
+## Worker Karat dan antrean job (M5, tahap S10)
+
+Sejak commit peralihan S10 (M5-D9 g) bawaan `KARAT_JOBS_BACKEND` adalah `redis`: `frappe.enqueue` di Karat mendorong
+job ke antrean Redis `redis_queue` site (dev/CI = Redis Karat 6320, kunci `<db>|karat:jobs:*`, model kunci
+`docs/m5/jobs.md` 7.2) dan `karat worker` menjalankannya sesudah respons, seperti worker RQ oracle.
+
+- `scripts/difftest.sh` menyalakan satu `karat worker` (`ALLOW_KARAT_DEV=1`, `KARAT_SITES` dan `KARAT_APPS` sama
+  dengan `karat serve`) bila backend run itu `redis`; log worker ditambahkan ke log serve yang sama dengan `O_APPEND`,
+  jadi baris `Karat M1:` dari job ikut atribusi H5 (`--karat-log`). Worker dihentikan (`SIGTERM`, shutdown hangat)
+  bersama `karat serve` di trap EXIT.
+- `scripts/e2e-karat.sh` menyalakan satu worker untuk DB dan sites proses A/B; lognya `karat-worker.log` ikut H9
+  dengan batas `@M5` yang sama dengan log A/B.
+- `KARAT_JOBS_BACKEND=inline` (DEV-29) tetap bisa dipilih untuk satu run: tanpa worker, job berjalan di proses request
+  sebelum respons, dan probe antrean Karat selalu nol.
+- **W5** (`crates/karat-difftest/src/jobs_karat.rs`, M5-D4): `KaratJobsProbe` sisi Karat dipilih dari
+  `KARAT_JOBS_BACKEND` proses `karat-difftest` (bawaan sama dengan `karat_jobs::JobsBackend::parse`). Untuk `redis`,
+  `RedisKaratJobs` membaca `LLEN <db>|karat:jobs:q:{short,default,long}` ditambah `ZCARD
+  <db>|karat:jobs:started:{short,default,long}` (job antre + dipegang worker) dalam satu `EVAL_RO` di Redis Karat
+  (`redis_cache` config site, hanya `127.0.0.1`/`localhost`, prefix DB sisi Karat saja; ci.md 6.1 butir 10).
+  Konfigurasi yang tidak terbaca menggagalkan run dengan pesan (bukan dianggap nol). Penantian `settle` dan sebelum
+  dbdiff penuh menunggu antrean RQ oracle dan antrean Karat serentak (`tokio::join!`), masing-masing dua pembacaan nol
+  berturut-turut; memo idle O3 berlaku untuk keduanya. Ringkasan run mencetak baris `tunggu antrean job: ...`.
+- Job berantai (job yang meng-enqueue job lain, mis. `delete_bulk` -> `delete_dynamic_links` per dokumen): job yang
+  sedang dijalankan terhitung di `started:*` sampai `finish` (ack sesudah commit job), lalu worker menjalankan antrean
+  after-commit job yang mendorong job anak (`worker.rs`). Jeda antara ack induk dan dorongan anak hanya beberapa
+  panggilan Redis di proses yang sama, jauh di bawah jeda 200 ms antara dua pembacaan nol; upstream mendorong job anak
+  saat `frappe.db.commit()` di dalam job, sebelum job selesai (sisa risiko dicatat di `docs/m5/handoff-s10.md`). Bukti:
+  `write/harness/settle_job_karat`.
+- Error Log job gagal (`execute_job`: `frappe.log_error(title=method_name)`) membawa `metadata` `background_job`;
+  `scenarios/write/dbdiff.yaml` `tabError Log` memasker nilai yang acak atau khas proses (`job_id`, `queue`
+  `<bench_id>:<antrean>`, `kwargs.site`, dan `job_name`/`kwargs.method` yang di oracle berupa repr fungsi `<function
+  ... at 0x...>` untuk `frappe.enqueue(<fungsi>)`); `method`, `kwargs.job_name`, `kwargs.kwargs`, dan `user` tetap
+  dibandingkan. Bukti: `write/bulk/submit_missing_doc_error_log`.
+- Skenario dengan job (`write/delete/*`, `write/bulk/*`, `write/desk/workspace_widgets_admin`, `write/harness/settle_job*`)
+  dijalankan di OE dengan `scripts/oracle-sandbox.sh worker` (tanpa worker OE, penantian antrean oracle habis waktu).
 
 ## Uji bolak-balik
 

@@ -3,7 +3,7 @@
 # `client.py: delete_doc` (non-child -> `frappe.delete_doc(..., ignore_missing=False)`) lalu 202 "ok";
 # `frappe.client.delete` mengembalikan None (200 `{}`). `model/delete_doc.py: delete_doc`: baris induk dihapus,
 # `add_to_deleted_document` (Deleted Document, `data` = `frappe.as_json(doc.as_dict())`), `insert_feed` (Comment
-# `Deleted`, `subject` "<doctype> <name>"), job `delete_dynamic_links` setelah commit (DEV-29). Nama tidak ada ->
+# `Deleted`, `subject` "<doctype> <name>"), job `delete_dynamic_links` setelah commit (worker, M5 S10). Nama tidak ada ->
 # `DoesNotExistError` (404); DocType tidak ada -> `get_meta` `DoesNotExistError` "DocType ... not found".
 # Lewat Karat: v1 memakai `karat_doc::delete::delete_doc` (S13); v2 dan `frappe.client.delete` non-child menunggu
 # sambungan G3 (`client_write::delete_doc`, STUB S-HTTP-02).

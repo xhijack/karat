@@ -5,9 +5,10 @@
 # - `utils/dashboard.py:cache_source`: `get_doc("Dashboard Chart", chart_name)` tanpa cek izin, kunci
 #   `chart-data:<chart>` dibaca (tidak pernah ditulis di v16.63.1, jadi `refresh: 0` menghitung ulang),
 #   `generate_and_cache_results`, lalu `frappe.enqueue(update_last_synced_on, synced_on=now(), job_id=
-#   "chart-last-synced:<site>:<chart>", deduplicate=True)`. Di oracle job berjalan di worker (asinkron), di Karat
-#   sinkron sesudah commit (DEV-29), jadi `last_synced_on` volatile di `frappe.client.get` dan di dbdiff
-#   (`scenarios/write/dbdiff.yaml`).
+#   "chart-last-synced:<site>:<chart>", deduplicate=True)`. Sejak M5 S10 job berjalan di worker sesudah respons di
+#   kedua sisi (oracle: RQ, Karat: `karat worker`); nilainya waktu enqueue per sisi, job kedua dibuang selama job
+#   pertama masih antre, dan bisa belum tertulis saat dibaca, jadi `last_synced_on` tetap volatile di
+#   `frappe.client.get` dan di dbdiff (`scenarios/write/dbdiff.yaml`; sisa ketidakdeterministikan DEV-29).
 # - `dashboard_chart.py:get` (`filters` kosong -> `filters_json` chart, `docstatus < 2`), `get_group_by_chart_config`
 #   (KT Simple `status`, label null dan kosong apa adanya, urutan `count desc`), `get_chart_config` dan `get_result`
 #   (Count: nilai `int` 0 bila tidak ada baris di periode, `float` bila ada), label Daily/Weekly

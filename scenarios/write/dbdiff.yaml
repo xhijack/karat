@@ -45,9 +45,10 @@ tables:
     reason: "csrf_token sesi acak per login (sessions.py: Session.start); dbdiff penuh: sid acak dan IP klien per sisi (K14)"
   tabDashboard Chart:
     # utils/dashboard.py:cache_source -> generate_and_cache_results: frappe.enqueue(update_last_synced_on,
-    # synced_on=frappe.utils.now(), job_id="chart-last-synced:<site>:<chart>", deduplicate=True). Oracle menjalankannya
-    # di worker RQ (job kedua dengan job_id yang masih antre dibuang), Karat sinkron sesudah commit request (DEV-29), jadi
-    # nilainya waktu enqueue yang berbeda per sisi dan per dedup. Ada/tidaknya nilai tetap dibandingkan (M4-D6, S5b).
+    # synced_on=frappe.utils.now(), job_id="chart-last-synced:<site>:<chart>", deduplicate=True). Kedua sisi
+    # menjalankannya di worker (oracle RQ, Karat `karat worker` sejak M5 S10; job kedua dengan job_id yang masih antre
+    # dibuang), jadi nilainya waktu enqueue yang berbeda per sisi dan per dedup (sisa ketidakdeterministikan DEV-29).
+    # Ada/tidaknya nilai tetap dibandingkan (M4-D6, S5b).
     mask_columns: [last_synced_on]
     deviation: DEV-29
   tabError Log:
@@ -60,7 +61,21 @@ tables:
     # rollback). M5 S9: Error Log lewat REST (`write/jobs/error_log_*`) membawa `error`/`fingerprint` dari klien (sama di
     # kedua sisi); snapshot 5xx tidak pernah menulis tabel ini (antrean Redis `insert_queue_for_Error Log`), jadi celah
     # MyISAM W4 menangkap tulisan Error Log per skenario tanpa aturan tambahan.
+    # M5 S10: Error Log job gagal dari worker (`utils/background_jobs.py:execute_job` -> `frappe.log_error(title=
+    # method_name)`, `write/bulk/submit_missing_doc_error_log`) membawa `metadata` `background_job`
+    # (`utils/error.py:get_error_metadata`, `frappe.as_json` indent 1 key terurut). Nilai acak atau khas proses dimasker:
+    # `job_id` (`<site>||<uuid4>`), `queue` (`<bench_id>:<antrean>`, path bench berbeda per sisi), `kwargs.site`
+    # (nama site per sisi), serta `job_name` dan `kwargs.method` (oracle: repr fungsi `<function _bulk_action at
+    # 0x...>` untuk `frappe.enqueue(<fungsi>)`, alamat acak per proses; Karat: path bertitik, DEV-37). `method`,
+    # `kwargs.job_name`, `kwargs.kwargs`, `kwargs.user`, `type`, dan `user` tetap dibandingkan.
     mask_columns: [error]
+    mask_patterns:
+      metadata:
+        - '"job_id": "[^"]*"'
+        - '\n "job_name": "[^"]*"'
+        - '\n "queue": "[^"]*"'
+        - '\n  "method": "[^"]*"'
+        - '\n  "site": "[^"]*"'
     exclude_columns: [fingerprint]
     deviation: DEV-37
   tabDeleted Document:
