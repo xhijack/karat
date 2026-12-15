@@ -31,7 +31,149 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
 | Langkah | Mulai | Selesai | Hasil |
 | --- | --- | --- | --- |
 | W1 Buka jendela `G2-wave2`, pemulihan dan verifikasi pembuka | 18.44 | 18.46 | `oracle_window_begin G2-wave2`: pid 1000340, token di scratch `m5-g2/window.env`, `.dirty` ditulis (`prev=` kosong); jam DB `2026-12-15 11:44:11`. `restore_oracle` jatuh ke impor penuh 44,5 dtk (skrip cek G2 tanpa `cargo` di PATH, biner `karat-difftest` tidak dibangun; bukan cacat harness), lalu `verify-v5` `JUMLAH BEDA 0`, counter 94 entri sama dengan `karat_pristine` (`tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR `kt-rule-naming` dan `kt4-dnr-*` 0; Dashboard Settings 0), berkas oracle cocok `files-v4.sha256`, `karat_pristine` cocok `pristine-v5.sums`, `reset-db --verify-only` sama, `tabSessions` 0 |
-| W2 Self-test harness `--repeat 2` | 18.47 | 18.48 | `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2`: 22/22 (11 skenario x 2, termasuk `ddl_*` dan `settle_job_karat` terhadap oracle hidup), 94 PASS, 0 FAIL, 0 DEV, 0 5xx, 72 dtk |
-| W3 Self-check semua skenario `milestone: M5` (64) `--repeat 3` berpemulihan (gerbang flake M5-D3; memuat daftar reset/ddl gelombang 2 S9, S10, S11, S14, S15, G1-fix-b) | 18.47 | 19.02 | `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only-exact <64 skenario M5> --repeat 3`: **191/192**, 1.973 PASS, 1 FAIL, 0 DEV, 877 dtk (reset 132 kali 97,5 dtk; tunggu job 420 kali 190 dtk). Satu-satunya gagal: `write/perm_manager/add_update_remove` (S15) putaran 3/3 langkah 4, urutan dua baris Custom DocPerm level 0 (System Manager vs KT Manager) bertukar antara oracle sisi A dan B: upstream `get_permissions` `order_by="permlevel"` dan nama baris hash acak, jadi urutan seri tidak ditentukan. Semua skenario reset/ddl gelombang 2 lainnya lulus 3/3. `write/jobs` paling mahal (367 dtk/18 run; `scheduled_job_type_stop` ±105 dtk per run, langkah croniter `CroniterBadDateError`) |
-| W3b Perbaikan harness skenario S15 | 19.02 | 19.05 | langkah 4 `add_update_remove` kini `unordered: ["body.message", ...]` (isi tiap baris tetap dibandingkan; pola K29/K31, tanpa melonggarkan isi); self-check `--repeat 5` 5/5, 110 PASS |
-| W4 Oracle vs Karat penuh `--milestone M4 --repeat 3 --property 1000` (O4, gerbang flake; memuat daftar oracle vs Karat gelombang 2 dan skenario yang dimigrasi ke worker) | | | belum |
+| W2 Self-test harness `--repeat 2` | 18.45 | 18.47 | `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2`: 22/22 (11 skenario x 2, termasuk `ddl_*` dan `settle_job_karat` terhadap oracle hidup), 94 PASS, 0 FAIL, 0 DEV, 0 5xx, 72 dtk |
+| W3 Self-check semua skenario `milestone: M5` (64) `--repeat 3` berpemulihan (gerbang flake M5-D3; memuat daftar reset/ddl gelombang 2 S9, S10, S11, S14, S15, G1-fix-b) | 18.47 | 19.01 | `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only-exact <64 skenario M5> --repeat 3`: **191/192**, 1.973 PASS, 1 FAIL, 0 DEV, 877 dtk (reset 132 kali 97,5 dtk; tunggu job 420 kali 190 dtk). Satu-satunya gagal: `write/perm_manager/add_update_remove` (S15) putaran 3/3 langkah 4, urutan dua baris Custom DocPerm level 0 (System Manager vs KT Manager) bertukar antara oracle sisi A dan B: upstream `get_permissions` `order_by="permlevel"` dan nama baris hash acak, jadi urutan seri tidak ditentukan. Semua skenario reset/ddl gelombang 2 lainnya lulus 3/3. `write/jobs` paling mahal (367 dtk/18 run; `scheduled_job_type_stop` ±105 dtk per run, dua tunggu kunci 50 dtk di oracle, bagian 9 butir 5) |
+| W3b Perbaikan harness skenario S15 | 19.02 | 19.03 | langkah 4 `add_update_remove` kini `unordered: ["body.message", ...]` (isi tiap baris tetap dibandingkan; pola K29/K31, tanpa melonggarkan isi); self-check `--repeat 5` 5/5, 110 PASS |
+| Karat saja (di luar kebutuhan kunci): kerangka berjalan acceptance 4b dan 2a, spec @M5 `TARGET=karat --repeat-each=3` | 19.03 | 19.05 | spec sementara `e2e/tests/g2-skeleton.spec.ts` (tidak di-commit, dihapus sesudah run) lewat konfigurasi Playwright scratch (proyek `g2-skeleton`, `g2-m5`), Karat pribadi 19520 `karat_m5g2` + worker: run pertama 4b gagal karena selektor spec (checkbox ganda di dialog), sesudah diperbaiki **2/2 lulus**, lalu `--repeat-each=3` kerangka + `desk-password.spec.ts` + `error-log.spec.ts`: **12/12 lulus** (1,0 menit), 0 baris `Karat M1:` di log serve/worker |
+| W4 Oracle vs Karat penuh `--milestone M4 --repeat 3 --property 1000` (O4, gerbang flake; memuat daftar oracle vs Karat gelombang 2 dan skenario yang dimigrasi ke worker) | 19.05 | | berjalan |
+
+## 1. Pemeriksaan awal (langkah 0)
+
+- `git status --short` kosong di HEAD `06a6872` (15 Des 18.13 WIB); tidak ada proses `karat serve`/`worker`/
+  Playwright/`karat-difftest`, tidak ada container `karat-m5-*` (sisa `jolly_goldwasser` yang dicatat sebelumnya hilang
+  bersama reboot host ±2 jam sebelumnya).
+- `SHOW DATABASES LIKE 'karat%'`: hanya `karat_citest`, `karat_dev`, `karat_difftest`, `karat_pristine`; tidak ada user
+  MariaDB `karat_m5*`; tidak ada `var/sites-karat_m5*`.
+- Tidak ada `/tmp/karat-oracle.lock.dirty` atau `.window` (hanya berkas kunci).
+- Redis Karat (`karat-redis-cache-1`, 127.0.0.1:6320): 24 kunci bocor `karat_test_s11mm_*|defaults::*` dan
+  `karat_test_s11sjt_*|defaults::*` dari uji DB S11 (aturan A9/K-M5-9 dilanggar); dihapus G2 per kunci, sumbernya
+  diperbaiki `d2446cc`/`f66dcc9`.
+- `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh`: `target/` 8,3 GB tetap (sudah kecil); `df -h /` 10 GB bebas
+  (90%), `/home` 87 GB bebas.
+
+## 4. Perbaikan integrasi G2
+
+Semua kecil dan tertulis sebagai permintaan handoff tahap gelombang 2 (bagian "Untuk G2"/"Registri"/"Isu"):
+
+| Commit | Isi | Asal permintaan |
+| --- | --- | --- |
+| `d2446cc` | Uji `client_write::tests::db::bulk_update_tidak_menelan_d4` gagal deterministik sejak S9 `9566f0d` (lampiran yang insert File-nya gagal kini `log_error`, bukan D-4): pemicu D-4 diganti Int float ≥ 2^63 di dokumen kedua (S-DOC-20, `serialize.rs:cint_exact`); sifat yang diuji tetap. Uji DB S11 (`scheduled_job_type.rs`, `misc/scheduler.rs`) membuang kunci Redis prefix acaknya (A9, K-M5-9). Pesan commit keliru menulis FR-API-2; yang benar FR-API-3 (`frappe.client.bulk_update`), dikoreksi di `b99a3d1` | handoff-g1fixb Isu 1; temuan langkah 0 |
+| `f66dcc9` | `error_log.rs:metadata` membaca `job_type` dari kwargs method (`get_error_metadata`, S11); `clear_error_logs` lewat `sql_ddl` dan pengecualian `pending` di pemindai `tidak_ada_ddl_di_luar_sql_ddl` dibuang (S12 nomor 1); `validate_column_name` memakai `py_word_char` (`[\W]` `re.UNICODE`, S12 nomor 3, S13 nomor 1, K-M5-27) dengan golden persis; `clear_user_cache` membuang `notification_count:<grup>` (`clear_notifications`, S14) lewat konstanta baru `karat_core::cache::NOTIFICATION_COUNT_GROUPS`; repr float rate limiter satu implementasi (`py_float_repr`, G1-fix G1D-3) | handoff-s11, s12, s13, s14, g1fix |
+| `d80d718` | Dok basi antrean Inline/DEV-29 (6 berkas + 3 komentar skenario, S10 Registri); property password meloloskan `${` sebagai `$${` (template runner; seed `615de12f0c` kasus ke-261) | handoff-s10, g1fix Isu 1 |
+| `b99a3d1` | Komentar uji `d2446cc` memuat penanda `STUB S-DOC-20` di berkas di luar kolom Lokasi, `stub_registry` gagal di `ci.sh rust` `20261215T113448Z`; komentar diganti | temuan G2 |
+| `4eb86c7` | Baris registri multi-tahap, notice, Upstream map (bagian 5) | semua handoff gelombang 2 |
+| `fcd0ac3` | `interfaces.md` dicocokkan dengan HEAD (bagian 5, 10, 12 baru) | handoff-s12, s13, s15, g1fix; A1 |
+| `5090466` | `write/perm_manager/add_update_remove` langkah 4 membandingkan `body.message` sebagai multiset (urutan seri `order_by="permlevel"` atas nama hash acak tidak ditentukan upstream); satu-satunya beda antar-ulangan gerbang flake | temuan W3 |
+
+Tidak dikerjakan (bukan kecil atau butuh keputusan; bagian 8): runner membaca `DIFFTEST_ORACLE_SOCKETIO` (realtime OE),
+langkah `redis_check` (S9), konsolidasi tabel Unicode (K-M5-27: tiga tabel terpisah), `karat-env.sh FORCE=1` mengganti
+`var/assets` (ORCH), rentang port OE TS 19700-19999 vs Rust 19700-19799, pola nama DB `oracle-sandbox.sh` untuk
+`G<n>-fix-<x>`.
+
+## 5. Notice, registri, Upstream map, dan interfaces (langkah 3-4)
+
+- `4eb86c7`: `docs/stubs.md` (kepala AREA JOB; S-DOC-08 kelas `D-4`, User Type non-standar M6 `SPEC.md:412`; S-DOC-12
+  controller gelombang 2 keluar dari `Unported` dan frasa pagar System/Website Settings dibuang dari "Dihapus di";
+  S-DOC-16 `next_execution`; S-DOC-17 Attachment Queue M6 (U4 b) dan Lokasi `attach.rs` dicabut; S-PERM-01 Tag Link dan
+  Document Follow di-port, Attachment Queue M6; S-DESK-05 (a) dipersempit, (b) M6 (U4 b), (c) teks S10, Lokasi
+  `desk_views.rs:linked_permitted` dicabut; S-HTTP-02 daftar method gelombang 2 dan `exclude_from_linked_with`);
+  komentar tanda sinkron `STUB S-DOC-17`/`STUB S-DESK-05` dihapus; DEV-37 diperluas (S10 metadata job worker, S11
+  `details` Scheduled Job Log); `THIRD_PARTY_NOTICES.md` RQ 2.6.1 BSD-2-Clause, croniter 6.0.0 MIT, pytz 2025.2 MIT
+  (tanpa alamat email, K-M5-2; teks diperiksa ulang dari `*.dist-info` image oracle), tabel Unicode S13 dan
+  `CASEFOLD_SPECIAL` S15 di kalimat CPython; `docs/upstream-map.md` satu baris per tahap S9-S15 dan G1-fix-b.
+  `KARAT_STUB_GATE=M4 stub_registry` 13/0.
+- `fcd0ac3`: `interfaces.md` bagian 10 cocok dengan HEAD (catatan S12 `get_definition` tanpa resolusi UUID), bagian 5
+  pemanggil `clear_doctype_cache` di jalur tulis sejak S15, bagian 12 baru (nama aditif gelombang 2 per tahap).
+- Jangkar ulang M6 (U4 b) diterapkan sesuai keputusan ORCH atas delegasi user (K-M5-1, "usulan diterima"); putusan
+  final user sebelum penutupan M5 masih ditunggu (decisions.md bagian U).
+
+## 7. Pemantauan ambang 3x (plan bagian 8) dan proyeksi milestone
+
+`python3 -I scripts/report/loc.py stages ea969cd..06a6872` (gelombang 2: semua commit sesudah penutupan gelombang 1
+sampai sebelum G2; produksi = sebelum `#[cfg(test)]` pertama, data `crates/**/data/` tidak dihitung), ditambah
+shell/Python dari `git show --numstat` commit bertanda tahap. Rasio = baris produksi bertambah terhadap batas atas tabel
+bagian 8.
+
+| Tahap | Produksi nyata (+/-) | Batas atas plan | Rasio | Uji nyata | Uji plan | Catatan |
+| --- | --- | --- | --- | --- | --- | --- |
+| S3b | 482 Rust harness (-114) + 485 shell (-91) = 967 | 550 | 1,76x (bersih 1,39x) | 232 | 400 | harness; di bawah rasio harness M4 2,4x |
+| S9 | 1.842 (-145) + 14 harness | 1.800 | 1,03x | 713 + 51 | 800 | |
+| S10 | 2.504 (-115) + harness 204 + shell 81 = 2.789 | 2.500 (termasuk harness) | 1,12x | 1.530 + 80 | 1.000 | uji 1,6x |
+| S11 | 2.059 (-22) | 1.800 | 1,14x | 939 | 1.000 (+ korpus) | |
+| S12 | 1.718 (-47) | 1.900 | 0,90x | 724 | 1.200 (+ golden) | |
+| S13 | 2.557 (-18) | 1.500 (+ data Unicode) | **1,70x** | 1.703 | 950 | 31 pemeriksaan `validate_fields` dengan pesan persis; uji 1,8x |
+| S14 | 3.643 (-63) | 2.000 | **1,82x** | 579 | 1.100 | tertinggi gelombang 2; DocShare/ToDo/assign/Notification Log/follow/Comment generik lebih besar dari perkiraan |
+| S15 | 2.522 (-62) | 2.000 (+ data ±600) | 1,26x | 420 | 1.100 | |
+| **Gelombang 2 (S3b, S9-S15)** | **18.111** | 14.050 | **1,29x** | 6.971 | 7.550 | |
+| G1-fix / G1-fix-b (di luar tabel bagian 8) | 364 (-181) + 77 shell / 137 + 16 harness + 75 shell | - | - | 487 / 237 | - | sisa review G1 (K-M5-21) |
+| ORCH (bootstrap gelombang 2) | 105 Rust + 480 shell/Python | - | - | 184 | - | baris owners, `ci.sh`/alat laporan |
+
+Tidak ada tahap > 3x; di atas 1,5x: S3b (harness, 1,76x kotor), S13 (1,70x), S14 (1,82x). **Kumulatif M5** (gelombang 1
+±14,4 ribu terhadap 10.650 + gelombang 2 ±18,1 ribu terhadap 14.050): ±32,5 ribu terhadap 24.700 = **1,32x** (gelombang
+1: 1,35x; kalibrasi M4 1,37x). **Proyeksi milestone** dengan rasio kumulatif terhadap batas atas plan: kode M5 ±43 ribu
+x 1,32 = ±56,8 ribu baris, / 5,8 ribu per H = ±9,8 H, ditambah ±0,5-0,8 H jendela/CI = **±10,3-10,6 H**, tetap di atas 9
+H: ORCH membawa U3 (jadwal ulang S23) ke user (K-M5-1, plan bagian 8; sama dengan proyeksi G1 ±10,5-10,8 H).
+
+## 8. Butir unchecked review G1 (review-g1.md 4.3, langkah 5)
+
+| Butir | Status G2 | Bukti |
+| --- | --- | --- |
+| A1 | **checked** | `interfaces.md` dicocokkan dengan HEAD `4eb86c7` (`fcd0ac3`): bagian 6 memuat `ZxcvbnError::Internal` (G1D-4), bagian 7/11 (G1A-3) tetap, antarmuka gelombang 2 S9/S12/S13/S14 bagian 10 cocok, bagian 12 aditif |
+| A4 | **sebagian** | DEV-46 mencakup `remove_attach` (K-M5-23, `file_api.rs:remove_attach`, skenario `write/file/remove_attach_non_str`) dan `assign_to` (`timeline/assign_to.rs:remove_one`, uji `dev46_remove_nama_int_tanpa_efek`): checked. Uji yang gagal bila pagar `get_open_count` (`notifications.rs:linked_document_counts` `name_comparable`) dicabut **belum ada**: langkah `nama int 1 pada User` di `read/misc/get_open_count` sama di kedua sisi juga tanpa pagar (Karat mengikat nama sebagai teks), jadi tidak menangkap pencabutan. Pemilik uji DB (R0A-3 "Sisa") diputuskan ORCH |
+| A15 | **checked** | `read/misc/get_open_count` langkah G1A-1 (items tanpa fieldname, child table, DocType tidak ada `KT Nonexistent`, Single) lulus self-check 3/3 (W3) dan oracle vs Karat (W4, bagian 3) |
+| B3 | **checked** | `node e2e/scripts/target-kind-selftest.ts` 43/0: `E2E_TARGET_KIND=oe` dengan URL 8020 gagal, `dbQuery` menolak multi-statement (dua kasus); dijalankan juga tahap `rust` `ci.sh` |
+| B5 | **checked** | `SANDBOX_HEARTBEAT_MAX=99999 scripts/oracle-sandbox.sh heartbeat` ditolak "harus bilangan bulat 1-900" (`heartbeat_env_ok`) |
+| B7 | **checked** | `ci.sh` `check_roundtrip_base`: `ROUNDTRIP_SCHEMA_BASE` dari env ditolak kecuali `KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1` dan dicatat `difftest:roundtrip-base` (S3b) |
+| B8 | **checked** (risiko sisa tetap) | `ci-stats.py --self-test` 0 gagal (spec peta hilang = `belum ada`, semua dilewati = `dilewati`, G1B-1 G1-fix-b), `ci-e2e-report-test.sh` 105/0; baris `acceptance:<n>` `ci.sh full` G2 (bagian 6). Risiko sisa batas H9 per byte (`E2E_H9_MARK`) tetap seperti dicatat review |
+| C7 | **checked** | siklus `InlinePending` (`inline.rs`, G1C-1) dengan uji `dedup_sesudah_rollback_diterima_{after_commit,langsung}`; uji dedup `RedisJobQueue` `queue.rs:dedup_seperti_test_auto_job_dedup` (S10); lulus di `make check` |
+| C11 | **checked** | `karat-cli/src/lib.rs` (G1C-3): `main.rs` mencetak `Error: {e:#}`, galat dalam tercetak sekali (uji CLI di `make check`) |
+| C15 | **checked** | `THIRD_PARTY_NOTICES.md` entri filelock 4.2.12 MIT (G1C-2, K-M5-26) |
+| D1 | lihat bagian 3 | property password seed baru (sesudah perbaikan `${` `d80d718`) |
+| D2 | **checked** | `scripts/gen-zxcvbn-data.sh --check` (container sandbox `--rm --network none`): data, vektor emas, dan casing sama dengan image oracle; `unicode_exhaustive`: 1.112.064 code point, beda 0 |
+| D3 | **checked** | `ZxcvbnError::Internal` di `interfaces.md` bagian 6; `password_policy.rs` menjadikannya 500 internal, dan sejak S9 status ≥ 500 menulis snapshot Error Log (`pipeline.rs:register_error_snapshot`, antrean `insert_queue_for_Error Log`). Tidak ada uji ujung-ke-ujung untuk Internal (tidak terjangkau tanpa data rusak) |
+| D15 | **checked** | kepala `write/auth/login_fail_cold_cache.yaml` menjelaskan dbdiff `off` (DEV-54) dan tulisan yang tidak dibandingkan; 5 `db_check` menggantikannya; self-check 3/3 (W3) |
+| E5 | **checked** | `crates/karat-difftest/src/guard.rs` menjaga seed v5 di luar `tabKT*` (K-M5-28, G1E-3); `seed-docs.txt` memuat 43 baris `kt5` |
+| E11 | **checked** | `read/fixture/v5_getdoc` lulus self-check 3/3 (W3) dan oracle vs Karat (W4, bagian 3) |
+| E13 | **checked** | guard S-DOC-12 menyebut DocType fixture `Karat Fixtures`, `V4`, `V5` Plain; guard S-META-09 menyebut 10 Property Setter v5 KT Customized tanpa Date/Datetime/Time [O DB, G1E-2] |
+
+## 9. Isu terbuka
+
+1. **Keputusan ORCH/user (bukan wewenang agen gerbang)**:
+   - U3 (jadwal ulang S23): proyeksi milestone ±10,3-10,6 H > 9 H (bagian 7); ORCH membawa ke user.
+   - U4 b: jangkar ulang Attachment Queue dan widget Custom Workspace ke M6 diterapkan di registri (`4eb86c7`) atas
+     dasar "usulan diterima ORCH"; putusan final user sebelum penutupan M5.
+   - G1-fix Isu 2: login `administrator` berpinggiran U+001C-U+001F (Karat fail-closed, oracle `str.strip`): baris DEV
+     baru atau perbaikan paritas M7 (handoff-g1fix bagian "Registri").
+   - A4 sisa (R0A-3 "Sisa"): uji DB yang gagal bila pagar DEV-46 `get_open_count` dicabut; pemilik ditentukan ORCH
+     (bagian 8).
+2. **Runner (pemilik `runner.rs` gelombang 3)**: realtime terhadap OE butuh runner membaca `DIFFTEST_ORACLE_SOCKETIO`
+   (handoff-s10, s14, s03b): kini handshake socket.io diarahkan ke gunicorn OE (404/500), jadi langkah realtime
+   (`write/bulk/submit_cancel`, `submit_error_log`, `desk/realtime/timeline_assign_events`, lima skenario S3b) hanya
+   bisa dibandingkan terhadap oracle hidup di jendela gerbang (G2: bagian 3). Langkah `redis_check` (permintaan S9)
+   belum ada.
+3. **K-M5-27 konsolidasi tabel Unicode (dinilai G2, tidak dikerjakan)**: kini tiga sumber data CPython 3.14.8/Unicode
+   16.0.0 yang dibangkitkan terpisah: `crates/karat-zxcvbn/data/unicode.json` + `unicode_case.json` (`gen-zxcvbn-data.sh`,
+   S6/G1-fix, dicek eksaustif), `crates/karat-core/data/unicode_tables.rs` (S13, predikat `isalpha`/`isdecimal`/
+   `isdigit`/`isnumeric`, tanpa nilai digit dan casing), dan `CASEFOLD_SPECIAL` di `permission_manager.rs` (S15).
+   Usulan: satu generator dan satu modul data di `karat-core` (predikat, casing, casefold, nilai digit) dengan cek
+   eksaustif seperti `gen-zxcvbn-data.sh --check`, dikerjakan di luar jalur kritis M5 (S24 atau M7); sampai itu ketiga
+   tabel tetap konsisten karena versi Unicode sama dan masing-masing diuji terhadap CPython image oracle.
+4. **ORCH (berkas tanpa pemilik gelombang 2)**: `scripts/karat-env.sh` dengan `FORCE=1` mengganti `var/assets` walau
+   tag sama (`rm -rf` + `mv`), sehingga bind mount `var/assets` OE agen lain basi (insiden S3b 15 Des 13.25,
+   handoff-s03b "Progres"); usulan: tidak mengganti bila tag sama, atau OE mengikat salinan aset sendiri. Rentang port
+   OE: pagar TS `E2E_TARGET_KIND=oe` 19700-19999 vs `oracle_kind` Rust 19700-19799 (handoff-keputusan); pola nama DB
+   `oracle-sandbox.sh` untuk tahap `G<n>-fix-<x>`.
+5. **Paritas dan biaya `write/jobs/scheduled_job_type_stop` (S11, M5, tidak bergerbang di M4; pemilik S11 atau
+   gelombang 3)**: diperiksa G2 di jendela (self-check OE tidak pernah dijalankan S11, handoff-s11 baris OE). Oracle hidup
+   konsisten di semua run (W3 3/3 dan W4): langkah 7 (PUT `cron_format` `0 0 31 2 *`) menyimpan dokumen, lalu
+   serialisasi respons `frappe.response.data` memanggil properti `next_execution` -> `croniter` `CroniterBadDateError`
+   -> `TypeError: Type is not JSON serializable: ScheduledJobType` (`frappe/utils/response.py:json_handler`, log
+   `karat-oracle-backend-1`), sehingga respons 500 tanpa `exc_type` dan transaksi request itu tidak di-commit maupun
+   di-rollback; kunci baris `rcp9602nlc` tertahan, jadi langkah 8 oracle menunggu `innodb_lock_wait_timeout` 50 dtk lalu
+   500 `QueryTimeoutError` (1205). Karat: langkah 7 500 JSON `CroniterBadDateError`, langkah 8 200, sehingga langkah
+   7-10 dan dbdiff berbeda. Ini bug upstream yang terlihat dari luar; meniru kunci tertahan tidak masuk akal, jadi
+   pemilik memilih: baris DEV baru (Karat 500 JSON dan transaksi dilepas) plus langkah 7-8 yang tidak bergantung pada
+   kunci tertahan, atau meniru bentuk respons 500 tanpa `exc_type` saja. Biaya ±105 dtk per run self-check berasal dari
+   dua kali tunggu kunci 50 dtk (bukan pencarian croniter).
+6. **Kosmetik harness**: baris `difftest:myisam laporan ... (tidak bergerbang)` tetap dicetak dengan hitungan 0 walau
+   mode W4 kini bergerbang (`MyisamMode::Gate` bawaan sejak S9); teksnya bisa menyebut mode (pemilik `main.rs`).
