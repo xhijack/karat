@@ -10,8 +10,11 @@
 # dbdiff tidak bisa memaafkan satu baris saja. Akibatnya tulisan lain skenario ini tidak dibandingkan dbdiff:
 # langkah 3-4 juga menulis Activity Log Login/Logout (`activity_log/feed.py:login_feed`/`logout_feed`), baris
 # `tabSessions` (dibuat lalu dihapus logout), dan `tabUser.last_login`/`last_ip`/`last_active`
-# (`auth.py:LoginManager.post_login` -> `sessions.py:Session.start`). Yang dibandingkan hanya kolom `db_check` langkah
-# 1-2. Login/logout Administrator tetap dijaga dbdiff di `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5.
+# (`auth.py:LoginManager.post_login` -> `sessions.py:Session.start`). Yang dibandingkan hanya kolom `db_check`:
+# langkah 1-2 Activity Log login gagal; langkah 3-4 (G1-fix-b, bukti OE) Activity Log Login/Logout Administrator dan
+# `tabSessions` kolom `user`/`status` (tanpa `sid`, `sessiondata`, `ipaddress`, `lastupdate`; snapshot v5 tanpa
+# Activity Log Administrator dan tanpa `tabSessions`). `tabUser.last_*` tidak dicek (`last_ip` beda IP sisi). Login/
+# logout Administrator juga dijaga dbdiff di `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5.
 name: write/auth/login_fail_cold_cache
 milestone: M5
 isolation: reset
@@ -48,9 +51,23 @@ steps:
       path: /api/method/login
       json: { usr: Administrator, pwd: admin }
     expect_same: [status, raw]
+    db_check:
+      - table: tabActivity Log
+        where: "user = 'Administrator'"
+        columns: [subject, operation, status, user, owner, modified_by]
+      - table: tabSessions
+        where: "user = 'Administrator'"
+        columns: [user, status]
 
   - name: logout Administrator
     request:
       method: POST
       path: /api/method/logout
     expect_same: [status, raw]
+    db_check:
+      - table: tabActivity Log
+        where: "user = 'Administrator'"
+        columns: [subject, operation, status, user, owner, modified_by]
+      - table: tabSessions
+        where: "user = 'Administrator'"
+        columns: [user, status]

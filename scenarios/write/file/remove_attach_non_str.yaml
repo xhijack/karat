@@ -1,0 +1,67 @@
+# DEV-46 di `frappe.desk.form.utils.remove_attach` (review G1 G1A-2, K-M5-23; U5 K1): `desk/form/utils.py:
+# remove_attach` memanggil `frappe.delete_doc("File", frappe.form_dict.fid)` tanpa validasi tipe, jadi `fid` JSON
+# bukan teks (`0`, `true`, `1`) sampai ke `model/delete_doc.py:delete_doc` sebagai angka. pymysql mengirim angka,
+# sehingga `frappe.db.exists`/`get_doc` (`WHERE name = 0` tanpa ORDER BY) dan `delete_from_table`
+# (`frappe.db.delete("File", {"name": 0})`) membandingkan kolom teks `name` secara numerik: `0` cocok dengan semua nama
+# File berawalan huruf. Upstream menghapus File pertama yang cocok (cek izin, `File.on_trash`, dan Deleted Document hanya
+# untuk dokumen itu) lalu SEMUA baris bernilai sama; di OE snapshot v5 `fid=0` menghapus 17 dari 24 File (folder Home,
+# Home/Attachments, Home/kt4-folder, `kt4-file-*`, lampiran KT Types/KT Attach/Communication). `true`/`1` tidak cocok
+# dengan nama File mana pun di snapshot (tidak ada nama berawalan `1`), jadi identik di kedua sisi.
+# Karat (DEV-46, fail-safe, `crates/karat-desk/src/file_api.rs:remove_attach` -> `crates/karat-doc/src/delete.rs:
+# delete_doc` -> `naming::name_comparable`): nama bukan str pada DocType ber-`name` teks = dokumen tidak ada, tanpa query;
+# respons sama (200 tanpa `message`), tidak ada File yang terhapus.
+#
+# `isolation: reset` karena hasil upstream bergantung pada semua baris `tabFile`. dbdiff skenario `off` (DEV-46):
+# 17 File, Deleted Document, dan berkas di disk yang hilang di oracle tidak bisa disamakan dengan langkah pembersih
+# (`File.on_trash` menolak menghapus Home/Attachments lewat nama teks). Langkah `fid` `true`/`1` dan langkah baca
+# sebelum `fid` `0` dibandingkan tegas; langkah `fid` `0` dan baca sesudahnya ber-`deviation: DEV-46` dengan `db_check`
+# seluruh `tabFile` (snapshot, 24 baris) dan Deleted Document File.
+name: write/file/remove_attach_non_str
+as: Administrator
+milestone: M5
+isolation: reset
+db_diff: { mode: off, deviation: DEV-46 }
+headers:
+  Accept: application/json
+steps:
+  - name: remove_attach fid true (tidak ada nama File bernilai 1; identik)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.remove_attach
+      json: { fid: true }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "1 = 1", columns: [name, file_name, is_folder, attached_to_doctype], settle: 5000 }
+
+  - name: remove_attach fid 1 (identik)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.remove_attach
+      json: { fid: 1 }
+    expect_same: [status, body]
+
+  - name: jumlah File sebelum fid 0 (tegas)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: File }
+    expect_same: [status, body]
+
+  - name: remove_attach fid 0 (oracle menghapus semua File berawalan huruf; Karat tidak menghapus apa pun)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.remove_attach
+      json: { fid: 0 }
+    expect_same: [status, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabFile, where: "1 = 1", columns: [name, file_name, is_folder, attached_to_doctype], settle: 5000 }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'File'", columns: [deleted_name, deleted_doctype], settle: 5000 }
+
+  - name: jumlah File sesudah fid 0 (oracle 7, Karat 24)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_count
+      query: { doctype: File }
+    expect_same: [status, body]
+    deviation: DEV-46
