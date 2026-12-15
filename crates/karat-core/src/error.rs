@@ -142,6 +142,24 @@ exc_types! {
     FolderNotEmpty => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
     /// `core/doctype/file/exceptions.py:FileTypeNotAllowed` (`File.validate_file_extension`, S10).
     FileTypeNotAllowed => ("frappe.core.doctype.file.exceptions", Some(E::ValidationError), None),
+    // `core/doctype/doctype/doctype.py` 55-84 (`validate_fields`, M5 S13): delapan subkelas `ValidationError` modul
+    // controller DocType.
+    /// `title_field`, `image_field`, `timeline_field`, `sort_field`, pola judul, dan Document Links.
+    InvalidFieldNameError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_unique_fieldname`: fieldname ganda.
+    UniqueFieldnameError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_illegal_mandatory`: field tanpa nilai yang `reqd`.
+    IllegalMandatoryError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_link_table_options`: opsi Link/Table kosong atau beda huruf.
+    DoctypeLinkError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_link_table_options`: opsi bukan DocType.
+    WrongOptionsDoctypeLinkError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_hidden_and_mandatory`.
+    HiddenAndMandatoryWithoutDefaultError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_unique_and_text`: fieldtype tidak boleh unik atau ada nilai ganda.
+    NonUniqueError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
+    /// `check_unique_and_text`: fieldtype teks ber-`search_index`.
+    CannotIndexedError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
 
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
