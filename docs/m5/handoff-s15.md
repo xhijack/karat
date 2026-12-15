@@ -13,14 +13,14 @@ FR-DESK-9). Port 19315, DB `karat_m5s15`, OE 19715/19815/19915 (`karat_m5s15_oe`
 | Permission Manager baca (`get_roles_and_doctypes`, `get_permissions`, `get_users_with_role`, `get_standard_permissions`; `karat-desk/src/user_admin/permission_manager.rs`) + `karat-perm/src/perm_list.rs` (`get_all_perms`, `get_linked_doctypes`, `get_doctypes_with_custom_docperms`, `get_users_with_role`) + skenario `read/perm_manager/{roles_and_doctypes,get_permissions,misc}` (4+14+11 langkah): self-check 29/29, oracle vs Karat 29/29 (`linked_doctypes` dan `get_users_with_role` `unordered`) | selesai | `92b41d4` |
 | User Permission baca (`get_user_permission_list`, `check_applicable_doc_perm` di `misc/user_permission.rs`; `frappe.desk.form.linked_with.get_linked_doctypes` di `form/linked_with.rs`: `get_linked_fields`, `get_parent_doctypes`, `remove_excluded_doctypes`, `get_dynamic_linked_fields`, cache Redis `linked_doctypes`/`linked_doctypes_without_ignore_user_permissions_enabled`), query `role_query`/`get_applicable_for_doctype_list` di `search/queries.rs` (S-DESK-02 menyempit) + skenario `read/user_permission/{endpoints,search_applicable_for}` (18+10 langkah): self-check 28/28, oracle vs Karat 28/28 (urutan key `get_linked_doctypes` dan `check_applicable_doc_perm` dibandingkan ketat) | selesai | `97cd818` |
 | Custom DocPerm `Ported` (`karat-doc/src/custom_docperm.rs`: `on_update` -> `clear_doctype_cache(parent)`, `perm_log_options` `for_doctype` DocType/`for_document` parent, `update_custom_docperm`, pin sidik jari manifest) + `karat-doc/src/perm_admin.rs` (`setup_custom_perms`, `copy_perms`, `add_permission`, `update_permission_property`, `remove_permission`, `reset_perms`, `clear_permissions_cache`, `validate_permissions_for_doctype` sempit + `validate_permissions` murni dengan 6 uji unit) + Permission Manager tulis (`add`, `update`, `remove`, `reset`); uji DB `setup_custom_perms_menyalin_kolom_db` dan `remove_aturan_terakhir_rollback_db` | selesai | `3d84124`, `503fb24` |
-| Skenario `write/perm_manager/{add_update_remove,custom_docperm_set_value}` (`reset`) dan `desk/user/role_form_lists`: self-check OE dan OE vs Karat lulus (15 Des, bagian 3) | selesai | (commit ini) |
+| Skenario `write/perm_manager/{add_update_remove,custom_docperm_set_value}` (`reset`) dan `desk/user/role_form_lists`: self-check OE dan OE vs Karat lulus (15 Des, bagian 3) | selesai | `261e5ae` |
 | `read/user/getdoc_role_perm_docs` (10 langkah): self-check oracle hidup 10/10, oracle vs Karat 10/10 | selesai | `503fb24` |
 | Kasus Custom DocPerm di `crates/karat-http/tests/perm_two_appstate.rs` (hunk `custom_docperm_permission_manager_lintas_proses`) | selesai | `503fb24` |
 | `label.casefold()` persis CPython di `get_roles_and_doctypes`; rustfmt/clippy berkas S15 | selesai | `71cbdb9` |
-| Custom DocPerm tanpa `parent` (15 Des, OE): `on_update` dengan `parent` None/"" = `frappe.clear_cache()` penuh (`karat_meta::cache::clear_site_cache`; dulu D-4 `STUB S-DOC-12`), `get_permissions(role=...)` memuat baris tanpa parent tanpa `linked_doctypes` (dulu D-4 tanpa baris registri); 4 langkah baru di `write/perm_manager/custom_docperm_set_value` (biner sebelum perubahan: langkah 9 501, langkah 10, 11 dan dbdiff beda) | selesai | (commit ini) |
-| Registri, deviasi, Upstream map, Notice (bagian di bawah); kolom Lokasi S-HTTP-02 += `linked_with.rs:exclude_from_linked_with` (`stub_registry` HEAD merah sejak `97cd818`, kini 13/13) | selesai | (commit ini) |
-| Cek akhir | lihat bagian "Cek akhir" | |
-| Pembersihan | lihat bagian "Lingkungan" | |
+| Custom DocPerm tanpa `parent` (15 Des, OE): `on_update` dengan `parent` None/"" = `frappe.clear_cache()` penuh (`karat_meta::cache::clear_site_cache`; dulu D-4 `STUB S-DOC-12`), `get_permissions(role=...)` memuat baris tanpa parent tanpa `linked_doctypes` (dulu D-4 tanpa baris registri); 4 langkah baru di `write/perm_manager/custom_docperm_set_value` (biner sebelum perubahan: langkah 9 501, langkah 10, 11 dan dbdiff beda) | selesai | `261e5ae` |
+| Registri, deviasi, Upstream map, Notice (bagian di bawah); kolom Lokasi S-HTTP-02 += `linked_with.rs:exclude_from_linked_with` (`stub_registry` HEAD merah sejak `97cd818`, kini 13/13) | selesai | `261e5ae` |
+| Cek akhir (bagian "Cek akhir") | selesai | (commit ini) |
+| Pembersihan (bagian "Lingkungan") | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -30,7 +30,7 @@ FR-DESK-9). Port 19315, DB `karat_m5s15`, OE 19715/19815/19915 (`karat_m5s15_oe`
 2. **ORCH (`interfaces.md` bagian 5)**: kalimat "Di HEAD pemanggil non-uji hanya definisi, jembatan internal
    (`repeat_doctype_cache`), dan lengan runner `after_commit.rs`" tidak lagi benar sejak `3d84124`:
    `karat_doc::custom_docperm::on_update` memanggil `karat_meta::cache::clear_doctype_cache(ctx, parent)` di jalur tulis
-   (Permission Manager `add`/`update`/`remove`, `frappe.client.set_value`/REST Custom DocPerm), dan sejak commit ini
+   (Permission Manager `add`/`update`/`remove`, `frappe.client.set_value`/REST Custom DocPerm), dan sejak `261e5ae`
    `karat_meta::cache::clear_site_cache` untuk Custom DocPerm tanpa `parent`. Kasus `perm_two_appstate.rs`
    `custom_docperm_permission_manager_lintas_proses` membuktikan proses B memakai aturan baru sesudah pesan
    invalidasi. Kewajiban C14 S16 (Custom Field/Property Setter/Customize Form, K-M5-24) tidak berubah.
@@ -98,10 +98,12 @@ DIFFTEST_KARAT_SITES=var/sites-karat_m5s15 karat-difftest --only-exact read/user
 Skenario `reset` dan `desk/` (OE, prosedur [handoff-s02.md](handoff-s02.md) "Prosedur OE terbukti"):
 
 ```text
-export SANDBOX_STAGE=s15 SANDBOX_DB=karat_m5s15_oe SANDBOX_HTTP_PORT=19715 SANDBOX_REDIS_PORT=19815 SANDBOX_SOCKETIO_PORT=19915
+export SANDBOX_STAGE=s15 SANDBOX_DB=karat_m5s15_oe SANDBOX_HTTP_PORT=19715 SANDBOX_REDIS_PORT=19815 \
+  SANDBOX_SOCKETIO_PORT=19915
 scripts/oracle-sandbox.sh serve > oe.env; eval "$(grep '^export ' oe.env)"; scripts/oracle-sandbox.sh worker
 bash -c 'source scripts/harness.sh; ensure_pristine_db karat_m5s15_pristine'
-DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s15_pristine DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s15_pristine \
+DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
 DIFFTEST_KARAT_SITES=var/sites-karat_m5s15 karat-difftest --self-check \
   --only-exact write/perm_manager/add_update_remove --only-exact write/perm_manager/custom_docperm_set_value \
   --only-exact desk/user/role_form_lists
@@ -130,9 +132,9 @@ beda.
 | `read/user/getdoc_role_perm_docs` (10) | shared | self-check dan oracle vs Karat 10/10 (`503fb24`) |
 | `desk/user/role_form_lists` (11) | shared, baca saja; `desk/` = oracle hidup hanya di jendela (M5-D21) | 15 Des: self-check OE 11/11, OE vs Karat 11/11 (lihat catatan keadaan DB di bagian 2) |
 | `write/perm_manager/add_update_remove` (21 + dbdiff) | **reset** | 15 Des: self-check OE 22/22 (25,6 dtk), OE vs Karat 22/22 (11,2 dtk); HEAD sebelum S15: 501 S-HTTP-02 |
-| `write/perm_manager/custom_docperm_set_value` (12 + dbdiff) | **reset** | 15 Des: self-check OE 13/13, OE vs Karat 13/13 (4,5 dtk); biner sebelum commit ini: langkah 9 501 (D-4 Custom DocPerm tanpa parent), 10, 11, dbdiff beda; HEAD sebelum S15: 501 S-DOC-12 |
+| `write/perm_manager/custom_docperm_set_value` (12 + dbdiff) | **reset** | 15 Des: self-check OE 13/13, OE vs Karat 13/13 (4,5 dtk); biner sebelum `261e5ae`: langkah 9 501 (D-4 Custom DocPerm tanpa parent), 10, 11, dbdiff beda; HEAD sebelum S15: 501 S-DOC-12 |
 
-Run akhir OE vs Karat 15 Des ±08.33 WIB (biner worktree HEAD + perubahan commit ini): 3 skenario, 46 PASS, 0 FAIL,
+Run akhir OE vs Karat 15 Des ±08.33 WIB (biner worktree HEAD + perubahan `261e5ae`): 3 skenario, 46 PASS, 0 FAIL,
 0 DEV.
 
 Daftar untuk jendela G2 (oracle hidup vs Karat, sesudah pemulihan): `write/perm_manager/add_update_remove`,
@@ -149,7 +151,7 @@ diubah langsung di `97cd818`: `role_query` dan `get_applicable_for_doctype_list`
 - **S-DOC-12**: teks: controller Custom DocPerm `Ported` (`crates/karat-doc/src/custom_docperm.rs`: `on_update`
   `frappe.clear_cache(doctype=parent)`, `parent` None/"" = `frappe.clear_cache()` penuh; `get_permission_log_options`;
   `update_custom_docperm`), keluar dari daftar controller `Unported` bila disebut. Tidak ada lokasi baru: komentar
-  `STUB S-DOC-12` di `custom_docperm.rs` dihapus commit ini (jalur itu di-port). `validate_permissions_for_doctype`
+  `STUB S-DOC-12` di `custom_docperm.rs` dihapus `261e5ae` (jalur itu di-port). `validate_permissions_for_doctype`
   sempit (`perm_admin.rs`) memakai header `tabDocType` + baris `tabDocPerm` tanpa memuat dokumen DocType, jadi tidak
   menjawab D-4 controller DocType.
 - **S-HTTP-02**: (a) keluar dari jalur method tak terdaftar: `frappe.core.doctype.user.user.{get_timezones,
@@ -158,7 +160,7 @@ diubah langsung di `97cd818`: `role_query` dan `get_applicable_for_doctype_list`
   `frappe.core.doctype.user_permission.user_permission.{get_user_permission_list, check_applicable_doc_perm}`,
   `frappe.desk.form.linked_with.get_linked_doctypes` (bila disebut); (b) lokasi
   `crates/karat-desk/src/form/linked_with.rs:exclude_from_linked_with` (komentar `STUB S-HTTP-02` sejak `97cd818`;
-  **kolom Lokasi sudah ditambah S15 di commit ini**, lihat catatan di bawah):
+  **kolom Lokasi sudah ditambah S15 di `261e5ae`**, lihat catatan di bawah):
   atribut modul `exclude_from_linked_with` (`getattr(load_doctype_module(dt), "exclude_from_linked_with", False)`)
   dibaca heuristik dari source app; nilai selain literal `True`/`False`/`1`/`0`/`None` (ekspresi Python) dijawab D-4.
   Frappe dan `karat_fixtures` hanya memakai `exclude_from_linked_with = True` (File, DocShare, Communication, ToDo).
@@ -172,7 +174,7 @@ mengubah kolom teks, kelas, atau jangkar); teks (a)/(b) di atas tetap diterapkan
 S-DESK-02 (juga daftar multi-tahap `owners.tsv`) disunting langsung S15 di `97cd818`. ORCH boleh memindahkan atau
 menulis ulang entri itu.
 
-Pemeriksaan: `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` 13/13 lulus dengan registri commit ini
+Pemeriksaan: `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` 13/13 lulus dengan registri `261e5ae`
 (bagian "Cek akhir").
 
 ## Deviasi
@@ -224,7 +226,7 @@ J10 (larangan Report + If Owner dibandingkan string, `if_owner` JSON angka lolos
 
 ## Ukuran dibanding plan bagian 8
 
-`python3 -I scripts/report/loc.py stages 02b67c7..HEAD` (15 Des ±08.30 WIB, sebelum commit ini): S15 6 commit,
+`python3 -I scripts/report/loc.py stages 02b67c7..HEAD` (15 Des ±08.30 WIB, sebelum `261e5ae`): S15 6 commit,
 produksi +2.493/-43 (termasuk tabel `CASEFOLD_SPECIAL` ±300 baris; data `common_timezones.txt` 433 baris tidak
 dihitung), uji-src +409/-9 (uji di `tests/` dan skenario tidak dihitung; `perm_two_appstate.rs` +258). Plan:
 produksi 1.600–2.000 (+ data ±600), uji 900–1.100, skenario ±10. Realisasi produksi 1,25× batas atas (di bawah ambang
@@ -232,7 +234,24 @@ produksi 1.600–2.000 (+ data ±600), uji 900–1.100, skenario ±10. Realisasi
 
 ## Cek akhir
 
-(diisi saat commit penutup; lihat di bawah)
+Worktree build bersih `target/wt-s15` (HEAD utama + perubahan `261e5ae`, target `target/wt-s15-target`), 15 Des
+2026 ±08.40-09.10 WIB, host bersama (informatif):
+
+- `cargo fmt --check`: berkas S15 bersih; gagal hanya untuk berkas S9 yang sudah di-commit
+  (`karat-doc/src/global_search.rs`, `system_settings.rs`, `website_settings.rs`, `tests/d4_paths.rs`), tidak disentuh.
+- `cargo clippy --workspace --all-targets -- -D warnings`: gagal di HEAD hanya karena
+  `karat-doc/src/system_settings.rs:169` (S9, `clippy::unnecessary_first_then_check`); dengan baris itu ditambal
+  lokal di worktree (tidak di-commit) seluruh workspace lulus.
+- `cargo test --workspace --no-fail-fast` (tanpa `KARAT_TEST_SITES`): 1.671 lulus, 0 gagal, 3 diabaikan.
+- `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry`: 13/13 (sebelum `261e5ae`:
+  `registri_dan_kode_sinkron_dua_arah` gagal, bagian "Registri").
+- `cargo deny check`: advisories ok, bans ok, licenses ok, sources ok.
+- Uji DB (`KARAT_TEST_SITES=var/sites-karat_m5s15`): `karat-doc --lib -- custom_docperm perm_admin` 10/10;
+  `karat-http --test perm_two_appstate` 2/2 (latensi Custom DocPerm A -> B: add 54 ms, update read 0 29 ms, update read
+  1 40 ms, remove 20 ms; meta 57 ms).
+- Difftest biner HEAD `261e5ae`: oracle hidup vs Karat 19315 tujuh skenario `read/` S15 89 PASS 0 FAIL (501 Karat 0,
+  5xx khusus Karat 0, 5xx tiruan oracle 2: `get_perm_info`/`get_users_with_role` tanpa `role`); OE vs Karat tiga
+  skenario `reset`/`desk/` 46 PASS 0 FAIL (biner sebelum refaktor helper `clear_cache_doctype`, perilaku sama).
 
 ## Lingkungan
 
@@ -248,4 +267,11 @@ produksi 1.600–2.000 (+ data ±600), uji 900–1.100, skenario ±10. Realisasi
   --drop`).
 - Temuan lingkungan: `cargo fmt --check` di HEAD `d7b0612` gagal untuk berkas S9 (`karat-doc/src/global_search.rs`,
   `system_settings.rs`, `website_settings.rs`, `tests/d4_paths.rs`) dan `karat-doc/src/perm_admin.rs` (S15, satu
-  baris; diperbaiki commit ini). Berkas S9 tidak disentuh.
+  baris; diperbaiki `261e5ae`); clippy gagal di `system_settings.rs:169` (S9). Berkas S9 tidak disentuh.
+- Slot `oe` 15 Des: didapat langsung (08.23); kedua slot sesudah `down` dipegang OE S09 dan S14.
+- **Pembersihan 15 Des ±09.15 WIB**: Karat 19315 dimatikan; penjaga detak dihentikan; `oracle-sandbox.sh down --drop`
+  (container `karat-m5-s15-oe-*` berhenti, DB `karat_m5s15_oe` dan user-nya dihapus, slot `oe` dilepas); `DROP
+  DATABASE` `karat_m5s15` dan `karat_m5s15_pristine`, `DROP USER` `karat_m5s15@'%'` (dan `@'10.0.2.1'` bila ada);
+  `rm -rf var/sites-karat_m5s15`; `flush_karat_redis karat_m5s15`; worktree `target/wt-s15` dihapus (`git worktree
+  remove`) dan `target/wt-s15-target` dihapus (`/home` 42 GB bebas); biner salinan di scratch dihapus. Tidak ada
+  dokumen `e2e-`/`research-m5-` di oracle hidup (riset hanya di OE); sesi login curl hanya di OE (ikut terhapus).
