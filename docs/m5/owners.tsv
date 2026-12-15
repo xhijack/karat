@@ -154,6 +154,7 @@ S11	crates/karat-doc/Cargo.toml	hunk: dependency path karat-jobs (controller Sch
 S11	Cargo.lock	hunk: daftar dependency paket karat-jobs (sha1, time) dan karat-doc (karat-jobs), tanpa crate baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S11	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk sha1 dan time, tanpa dependency baru; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
 S11	crates/karat-doc/tests/d4_paths.rs	hunk: uji as_dict_field_virtual memakai field virtual yang tidak terdaftar (Scheduled Job Type.next_execution kini terdaftar, S-DOC-16); ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
+S11	crates/karat-core/src/error.rs	hunk: kelas exception croniter 6.0.0 (CroniterError, CroniterBadCronError, CroniterNotAlphaError, CroniterUnsupportedSyntaxError, CroniterBadDateError) untuk exc_type galat next_execution/validate Scheduled Job Type; ditambah S11 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S13)
 S11	docs/m5/handoff-s11.md
 
 # --- S12 Customize I: schema sync dan DDL (plan bagian 3.2 S12) ---
