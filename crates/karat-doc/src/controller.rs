@@ -333,6 +333,8 @@ impl ControllerRegistry {
         crate::scheduled_job_log::register(&mut reg);
         // Jobs II (M5 S10, S-DESK-05 c): Module Onboarding `Ported` (`on_update`) untuk job `mark_as_completed`.
         crate::module_onboarding::register(&mut reg);
+        // Users II (M5 S17): User `Ported` (users.md 2.2).
+        crate::user::register(&mut reg);
         reg
     }
 
@@ -778,7 +780,8 @@ mod tests {
         let custom_tree = meta("Custom Tree", "Custom", true, true);
         let version = meta("Version", "Core", false, false);
         let activity = meta("Activity Log", "Core", false, false);
-        let user = meta("User", "Core", false, false);
+        // User `Ported` sejak M5 S17; contoh DocType inti yang belum di-port: Address (U4 a, M6/M7).
+        let user = meta("Address", "Contacts", false, false);
         let all = [
             Use::Load,
             Use::Save,

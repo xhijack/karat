@@ -529,6 +529,174 @@ async fn db_exists(ctx: &mut Ctx, doctype: &str, name: &Json) -> FrappeResult<bo
     Ok(!karat_db::sql(&mut ctx.db, &sql, &names).await?.is_empty())
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Defaults tulis (M5 S17, plan bagian 9: `defaults.rs` gel. 3): `frappe/defaults.py:set_default` (149-178),
+// `add_default` (181-193), `clear_default` (196-234), `_clear_cache` (272-275), dan
+// `cache_manager.py:clear_defaults_cache(user)` (124-129).
+
+/// `common_default_keys` (`frappe/cache_manager.py`): `["__default", "__global"]`.
+pub const COMMON_DEFAULT_KEYS: [&str; 2] = ["__default", "__global"];
+
+/// `clear_defaults_cache(user)` dengan `user` truthy: `defaults::<user>`, `defaults::__default`,
+/// `defaults::__global`; tanpa user (`in_install` tidak pernah benar di Karat): semua `defaults::*`.
+pub async fn clear_defaults_cache(ctx: &mut Ctx, user: Option<&str>) -> FrappeResult<()> {
+    let cache = ctx.site.cache.clone();
+    match user.filter(|u| !u.is_empty()) {
+        Some(u) => {
+            let k = format!("defaults::{u}");
+            cache
+                .delete(&[k.as_str(), "defaults::__default", "defaults::__global"])
+                .await?;
+        }
+        None => {
+            cache.delete_keys("defaults::").await?;
+        }
+    }
+    Ok(())
+}
+
+/// `_clear_cache(parent)`: `frappe.clear_cache(user=parent if parent not in common_default_keys else None)`, yaitu
+/// cache user `parent`, atau cache situs penuh (`clear_site_cache`) untuk `None`, `"__default"`, `"__global"`.
+async fn clear_cache_for(ctx: &mut Ctx, parent: Option<&str>) -> FrappeResult<()> {
+    match parent.filter(|p| !p.is_empty() && !COMMON_DEFAULT_KEYS.contains(p)) {
+        Some(user) => karat_auth::session::clear_user_cache(ctx, user).await,
+        None => karat_meta::cache::clear_site_cache(ctx)
+            .await
+            .map(|_| ())
+            .map_err(FrappeError::from),
+    }
+}
+
+/// `add_default(key, value, parent, parenttype=None)`: DocType DefaultValue `{parent, parenttype or "__default",
+/// parentfield: "system_defaults", defkey, defvalue}` di-`insert(ignore_permissions=True)`, lalu
+/// `_clear_cache(parent)`.
+pub async fn add_default(
+    ctx: &mut Ctx,
+    key: &str,
+    value: &Value,
+    parent: &str,
+    parenttype: Option<&str>,
+) -> FrappeResult<()> {
+    let mut values = IndexMap::new();
+    values.insert("parent".to_owned(), Value::from(parent));
+    values.insert(
+        "parenttype".to_owned(),
+        Value::from(parenttype.filter(|p| !p.is_empty()).unwrap_or("__default")),
+    );
+    values.insert("parentfield".to_owned(), Value::from("system_defaults"));
+    values.insert("defkey".to_owned(), Value::from(key));
+    values.insert("defvalue".to_owned(), value.clone());
+    let mut d = crate::DocState::from_values(ctx, "DefaultValue", values).await?;
+    d.flags.ignore_permissions = true;
+    Box::pin(crate::lifecycle::insert(ctx, &mut d)).await?;
+    // Default baru dibaca sisa request di transaksinya sendiri (koneksi lepas cache defaults belum melihatnya).
+    karat_perm::cache::bypass(ctx);
+    clear_cache_for(ctx, Some(parent)).await
+}
+
+/// `set_default(key, value, parent, parenttype="__default")`: baris `(defkey, parent)` dibaca `FOR UPDATE`; sama
+/// dengan `cstr(value)` -> tidak ada apa-apa; ada -> dihapus; `value` None tanpa baris -> keluar; `value` bukan None
+/// -> [`add_default`], selain itu `_clear_cache(parent)`; lalu `clear_defaults_cache(parent)` bila `parent` truthy.
+pub async fn set_default(
+    ctx: &mut Ctx,
+    key: &str,
+    value: &Value,
+    parent: &str,
+    parenttype: Option<&str>,
+) -> FrappeResult<()> {
+    let current = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `defvalue` FROM `tabDefaultValue` WHERE `defkey` = ? AND `parent` = ? FOR UPDATE",
+        &[Value::from(key), Value::from(parent)],
+    )
+    .await?;
+    if let Some(row) = current.first() {
+        let cur = row.get("defvalue").cloned().unwrap_or(Value::Null);
+        if pyval::py_eq(&cur, &Value::Str(pyval::cstr(value))) {
+            return Ok(());
+        }
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabDefaultValue` WHERE `defkey` = ? AND `parent` = ?",
+            &[Value::from(key), Value::from(parent)],
+        )
+        .await?;
+        karat_perm::cache::bypass(ctx);
+    } else if value.is_null() {
+        return Ok(());
+    }
+    if value.is_null() {
+        clear_cache_for(ctx, Some(parent)).await?;
+    } else {
+        add_default(
+            ctx,
+            key,
+            value,
+            parent,
+            Some(parenttype.unwrap_or("__default")),
+        )
+        .await?;
+    }
+    if !parent.is_empty() {
+        clear_defaults_cache(ctx, Some(parent)).await?;
+    }
+    Ok(())
+}
+
+/// Argumen `clear_default(key=None, value=None, parent=None, name=None, parenttype=None)`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClearDefault<'a> {
+    pub key: Option<&'a str>,
+    pub value: Option<&'a str>,
+    pub parent: Option<&'a str>,
+    pub name: Option<&'a str>,
+    pub parenttype: Option<&'a str>,
+}
+
+/// `clear_default(...)`: filter `name` saja, atau gabungan `defkey`/`defvalue`/`parent`/`parenttype` yang truthy;
+/// cache defaults `parent` (atau `__default` dan `__global`) dibuang; tanpa filter -> `Exception("[clear_default] No
+/// key specified.")`; `DELETE`; lalu `_clear_cache(parent)`.
+pub async fn clear_default(ctx: &mut Ctx, a: ClearDefault<'_>) -> FrappeResult<()> {
+    let truthy = |v: Option<&str>| v.filter(|s| !s.is_empty()).map(str::to_owned);
+    let mut filters: Vec<(&str, String)> = Vec::new();
+    if let Some(n) = truthy(a.name) {
+        filters.push(("name", n));
+    } else {
+        for (col, v) in [
+            ("defkey", a.key),
+            ("defvalue", a.value),
+            ("parent", a.parent),
+            ("parenttype", a.parenttype),
+        ] {
+            if let Some(v) = truthy(v) {
+                filters.push((col, v));
+            }
+        }
+    }
+    let parent = truthy(a.parent);
+    match parent.as_deref() {
+        Some(p) => clear_defaults_cache(ctx, Some(p)).await?,
+        None => {
+            ctx.site
+                .cache
+                .delete(&["defaults::__default", "defaults::__global"])
+                .await?;
+        }
+    }
+    if filters.is_empty() {
+        return Err(FrappeError::new(
+            ExcType::Exception,
+            "[clear_default] No key specified.",
+        ));
+    }
+    let cond: Vec<String> = filters.iter().map(|(c, _)| format!("`{c}` = ?")).collect();
+    let sql = format!("DELETE FROM `tabDefaultValue` WHERE {}", cond.join(" AND "));
+    let params: Vec<Value> = filters.into_iter().map(|(_, v)| Value::Str(v)).collect();
+    karat_db::execute(&mut ctx.db, &sql, &params).await?;
+    karat_perm::cache::bypass(ctx);
+    clear_cache_for(ctx, parent.as_deref()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

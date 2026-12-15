@@ -630,6 +630,29 @@ pub async fn logout(ctx: &mut Ctx) -> FrappeResult<()> {
     res
 }
 
+/// `LoginManager.logout(user=<user>)` (`frappe/auth.py:375-386`), dipanggil `User.check_enable_disable` lewat
+/// `getattr(frappe.local, "login_manager", None)`: tanpa login manager (job, CLI) tidak ada apa-apa dan hasilnya
+/// `false`. Hook `on_logout` selalu jalan; `user` sama dengan user sesi -> alur [`logout`]; selain itu
+/// `clear_sessions(user)` (`keep_current=False`, `force=False`; offset `simultaneous_sessions` hanya berlaku untuk
+/// user sesi sendiri, jadi semua sesi user lain dihapus; `delete_session` meng-commit di tengah request seperti
+/// upstream, M5 S17 J1).
+pub async fn logout_user(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    let Some(mut lm) = ctx.ext.remove::<LoginManager>() else {
+        return Ok(false);
+    };
+    let res = if user == ctx.user {
+        logout_inner(ctx, &mut lm).await
+    } else {
+        let lm_user = lm.user.clone().unwrap_or_default();
+        match hooks::run_trigger(ctx, "on_logout", &lm_user).await {
+            Ok(()) => session::clear_sessions(ctx, user, false, false).await,
+            Err(e) => Err(e),
+        }
+    };
+    ctx.ext.insert(lm);
+    res.map(|()| true)
+}
+
 /// `frappe/handler.py:web_logout` (`@whitelist(allow_guest=True, methods=["POST"])`): `LoginManager.logout()`,
 /// `frappe.db.commit()`, lalu `frappe.respond_as_web_page(_("Logged Out"), _("You have been successfully logged
 /// out"), indicator_color="green")`; respons halaman `message` dibangun pipeline (`build_response`).

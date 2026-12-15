@@ -1,0 +1,395 @@
+//! Uji DB controller User (M5 S17, syarat selesai plan 3.2 S17): username retry, nonaktifkan User bersesi (J1), eskalasi
+//! role lewat simpan diri sendiri ditolak (J20), dan `active_sessions` User lain kosong (J21). Jalan hanya dengan
+//! `KARAT_TEST_SITES` (DB pribadi). Cache Redis bersama hanya dibuang, tidak pernah ditulis (aturan A9, K-M5-9).
+//! Uji yang memanggil `delete_session` (commit di tengah, seperti upstream) memakai User buangan yang dibersihkan
+//! sebelum dan sesudah uji.
+
+use super::*;
+use crate::lifecycle;
+use karat_auth::login::LoginManager;
+use karat_core::ExcType;
+use serde_json::json;
+
+/// Uji di modul ini saling mengunci `tabUser` (indeks unik `username`, gap lock insert), jadi dijalankan berurutan.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Ctx atas DB pribadi (`KARAT_TEST_SITES`) sebagai `user`; None = dilewati.
+async fn db_ctx(user: &str, user_type: &str) -> Option<Ctx> {
+    let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+    let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+    let site = sites.get("karat.localhost").await.ok()?;
+    let ss = karat_db::singles::get_detached(&site, "System Settings")
+        .await
+        .ok()?;
+    let mut ctx = Ctx::new(
+        site,
+        karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+        std::sync::Arc::new(karat_core::SystemClock),
+        ss,
+    );
+    ctx.set_user(user, Some(user_type.into()));
+    // `on_update` meng-enqueue `create_contact` sesudah commit; antrean uji Inline tanpa handler cukup karena uji
+    // yang meng-commit memeriksa DB sebelum commit atau membersihkan Contact-nya.
+    karat_jobs::testing::install(&mut ctx, &karat_http::Registry::default());
+    Some(ctx)
+}
+
+async fn count(ctx: &mut Ctx, sql: &str, params: &[Value]) -> i64 {
+    let rows = karat_db::sql(&mut ctx.db, sql, params).await.unwrap();
+    rows.first()
+        .and_then(|r| r.values().next())
+        .map(|v| karat_core::meta::value_cint(Some(v)))
+        .unwrap_or_default()
+}
+
+async fn value(ctx: &mut Ctx, sql: &str, params: &[Value]) -> Value {
+    let rows = karat_db::sql(&mut ctx.db, sql, params).await.unwrap();
+    rows.first()
+        .and_then(|r| r.values().next().cloned())
+        .unwrap_or(Value::Null)
+}
+
+fn obj(v: Json) -> serde_json::Map<String, Json> {
+    match v {
+        Json::Object(m) => m,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// Hapus jejak User buangan lewat SQL (hapus User sendiri D-4, baris registri S-DOC-21).
+async fn purge_user(ctx: &mut Ctx, name: &str) {
+    let p = [Value::from(name)];
+    for sql in [
+        "DELETE FROM `tabHas Role` WHERE `parent` = ? AND `parenttype` = 'User'",
+        "DELETE FROM `tabDocShare` WHERE `share_doctype` = 'User' AND `share_name` = ?",
+        "DELETE FROM `tabNotification Settings` WHERE `name` = ?",
+        "DELETE FROM `tabSessions` WHERE `user` = ?",
+        "DELETE FROM `tabActivity Log` WHERE `user` = ?",
+        "DELETE FROM `tabError Log` WHERE `reference_doctype` = 'User' AND `reference_name` = ?",
+        "DELETE FROM `tabDefaultValue` WHERE `parent` = ?",
+        "DELETE FROM `__Auth` WHERE `doctype` = 'User' AND `name` = ?",
+        "DELETE FROM `tabUser` WHERE `name` = ?",
+    ] {
+        karat_db::execute(&mut ctx.db, sql, &p).await.unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+/// Insert minimal: nama dari email (strip, lower), username dari `scrub(first_name)`, `full_name`, User tanpa role ->
+/// Website User, DocShare ke diri sendiri (read/write/share), Notification Settings, `active_sessions` terhitung
+/// kosong (User lain), dan tanpa akun email keluar `send_welcome_email` berakhir di alert + Error Log "Unable to send
+/// new password notification" (`send_password_notification`). Transaksi di-rollback.
+#[tokio::test]
+async fn insert_minimal_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    // `tabError Log` MyISAM (M5-D5 b): baris Error Log tidak ikut rollback, jadi dibersihkan sebelum dan sesudah.
+    let error_logs =
+        "DELETE FROM `tabError Log` WHERE `reference_doctype` = 'User' AND `reference_name` = ?";
+    let p = [Value::from("s17-insert-min@example.com")];
+    karat_db::execute(&mut ctx.db, error_logs, &p)
+        .await
+        .unwrap();
+    let doc = json!({"doctype": "User", "email": "  S17-Insert-Min@Example.com ",
+        "first_name": "S17 Insert"});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    let name = "s17-insert-min@example.com";
+    assert_eq!(doc_name(&st), name);
+    assert_eq!(doc_str(&st, "email").as_deref(), Some(name));
+    assert_eq!(doc_str(&st, "full_name").as_deref(), Some("S17 Insert"));
+    assert_eq!(doc_str(&st, "user_type").as_deref(), Some("Website User"));
+    let username = doc_str(&st, "username").unwrap_or_default();
+    assert!(username.starts_with("s17_insert"), "{username}");
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabDocShare` WHERE `share_doctype` = 'User' AND `share_name` = ? \
+             AND `user` = `share_name` AND `read` = 1 AND `write` = 1 AND `share` = 1",
+            &p
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabNotification Settings` WHERE `name` = ?",
+            &p
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        value(
+            &mut ctx,
+            "SELECT `username` FROM `tabUser` WHERE `name` = ?",
+            &p
+        )
+        .await,
+        Value::from(username.as_str())
+    );
+    assert_eq!(
+        st.doc.children.get("active_sessions").map(Vec::len),
+        Some(0)
+    );
+    let welcome = karat_core::meta::value_cint(st.doc.get("send_welcome_email"));
+    if welcome == 1
+        && !update::outgoing_email_account_exists(&mut ctx)
+            .await
+            .unwrap()
+    {
+        assert_eq!(
+            count(
+                &mut ctx,
+                "SELECT COUNT(*) FROM `tabError Log` WHERE `reference_doctype` = 'User' \
+                 AND `reference_name` = ? AND `method` = 'Unable to send new password notification'",
+                &p
+            )
+            .await,
+            1
+        );
+        // `reset_password` menulis kunci reset (hash sha256) sebelum email gagal.
+        let key = value(
+            &mut ctx,
+            "SELECT `reset_password_key` FROM `tabUser` WHERE `name` = ?",
+            &p,
+        )
+        .await;
+        assert_eq!(crate::pyval::cstr(&key).len(), 64);
+    }
+    ctx.db.rollback_and_chain().await.unwrap();
+    karat_db::execute(&mut ctx.db, error_logs, &p)
+        .await
+        .unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+/// `User.db_insert` (892-910): username dari `first_name` yang bertabrakan saat `INSERT` (balapan dengan insert lain
+/// sesudah `validate_username`) dinaikkan ke `base-1` lewat savepoint `user_username`; tanpa flag
+/// `username_from_first_name` `UniqueValidationError` diteruskan. Transaksi di-rollback.
+#[tokio::test]
+async fn username_retry_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabUser` (`name`, `email`, `first_name`, `username`, `creation`, `modified`, \
+         `owner`, `modified_by`) VALUES ('s17-race-a@example.com', 's17-race-a@example.com', 'Race', \
+         's17race', NOW(6), NOW(6), 'Administrator', 'Administrator')",
+        &[],
+    )
+    .await
+    .unwrap();
+    let build = |name: &str| {
+        json!({"doctype": "User", "name": name, "email": name, "first_name": "Race",
+            "username": "s17race", "creation": "2026-12-15 00:00:00",
+            "modified": "2026-12-15 00:00:00", "owner": "Administrator",
+            "modified_by": "Administrator", "docstatus": 0, "idx": 0})
+    };
+    // Tanpa flag: galat unik diteruskan.
+    let mut plain = DocState::from_dict(&mut ctx, obj(build("s17-race-b@example.com")))
+        .await
+        .unwrap();
+    ctx.db.savepoint("s17_plain").await.unwrap();
+    let err = UserController
+        .db_insert(&mut ctx, &mut plain, false)
+        .await
+        .unwrap_err();
+    assert_eq!(err.exc, ExcType::UniqueValidationError, "{err:?}");
+    assert!(
+        integrity_part_mentions_username(&err.message),
+        "{}",
+        err.message
+    );
+    ctx.db.rollback_to("s17_plain").await.unwrap();
+    // Dengan flag: percobaan kedua `s17race-1`.
+    let mut st = DocState::from_dict(&mut ctx, obj(build("s17-race-c@example.com")))
+        .await
+        .unwrap();
+    st.doc.set(USERNAME_FROM_FIRST_NAME_KEY, Value::Int(1));
+    let before = ctx.message_log.len();
+    UserController
+        .db_insert(&mut ctx, &mut st, false)
+        .await
+        .unwrap();
+    assert_eq!(doc_str(&st, "username").as_deref(), Some("s17race-1"));
+    assert_eq!(ctx.message_log.len(), before);
+    assert_eq!(
+        value(
+            &mut ctx,
+            "SELECT `username` FROM `tabUser` WHERE `name` = 's17-race-c@example.com'",
+            &[]
+        )
+        .await,
+        Value::from("s17race-1")
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// J1 (`check_enable_disable`): menonaktifkan User lain saat ada login manager memanggil `logout(user=...)` ->
+/// `clear_sessions(user)` (`force=False`, tetapi offset `simultaneous_sessions` hanya untuk user sesi sendiri
+/// (`sessions.py:get_sessions_to_clear` 78-81), jadi semua sesi User lain dihapus dan di-commit oleh `delete_session` di
+/// tengah simpan), lalu `toggle_notifications` mematikan Notification Settings. Tanpa login manager (job) sesi tidak disentuh. User buangan dibersihkan sebelum dan sesudah uji.
+#[tokio::test]
+async fn disable_user_with_sessions_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "s17-disable-db@example.com";
+    purge_user(&mut ctx, name).await;
+    let doc = json!({"doctype": "User", "email": name, "first_name": "S17 Disable",
+        "send_welcome_email": 0, "simultaneous_sessions": 1});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    for (i, sid) in ["s17sid1", "s17sid2", "s17sid3"].iter().enumerate() {
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabSessions` (`user`, `sid`, `sessiondata`, `lastupdate`, `status`) \
+             VALUES (?, ?, '{}', DATE_SUB(NOW(6), INTERVAL ? MINUTE), 'Active')",
+            &[Value::from(name), Value::from(*sid), Value::Int(i as i64)],
+        )
+        .await
+        .unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+    let p = [Value::from(name)];
+    let sessions = "SELECT COUNT(*) FROM `tabSessions` WHERE `user` = ?";
+
+    // Tanpa login manager: sesi tetap.
+    let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    st.doc.set("enabled", Value::Int(0));
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    assert_eq!(count(&mut ctx, sessions, &p).await, 3);
+    ctx.db.rollback_and_chain().await.unwrap();
+
+    // Dengan login manager: `clear_sessions` menghapus semua sesi dan sudah di-commit sebelum simpan selesai.
+    ctx.ext.insert(LoginManager {
+        user: Some("Administrator".into()),
+        ..LoginManager::default()
+    });
+    let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    st.doc.set("enabled", Value::Int(0));
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    assert_eq!(
+        value(
+            &mut ctx,
+            "SELECT `enabled` FROM `tabNotification Settings` WHERE `name` = ?",
+            &p
+        )
+        .await,
+        Value::Int(0)
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+    assert_eq!(count(&mut ctx, sessions, &p).await, 0);
+    // Simpan di-rollback: User tetap aktif.
+    assert_eq!(
+        value(
+            &mut ctx,
+            "SELECT `enabled` FROM `tabUser` WHERE `name` = ?",
+            &p
+        )
+        .await,
+        Value::Int(1)
+    );
+    purge_user(&mut ctx, name).await;
+}
+
+/// J20: User tanpa akses permlevel 1 (`user_limited`, KT User) menyimpan dokumen User-nya sendiri (hak tulis lewat
+/// DocShare `share_with_self`) dengan role System Manager ditambahkan: tabel `roles` (permlevel 1) dikembalikan ke
+/// nilai sebelum simpan (`reset_values_if_no_permlevel_access`), jadi tidak ada eskalasi. Transaksi di-rollback.
+#[tokio::test]
+async fn self_save_role_escalation_ditolak_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("user_limited@example.com", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "user_limited@example.com";
+    let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    let roles_before: Vec<String> = st
+        .doc
+        .children
+        .get("roles")
+        .map(|rows| rows.iter().filter_map(|r| row_str(r, "role")).collect())
+        .unwrap_or_default();
+    validate::append_roles(&mut st, &["System Manager".to_owned()]).unwrap();
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    let p = [Value::from(name)];
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabHas Role` WHERE `parent` = ? AND `parenttype` = 'User' \
+             AND `role` = 'System Manager'",
+            &p
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabHas Role` WHERE `parent` = ? AND `parenttype` = 'User'",
+            &p
+        )
+        .await,
+        i64::try_from(roles_before.len()).unwrap()
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// J21: dokumen User lain yang disimpan dari dict (tanpa `get_doc`) tetap membawa `active_sessions` kosong walau User
+/// itu punya sesi (`cached_property` hanya untuk `frappe.session.user`). Transaksi di-rollback.
+#[tokio::test]
+async fn active_sessions_user_lain_kosong_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "s17-j21@example.com";
+    let doc = json!({"doctype": "User", "email": name, "first_name": "S17 J21",
+        "send_welcome_email": 0});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabSessions` (`user`, `sid`, `sessiondata`, `lastupdate`, `status`) \
+         VALUES (?, 's17j21sid', '{}', NOW(6), 'Active')",
+        &[Value::from(name)],
+    )
+    .await
+    .unwrap();
+    // Klien mengirim dokumen utuh (`frappe.client.save`); baris virtual klien diabaikan saat simpan.
+    let mut sent = crate::serialize::as_dict(&st.doc, &st.metas, Default::default()).unwrap();
+    sent.insert("first_name".into(), json!("S17 J21b"));
+    let mut again = DocState::from_dict(&mut ctx, sent).await.unwrap();
+    lifecycle::save(&mut ctx, &mut again).await.unwrap();
+    assert_eq!(
+        again.doc.children.get("active_sessions").map(Vec::len),
+        Some(0)
+    );
+    let d = crate::serialize::as_dict(&again.doc, &again.metas, Default::default()).unwrap();
+    assert_eq!(d.get("active_sessions"), Some(&json!([])));
+    ctx.db.rollback_and_chain().await.unwrap();
+}
