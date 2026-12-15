@@ -34,19 +34,37 @@ fn field_str(d: &Document, f: &str) -> Option<String> {
     d.get(f).filter(|v| pyval::truthy(v)).map(pyval::cstr)
 }
 
+/// Satu filter `{"label": parent_label}` di `Document.get(table, filters)` -> `model/document.py:_filter`: nilai str
+/// berawalan `^` menjadi `("^", v[1:])`, yaitu `(label or "").startswith(v[1:])` (`utils/data.py:compare`,
+/// `operator_map["^"]`); nilai lain `("=", v)`, yaitu `label == v` (G2E-2, K-M5-32).
+fn label_matches(label: Option<&Value>, parent_label: &Value) -> bool {
+    match parent_label {
+        Value::Str(s) if s.starts_with('^') => {
+            let prefix = &s['^'.len_utf8()..];
+            // `(a or "")`: label kosong atau tidak ada menjadi "" (label adalah field Data, selalu str).
+            label
+                .filter(|l| pyval::truthy(l))
+                .map(pyval::cstr)
+                .unwrap_or_default()
+                .starts_with(prefix)
+        }
+        _ => label.is_some_and(|l| pyval::py_eq(l, parent_label)),
+    }
+}
+
 /// `validate_top_bar_items`/`validate_footer_items` untuk tabel `table`.
 fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()> {
     let rows = st.doc.children.get(table).cloned().unwrap_or_default();
     for item in &rows {
-        let Some(parent_label) = field_str(item, "parent_label") else {
+        let Some(parent_label) = item.get("parent_label").filter(|v| pyval::truthy(v)) else {
             continue;
         };
         let idx = item.get("idx").map(pyval::cstr).unwrap_or_default();
-        // `self.get(table, {"label": parent_label})`: kecocokan persis.
-        let parent = rows.iter().find(|r| {
-            r.get("label")
-                .is_some_and(|l| pyval::py_eq(l, &Value::Str(parent_label.clone())))
-        });
+        // `self.get(table, {"label": parent_label})`: baris pertama yang cocok menurut `_filter`.
+        let parent = rows
+            .iter()
+            .find(|r| label_matches(r.get("label"), parent_label));
+        let parent_label = pyval::cstr(parent_label);
         match parent {
             None => {
                 return Err(ctx.throw(
@@ -113,6 +131,12 @@ fn validate_redirects(st: &DocState) -> FrappeResult<()> {
     Ok(())
 }
 
+/// Nilai Check Single seperti `frappe.get_cached_value("Google Settings", None, "enable")`: dokumen Single lewat
+/// `Document._fix_numeric_types` (Check = `cint`), jadi teks `'0'` dari `tabSingles` bernilai 0 (G2E-1, K-M5-32).
+fn check_value(raw: Option<&Value>) -> bool {
+    raw.is_some_and(|v| karat_core::pystr::cint(&v.to_json()) != 0)
+}
+
 /// `WebsiteSettings.validate`.
 async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     validate_items(ctx, st, "top_bar_items")?;
@@ -134,10 +158,7 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             &[],
         )
         .await?;
-        let enabled = rows
-            .first()
-            .and_then(|r| r.get("value"))
-            .is_some_and(pyval::truthy);
+        let enabled = check_value(rows.first().and_then(|r| r.get("value")));
         if !enabled {
             return Err(ctx.throw(
                 ExcType::ValidationError,
@@ -182,6 +203,35 @@ impl DocController for WebsiteSettingsController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G2E-1: `Google Settings.enable` mentah `'0'` (fixture oracle) tidak menyalakan Google API.
+    #[test]
+    fn check_single_di_cast() {
+        assert!(!check_value(None));
+        assert!(!check_value(Some(&Value::from("0"))));
+        assert!(!check_value(Some(&Value::from(""))));
+        assert!(!check_value(Some(&Value::Null)));
+        assert!(check_value(Some(&Value::from("1"))));
+        assert!(check_value(Some(&Value::Int(1))));
+    }
+
+    /// G2E-2: `parent_label` berawalan `^` = startswith (review G2: `^Men` cocok dengan `Menu`, `^Menu` tidak cocok
+    /// dengan label persis `^Menu`), selain itu kesetaraan.
+    #[test]
+    fn parent_label_seperti_filter_document_get() {
+        let s = |v: &str| Value::from(v);
+        assert!(label_matches(Some(&s("Menu")), &s("Menu")));
+        assert!(!label_matches(Some(&s("Menu ")), &s("Menu")));
+        assert!(label_matches(Some(&s("Menu")), &s("^Men")));
+        assert!(label_matches(Some(&s("Menu")), &s("^")));
+        assert!(!label_matches(Some(&s("^Menu")), &s("^Menu")));
+        assert!(label_matches(Some(&s("^Menu")), &s("^^Men")));
+        assert!(!label_matches(Some(&s("Lain")), &s("^Men")));
+        assert!(!label_matches(None, &s("^Men")));
+        assert!(label_matches(None, &s("^")), "(None or '').startswith('')");
+        assert!(label_matches(Some(&Value::Null), &s("^")));
+        assert!(!label_matches(None, &s("Menu")));
+    }
 
     #[test]
     fn pola_redirect_aman() {

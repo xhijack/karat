@@ -60,7 +60,15 @@ fn cint(v: Option<&Value>) -> i64 {
     v.map_or(0, |v| karat_core::pystr::cint(&v.to_json()))
 }
 
-/// `frappe.db.get_single_value(doctype, field)` mentah dari `tabSingles` (transaksi request).
+/// `cast_fieldtype("Check", v)` (`utils/data.py`, dipanggil `database.py:get_single_value`): `cint(v)`. Nilai Check
+/// Single mentah dari [`single_value`] wajib lewat sini sebelum diuji truthy: teks `'0'` dari `tabSingles` bernilai
+/// 0, bukan truthy (G2E-1, K-M5-32).
+fn check_value(raw: Option<&Value>) -> bool {
+    cint(raw) != 0
+}
+
+/// `frappe.db.get_single_value(doctype, field)` mentah dari `tabSingles` (transaksi request), **tanpa** cast; field
+/// Check lewat [`check_value`], field Int lewat [`cint`].
 async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeResult<Option<Value>> {
     let rows = karat_db::sql(
         &mut ctx.db,
@@ -167,8 +175,12 @@ async fn validate_user_pass_login(ctx: &mut Ctx, st: &DocState) -> FrappeResult<
         &[],
     )
     .await?;
-    let ldap = single_value(ctx, "LDAP Settings", "enabled").await?;
-    let ldap_enabled = ldap.as_ref().is_some_and(pyval::truthy);
+    // `frappe.db.get_single_value("LDAP Settings", "enabled")` -> `cast_fieldtype("Check", v)` = `cint` (G2E-1).
+    let ldap_enabled = check_value(
+        single_value(ctx, "LDAP Settings", "enabled")
+            .await?
+            .as_ref(),
+    );
     let social_enabled = !social.is_empty();
     if !(social_enabled || ldap_enabled || truthy(st, "login_with_email_link")) {
         return Err(ctx.throw(
@@ -428,6 +440,17 @@ impl DocController for SystemSettingsController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G2E-1: `LDAP Settings.enabled` mentah `'0'` (fixture oracle) bukan LDAP aktif.
+    #[test]
+    fn check_single_di_cast() {
+        assert!(!check_value(None));
+        assert!(!check_value(Some(&Value::from("0"))));
+        assert!(!check_value(Some(&Value::from(""))));
+        assert!(!check_value(Some(&Value::from("abc"))));
+        assert!(check_value(Some(&Value::from("1"))));
+        assert!(check_value(Some(&Value::Int(1))));
+    }
 
     #[test]
     fn cint_nilai_dokumen() {
