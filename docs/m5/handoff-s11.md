@@ -16,9 +16,10 @@ Port 19311 (proses kedua 19411), DB `karat_m5s11`, OE 19711/19811/19911.
 | Baris `owners.tsv` S11 untuk hunk `Cargo.toml` crate (`sha1` di karat-jobs, `karat-jobs` di karat-doc), `Cargo.lock`, `docs/deps.md`, `crates/karat-doc/tests/d4_paths.rs` (lewat `-s ORCH`) | selesai | 667f4bd |
 | Port croniter 6.0.0 (`cron.rs`) + generator korpus (`oracle/scripts/gen_croniter_golden.py`) + uji `tests/cron_golden.rs` | selesai (407 ekspresi, 227 sah, 2.380 `get_next` cocok; korpus dibangkitkan ulang identik 15 Des) | fc0b2cf |
 | `sjt.rs` + uji (offset `oracle.localhost` 38, `karat.localhost` 34, port `test_scheduled_job_type.py`) | selesai (12 uji unit) | fc0b2cf |
-| Controller Scheduled Job Type `Ported`, Scheduled Job Log `Plain`, `next_execution` virtual, `run_scheduled_job` | selesai (8 uji, 4 ber-DB; kelas exception croniter di `karat-core` lewat baris owners ORCH) | (commit ini) |
-| Metode scheduler (`misc/scheduler.rs`), `execute_event`, `skip_next_execution` | belum | |
-| Skenario `read/jobs/*` (oracle hidup), `write/jobs/*` (OE), `desk/jobs_*` | belum | |
+| Controller Scheduled Job Type `Ported`, Scheduled Job Log `Plain`, `next_execution` virtual, `run_scheduled_job` | selesai (8 uji, 4 ber-DB; kelas exception croniter di `karat-core` lewat baris owners ORCH) | 4d645fe |
+| Metode scheduler (`misc/scheduler.rs`: `get_scheduler_status`, `activate_scheduler`, `get_custom_queues`, registrasi `execute_event`/`skip_next_execution` dan job `run_scheduled_job`) + skenario baca `read/jobs/{scheduler_status,rq_permissions,scheduled_job_type_getdoc,scheduled_job_type_list,scheduled_job_log_list}` | selesai: self-check oracle hidup 5/5 (46 PASS), oracle hidup vs Karat pribadi 5/5 (46 PASS, 0 DEV); langkah `activate_scheduler`/`execute_event`/`skip_next_execution` dipindah ke `write/jobs/*` karena method itu reset-only (`scenario.rs:RESET_ONLY_METHODS`) | (commit ini) |
+| Uji unit `misc/scheduler.rs`, uji jalur maintenance `run_scheduled_job` lewat `karat_jobs::execute` (Error Log, `failed`) | belum | |
+| Skenario `write/jobs/*` (OE), `desk/jobs_*` | belum | |
 | Handoff bagian 1-3, Registri, Notice, Upstream map, Ukuran, Lingkungan | belum | |
 
 ## 1. Antarmuka nyata

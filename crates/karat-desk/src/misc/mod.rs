@@ -8,6 +8,8 @@
 //! - [`notifications`]: `frappe.desk.notifications.get_open_count` (dashboard form, M5 S7);
 //! - [`error_log`]: endpoint Error Log, snapshot 5xx, dan job global search (M5 S9).
 //! - [`country_info`]: `frappe.geo.country_info.get_country_timezone_info` (kontrol Phone, M5 K-M5-19).
+//! - [`scheduler`]: status/aktivasi scheduler, `get_custom_queues`, `execute_event`/`skip_next_execution`, job
+//!   `run_scheduled_job` (M5 S11).
 
 pub mod country_info;
 pub mod desk_page;
@@ -15,6 +17,7 @@ pub mod error_log;
 pub mod notification_log;
 pub mod notifications;
 pub mod route_history;
+pub mod scheduler;
 pub mod session_defaults;
 pub mod user_permission;
 
@@ -26,5 +29,6 @@ pub fn register(reg: &mut karat_http::Registry) {
     notification_log::register(reg);
     notifications::register(reg);
     route_history::register(reg);
+    scheduler::register(reg);
     user_permission::register(reg);
 }

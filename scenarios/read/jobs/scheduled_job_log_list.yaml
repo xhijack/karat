@@ -1,0 +1,69 @@
+# Daftar Scheduled Job Log (M5 S11, M5-D17: Scheduled Job Log `Plain`; `frappe/core/doctype/scheduled_job_log/
+# scheduled_job_log.json`): tabel kosong di snapshot (scheduler tidak pernah jalan), jadi list dan count kosong;
+# getdoctype (pengaturan list dan field `status` Select `Scheduled/Complete/Failed`), dashboard form Scheduled Job Type
+# (`frappe.desk.notifications.get_open_count`, link SJL `scheduled_job_type`, U5 K11). user_limited 403. Hanya baca;
+# token API.
+name: read/jobs/scheduled_job_log_list
+milestone: M5
+headers:
+  Accept: application/json
+  Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: reportview.get kosong
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: Scheduled Job Log
+        fields:
+          - '`tabScheduled Job Log`.`name`'
+          - '`tabScheduled Job Log`.`status`'
+          - '`tabScheduled Job Log`.`scheduled_job_type`'
+          - '`tabScheduled Job Log`.`creation`'
+        filters: []
+        order_by: '`tabScheduled Job Log`.`creation` desc'
+        start: 0
+        page_length: 20
+        view: List
+    expect_same: [status, body]
+
+  - name: get_count filter scheduled_job_type
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      form:
+        doctype: Scheduled Job Log
+        filters: [["Scheduled Job Log", "scheduled_job_type", "=", "rcqmv46jgm"]]
+    expect_same: [status, body]
+
+  - name: getdoctype Scheduled Job Log
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Scheduled Job Log, with_parent: "1" }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: get_open_count dashboard Scheduled Job Type
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: Scheduled Job Type, name: rcqmv46jgm }
+    expect_same: [status, body]
+
+  - name: getdoc Scheduled Job Log tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Log, name: research-m5-s11-sjl }
+    expect_same: [status, body]
+
+  - name: reportview.get user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        doctype: Scheduled Job Log
+        fields: ['`tabScheduled Job Log`.`name`']
+        filters: []
+    expect_same: [status, body.exc_type, body._server_messages]

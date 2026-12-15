@@ -1,0 +1,31 @@
+# Izin method RQ Job (M5 S11, FR-JOB-3; `frappe/core/doctype/rq_job/rq_job.py:get_custom_queues`):
+# `get_custom_queues` = `frappe.has_permission("RQ Job", throw=True)` lalu kunci `conf.workers` (`[]` di kedua sisi);
+# user tanpa izin RQ Job 403 "does not have doctype access via role permission for document RQ Job". Penolakan
+# `execute_event`/`skip_next_execution` (`frappe.only_for("System Manager")`; method reset-only
+# `scenario.rs:RESET_ONLY_METHODS`) ada di `write/jobs/execute_event` dan `write/jobs/skip_next_execution`.
+# `reportview.get`/`get_count` RQ Job dan RQ Worker (DocType virtual) tidak di sini: Karat menjawab D-4 S-QUERY-04
+# (M7, U5 K6). Hanya baca; token API.
+name: read/jobs/rq_permissions
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: get_custom_queues System Manager (conf.workers kosong)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_custom_queues user_limited ditolak izin RQ Job
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages, body._error_message]
+
+  - name: get_custom_queues Guest ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+    expect_same: [status, body.exc_type, body._server_messages]

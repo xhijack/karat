@@ -1,0 +1,183 @@
+# getdoc dan frappe.client.get Scheduled Job Type (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:next_execution`, `get_next_execution`, docs/m5/jobs.md
+# 3.2): properti virtual `next_execution` dihitung dari `creation` (semua `last_execution` NULL di snapshot) lewat
+# croniter; `cron_format` di respons tetap `""` untuk frekuensi non-Cron karena `as_dict` menyerialkan `cron_format`
+# sebelum properti memutasinya ke nilai `CRON_MAP`. Job Maintenance memakai offset `sha1(site) % 60` (oracle.localhost
+# 38, karat.localhost 34; beda nama site, bukan beda perilaku), jadi langkahnya membandingkan semua path kecuali
+# `next_execution` (key-nya tetap dibandingkan lewat `$keys`; nilainya diuji `crates/karat-doc/src/
+# scheduled_job_type.rs` dan `crates/karat-jobs/src/sjt.rs`). Scheduled Job Type tanpa `track_seen`/`track_views`,
+# jadi getdoc tidak menulis. Token user_sysmgr (System Manager); user_limited 403. Hanya baca.
+name: read/jobs/scheduled_job_type_getdoc
+milestone: M5
+headers:
+  Accept: application/json
+  Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: getdoc All (frappe.email.queue.flush)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq39omfe0 }
+    expect_same: [status, body]
+
+  - name: frappe.client.get All (frappe.email.queue.flush)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq39omfe0 }
+    expect_same: [status, body]
+
+  - name: getdoc Cron 0/5
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcp9602nlc }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Cron 0/5
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcp9602nlc }
+    expect_same: [status, body]
+
+  - name: getdoc Cron 0 */3
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq9hr2tcb }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Cron 0 */3
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq9hr2tcb }
+    expect_same: [status, body]
+
+  - name: getdoc Cron 0 6
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqcl43e6a }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Cron 0 6
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcqcl43e6a }
+    expect_same: [status, body]
+
+  - name: getdoc Hourly
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqjapgrbl }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Hourly
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcqjapgrbl }
+    expect_same: [status, body]
+
+  - name: getdoc Daily
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq1ia0p02 }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Daily
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq1ia0p02 }
+    expect_same: [status, body]
+
+  - name: getdoc Weekly Long
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq176sqjs }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Weekly Long
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq176sqjs }
+    expect_same: [status, body]
+
+  - name: getdoc Monthly
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqme25u9m }
+    expect_same: [status, body]
+
+  - name: frappe.client.get Monthly
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcqme25u9m }
+    expect_same: [status, body]
+
+  - name: getdoc Hourly Maintenance (sync_user_settings) tanpa nilai next_execution (offset per nama site)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqmv46jgm }
+    expect_same: [status, "body.docs[0].$keys", "body.docs[0].name", "body.docs[0].frequency", "body.docs[0].cron_format", "body.docs[0].create_log", "body.docs[0].method", "body.docs[0].creation", "body.docs[0].modified", "body.docs[0].stopped", body.docinfo]
+
+  - name: frappe.client.get Hourly Maintenance (sync_user_settings) tanpa nilai next_execution
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcqmv46jgm }
+    expect_same: [status, body.message.$keys, body.message.name, body.message.frequency, body.message.cron_format, body.message.create_log, body.message.method, body.message.creation, body.message.modified, body.message.stopped]
+
+  - name: getdoc Daily Maintenance (clear_expired_sessions) tanpa nilai next_execution (offset per nama site)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq34bsmhb }
+    expect_same: [status, "body.docs[0].$keys", "body.docs[0].name", "body.docs[0].frequency", "body.docs[0].cron_format", "body.docs[0].create_log", "body.docs[0].method", "body.docs[0].creation", "body.docs[0].modified", "body.docs[0].stopped", body.docinfo]
+
+  - name: frappe.client.get Daily Maintenance (clear_expired_sessions) tanpa nilai next_execution
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq34bsmhb }
+    expect_same: [status, body.message.$keys, body.message.name, body.message.frequency, body.message.cron_format, body.message.create_log, body.message.method, body.message.creation, body.message.modified, body.message.stopped]
+
+  - name: REST v1 /api/resource Scheduled Job Type Daily
+    request:
+      method: GET
+      path: /api/resource/Scheduled Job Type/rcq1ia0p02
+    expect_same: [status, body]
+
+  - name: getdoc user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcq39omfe0 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: frappe.client.get user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      query: { doctype: Scheduled Job Type, name: rcq1ia0p02 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: getdoc nama tidak ada
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: research-m5-s11-tidak-ada }
+    expect_same: [status, body]

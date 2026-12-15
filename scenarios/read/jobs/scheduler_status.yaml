@@ -1,0 +1,46 @@
+# Status scheduler (M5 S11, FR-JOB-3, U5 K9; `frappe/utils/scheduler.py:get_scheduler_status`, `is_scheduler_inactive`,
+# `is_scheduler_disabled`, `activate_scheduler`): `get_scheduler_status` tanpa cek izin (semua user login, U5 K9
+# ditiru), `{"status": "inactive"}` karena `System Settings.enable_scheduler` 0 di snapshot (scheduler oracle
+# dimatikan `oracle/up.sh`; `maintenance_mode`/`pause_scheduler`/`disable_scheduler` tidak di-set). Dipanggil list RQ
+# Job (`rq_job_list.js` onload, GET). Guest: 403 "not whitelisted". `activate_scheduler` (method reset-only
+# `scenario.rs:RESET_ONLY_METHODS`) diuji di `write/jobs/scheduled_job_type_stop`. Hanya baca; token API (tanpa sesi;
+# request token hanya menulis tabUser.last_active/last_ip, K-M5-11).
+name: read/jobs/scheduler_status
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: GET System Manager (inactive)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: POST System Manager
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001" }
+      json: {}
+    expect_same: [status, body]
+
+  - name: GET user_limited tanpa cek izin (U5 K9)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body]
+
+  - name: GET user_perm lewat REST v2
+    request:
+      method: GET
+      path: /api/v2/method/frappe.utils.scheduler.get_scheduler_status
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001" }
+    expect_same: [status, body]
+
+  - name: Guest ditolak (not whitelisted)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]

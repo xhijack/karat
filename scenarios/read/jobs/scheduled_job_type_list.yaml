@@ -1,0 +1,112 @@
+# Daftar Scheduled Job Type (M5 S11, FR-JOB-3; `frappe/desk/reportview.py:get`, `get_count`,
+# `frappe/desk/listview.py:get_group_by_count`, docs/m5/jobs.md 3.2): kolom virtual `next_execution` yang diminta di
+# `fields` dibuang diam-diam dari `keys` (bukan kolom tabel), filter `frequency`, jumlah, dan hitungan sidebar per
+# frekuensi. user_limited 403 "Insufficient Permission for Scheduled Job Type". Hanya baca; token API.
+name: read/jobs/scheduled_job_type_list
+milestone: M5
+headers:
+  Accept: application/json
+  Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: reportview.get dengan next_execution di fields (dibuang)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: Scheduled Job Type
+        fields:
+          - '`tabScheduled Job Type`.`name`'
+          - '`tabScheduled Job Type`.`method`'
+          - '`tabScheduled Job Type`.`frequency`'
+          - '`tabScheduled Job Type`.`last_execution`'
+          - '`tabScheduled Job Type`.`next_execution`'
+        filters: [["Scheduled Job Type", "frequency", "=", "Hourly Maintenance"]]
+        order_by: '`tabScheduled Job Type`.`name` asc'
+        start: 0
+        page_length: 20
+        view: List
+        with_comment_count: 1
+    expect_same: [status, body]
+
+  - name: reportview.get semua job urut nama (list view)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: Scheduled Job Type
+        fields:
+          - '`tabScheduled Job Type`.`name`'
+          - '`tabScheduled Job Type`.`owner`'
+          - '`tabScheduled Job Type`.`creation`'
+          - '`tabScheduled Job Type`.`modified`'
+          - '`tabScheduled Job Type`.`docstatus`'
+          - '`tabScheduled Job Type`.`method`'
+          - '`tabScheduled Job Type`.`frequency`'
+          - '`tabScheduled Job Type`.`stopped`'
+          - '`tabScheduled Job Type`.`cron_format`'
+          - '`tabScheduled Job Type`.`create_log`'
+        filters: []
+        order_by: '`tabScheduled Job Type`.`name` asc'
+        start: 0
+        page_length: 50
+        view: List
+    expect_same: [status, body]
+
+  - name: get_count frequency Cron
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get_count
+      form:
+        doctype: Scheduled Job Type
+        filters: [["Scheduled Job Type", "frequency", "=", "Cron"]]
+    expect_same: [status, body]
+
+  - name: get_count semua
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Scheduled Job Type }
+    expect_same: [status, body]
+
+  - name: sidebar get_group_by_count frequency
+    request:
+      method: POST
+      path: /api/method/frappe.desk.listview.get_group_by_count
+      form:
+        doctype: Scheduled Job Type
+        current_filters: []
+        field: frequency
+    expect_same: [status, body]
+    # `listview.py:get_group_by_count` ORDER BY `count` DESC: urutan frekuensi berjumlah sama (All/Daily 4,
+    # Hourly/Monthly 1) tidak deterministik di oracle sendiri (self-check 15 Des), jadi dibandingkan sebagai multiset.
+    unordered: [body.message]
+
+  - name: frappe.client.get_list stopped = 0 (pluck name)
+    request:
+      method: POST
+      path: /api/method/frappe.client.get_list
+      json:
+        doctype: Scheduled Job Type
+        filters: { stopped: 0, frequency: Daily }
+        fields: [name, method, create_log]
+        order_by: name asc
+    expect_same: [status, body]
+
+  - name: reportview.get user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+      form:
+        doctype: Scheduled Job Type
+        fields: ['`tabScheduled Job Type`.`name`']
+        filters: []
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: get_count user_limited ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: Scheduled Job Type }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001" }
+    expect_same: [status, body.exc_type, body._server_messages]
