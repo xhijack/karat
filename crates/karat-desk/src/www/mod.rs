@@ -18,6 +18,7 @@ pub mod page;
 pub mod redirect;
 pub mod settings;
 pub mod template_page;
+pub mod update_password;
 pub mod urlparse;
 pub mod website_script;
 

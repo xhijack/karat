@@ -38,6 +38,8 @@ pub enum Ported {
     Logout,
     /// `www/me.html` + `me.py`.
     Me,
+    /// `www/update-password.html` + `update_password.py` (M5 S18, S-WWW-12 bagian (a)).
+    UpdatePassword,
 }
 
 impl Ported {
@@ -48,6 +50,7 @@ impl Ported {
             "message" => Self::Message,
             "logout" => Self::Logout,
             "me" => Self::Me,
+            "update-password" => Self::UpdatePassword,
             _ => return None,
         })
     }
@@ -59,6 +62,7 @@ impl Ported {
             Self::Message => "message",
             Self::Logout => "logout",
             Self::Me => "me",
+            Self::UpdatePassword => "update-password",
         }
     }
 
@@ -601,6 +605,7 @@ async fn module_context(
                 show,
             ));
         }
+        Ported::UpdatePassword => super::update_password::get_context(ctx, c).await?,
     }
     Ok(())
 }

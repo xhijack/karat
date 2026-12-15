@@ -21,7 +21,8 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | `b5ad09d` |
-| Controller User Permission `Ported` (`validate` duplikat/default, `on_update`/`on_trash` `hdel user_permissions` + realtime `update_user_permissions` after-commit + pengulangan `clear_user_cache` M5-D11 a, Permission Log semua field); endpoint `add_user_permissions`, `clear_user_permissions`; endpoint akun `change_password`, `verify_password`, `generate_keys`, `reset_password` (rate limit), `set_first_password`, `clear_session` (rate limit POST), `switch_theme`, `set_session_default_values`. Verifikasi HTTP terhadap OE dan skenario menyusul. `update_password` belum didaftarkan (butuh `login_as`, permintaan 1) | selesai (kode, unit) | (commit ini) |
+| Controller User Permission `Ported` (`validate` duplikat/default, `on_update`/`on_trash` `hdel user_permissions` + realtime `update_user_permissions` after-commit + pengulangan `clear_user_cache` M5-D11 a, Permission Log semua field); endpoint `add_user_permissions`, `clear_user_permissions`; endpoint akun `change_password`, `verify_password`, `generate_keys`, `reset_password` (rate limit), `set_first_password`, `clear_session` (rate limit POST), `switch_theme`, `set_session_default_values`. Verifikasi HTTP terhadap OE dan skenario menyusul. `update_password` belum didaftarkan (butuh `login_as`, permintaan 1) | selesai (kode, unit) | `8dcd834` |
+| Halaman `/update-password` (S-WWW-12 bagian (a)): `www/update_password.rs` (`get_context`: `no_breadcrumbs`, `parents` My Account, `logo` = `get_app_logo`), varian `Ported::UpdatePassword` di `template_page.rs` (baris owners ORCH `ce8da3e`); template frappe dirender dari source app. Bandingan HTML terhadap OE menyusul | selesai (kode, unit) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -32,7 +33,10 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
    signature: `pub async fn login_as(ctx: &mut Ctx, user: &str) -> FrappeResult<()>` (atau dengan `session_end`/
    `audit_user` opsional) yang memakai `LoginManager` di `ctx.ext` (atau bawaan) lalu `post_login`. Sampai fungsi itu
    ada, `update_password` tetap tidak terdaftar (S-HTTP-02) dan skenario `write/auth/update_password_old` serta
-   `www/update_password_*` cabang sukses menunggu.
+   `www/update_password_*` cabang sukses menunggu. **Terjawab** S17 `4a0c2a9`: `karat_auth::login::login_as(ctx, user,
+   session_end, audit_user)`.
+2. **ORCH (selesai, `ce8da3e`):** baris owners hunk `crates/karat-desk/src/www/template_page.rs` untuk varian
+   `Ported::UpdatePassword`.
 
 ## 1. Antarmuka nyata
 
