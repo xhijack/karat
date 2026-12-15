@@ -20,11 +20,19 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
+| Kerangka handoff | selesai | `b5ad09d` |
+| Controller User Permission `Ported` (`validate` duplikat/default, `on_update`/`on_trash` `hdel user_permissions` + realtime `update_user_permissions` after-commit + pengulangan `clear_user_cache` M5-D11 a, Permission Log semua field); endpoint `add_user_permissions`, `clear_user_permissions`; endpoint akun `change_password`, `verify_password`, `generate_keys`, `reset_password` (rate limit), `set_first_password`, `clear_session` (rate limit POST), `switch_theme`, `set_session_default_values`. Verifikasi HTTP terhadap OE dan skenario menyusul. `update_password` belum didaftarkan (butuh `login_as`, permintaan 1) | selesai (kode, unit) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
-Diisi selama tahap.
+1. **S17 (`crates/karat-auth/src/login.rs`, hunk S17/S20):** `frappe.local.login_manager.login_as(user)`
+   (`frappe/auth.py:LoginManager.login_as` 364-366 -> `post_login`) belum punya fungsi publik. Endpoint
+   `update_password` (cabang `key` dan `old_password`, `user.py:update_password` 1129-1182) memanggilnya sesudah
+   password diganti; `impersonate` S17 butuh bentuk yang sama (`login_as(user, session_end, audit_user)`). Usul
+   signature: `pub async fn login_as(ctx: &mut Ctx, user: &str) -> FrappeResult<()>` (atau dengan `session_end`/
+   `audit_user` opsional) yang memakai `LoginManager` di `ctx.ext` (atau bawaan) lalu `post_login`. Sampai fungsi itu
+   ada, `update_password` tetap tidak terdaftar (S-HTTP-02) dan skenario `write/auth/update_password_old` serta
+   `www/update_password_*` cabang sukses menunggu.
 
 ## 1. Antarmuka nyata
 

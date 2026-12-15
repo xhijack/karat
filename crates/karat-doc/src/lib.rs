@@ -71,6 +71,7 @@ pub mod system_settings;
 pub mod tags;
 pub mod todo;
 pub mod user;
+pub mod user_permission;
 pub mod validate;
 pub mod validators;
 pub mod version;

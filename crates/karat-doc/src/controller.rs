@@ -342,6 +342,8 @@ impl ControllerRegistry {
         crate::contact::register(&mut reg);
         crate::role::register(&mut reg);
         crate::has_role::register(&mut reg);
+        // Users III (M5 S18): User Permission `Ported` (users.md 2.6).
+        crate::user_permission::register(&mut reg);
         reg
     }
 
