@@ -1466,6 +1466,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "karat-core",
+ "karat-db",
  "karat-http",
  "redis",
  "serde_json",

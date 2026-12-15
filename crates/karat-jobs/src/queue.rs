@@ -697,13 +697,78 @@ pub fn unknown_job(method: &str) -> FrappeError {
     )
 }
 
+/// DocType yang izin bacanya membuka tombol `primary_action` `QueueOverloaded`.
+const SYSTEM_HEALTH_REPORT: &str = "System Health Report";
+/// Judul pesan `_check_queue_size` (`title=_("Queue Overloaded")`).
+const QUEUE_OVERLOADED_TITLE: &str = "Queue Overloaded";
+
+/// `primary_action` `utils/background_jobs.py:_check_queue_size` (803-807): tombol "Monitor System Health" yang
+/// membuka form System Health Report.
+pub fn monitor_system_health_action() -> Json {
+    serde_json::json!({
+        "label": "Monitor System Health",
+        "client_action": "frappe.set_route",
+        "args": ["Form", SYSTEM_HEALTH_REPORT],
+    })
+}
+
+/// `frappe.has_permission("System Health Report")` (ptype `read`, tanpa dokumen, tanpa throw) untuk user `ctx`,
+/// lewat `PermBridge::check_doctype_permission` (`karat-perm`). Efek samping jembatan pada `message_log`,
+/// `flags.disable_traceback`, dan `flags.error_message` dibuang, karena `has_permission(throw=False)` upstream tidak
+/// menulis apa pun (`print_logs=False`). Jembatan memakai `ignore_share_permissions=True`; DocShare atas Single System
+/// Health Report tidak dibuat Desk, jadi hasilnya sama. Tanpa jembatan (uji tanpa `karat-perm`): `false`.
+async fn can_read_system_health_report(ctx: &mut Ctx) -> bool {
+    let Some(perm) = karat_http::bridge::perm_bridge(ctx) else {
+        return false;
+    };
+    let log = ctx.message_log.clone();
+    let disable_traceback = ctx.flags.disable_traceback;
+    let error_message = ctx.flags.error_message.clone();
+    let ok = perm
+        .check_doctype_permission(ctx, SYSTEM_HEALTH_REPORT, "read")
+        .await
+        .is_ok();
+    ctx.message_log = log;
+    ctx.flags.disable_traceback = disable_traceback;
+    ctx.flags.error_message = error_message;
+    ok
+}
+
+/// `frappe.enqueue` antrean Redis: [`run_enqueue`] (langkah 1-13), lalu `primary_action` pesan `QueueOverloaded`
+/// (`_check_queue_size`: `primary_action=primary_action if frappe.has_permission("System Health Report") else None`;
+/// review G1 bagian 4.4 S10, K-M5-22). `run_enqueue` (karat-core) tidak punya jalur ke `karat-perm`, jadi tombolnya
+/// dipasang di sini pada pesan yang baru didorong `throw`; `mute_messages` = tanpa pesan, tidak ada yang dipasang.
+async fn enqueue_redis(
+    q: &RedisJobQueue,
+    ctx: &mut Ctx,
+    req: EnqueueRequest,
+) -> FrappeResult<Option<JobId>> {
+    let before = ctx.message_log.len();
+    let result = run_enqueue(q, ctx, req).await;
+    if let Err(e) = &result {
+        let thrown = ctx.message_log.len() == before + 1
+            && ctx
+                .message_log
+                .last()
+                .is_some_and(|m| m.title == QUEUE_OVERLOADED_TITLE);
+        if e.exc == ExcType::QueueOverloaded
+            && thrown
+            && can_read_system_health_report(ctx).await
+            && let Some(m) = ctx.message_log.last_mut()
+        {
+            m.primary_action = Some(monitor_system_health_action());
+        }
+    }
+    result
+}
+
 impl JobQueue for RedisJobQueue {
     fn enqueue<'a>(
         &'a self,
         ctx: &'a mut Ctx,
         req: EnqueueRequest,
     ) -> BoxFuture<'a, FrappeResult<Option<JobId>>> {
-        Box::pin(run_enqueue(self, ctx, req))
+        Box::pin(enqueue_redis(self, ctx, req))
     }
 
     /// `enqueue_call` tanpa cek ulang (langsung dari `run_enqueue`, atau `enqueue_after_commit` sesudah commit):
@@ -1056,6 +1121,113 @@ mod tests {
         r.queue = QueueName::Long;
         assert!(f.ctx.enqueue(r).await.unwrap().is_some());
         f.done().await;
+    }
+
+    /// Jembatan izin uji: `check_doctype_permission` lolos bila `allow`, selain itu meniru efek samping jembatan
+    /// `karat-perm` yang gagal (log izin, `disable_traceback`, `error_message`).
+    struct FakePerm {
+        allow: bool,
+        asked: Mutex<Vec<(String, String)>>,
+    }
+
+    impl karat_http::bridge::PermBridge for FakePerm {
+        fn check_doctype_permission<'a>(
+            &'a self,
+            ctx: &'a mut Ctx,
+            doctype: &'a str,
+            ptype: &'a str,
+        ) -> BoxFuture<'a, FrappeResult<()>> {
+            Box::pin(async move {
+                self.asked
+                    .lock()
+                    .unwrap()
+                    .push((doctype.to_owned(), ptype.to_owned()));
+                if self.allow {
+                    return Ok(());
+                }
+                ctx.message_log.clear();
+                let _ = ctx.msgprint(karat_core::messages::MsgPrint::new("log izin"));
+                ctx.flags.disable_traceback = true;
+                ctx.flags.error_message = Some("No permission".into());
+                Err(FrappeError::new(ExcType::PermissionError, ""))
+            })
+        }
+
+        fn list_values<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _doctype: &'a str,
+            _fields: &'a [&'a str],
+            _filters: &'a Json,
+        ) -> BoxFuture<'a, FrappeResult<Option<Vec<karat_db::Row>>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn masked_fields<'a>(
+            &'a self,
+            _ctx: &'a mut Ctx,
+            _meta: &'a karat_core::DocMeta,
+            _parenttype: Option<&'a str>,
+        ) -> BoxFuture<'a, FrappeResult<Vec<String>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    /// `_check_queue_size` `primary_action` "Monitor System Health" hanya bila `frappe.has_permission("System
+    /// Health Report")` (review G1 bagian 4.4 S10, K-M5-22); efek samping cek izin yang gagal tidak tersisa; tanpa
+    /// jembatan izin tidak ada tombol; pesan lain di `message_log` tidak disentuh.
+    #[tokio::test]
+    async fn queue_overloaded_primary_action() {
+        let Some(url) = redis_url() else { return };
+        for allow in [Some(true), Some(false), None] {
+            let mut f = fixture(&url, serde_json::json!({"max_queued_jobs": 1}), 0);
+            f.ctx.enqueue(req("frappe.x.y", None, false)).await.unwrap();
+            let perm = Arc::new(FakePerm {
+                allow: allow.unwrap_or(false),
+                asked: Mutex::new(Vec::new()),
+            });
+            if allow.is_some() {
+                f.ctx
+                    .ext
+                    .insert::<Arc<dyn karat_http::bridge::PermBridge>>(perm.clone());
+            }
+            let _ = f
+                .ctx
+                .msgprint(karat_core::messages::MsgPrint::new("pesan sebelumnya"));
+            let e = f
+                .ctx
+                .enqueue(req("frappe.x.y", None, false))
+                .await
+                .unwrap_err();
+            assert_eq!(e.exc, ExcType::QueueOverloaded);
+            assert_eq!(f.ctx.message_log.len(), 2, "{allow:?}");
+            assert_eq!(f.ctx.message_log[0].primary_action, None);
+            let m = &f.ctx.message_log[1];
+            assert_eq!(m.title, "Queue Overloaded");
+            assert!(!f.ctx.flags.disable_traceback);
+            assert_eq!(f.ctx.flags.error_message, None);
+            if allow == Some(true) {
+                assert_eq!(
+                    m.primary_action,
+                    Some(serde_json::json!({
+                        "label": "Monitor System Health",
+                        "client_action": "frappe.set_route",
+                        "args": ["Form", "System Health Report"],
+                    }))
+                );
+                let j = m.to_json();
+                assert_eq!(j["primary_action"]["label"], "Monitor System Health");
+            } else {
+                assert_eq!(m.primary_action, None, "{allow:?}");
+            }
+            let asked = perm.asked.lock().unwrap().clone();
+            if allow.is_some() {
+                assert_eq!(asked, [("System Health Report".into(), "read".into())]);
+            } else {
+                assert!(asked.is_empty());
+            }
+            f.done().await;
+        }
     }
 
     /// Lease kedaluwarsa -> antre ulang di depan -> batas percobaan -> `failed` AbandonedJobError (DEV-47); token

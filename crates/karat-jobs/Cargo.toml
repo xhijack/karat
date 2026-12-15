@@ -25,4 +25,6 @@ tracing.workspace = true
 [dev-dependencies]
 # Uji worker membangun AppState (renderer web wajib; tipe respons axum).
 axum.workspace = true
+# Uji `primary_action` QueueOverloaded memasang PermBridge palsu (signature `list_values` memakai `karat_db::Row`).
+karat-db = { path = "../karat-db" }
 tokio.workspace = true
