@@ -1,0 +1,112 @@
+# Hapus, reset, dan trim lewat Customize Form atas `KT Customized` (Custom Field dan Property Setter fixture v5;
+# plan.md 3.2 S16, DEV-48): baris `custom_score` dibuang dari payload -> `delete_custom_fields` (`frappe.delete_doc`
+# Custom Field, kolom tetap), `reset_layout` (hapus Property Setter `field_order`/`insert_after`, `clear_cache`),
+# `reset_to_defaults` (`reset_customization`: hapus Property Setter non-system-generated beserta `is_system_generated`
+# kosong, `frappe.clear_cache`), `get_orphaned_columns` lalu `trim_table` (DROP COLUMN `custom_score`; Custom Field lain
+# tetap), dan dokumen fixture `kt5-customized-1` dibaca ulang.
+name: write/customize/remove_reset_trim
+as: Administrator
+milestone: M5
+isolation: reset
+ddl: true
+db_diff: auto
+steps:
+  - name: hapus Custom Field custom_score dan bold category
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: save_customization
+        docs:
+          {"name": "Customize Form", "doc_type": "KT Customized", "label": "", "search_fields": "category,status", "grid_page_length": 0, "rows_threshold_for_grid_search": 0, "istable": 0, "is_calendar_and_gantt": 0, "editable_grid": 0, "quick_entry": 0, "track_changes": 1, "track_views": 0, "allow_auto_repeat": 0, "allow_import": 0, "allow_bulk_edit": 0, "queue_in_background": 0, "naming_rule": "Random", "autoname": "hash", "max_attachments": 0, "hide_toolbar": 0, "allow_copy": 0, "make_attachments_public": 0, "protect_attached_files": 0, "enable_upload_first_workflow": 0, "title_field": "category", "show_title_field_in_link": 0, "translated_doctype": 0, "link_display_mode": "Search", "show_image_in_link": 0, "force_re_route_to_default_view": 0, "show_preview_popup": 0, "show_name_in_global_search": 0, "email_append_to": 0, "sort_field": "title", "sort_order": "ASC", "doctype": "Customize Form", "__unsaved": 1, "links": [], "actions": [], "states": [], "fields": [
+            {"docstatus": 0, "idx": 1, "is_system_generated": 0, "label": "Judul Kustom", "fieldtype": "Data", "fieldname": "title", "non_negative": 0, "reqd": 1, "unique": 0, "is_virtual": 0, "in_list_view": 1, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 2, "is_system_generated": 0, "label": "Note", "fieldtype": "Data", "fieldname": "custom_note", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 1, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "precision": "", "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "button_color": "", "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "alignment": "", "columns": 0, "is_custom_field": 1, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 3, "is_system_generated": 0, "label": "Category", "fieldtype": "Data", "fieldname": "category", "non_negative": 0, "reqd": 1, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 1, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 4, "is_system_generated": 0, "label": "Status", "fieldtype": "Select", "fieldname": "status", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "default": "Active", "length": 0, "options": "Draft\nActive\nArchived\nCustom", "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 5, "is_system_generated": 0, "label": "Amount", "fieldtype": "Currency", "fieldname": "amount", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 6, "is_system_generated": 0, "label": "Grade", "fieldtype": "Select", "fieldname": "custom_grade", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "precision": "", "length": 0, "options": "A\nB\nC", "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "button_color": "", "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "alignment": "", "columns": 0, "is_custom_field": 1, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 7, "is_system_generated": 0, "fieldtype": "Column Break", "fieldname": "column_break_1", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 8, "is_system_generated": 0, "label": "Simple", "fieldtype": "Link", "fieldname": "simple", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "options": "KT Simple", "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 9, "is_system_generated": 0, "label": "Description", "fieldtype": "Small Text", "fieldname": "description", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 1, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"},
+            {"docstatus": 0, "idx": 10, "is_system_generated": 0, "label": "Rows", "fieldtype": "Table", "fieldname": "rows", "non_negative": 0, "reqd": 0, "unique": 0, "is_virtual": 0, "in_list_view": 0, "in_standard_filter": 0, "in_global_search": 0, "in_preview": 0, "bold": 0, "no_copy": 0, "set_only_once": 0, "allow_in_quick_entry": 0, "translatable": 0, "mask": 0, "length": 0, "options": "KT Customized Row", "sort_options": 0, "fetch_if_empty": 0, "show_dashboard": 0, "permlevel": 0, "hidden": 0, "read_only": 0, "collapsible": 0, "allow_bulk_edit": 0, "ignore_user_permissions": 0, "allow_on_submit": 0, "report_hide": 0, "in_import_template": 0, "remember_last_selected_value": 0, "hide_border": 0, "ignore_xss_filter": 0, "in_filter": 0, "hide_seconds": 0, "hide_days": 0, "print_hide": 0, "print_hide_if_no_value": 0, "columns": 0, "is_custom_field": 0, "parent": "Customize Form", "parentfield": "fields", "parenttype": "Customize Form", "doctype": "Customize Form Field"}
+          ]}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customized'" }
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customized'" }
+      - { table: tabPermission Log, where: "for_document = 'KT Customized'" }
+
+  - name: get_orphaned_columns KT Customized
+    request:
+      method: GET
+      path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customized"
+    expect_same: [status, body]
+
+  - name: reset_layout KT Customized
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: reset_layout
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customized"}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customized'" }
+
+  - name: reset_layout kedua (tanpa Property Setter tata letak)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: reset_layout
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customized"}
+    expect_same: [status, body]
+
+  - name: reset_to_defaults KT Customized
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: reset_to_defaults
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customized"}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Customized'" }
+      - { table: tabCustom Field, where: "dt = 'KT Customized'" }
+
+  - name: getdoctype KT Customized sesudah reset
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customized"
+    expect_same: [status, body]
+
+  - name: trim_table KT Customized
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: trim_table
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customized"}
+    expect_same: [status, body]
+
+  - name: get_orphaned_columns sesudah trim
+    request:
+      method: GET
+      path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customized"
+    expect_same: [status, body]
+
+  - name: getdoc kt5-customized-1 sesudah trim
+    request:
+      method: GET
+      path: "/api/method/frappe.desk.form.load.getdoc?doctype=KT%20Customized&name=kt5-customized-1"
+    expect_same: [status, body]
+
