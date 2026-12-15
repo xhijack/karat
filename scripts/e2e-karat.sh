@@ -20,7 +20,7 @@
 #      `--grep www-login` yang lulus keluar 1 "tanpa handshake /socket.io"). Run tanpa argumen (CI) dan run yang
 #      memilih spec itu tetap tegas; `--list` yang gagal juga tetap tegas. Butir 'Karat M1:' selalu berlaku.
 #   5. Matikan kedua proses (juga lewat trap EXIT).
-#   M5-D9 g (S10): dengan KARAT_JOBS_BACKEND=redis (bawaan `inline` sampai commit peralihan S10) satu `karat worker`
+#   M5-D9 g (S10): dengan KARAT_JOBS_BACKEND=redis (bawaan sejak commit peralihan S10; `inline` = DEV-29) satu `karat worker`
 #   untuk DB dan direktori sites yang sama ikut dinyalakan (ALLOW_KARAT_DEV=1), lognya karat-worker.log ikut H9 (batas
 #   `@M5` sama dengan log A/B).
 #
@@ -126,7 +126,7 @@ log_a="$logdir/karat-serve.log"
 log_b="$logdir/karat-serve-b.log"
 log_w="$logdir/karat-worker.log"
 # M5-D9 g (S10): backend antrean Karat (diekspor ke kedua proses serve dan worker).
-export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-inline}"
+export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-redis}"
 
 pid_a=
 pid_b=

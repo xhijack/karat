@@ -46,8 +46,8 @@
 #                          DIFFTEST_ORACLE_DB/_URL/_HOST/_REDIS/_FILES dari pemanggil (divalidasi karat-difftest). Tanpa
 #                          kunci, pemulihan, dan penjaga counter oracle hidup; DIFFTEST_RESTORE=all hanya memulihkan DB
 #                          Karat, reset skenario sisi OE oleh runner (DIFFTEST_RESET=all); pool Karat bawaan 4 (M5-D6)
-#   KARAT_JOBS_BACKEND     M5-D9 g (S10): antrean job Karat, bawaan `inline` (job sesudah commit di proses request,
-#                          DEV-29) sampai commit peralihan S10; `redis` = antrean Redis + `karat worker` untuk DB dan
+#   KARAT_JOBS_BACKEND     M5-D9 g (S10): antrean job Karat, bawaan `redis` sejak commit peralihan S10 (`inline` = job
+#                          sesudah commit di proses request, DEV-29); `redis` = antrean Redis + `karat worker` untuk DB dan
 #                          direktori sites yang sama (ALLOW_KARAT_DEV=1), log worker ditambahkan ke log serve (O_APPEND,
 #                          atribusi H5 `--karat-log`), karat-difftest menunggu `<db>|karat:jobs:*` idle (W5)
 #   DIFFTEST_SERIAL_SIDES  O4 (docs/m5/plan.md tahap S3b, docs/m5/ci.md 7.5): oracle vs Karat menjalankan request, login,
@@ -267,7 +267,7 @@ mkdir -p "$logdir"
 serve_log="$logdir/karat-serve.log"
 [ "$port" != 8022 ] && serve_log="$logdir/karat-serve-$port.log"
 # M5-D9 g (S10): backend antrean Karat run ini (diekspor ke karat serve, karat worker, dan karat-difftest W5).
-export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-inline}"
+export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-redis}"
 : >"$serve_log"
 start_karat_appending "127.0.0.1:$port" "$sites" "$serve_log"
 [ "$KARAT_JOBS_BACKEND" != redis ] || start_worker "$sites" "$serve_log"

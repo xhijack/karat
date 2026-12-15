@@ -46,8 +46,9 @@ pub struct KaratJobsTarget {
     pub redis_url: Option<String>,
 }
 
-/// Bawaan `KARAT_JOBS_BACKEND` bila env kosong (sama dengan `karat_jobs::JobsBackend::parse`).
-pub const DEFAULT_BACKEND: &str = "inline";
+/// Bawaan `KARAT_JOBS_BACKEND` bila env kosong (sama dengan `karat_jobs::JobsBackend::parse`; `redis` sejak peralihan
+/// S10).
+pub const DEFAULT_BACKEND: &str = "redis";
 
 /// Nama antrean Karat (`karat_core::jobs::QueueName::ALL`).
 const QUEUES: [&str; 3] = ["short", "default", "long"];

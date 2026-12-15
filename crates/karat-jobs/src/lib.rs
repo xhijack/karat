@@ -23,8 +23,8 @@ use std::sync::Arc;
 /// Nama env pemilih backend antrean (M5-D9 g).
 pub const JOBS_BACKEND_ENV: &str = "KARAT_JOBS_BACKEND";
 
-/// Backend antrean `KARAT_JOBS_BACKEND` (M5-D9 g): bawaan `inline` sampai satu commit peralihan S10 membalik bawaan
-/// ke `redis`.
+/// Backend antrean `KARAT_JOBS_BACKEND` (M5-D9 g): bawaan `redis` sejak commit peralihan S10 (sebelumnya `inline`);
+/// `inline` tetap bisa dipilih (job sesudah commit di proses request, DEV-29) dan dipakai `testing` untuk uji DB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobsBackend {
     /// Eksekusi in-process sesudah commit, sebelum respons (DEV-29).
@@ -41,10 +41,11 @@ pub enum BackendError {
 }
 
 impl JobsBackend {
-    /// Nilai env (huruf kecil, spasi tepi dibuang); kosong/tidak ada = bawaan [`JobsBackend::Inline`].
+    /// Nilai env (huruf kecil, spasi tepi dibuang); kosong/tidak ada = bawaan [`JobsBackend::Redis`] (peralihan S10,
+    /// M5-D9 g).
     pub fn parse(value: Option<&str>) -> Result<Self, BackendError> {
         match value.map(str::trim) {
-            None | Some("") => Ok(JobsBackend::Inline),
+            None | Some("") => Ok(JobsBackend::Redis),
             Some(v) if v.eq_ignore_ascii_case("inline") => Ok(JobsBackend::Inline),
             Some(v) if v.eq_ignore_ascii_case("redis") => Ok(JobsBackend::Redis),
             Some(v) => Err(BackendError::Unknown(v.to_owned())),
@@ -85,8 +86,8 @@ mod tests {
 
     #[test]
     fn pilihan_backend() {
-        assert_eq!(JobsBackend::parse(None), Ok(JobsBackend::Inline));
-        assert_eq!(JobsBackend::parse(Some(" ")), Ok(JobsBackend::Inline));
+        assert_eq!(JobsBackend::parse(None), Ok(JobsBackend::Redis));
+        assert_eq!(JobsBackend::parse(Some(" ")), Ok(JobsBackend::Redis));
         assert_eq!(JobsBackend::parse(Some("INLINE")), Ok(JobsBackend::Inline));
         assert_eq!(JobsBackend::parse(Some("redis")), Ok(JobsBackend::Redis));
         let e = JobsBackend::parse(Some("rq")).unwrap_err();
