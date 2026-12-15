@@ -1,0 +1,90 @@
+# Form Scheduled Job Type di Desk (M5 S11, FR-JOB-3, controller `SPEC.md:411`): `scheduled_job_type.json` "actions"
+# (`action_type` "Server Action", grup "Actions": Execute -> `execute_event`, Skip Next Execution ->
+# `skip_next_execution`) dipanggil `public/js/frappe/form/form.js:execute_action` sebagai `frappe.xcall(action, {doc:
+# this.doc})` (POST form, `doc` = JSON dokumen form utuh); dokumen balikan bertipe `doctype` di-`frappe.model.sync`
+# tanpa request. Alur atas job `sync_global_search` (Cron 0/15, `create_log` 0; handler job Karat ada sejak S9, jadi
+# efek worker sama di kedua sisi): meta (`getdoctype`, membawa `actions`), `getdoc` (properti `next_execution`),
+# dashboard Scheduled Job Log, Skip Next Execution (`cron_format` Cron tetap, `last_execution` = `next_execution` lama,
+# Version), simpan form `stopped` 1 lewat `savedocs` (validate, `next_execution` dari `last_execution` baru), Execute
+# (echo dokumen form; job `run_scheduled_job` antrean `default` dijalankan worker kedua sisi, `last_execution` ditulis
+# di Start dan Complete). Method reset-only (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`), jadi
+# `isolation: reset` (OE atau jendela gerbang, worker kedua sisi).
+name: desk/jobs_scheduled_job_type_form
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: Scheduled%20Job%20Type
+steps:
+  - name: getdoctype Scheduled Job Type (actions form)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: Scheduled Job Type, with_parent: "1", _: "1796610076749" }
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+
+  - name: getdoc Cron sync_global_search
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcpm93lfb0, _: "1796610076750" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: dashboard form (get_open_count Scheduled Job Log)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.notifications.get_open_count
+      query: { doctype: Scheduled Job Type, name: rcpm93lfb0 }
+    expect_same: [status, body]
+
+  - name: Skip Next Execution dari form (doc JSON utuh)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      form:
+        doc: '{"name":"rcpm93lfb0","owner":"Administrator","creation":"2026-12-07 07:49:46.599918","modified":"2026-12-07 07:49:46.599918","modified_by":"Administrator","docstatus":0,"idx":0,"method":"frappe.utils.global_search.sync_global_search","stopped":0,"create_log":0,"cron_format":"0/15 * * * *","frequency":"Cron","doctype":"Scheduled Job Type","next_execution":"2026-12-07 08:00:00","__last_sync_on":"2026-12-15T10:00:00.000Z"}'
+    expect_same: [status, body]
+    capture: { mod: body.message.modified, le: body.message.last_execution, cf: body.message.cron_format }
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, cron_format, last_execution, stopped] }
+      - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcpm93lfb0'", columns: [docname, data] }
+
+  - name: savedocs stopped 1 (form Save)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: '{"name":"rcpm93lfb0","owner":"Administrator","creation":"2026-12-07 07:49:46.599918","modified":"${mod}","modified_by":"Administrator","docstatus":0,"idx":0,"method":"frappe.utils.global_search.sync_global_search","stopped":1,"create_log":0,"last_execution":"${le}","cron_format":"${cf}","frequency":"Cron","doctype":"Scheduled Job Type","next_execution":"2026-12-07 08:15:00","__unsaved":1}'
+        action: Save
+    expect_same: [status, body]
+    capture: { mod2: "body.docs[0].modified" }
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, stopped, cron_format, last_execution, create_log] }
+
+  - name: Execute dari form (echo doc JSON, job di worker)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event
+      form:
+        doc: '{"name":"rcpm93lfb0","owner":"Administrator","creation":"2026-12-07 07:49:46.599918","modified":"${mod2}","modified_by":"Administrator","docstatus":0,"idx":0,"method":"frappe.utils.global_search.sync_global_search","stopped":1,"create_log":0,"last_execution":"${le}","cron_format":"${cf}","frequency":"Cron","doctype":"Scheduled Job Type","next_execution":"2026-12-07 08:15:00"}'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcpm93lfb0'", columns: [name, stopped, last_execution, modified], settle: 5000 }
+      - { table: tabScheduled Job Log, where: "scheduled_job_type = 'rcpm93lfb0'", columns: [status], settle: 5000 }
+
+  - name: daftar Scheduled Job Type sesudah (stopped, last_execution)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.reportview.get
+      form:
+        doctype: Scheduled Job Type
+        fields: '["`tabScheduled Job Type`.`name`","`tabScheduled Job Type`.`stopped`","`tabScheduled Job Type`.`last_execution`","`tabScheduled Job Type`.`cron_format`"]'
+        filters: '[["Scheduled Job Type","name","=","rcpm93lfb0"]]'
+        order_by: "`tabScheduled Job Type`.`name` asc"
+        start: "0"
+        page_length: "20"
+        view: List
+    expect_same: [status, body]

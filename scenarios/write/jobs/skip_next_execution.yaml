@@ -1,0 +1,113 @@
+# Lewati eksekusi berikutnya Scheduled Job Type (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:skip_next_execution`, `next_execution`,
+# `get_next_execution`, docs/m5/jobs.md 3.5): `frappe.only_for("System Manager")`, `json.loads(doc)`, `get_doc(...)`,
+# `doc.last_execution = doc.next_execution`, `return doc.save()`. Properti `next_execution` memutasi `cron_format` kosong
+# menjadi nilai `CRON_MAP` dan nilai itu ikut tersimpan oleh `save()` (quirk; kolom read-only), `validate` menghitung
+# ulang, Version dibuat (`track_changes`). Respons = Document `as_dict(no_nulls=True)` dengan `next_execution` baru.
+# Hanya job non-Maintenance (offset `sha1(site) % 60` beda per nama site: oracle.localhost 38, karat.localhost 34) dan
+# `last_execution` NULL di snapshot (dasar = `creation` snapshot, sama di kedua sisi). Penolakan: user biasa 403
+# `PermissionError` tanpa `_server_messages` (`only_for` tanpa pesan, U5), Guest "not whitelisted", nama tidak ada
+# `DoesNotExistError`, JSON rusak `JSONDecodeError`, `doc` bukan dict `AttributeError`. Method reset-only
+# (`crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`): menulis Scheduled Job Type dan Version.
+name: write/jobs/skip_next_execution
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: getdoc Hourly sebelum (next_execution dari creation, cron_format kosong)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqjapgrbl }
+    expect_same: [status, body.docs]
+
+  - name: skip_next_execution Hourly (cron_format CRON_MAP tersimpan, last_execution = next_execution lama)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: '{"name": "rcqjapgrbl", "doctype": "Scheduled Job Type"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcqjapgrbl'", columns: [name, cron_format, last_execution, create_log, stopped, modified_by] }
+      - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcqjapgrbl'", columns: [ref_doctype, docname, data, owner] }
+
+  - name: getdoc Hourly sesudah (next_execution maju satu jam, cron_format tersimpan)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: Scheduled Job Type, name: rcqjapgrbl }
+    expect_same: [status, body.docs]
+
+  - name: skip_next_execution Hourly kedua kali (dasar last_execution)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: '{"name": "rcqjapgrbl"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcqjapgrbl'", columns: [name, cron_format, last_execution] }
+
+  - name: skip_next_execution Cron 0/5 lewat token user_sysmgr (System Manager, cron_format tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      json: { doc: '{"name": "rcp9602nlc"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, last_execution, modified_by] }
+
+  - name: skip_next_execution Monthly lewat REST v2 (form)
+    request:
+      method: POST
+      path: /api/v2/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      form: { doc: '{"name": "rcqme25u9m"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcqme25u9m'", columns: [name, cron_format, last_execution] }
+
+  - name: user_limited ditolak only_for (tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { doc: '{"name": "rcqjapgrbl"}' }
+    expect_same: [status, body]
+
+  - name: Guest ditolak (not whitelisted)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      headers: { Cookie: "" }
+      json: { doc: '{"name": "rcqjapgrbl"}' }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: nama tidak ada (DoesNotExistError)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: '{"name": "research-m5-s11-tidak-ada"}' }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: JSON rusak (JSONDecodeError)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: '{"name": ' }
+    expect_same: [status, body.exc_type]
+
+  - name: doc list (AttributeError .get)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: '["rcqjapgrbl"]' }
+    expect_same: [status, body.exc_type, body.exception]
+
+  - name: doc objek JSON ditolak anotasi str (FrappeTypeError)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution
+      json: { doc: { name: rcqjapgrbl } }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]

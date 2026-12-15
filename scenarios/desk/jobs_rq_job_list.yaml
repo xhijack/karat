@@ -1,0 +1,56 @@
+# Daftar RQ Job di Desk (M5 S11, FR-JOB-3; `frappe/core/doctype/rq_job/rq_job_list.js` onload untuk Administrator/
+# System Manager): `get_custom_queues` (GET, opsi filter `queue` dari kunci `conf.workers`; `[]` di kedua sisi) dan
+# `get_scheduler_status` (GET; `inactive` karena `System Settings.enable_scheduler` 0 di snapshot: indikator "Scheduler:
+# Inactive" dan tombol "Enable Scheduler" -> `activate_scheduler`, diuji di `write/jobs/scheduled_job_type_stop`).
+# Meta RQ Job dan RQ Worker (DocType virtual) dimuat seperti list view. Langkah daftar `frappe.desk.reportview.get`/
+# `get_count` RQ Job dan RQ Worker (controller virtual `get_list`/`get_count` membaca Redis RQ) ditunda bersama D-4
+# S-QUERY-04 (M7 `SPEC.md:83`, U5 K6): tidak ada di skenario ini. Hanya baca; di `desk/` sehingga hanya OE atau
+# jendela gerbang.
+name: desk/jobs_rq_job_list
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+  X-Frappe-Doctype: RQ%20Job
+steps:
+  - name: getdoctype RQ Job (list view)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: RQ Job, with_parent: "1", _: "1796610076749" }
+    expect_same: [status, headers.content-type, headers.cache-control, body]
+
+  - name: get_custom_queues (opsi filter queue)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+    expect_same: [status, headers.content-type, body]
+
+  - name: get_scheduler_status (indikator Scheduler Inactive)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoctype RQ Worker
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoctype
+      query: { doctype: RQ Worker, with_parent: "1", _: "1796610076750" }
+    expect_same: [status, headers.cache-control, body]
+
+  - name: get_custom_queues user_sysmgr (System Manager)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_custom_queues user_limited ditolak (403 RQ Job)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.rq_job.rq_job.get_custom_queues
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]

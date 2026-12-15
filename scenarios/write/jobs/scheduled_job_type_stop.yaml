@@ -1,0 +1,172 @@
+# Hentikan/ubah Scheduled Job Type dan aktivasi scheduler (M5 S11, FR-JOB-3, controller `SPEC.md:411`;
+# `frappe/core/doctype/scheduled_job_type/scheduled_job_type.py:validate`, `on_trash`, `next_execution`;
+# `frappe/utils/scheduler.py:activate_scheduler`, `get_scheduler_status`):
+# - `stopped` satu-satunya field yang bisa diubah di form; simpan lewat `frappe.client.set_value` dan REST v1 menjalankan
+#   `validate` (frekuensi selain All/Cron -> `create_log` 1) dan respons membawa `next_execution` (properti, dari
+#   `creation` snapshot); Version dibuat (`track_changes`);
+# - `validate` Cron: `cron_format` kosong -> "Cron format is required for job types with Cron frequency." (417),
+#   `croniter` gagal `CroniterBadCronError` -> "<code>..</code> is not a valid Cron expression." berjudul "Bad Cron
+#   Expression"; cron sah tetapi tanpa tanggal berikut (`0 0 31 2 *`) -> `CroniterBadDateError` saat properti dihitung;
+# - hapus Scheduled Job Type: `on_trash` menghapus Scheduled Job Log miliknya sebelum cek tautan;
+# - `activate_scheduler`: hanya Administrator (`only_for` tanpa pesan untuk System Manager/user biasa), lalu
+#   `enable_scheduler()` (`System Settings.enable_scheduler` 1; snapshot 0) sehingga `get_scheduler_status` menjadi
+#   `active`; `pause_scheduler` tidak di-set, jadi `site_config.json` tidak ditulis.
+# Reset: menulis Scheduled Job Type, Scheduled Job Log, Version, Deleted Document, dan System Settings (method
+# `activate_scheduler` reset-only, `crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`).
+name: write/jobs/scheduled_job_type_stop
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+steps:
+  - name: set_value stopped Hourly (validate, next_execution di respons)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      json: { doctype: Scheduled Job Type, name: rcqjapgrbl, fieldname: stopped, value: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcqjapgrbl'", columns: [name, stopped, create_log, cron_format, last_execution, modified_by] }
+      - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcqjapgrbl'", columns: [ref_doctype, docname, data] }
+
+  - name: REST v1 PUT stopped Daily lewat token user_sysmgr
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcq1ia0p02
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      json: { stopped: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcq1ia0p02'", columns: [name, stopped, create_log, modified_by] }
+
+  - name: REST v1 PUT jalankan lagi Hourly (stopped 0)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcqjapgrbl
+      json: { stopped: 0 }
+    expect_same: [status, body]
+
+  - name: Cron tanpa cron_format ditolak
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Cron tidak sah ditolak (Bad Cron Expression)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "60 * * * *" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Cron nama hari salah ditolak (CroniterNotAlphaError turunan BadCron)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "0 0 * * xyz" }
+    expect_same: [status, body.exc_type, body.exception, body._server_messages]
+
+  - name: Cron tanpa tanggal berikut (CroniterBadDateError, tanpa tulis)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "0 0 31 2 *" }
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, modified] }
+
+  - name: Cron sah baru (next_execution dari cron baru)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "15 2 * * 1-5" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, create_log] }
+
+  - name: ubah frekuensi All ke Weekly (create_log dipaksa 1)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcq39omfe0
+      json: { frequency: Weekly }
+    expect_same: [status, body]
+
+  - name: Scheduled Job Log milik job (insert REST)
+    request:
+      method: POST
+      path: /api/resource/Scheduled Job Log
+      json: { scheduled_job_type: rcq9qahtib, status: Complete }
+    expect_same: [status, body]
+    capture: { l: body.data.name }
+
+  - name: hapus job dengan Scheduled Job Log (on_trash sebelum cek tautan)
+    request:
+      method: DELETE
+      path: /api/resource/Scheduled Job Type/rcq9qahtib
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Log, where: "name = '${l}' or scheduled_job_type = 'rcq9qahtib'" }
+      - { table: tabScheduled Job Type, where: "name = 'rcq9qahtib'" }
+
+  - name: user_limited tidak bisa set_value
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: { doctype: Scheduled Job Type, name: rcqjapgrbl, fieldname: stopped, value: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: activate_scheduler System Manager ditolak (hanya Administrator, tanpa pesan)
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.activate_scheduler
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+      json: {}
+    expect_same: [status, body]
+
+  - name: activate_scheduler user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.activate_scheduler
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      json: {}
+    expect_same: [status, body]
+
+  - name: activate_scheduler Guest ditolak (not whitelisted)
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.activate_scheduler
+      headers: { Cookie: "" }
+      json: {}
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: status scheduler sebelum aktivasi (inactive)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+    expect_same: [status, body]
+
+  - name: activate_scheduler Administrator (enable_scheduler 1)
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.activate_scheduler
+      json: {}
+    expect_same: [status, body]
+    db_check:
+      - { table: tabSingles, where: "doctype = 'System Settings' and field = 'enable_scheduler'", columns: [doctype, field, value] }
+
+  - name: status scheduler sesudah aktivasi (active)
+    request:
+      method: GET
+      path: /api/method/frappe.utils.scheduler.get_scheduler_status
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: activate_scheduler kedua kali (sudah aktif, tanpa tulis)
+    request:
+      method: POST
+      path: /api/method/frappe.utils.scheduler.activate_scheduler
+      json: {}
+    expect_same: [status, body]
