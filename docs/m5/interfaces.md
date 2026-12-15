@@ -278,9 +278,13 @@ impl SiteCache {
 pub const PERSISTENT_CACHE_KEYS: &[&str];                             // daftar pola persisten Karat (satu sumber)
 ```
 
-Pemanggil pertama `clear_doctype_cache` di jalur tulis: S16 (K-M5-24, review G1 G1A-3 b; semula S7). Di HEAD
-pemanggil non-uji hanya definisi, jembatan internal (`repeat_doctype_cache`), dan lengan runner `after_commit.rs`;
-C14 terbuka sampai `on_update` Custom Field/Property Setter/Customize Form S16. L1 meta: subscriber yang tersambung
+Pemanggil `clear_doctype_cache` di jalur tulis (dicocokkan G2, 15 Des 2026): sejak S15 `3d84124`
+`karat_doc::custom_docperm::on_update` memanggil `karat_meta::cache::clear_doctype_cache(ctx, parent)` (Permission
+Manager `add`/`update`/`remove`, `frappe.client.set_value`/REST Custom DocPerm), dan sejak `261e5ae`
+`karat_meta::cache::clear_site_cache` untuk Custom DocPerm tanpa `parent` (`frappe.clear_cache()` penuh); proses lain
+memakai aturan baru sesudah pesan invalidasi (`perm_two_appstate.rs:custom_docperm_permission_manager_lintas_proses`).
+Selain itu hanya definisi, jembatan internal (`repeat_doctype_cache`), dan lengan runner `after_commit.rs`. Kewajiban
+C14 S16 (`on_update` Custom Field/Property Setter/Customize Form, K-M5-24, review G1 G1A-3 b) tidak berubah. L1 meta: subscriber yang tersambung
 ulang membuang seluruh L1; TTL 600 detik dan batas 1.024 kunci (M5-D11 c).
 
 ## 6. Password dan pembatasan login (M5-D1 e, M5-D14)
@@ -449,6 +453,11 @@ pub async fn validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> Frappe
                                                            // `doctype.py:validate_fields_for_doctype` (30 pemeriksaan)
 ```
 
+Catatan HEAD (S12, dicocokkan G2): `get_definition` tidak meresolusi Link ke DocType UUID karena `karat-db` tanpa meta
+(M5-D10 a); `options` diterima tetapi tidak mengubah hasil. Jalur skema memakai `ColumnSpec::link_is_uuid` yang diisi
+`karat_meta::schema::table_spec`, dengan `get_definition_resolved(fieldtype, precision, length, link_is_uuid)` sebagai
+fungsi tingkat rendah. Semua signature di blok di atas cocok dengan HEAD `4eb86c7` (nama, urutan argumen, tipe kembali).
+
 Pemakai lintas tahap gelombang 2–3: `log_error_with` (S10 job gagal, S11 SJT, S17 email selamat datang, S20),
 `update_global_search` (S14 ToDo, S17 User/Contact, S16), `add_docshare` (S17 `share_with_self`, S19),
 `enqueue_create_notification` (S14 assign, S19 mention), `follow_document` (S14, S19), `get_definition`/`DbTable`/
@@ -491,3 +500,62 @@ di handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 2 
   `karat_http::rate_limit::call_checked`, `karat_http::rate_limiter::RateLimiter`, `registry::MethodSpec::{
   prepare_call, finish_call}` (handoff-s06.md dan handoff-s08.md bagian "Upstream map").
 
+## 12. Tambahan aditif gelombang 2 di HEAD (dicocokkan G2, 15 Des 2026)
+
+Tidak ada signature terkunci bagian 1-10 yang berubah (bagian 10 dicocokkan dengan HEAD `4eb86c7`, catatan S12 di
+sana). Rincian per baris, tipe, dan padanan upstream ada di bagian 1 handoff penyedia; daftar di bawah adalah nama yang
+boleh dipakai gelombang 3 tanpa menebak.
+
+- S9 (`handoff-s09.md` bagian 1): `karat_doc::global_search::{global_search_value, get_global_search_fields,
+  get_formatted_value, disabled, sync_value_in_queue, sync_value, sync_global_search, rebuild_for_doctype, QUEUE}`;
+  `karat_doc::error_log::{deferred_insert, log_error_snapshot, skip_error_log, clear_old_logs, ErrorLogController,
+  QUEUE}` dan medan `LogErrorArgs::exc`; `CacheBackend::{lpush, rpop}`, `SiteCache::{lpush_raw, rpop_raw}`;
+  `karat_http::pipeline::{ErrorSnapshotFn, register_error_snapshot}`; `karat_doc::system_settings::set_default`, controller
+  System Settings dan Website Settings.
+- S10 (`handoff-s10.md` bagian 1): `karat_jobs::queue::{RedisJobQueue, SiteQueue, JobsRedis, RedisClients, JobsError,
+  Outcome, Dequeued, Reaped, JobRecord, redis_queue_url, prefix, failed_jobs_limit, unknown_job,
+  monitor_system_health_action, ABANDONED_EXC_INFO}`; `karat_jobs::worker::{run, WorkerOptions, WorkerStats,
+  WorkerError, spawn_worker_watch}`; `karat_jobs::execute::{execute, ExecOptions, Executed, MAX_RETRY, is_retryable,
+  job_timeout, abandoned_error, log_abandoned}`; `karat_http::jobs_bridge::{JobErrorLog, TracingErrorLog, job_ctx,
+  run_after_commit, db_err}`; `JobsBackend::parse(None)` = `Redis` sejak `658f1a7`.
+- S11 (`handoff-s11.md` bagian 1): `karat_jobs::cron::{Cron, CronError}`; `karat_jobs::sjt::{RUN_SCHEDULED_JOB, CRON_MAP,
+  cron_map, all_cron_format, maintenance_offset, rq_job_id, get_queue_name, is_event_due, parse_cron,
+  get_next_execution, NextExecution, SjtError}`; `karat_doc::scheduled_job_type::{get_next_execution,
+  refresh_next_execution, next_execution_field, is_job_in_queue, is_event_due, enqueue, execute, run_scheduled_job,
+  execute_event, skip_next_execution}`; `karat_desk::misc::scheduler::{is_scheduler_disabled, is_scheduler_inactive,
+  scheduler_disabled, scheduler_inactive, custom_queues}`.
+- S12 (`handoff-s12.md` bagian 1): `karat_db::schema::type_map::*`, `ColumnSpec` (= `DbColumn`),
+  `get_definition_resolved`, `default_changed_for_time`, `escape_default`, `validate_column_name` (sejak G2 `f66dcc9`
+  memakai `karat_core::pystr::py_word_char`, `[\W]` `re.UNICODE`, K-M5-27), `sql_ddl_raw`, `describe::*`, `TableSpec`,
+  `DbTable::{new, validate, alter, run_alter}`, `drop_columns`, `rename_column`, `get_table_name`;
+  `karat_meta::schema::{column_spec, table_spec, trim_table, delete_table_columns}`.
+- S13 (`handoff-s13.md` bagian 1, semua di `crates/karat-doc/src/doctype_validate.rs`): `Row`, `Fail::{Throw, Raise}`
+  (`exc_type`, `message`, `into_error`), trait `FieldRow` dan `FieldsHost` (dipasang untuk `DocMeta`/`MetaRow` dan
+  `Document`), `validate_fields`, `validate_links_table_fieldnames`, `validate_decimal_length`, `validate_series`,
+  `validate_autoincrement_autoname`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`,
+  `check_fieldname_conflicts`; predikat `karat_core::pystr::{py_isalpha, py_isdecimal, py_isdigit, py_isnumeric, py_word_char}` atas `crates/karat-core/data/
+  unicode_tables.rs`.
+- S14 (`handoff-s14.md` bagian 1): `karat_doc::share::{SharePerms, add_docshare_with, set_docshare_permission,
+  check_share_permission, validate_user_access, get_share_name, notify_assignment, get_title, get_title_html}`;
+  `karat_doc::collab::notification::{split_users, MAKE_NOTIFICATION_LOGS}`; `karat_doc::collab::follow::{
+  unfollow_document, is_document_followed, LOG_TYPES, NOT_FOLLOWED}`; `karat_doc::notification_log::{
+  make_notification_logs, get_user_ids, set_notifications_as_unseen, is_notifications_enabled}`;
+  `karat_doc::comment::{add_comment, notify_change_key, NOTIFY_CHANGE_TYPES, may_mention}`; `karat_doc::todo::{add,
+  set_status, notify_assignment, get, close_all_assignments, clear, update_in_reference}`; hook
+  `karat_perm::hooks::collab`.
+- S15 (`handoff-s15.md` bagian 1): `karat_desk::user_admin::{register, user_read::{common_timezones, all_roles},
+  permission_manager::{PM, NOT_ALLOWED_IN_PERMISSION_MANAGER, only_system_manager, casefold_key, permissions_for}}`;
+  `karat_perm::perm_list::{get_doctypes_with_custom_docperms, get_all_perms, get_linked_doctypes, get_users_with_role,
+  linked_doctypes_json}`; `karat_perm::perm_admin::{setup_custom_perms, copy_perms, add_permission,
+  update_permission_property, remove_permission, reset_perms, clear_permissions_cache,
+  validate_permissions_for_doctype, validate_permissions}`; `karat_doc::custom_docperm::{CustomDocPermController,
+  update_custom_docperm}`; `karat_desk::form::linked_with::get_linked_doctypes_map`; `search::queries::py_slice_bounds`.
+- S3b (`handoff-s03b.md` bagian 1): `karat_difftest::runner::{Options::serial_sides, SidesMode, Runner::{sides_mode,
+  concurrent_sides}, HarnessStats::concurrent_steps}`; kunci ringkasan `sides_mode`, `concurrent_steps`.
+- G1-fix: `karat_core::json::shortest_digits(f64) -> (String, i32)` kini `pub` (dipakai `karat-realtime`; G1D-3, di luar
+  kontrak M5-D1).
+- G1-fix-b: `karat_desk::misc::country_info` (method `frappe.geo.country_info.get_country_timezone_info`).
+- G2: `karat_core::cache::NOTIFICATION_COUNT_GROUPS` (`for_doctype` frappe yang dihitung `get_notification_info`, kunci
+  `notification_count:<grup>`), dipakai `karat_auth::session::clear_user_cache_now` (padanan
+  `desk/notifications.py:clear_notifications`, `f66dcc9`) dan diuji sama dengan daftar langganan
+  `karat_desk::misc::notifications`.
