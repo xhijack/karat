@@ -26,7 +26,7 @@ Butir (urut prioritas):
 | 4. Verifikasi OE `find_by_credentials` (OE `karat_m5g11_oe` dipulihkan ke pristine v5 lalu `verify-only --manifest fixtures/pristine-v5.sums` kode 0; login 19 kasus ke OE dan Karat pribadi, tabel di bagian 'Verifikasi find_by_credentials'): beda hanya `administrator` berpinggiran U+001C-U+001F (Python `str.strip()` membuang, Rust `str::trim` tidak): OE 200, Karat 401 = Karat fail-closed, tidak diubah, dicatat kandidat M7 (Isu 2). Email user berpinggiran U+001C-U+001F lulus di kedua sisi (collation MariaDB mengabaikan karakter kontrol); NEL/NBSP/U+3000 dibuang kedua sisi; U+200B, U+180E, long s, I bertitik ditolak kedua sisi | selesai | (commit ini) |
 | 5. Keterangan lisensi data zxcvbn: `crates/karat-zxcvbn/data/README.md` (kode MIT; per berkas/kunci data: Wiktionary dan Burnett CC BY-SA 3.0, sensus AS domain publik, Wikipedia CC BY-SA, graf keyboard MIT Dropbox, tabel Unicode CPython Unicode License v3; status = usulan ORCH, keputusan user di G2, berkas tidak memutuskan); kalimat rujukan di `THIRD_PARTY_NOTICES.md` bagian zxcvbn Dropbox | selesai | (commit ini) |
 | 6. K-M5-8 permintaan lintas tahap 1 handoff-g1fixb: `password_policy.rs:register` mengikat `user_data` dengan `ParamType::Union(&[Atom::Tuple])` (`utils/typing_validations.py:transform_parameter_types` mendahului cek argumen wajib), `user_data_type_error` tinggal sebagai pertahanan; uji `password_policy::tests::user_data_tuple_divalidasi_binding`; 3 langkah `read/auth/password_strength` (JSON/form teks, JSON dict tanpa `new_password` = FrappeTypeError 417). Kembaran `user_data: ["x"]` (TypeError 500) sengaja tidak dijadikan langkah: 500 menulis Error Log (`app.py:handle_exception` -> `utils/error.py:log_error_snapshot`), bukan baca saja. Self-check oracle hidup 48 PASS (counter/seed 86 tetap); oracle vs Karat pribadi `karat_m5g1f` sebelum perbaikan 45 PASS 3 FAIL (Karat 500 `TypeError`), sesudahnya 48 PASS | selesai | (commit ini) |
-| Cek akhir, registri, pembersihan | belum | |
+| Cek akhir (worktree `target/wt-g1f` pada `b9efdc9`, 15 Des 2026 sesudah reboot 16.27 WIB): `cargo clippy --workspace --all-targets -D warnings` lulus, `cargo test --workspace` 1748 lulus 0 gagal 3 ignored, `cargo deny check` ok (advisories, bans, licenses, sources), `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` 13 lulus. `cargo fmt --check` hanya gagal di `crates/karat-difftest/src/guard.rs:1215` (uji seed v5 `34eb453` milik G1-fix-b, bukan path G1-fix; Isu 3); berkas G1-fix bersih (`b9efdc9` memperbaiki fmt `b38b27d`). Registri dan pembersihan: bagian di bawah | selesai | (commit ini) |
 
 ## Registri
 
@@ -46,6 +46,11 @@ Butir (urut prioritas):
   (`crates/karat-core/data/unicode_*`); konsolidasi dinilai di G2, tidak dikerjakan G1-fix.
 - Uji DB `crates/karat-db/tests/query_mask*` tidak dibuat: cabang K-M5-6 diuji unit (`order.rs`, `perm.rs`, `fields.rs`,
   `exec.rs`) dan jalur penuh oleh skenario `read/perm/mask*` di OE dan oracle hidup.
+- Permintaan lintas tahap 1 handoff-g1fixb (K-M5-8, pemakaian `Atom::Tuple` di `password_policy.rs:register`) selesai di
+  `b38b27d` (+ fmt `b9efdc9`); butir 6 Progres. G1-fix-b/ORCH boleh menandai permintaan itu tertutup di handoff-g1fixb.
+- Skenario yang ditambah atau diubah G1-fix (semuanya `read/`, baca saja, lulus self-check oracle hidup): baru
+  `read/perm/mask_filter` (26 langkah); `read/auth/password_strength` +8 langkah (G1D-1 3, G1D-2 2, K-M5-8 3; kini 48
+  langkah). Tidak ada skenario write/desk/auth/reset/ddl yang perlu diserahkan ke jendela G2.
 
 ## Verifikasi find_by_credentials
 
@@ -83,6 +88,17 @@ tetap dinilai collation MariaDB yang sama). Tidak ada perubahan kode (aturan tug
   percobaan pertama `gen_json_fixtures.py` milik agen G1-fix sebelumnya; percobaan kedua (09.44) yang menghasilkan
   `json_fixtures.json`. `docker stop jolly_goldwasser` ditolak izin sesi. Tindakan user/ORCH: `docker stop
   jolly_goldwasser` (container ber-AutoRemove, terhapus sendiri).
+- 15 Des 2026 16.40 WIB (lanjutan kelima, sesudah reboot host 16.27 WIB): `jolly_goldwasser` sudah tidak ada (hilang
+  bersama reboot); tindakan user di atas tidak diperlukan lagi. Tidak ada OE, slot res-lock, atau jendela oracle yang
+  dipakai G1-fix di lanjutan ini; oracle hidup hanya dibaca lewat `scripts/difftest.sh` (kunci bersama, penjaga
+  counter/seed 86 entri tetap di ketiga run).
+- Pembersihan (15 Des 2026 ±17.30 WIB): DB `karat_m5g1f` dan `karat_m5g1f_pristine` di-`DROP`, user `karat_m5g1f`
+  (`@'%'`, `@'10.0.2.1'`) dan `karat_m5g1f_pristine` di-`DROP USER IF EXISTS`; `flush_karat_redis karat_m5g1f` (2
+  kunci) dan `karat_m5g1f_pristine` (0); `var/sites-karat_m5g1f` dihapus; worktree `target/wt-g1f` (`git worktree
+  remove --force`) dan target dir `target/wt-g1f-target` (±7 GB) dihapus. Tidak ada proses Karat/worker G1-fix yang
+  tersisa; tidak ada dokumen `e2e-`/`research-m5-` G1-fix di oracle (semua run G1-fix lanjutan ini baca saja). DB dan
+  kunci `karat_m5g11*` dari lanjutan sebelumnya sudah tidak ada. Scratch `m5-g1fix` (log run, patch) hanya di `/tmp`
+  scratch sesi.
 
 ## Isu terbuka
 
@@ -96,3 +112,7 @@ tetap dinilai collation MariaDB yang sama). Tidak ada perubahan kode (aturan tug
    char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))` di `find_by_credentials` (hunk `user.rs` milik G1-fix)
    dengan skenario `auth/` di OE. Sampai diputuskan, beda ini belum punya baris DEV: ORCH/G2 memilih DEV baru atau
    perbaikan M7.
+3. `cargo fmt --check` di HEAD `b9efdc9` (masih di `bb2eee8`) gagal di `crates/karat-difftest/src/guard.rs:1215` (uji seed v5 dari `34eb453`,
+   G1-fix-b; rustfmt ingin `list.tables.get(table).is_some_and(...)` dipecah per baris). Bukan path G1-fix, tidak
+   disentuh; untuk G1-fix-b (atau ORCH bila G1-fix-b sudah selesai): `rustfmt --edition 2024
+   crates/karat-difftest/src/guard.rs` lalu commit. `make check` hijau sesudah itu (clippy dan test sudah lulus).
