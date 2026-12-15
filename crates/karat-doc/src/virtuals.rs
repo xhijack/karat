@@ -46,6 +46,12 @@ impl VirtualRegistry {
     pub fn builtin() -> Self {
         let mut reg = Self::default();
         reg.child("User", "active_sessions", active_sessions);
+        // M5 S11: properti `ScheduledJobType.next_execution` (`scheduled_job_type.py` 103-105).
+        reg.field(
+            "Scheduled Job Type",
+            "next_execution",
+            crate::scheduled_job_type::next_execution_field,
+        );
         reg
     }
 

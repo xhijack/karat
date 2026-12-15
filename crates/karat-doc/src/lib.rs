@@ -55,6 +55,8 @@ pub mod perm_write;
 pub mod pyval;
 pub mod report;
 pub mod save;
+pub mod scheduled_job_log;
+pub mod scheduled_job_type;
 pub mod serialize;
 pub mod shadow;
 pub mod share;

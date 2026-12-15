@@ -161,6 +161,19 @@ exc_types! {
     /// `check_unique_and_text`: fieldtype teks ber-`search_index`.
     CannotIndexedError => ("frappe.core.doctype.doctype.doctype", Some(E::ValidationError), None),
 
+    // croniter 6.0.0 (`croniter/croniter.py`, MRO diperiksa di image oracle, docs/m5/jobs.md 3.6): galat
+    // `croniter(expr)`/`get_next` yang lolos dari Scheduled Job Type (`next_execution`, M5 S11).
+    /// `CroniterError(ValueError)`.
+    CroniterError => ("croniter.croniter", Some(E::ValueError), None),
+    /// Sintaks/nilai cron tidak sah (`croniter._expand`); satu-satunya yang ditangkap `ScheduledJobType.validate`.
+    CroniterBadCronError => ("croniter.croniter", Some(E::CroniterError), None),
+    /// `failed to find next date` (tidak ada waktu cocok dalam 50 tahun, mis. `0 0 31 2 *`).
+    CroniterBadDateError => ("croniter.croniter", Some(E::CroniterError), None),
+    /// Nama hari/bulan tidak dikenal (`_alphaconv`).
+    CroniterNotAlphaError => ("croniter.croniter", Some(E::CroniterBadCronError), None),
+    /// Campuran nilai hari-minggu biasa dan `#`.
+    CroniterUnsupportedSyntaxError => ("croniter.croniter", Some(E::CroniterBadCronError), None),
+
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
     Exception => ("builtins", None, None),

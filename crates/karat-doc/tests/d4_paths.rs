@@ -220,15 +220,17 @@ async fn as_dict_child_table_virtual() {
     assert_d4(&err, "child table virtual User.active_sessions");
 }
 
-/// `serialize.rs:get_valid_dict` (STUB S-DOC-16): field virtual berisi nilai (`Scheduled Job Type.next_execution`).
+/// `serialize.rs:get_valid_dict` (STUB S-DOC-16): field virtual tanpa penyedia (`Prepared Report.queued_by`,
+/// properti `PreparedReport.queued_by`, field virtual pertama di `field_order`). `Scheduled Job Type.next_execution`
+/// terdaftar sejak M5 S11 (`karat_doc::scheduled_job_type`), jadi tidak lagi D-4.
 #[tokio::test]
 async fn as_dict_field_virtual() {
     let mut ctx = db_ctx!();
-    let doc = json!({"doctype": "Scheduled Job Type", "method": "frappe.d4_paths.x",
-        "next_execution": "2026-12-01 00:00:00"});
+    let doc = json!({"doctype": "Prepared Report", "report_name": "d4-paths-x",
+        "queued_by": "Administrator"});
     let st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = karat_doc::as_dict(&st.doc, &st.metas, AsDict::default()).unwrap_err();
-    assert_d4(&err, "field virtual Scheduled Job Type.next_execution");
+    assert_d4(&err, "field virtual Prepared Report.queued_by");
 }
 
 /// `links.rs:get_invalid_links` (STUB S-DOC-16): Link ke DocType virtual (`Submission Queue.job_id` -> `RQ Job`).
