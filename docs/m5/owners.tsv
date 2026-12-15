@@ -84,6 +84,7 @@ S9	crates/karat-doc/src/validate.rs	hunk: uji global_search_child_fail_closed_db
 S9	docs/adr/0003-stub-m1-melewati-m4.md	hunk: status "baris dihapus S9" baris S-HTTP-12 tabel Registri yang bertahan melewati M4 (aturan 7 stub_registry); ditambah S9 dengan izin orchestrator
 S9	crates/karat-doc/tests/d4_paths.rs	hunk: uji attach_gagal (S-DOC-17 "Error Attaching File" kini log_error nyata, file/utils.py:attach_files_to_document); ditambah S9 dengan izin orchestrator
 S9	crates/karat-difftest/src/fsrestore.rs	hunk: RESET_SCRIPT membuka izin direktori berkas milik host sesudah ekstrak tar (OE M5-D18: gunicorn container uid frappe menulis ke direktori host bermode 755) dan ujinya; ditambah S9 dengan izin orchestrator
+S9	crates/karat-doc/src/file/ops.rs	hunk: enforce_public_file_restrictions meniru upstream (except PermissionError builtin tidak menangkap frappe.PermissionError, jadi 403 tanpa pesan); ditambah S9 dengan izin orchestrator
 
 # --- S10 Jobs II: antrean Redis, worker, karat worker, migrasi DEV-29 (plan bagian 3.2 S10) ---
 S10	crates/karat-jobs/src/queue.rs
@@ -196,6 +197,8 @@ S14	docs/m5/handoff-s14.md
 S14	crates/karat-doc/tests/d4_paths.rs	hunk: uji follow_created_documents (S-DOC-19 dihapus, model/document.py:insert -> _follow_document) dan jalur D-4 controller timeline I; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S14	crates/karat-doc/tests/timeline_db.rs	baru: uji DB timeline I (assign -> ToDo -> Comment -> _assign -> job notifikasi satu transaksi, share, follow; karat_jobs::testing::drain, plan bagian 3.2 S14 syarat selesai); ditambah S14 dengan izin orchestrator
 S14	docs/adr/0003-stub-m1-melewati-m4.md	hunk: tanda status "baris dihapus" baris S-DOC-19 di tabel "Registri yang bertahan melewati M4" (aturan 7 stub_registry, KARAT_STUB_GATE=M4); ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S8 ab5659d; pemilik berkas S24/S26 di gelombang berikutnya)
+S14	scenarios/read/timeline/notification_info.yaml	baru: frappe.desk.notifications.get_notification_info (K-M5-8, R0B-2) baca saja; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola d10046c)
+S14	scenarios/write/timeline/notification_info.yaml	baru: cache notification_count/notification_config get_notification_info (K-M5-8, R0B-2), OE; ditambah S14 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola d10046c)
 
 # --- S15 Users I: metode baca, Permission Manager, Custom DocPerm (plan bagian 3.2 S15) ---
 S15	crates/karat-desk/src/user_admin/mod.rs
