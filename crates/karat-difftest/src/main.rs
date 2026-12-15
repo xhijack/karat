@@ -124,7 +124,10 @@ struct Cli {
     fence_check: bool,
     /// O4 (docs/m5/ci.md 7.5, tahap S3b): oracle vs Karat berurutan seperti sebelum O4 (sisi A dikirim dan dijawab
     /// dulu, lalu sisi B). Bawaan: kedua sisi serentak. Self-check selalu berurutan. Env `DIFFTEST_SERIAL_SIDES=1`.
-    #[arg(long, env = "DIFFTEST_SERIAL_SIDES")]
+    // Nilai env memakai `FalseyValueParser` (kosong/`0`/`false`/`no`/`off`/`n`/`f` = salah, selain itu benar), sama
+    // dengan `runner::env_flag`. Parser bawaan `bool` clap hanya menerima `true`/`false`, sehingga
+    // `DIFFTEST_SERIAL_SIDES=1` dari `scripts/difftest.sh` dan `ci.sh` dulu gagal dengan galat clap (kode 2).
+    #[arg(long, env = "DIFFTEST_SERIAL_SIDES", value_parser = clap::builder::FalseyValueParser::new())]
     serial_sides: bool,
 }
 

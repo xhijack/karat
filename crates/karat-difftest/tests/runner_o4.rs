@@ -483,3 +483,58 @@ fn flag_env_bergaya_clap() {
         assert!(env_flag(v), "{v:?}");
     }
 }
+
+/// Regresi O4 (S3b, 15 Des): `DIFFTEST_SERIAL_SIDES=1` adalah jalan kembali yang dipakai `scripts/difftest.sh` dan
+/// `scripts/ci.sh`, jadi biner `karat-difftest` wajib menerimanya. Dengan parser `bool` bawaan clap, nilai selain
+/// `true`/`false` ditolak (`invalid value '1' for '--serial-sides'`, kode 2) sebelum run apa pun, termasuk
+/// `--fence-check` di `scripts/difftest.sh`. Jalur `--fence-check` dipakai karena berhenti sebelum kunci oracle dan
+/// request (skenario `read/` sementara, env anak dikosongkan).
+#[test]
+fn env_serial_sides_diterima_biner() {
+    let root = std::env::temp_dir().join(format!(
+        "karat-o4-env-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(root.join("read/o4")).unwrap();
+    std::fs::write(
+        root.join("read/o4/env_parse.yaml"),
+        "name: read/o4/env_parse\nas: Administrator\nmilestone: M4\nsteps:\n  - name: ping\n    request:\n      \
+         method: GET\n      path: /api/method/ping\n    expect_same: [status, body]\n",
+    )
+    .unwrap();
+    let run = |env: Option<&str>, flag: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_karat-difftest"));
+        cmd.env_clear().arg("--fence-check");
+        if flag {
+            cmd.arg("--serial-sides");
+        }
+        if let Some(v) = env {
+            cmd.env("DIFFTEST_SERIAL_SIDES", v);
+        }
+        cmd.arg("--deviations")
+            .arg(root.join("tidak-ada.md"))
+            .arg(&root);
+        cmd.output().unwrap()
+    };
+    let mut cases: Vec<(Option<&str>, bool)> =
+        ["1", "0", "", "yes", "no", "true", "false", "ON", "off"]
+            .into_iter()
+            .map(|v| (Some(v), false))
+            .collect();
+    cases.extend([(None, false), (None, true), (Some("0"), true)]);
+    for (env, flag) in cases {
+        let out = run(env, flag);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains("pagar oracle hidup"),
+            "DIFFTEST_SERIAL_SIDES={env:?} --serial-sides={flag}: {:?}\n{stdout}\n{stderr}",
+            out.status.code()
+        );
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
