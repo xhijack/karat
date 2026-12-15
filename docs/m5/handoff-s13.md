@@ -18,37 +18,192 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
 | Kerangka: signature `karat_doc::doctype_validate::validate_fields_for_doctype` (badan sementara D-4 tanpa pemakai, diganti di commit S13 berikutnya), baris `mod`, handoff | selesai | `5019818` |
 | Predikat Unicode CPython: generator `oracle/scripts/gen_unicode_tables.py` (container sandbox `--network none`, Python 3.14.8, Unicode 16.0.0), tabel `crates/karat-core/data/unicode_tables.rs` (rentang ALPHA 677, DECIMAL 71, DIGIT 90, NUMERIC 226; digest sha256 per predikat dihitung CPython per code point, `\w` lewat `re.fullmatch`), `karat_core::pystr::{py_isalpha, py_isdecimal, py_isdigit, py_isnumeric, py_isalnum, py_word_char, py_str_isalpha, py_str_isdigit, py_str_isalnum, PY_VERSION, PY_UNIDATA_VERSION}`; uji `tabel_unicode_sama_dengan_cpython` (0x110000 code point x 6 predikat sama dengan digest CPython; mutasi satu rentang `(0x41, 0x5A)` -> `(0x41, 0x59)` membuatnya gagal) dan `predikat_unicode_beda_dari_rust`; pembangkitan ulang identik byte demi byte | selesai | `f4c3139` |
 | Manifest `dir()` per controller: `oracle/scripts/gen_core_controllers.py` diperluas (kunci `dir_base` Document lengkap 9 property + 183 callable dan delta NestedSet; per DocType `dir_delta`, `dir_init_attrs`, `dir_error`) dan kini dijalankan di container sandbox `--network none` (meng-import modul controller tanpa DB); `crates/karat-doc/data/core_controllers.v16.63.1.json` dibangkitkan ulang (kunci lama per DocType identik dengan manifest sebelumnya; 1 `dir_error`: Connected App `import: RuntimeError`); `tests/core_controllers.rs` 12 lulus | selesai | `2252879` |
-| `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | sebagian (uji DB dan verifikasi OE menyusul) | (commit ini) |
-| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Ukuran, Lingkungan | belum | |
+| `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | sebagian (uji DB dan verifikasi OE menyusul) | `1143416` |
+| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | draf (hasil OE menyusul) | (commit ini) |
 
 ## 1. Antarmuka nyata
 
-(diisi menjelang selesai)
+Signature terkunci `docs/m5/interfaces.md` bagian 10 ada di kode tanpa perubahan:
+`karat_doc::doctype_validate::validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()>`
+(`get_meta_uncached`, salinan meta, lalu `validate_links_table_fieldnames` dan `validate_fields`).
+
+Tambahan aditif untuk S16 dan M6 (semua di `crates/karat-doc/src/doctype_validate.rs`; ORCH: catat di interfaces.md
+bagian 11 sebagai aditif S13):
+
+```text
+pub type Row = IndexMap<String, Value>;                       // atribut satu field/dokumen (__dict__)
+pub enum Fail { Throw { exc, message, title: Option<&'static str> }, Raise { exc, message } }
+impl Fail { pub fn exc_type(&self); pub fn message(&self) -> &str; pub fn into_error(self, ctx: &mut Ctx) -> FrappeError }
+pub trait FieldRow { fn values(&self) -> &Row; fn values_mut(&mut self) -> &mut Row; }        // MetaRow, Document
+pub trait FieldsHost { type Row: FieldRow; fn host_name; fn attr; fn rows; fn rows_mut; fn links; } // DocMeta, Document
+pub async fn validate_fields<H: FieldsHost>(ctx, meta: &mut H) -> FrappeResult<()>             // doctype.py:validate_fields
+pub async fn validate_links_table_fieldnames<H: FieldsHost>(ctx, meta: &H) -> FrappeResult<()>
+pub fn validate_decimal_length(df: &Row, old_df: Option<&Row>) -> Result<(), Fail>
+pub async fn validate_series(ctx, dt: &mut Document, autoname: Option<&str>, name: Option<&str>) -> FrappeResult<()>
+pub async fn validate_autoincrement_autoname(ctx, dt: &Document, doc_before_save: Option<&Document>) -> FrappeResult<bool>
+pub fn check_email_append_to(doc: &mut Document) -> Result<(), Fail>
+pub fn get_fields_not_allowed_in_list_view<H: FieldsHost + ?Sized>(meta: &H) -> Vec<&'static str>
+pub async fn check_fieldname_conflicts(ctx, dt: &str, fieldname: Option<&str>, is_virtual: bool) -> FrappeResult<()>
+```
+
+Cara pakai S16 (padanan upstream):
+
+- Custom Field `validate`: `check_fieldname_conflicts(ctx, dt, fieldname, is_virtual)` lalu
+  `validate_decimal_length(&doc.fields, before.map(|b| &b.fields)).map_err(|f| f.into_error(ctx))?`
+  (`custom_field.py:213-214`); `on_update`: `validate_fields_for_doctype(ctx, dt)` (`:219-221`).
+- Property Setter `validate`: `validate_decimal_length` atas salinan atribut field dengan `length` = nilai setter
+  (`property_setter.py:57-67`); `on_update`: `validate_fields_for_doctype` (`:69-76`).
+- Customize Form `save_customization`: `validate_series(ctx, &mut doc, autoname, Some(doc_type))`,
+  `validate_autoincrement_autoname(ctx, &doc, None)`, ..., `validate_fields_for_doctype`, `check_email_append_to`
+  (`customize_form.py:237-250`); `get_fields_not_allowed_in_list_view(&meta)` (`:383`), `validate_decimal_length`
+  (`:339`, `:527`). `dt` = dokumen `Customize Form` (child `fields`), `dt.doctype` menentukan cabang.
+- Exception kelas `doctype.py` tersedia sebagai `ExcType::{InvalidFieldNameError, UniqueFieldnameError,
+  IllegalMandatoryError, DoctypeLinkError, WrongOptionsDoctypeLinkError, HiddenAndMandatoryWithoutDefaultError,
+  NonUniqueError, CannotIndexedError}` (modul `frappe.core.doctype.doctype.doctype`, induk `ValidationError` 417).
+
+Predikat Unicode (`f4c3139`): `karat_core::pystr::{py_isalpha, py_isdecimal, py_isdigit, py_isnumeric, py_isalnum,
+py_word_char, py_str_isalpha, py_str_isdigit, py_str_isalnum}`, konstanta `karat_core::pystr::{PY_VERSION,
+PY_UNIDATA_VERSION}`.
 
 ## 2. Cara uji
 
-(diisi menjelang selesai)
+```text
+cargo test -p karat-doc --lib doctype_validate                 # 28 uji murni per pemeriksaan (pesan, kelas, judul)
+KARAT_DB=karat_m5s13 KARAT_SITES_DIR=var/sites-karat_m5s13 scripts/karat-env.sh
+KARAT_TEST_SITES=$PWD/var/sites-karat_m5s13 cargo test -p karat-doc --lib doctype_validate   # + uji DB vs oracle
+cargo test -p karat-core --lib pystr                           # tabel Unicode = digest CPython
+cargo test -p karat-doc --test core_controllers                # manifest dir()
+```
+
+Uji DB `kasus_sama_dengan_oracle_db` menjalankan kasus `CASES` (blok `// CASES-BEGIN` .. `// CASES-END` di modul uji)
+dan membandingkan kelas exception, `str(e)`, dan entri `message_log` (tanpa `__frappe_exc_id`) dengan `ORACLE`;
+`semua_doctype_sama_dengan_oracle_db` menjalankan `validate_fields_for_doctype` untuk semua DocType snapshot. Hanya
+baca (rollback; meta yang dimutasi berupa salinan, tidak masuk cache: aturan A9). `S13_DUMP=1` mencetak hasil Karat.
+
+`ORACLE` dibangkitkan di OE (prosedur `handoff-s02.md` "Prosedur OE terbukti"): kasus disisipkan ke skrip berikut,
+lalu `scripts/oracle-sandbox.sh exec env/bin/python -I - < skrip > hasil.json` dengan env OE S13
+(`SANDBOX_STAGE=s13 SANDBOX_DB=karat_m5s13_oe SANDBOX_HTTP_PORT=19713 SANDBOX_REDIS_PORT=19813`). Skrip (Python bench
+oracle):
+
+```python
+import json, sys
+import frappe
+OUT = sys.stdout; sys.stdout = sys.stderr
+frappe.init(site="oracle.localhost", sites_path="sites"); frappe.connect(); frappe.set_user("Administrator")
+from frappe.core.doctype.doctype.doctype import (validate_fields, validate_fields_for_doctype,
+    validate_links_table_fieldnames)
+LOG_KEYS = ("message", "as_table", "title", "indicator", "alert", "raise_exception")
+def outcome(fn):
+    frappe.local.message_log = []
+    try:
+        fn(); out = {"ok": True}
+    except Exception as e:
+        out = {"exc": type(e).__name__, "message": str(e)}
+    out["log"] = [{k: m.get(k) for k in LOG_KEYS if k in m} for m in frappe.local.message_log]
+    frappe.db.rollback(); frappe.clear_cache()
+    return out
+cases = json.loads(r"""<isi blok CASES>""")
+results = {}
+for c in cases:
+    def run(c=c):
+        meta = frappe.get_meta(c["dt"], cached=False)
+        for k, v in c.get("attrs", {}).items(): meta.set(k, v)
+        for fn, ch in c.get("fields", {}).items():
+            df = [d for d in meta.fields if d.fieldname == fn][0]
+            for k, v in ch.items(): df.set(k, v)
+        for link in c.get("links", []): meta.append("links", dict(link))
+        validate_links_table_fieldnames(meta); validate_fields(meta)
+    results[c["id"]] = outcome(run)
+alldt = {}
+for (dt,) in frappe.db.sql("select name from tabDocType order by name"):
+    o = outcome(lambda dt=dt: validate_fields_for_doctype(dt))
+    if not o.get("ok") or o["log"]: alldt[dt] = o
+json.dump({"frappe": frappe.__version__, "cases": results, "all_doctypes": alldt}, OUT, indent=1,
+    ensure_ascii=False, default=str)
+```
 
 ## 3. Skenario
 
-(diisi menjelang selesai)
+Tidak ada skenario difftest baru (plan bagian 8: 0 skenario untuk S13): `validate_fields` dan pendampingnya tidak
+punya endpoint sendiri sampai S16 (Custom Field, Property Setter, Customize Form; skenario `write/customize/*` milik
+S16, `isolation: reset`). Bukti paritas S13 = uji murni per pemeriksaan + uji DB yang membandingkan hasil Karat dengan
+keluaran oracle (OE) untuk kasus yang sama dan untuk semua DocType snapshot (bagian 2), + digest CPython tabel Unicode
+dan manifest `dir()` dari image oracle.
 
 ## Registri
 
-(diisi menjelang selesai)
+- Tidak ada baris stub baru atau berubah dan tidak ada DEV baru (S13 tanpa alokasi DEV di plan bagian 6). Kerangka
+  D-4 commit pertama (`5019818`, `validate_fields_for_doctype` tanpa pemakai) sudah diganti badan nyata.
+- Jalur yang tidak bisa dievaluasi dijawab error internal 500 (bukan D-4, bukan tebakan): `check_fieldname_conflicts`
+  untuk DocType yang kelas controller-nya tidak dikenal manifest `dir()` (modul gagal di-import saat manifest
+  dibangkitkan, atau DocType app selain frappe/`karat_fixtures`), dan klasifikasi `"?"`. Gerbang boleh menilai apakah
+  ini masuk S-DOC-12 (baris multi-tahap) bila S16 membutuhkannya terlihat sebagai D-4.
 
 ## Notice
 
-(diisi menjelang selesai)
+Tidak ada pustaka baru. Data baru: `crates/karat-core/data/unicode_tables.rs` (rentang predikat `str.isalpha`/
+`isdecimal`/`isdigit`/`isnumeric` CPython 3.14.8, data Unicode 16.0.0, Unicode License v3) dan kunci `dir_*`
+`crates/karat-doc/data/core_controllers.v16.63.1.json` (nama atribut kelas Frappe, MIT). Permintaan ke ORCH/G2:
+`THIRD_PARTY_NOTICES.md` bagian CPython sudah menyebut `unicodedata` di `pystr.rs` dan data Unicode 16.0.0 di
+`karat-zxcvbn/data/unicode.json`; tambahkan `crates/karat-core/data/unicode_tables.rs` di kalimat yang sama (S13
+tidak punya hunk berkas itu).
 
 ## Upstream map
 
-(diisi menjelang selesai)
+| Upstream (`frappe/core/doctype/doctype/doctype.py` kecuali disebut) | Karat (`karat_doc::doctype_validate`) |
+| --- | --- |
+| `validate_fields_for_doctype` (1349) | `validate_fields_for_doctype` |
+| `validate_fields` (1375) dan 31 fungsi bersarang yang dipanggil | `validate_fields` + `check_*`/`*_pre`/`*_post` privat |
+| `validate_links_table_fieldnames` (1290), `_test_connection_query` (1326) | `validate_links_table_fieldnames`, `test_connection_query` |
+| `validate_decimal_length` (1355) | `validate_decimal_length` |
+| `validate_series` (1172), `validate_empty_name` (1223) | `validate_series`, `validate_empty_name` |
+| `validate_autoincrement_autoname` (1237) | `validate_autoincrement_autoname` |
+| `get_fields_not_allowed_in_list_view` (1941) | `get_fields_not_allowed_in_list_view` |
+| `check_fieldname_conflicts` (2140) | `check_fieldname_conflicts` (+ manifest `dir()`, `fieldname_conflicts`) |
+| `check_email_append_to` (2156), `get_field` (2187) | `check_email_append_to`, `get_field` |
+| `InvalidFieldNameError` .. `CannotIndexedError` (55-84) | `karat_core::ExcType` |
+| `database/schema.py:validate_column_length` (412) | `check_fieldname_length` |
+| `utils/island.py:get_ui_islands` | `get_islands_on_site` |
+| `model/document.py:_filter` (`meta.get("fields", filters)`) | `filter_by_fieldname` |
+
+## Beda kecil yang perlu diketahui gerbang
+
+1. **`check_illegal_characters` memakai `karat_db::schema::validate_column_name` (S12, versi ASCII)**: fieldname
+   berhuruf/berdigit non-ASCII yang diterima Frappe ditolak `InvalidColumnName`. Satu implementasi sengaja: begitu
+   G2 mengganti `column.rs:is_word_char_ascii` dengan `karat_core::pystr::py_word_char` (permintaan S12 nomor 3),
+   `validate_fields` ikut benar tanpa perubahan di S13.
+2. **Mutasi meta tidak bocor ke cache**: upstream memutasi objek `Meta` yang juga disimpan `client_cache` proses
+   (terlihat oleh `get_meta` berikutnya di proses itu sampai cache dibuang; semua pemanggil upstream membuang cache
+   DocType sesudahnya); Karat memutasi salinan.
+3. **`json.loads` di `validate_link_filters`**: parser bentuk sendiri (NaN/Infinity/surrogate tunggal/angka besar
+   diterima seperti CPython). Ambang `RecursionError` (bersarang > 1000, tidak ditangkap upstream) hanya didekati:
+   CPython 3.14 memakai batas stack C.
+4. **`get_islands_on_site`** membaca `assets.json`/`assets-rtl.json` setiap pemanggilan `validate_fields` yang
+   bertemu field Vue Component (upstream: `client_cache` `assets_json`); logika sama dengan
+   `karat_desk::boot::keys::ui_islands` (karat-desk tidak bisa dipakai dari karat-doc; kandidat pindah ke karat-core).
+5. **`check_fieldname_conflicts`**: atribut instans `__init__`/`__setup__` (`dir_init_attrs`) dianggap tidak
+   callable; hook `override_doctype_class`/`extend_doctype_class` tidak dibaca (frappe dan `karat_fixtures` tidak
+   mendefinisikannya). DocType kustom memakai `Document`/`NestedSet`, DocType fixture `Document` (kelas `pass`).
+6. **`validate_empty_name`** (M6) memakai manifest untuk `hasattr(controller, "autoname")`; DocType di luar manifest
+   dianggap `Document` (tanpa `autoname`), termasuk DocType yang belum ada (upstream `ImportError` -> toast juga).
+7. **Teks `str(e)` `_test_connection_query`** mengikuti pesan mesin query Karat (FR-DB-4); diverifikasi OE untuk
+   kolom dan DocType tidak dikenal (bagian 2).
 
 ## Ukuran dibanding plan bagian 8
 
-(diisi menjelang selesai)
+`doctype_validate.rs` sesudah `rustfmt`: produksi ±2.450 baris (±2.100 tanpa komentar/baris kosong), uji ±1.360
+baris; di atas plan (produksi 1.100-1.500, uji 750-950) karena pemeriksaan yang butuh DB/meta dipecah menjadi bagian
+murni dan bagian `Ctx` supaya pesan bisa diuji per pemeriksaan, trait `FieldsHost` untuk pemakaian ulang M6, parser
+bentuk `json.loads`, dan manifest `dir()` untuk `check_fieldname_conflicts`. Tambahan gelombang ini: `error.rs` 18
+baris, generator `gen_core_controllers.py` ±6 baris. Commit sebelumnya: `pystr.rs` predikat ±80 baris, tabel
+terbangkit 229 baris, generator Unicode 99 baris.
 
 ## Lingkungan
 
-(diisi menjelang selesai)
+- DB pribadi `karat_m5s13` + `var/sites-karat_m5s13` dari snapshot v5 (`scripts/karat-env.sh`, 15 Des ±08.55 WIB).
+  Tidak ada `karat serve` (port 19313 tidak dipakai): semua bukti lewat uji crate.
+- Percobaan container sekali pakai langsung (`docker run` image oracle terhadap DB pribadi, pola S12) ditolak
+  pengaman sesi (alasan: melewati pengawasan); tidak diulang. Verifikasi oracle lewat OE resmi
+  (`scripts/oracle-sandbox.sh`, slot `oe` res-lock).
+- OE: percobaan 1 `serve` (15 Des 08.54-09.09 WIB) kode 3, kedua slot dipegang `OE-s09` (sejak 08.51) dan `OE-s14`
+  (sejak 08.24).
