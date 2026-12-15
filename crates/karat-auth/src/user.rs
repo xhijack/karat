@@ -263,7 +263,8 @@ pub async fn find_by_credentials(
     let ss = ctx.system_settings.clone();
     let login_with_mobile = ss.get_int("allow_login_using_mobile_number") != 0;
     let login_with_username = ss.get_int("allow_login_using_user_name") != 0;
-    let user_name = user_name.trim();
+    // `user_name.strip()`: `str.strip()` Python juga membuang U+001C-U+001F (Isu 2 handoff-g1fix, K-M5-34; paritas).
+    let user_name = karat_core::pystr::py_strip(user_name);
     let normalized = user_name.to_lowercase();
     // `Criterion.any(conditions)`; kondisi opsional dimatikan lewat parameter, teks SQL tetap statis (D-6).
     let rows = karat_db::sql(
@@ -552,6 +553,40 @@ mod tests {
             c.db.rollback_and_chain().await.unwrap();
             assert!(!cred.is_authenticated);
             assert!(!cache.exists(&key).await.unwrap(), "login membuang kunci");
+        }
+
+        /// K-M5-34 (Isu 2 handoff-g1fix): `user_name.strip()` Python membuang U+001C-U+001F, jadi
+        /// `administrator` berpinggiran karakter itu menemukan Administrator (OE 200 dengan sandi benar). Sandi salah:
+        /// tanpa tulis (tracker hanya ditulis `LoginManager`), hanya kunci cache info User Administrator dibuang.
+        #[tokio::test]
+        async fn find_by_credentials_strip_python() {
+            let Some(site) = site().await else {
+                eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+                return;
+            };
+            for raw in [
+                "administrator\u{1c}",
+                "\u{1d}administrator",
+                "\u{1e}Administrator\u{1f}",
+                "\u{1c}\u{1d}ADMINISTRATOR\u{1e}\u{1f}",
+                " administrator\u{85}",
+            ] {
+                let mut c = ctx(&site).await;
+                let cred = find_by_credentials(&mut c, raw, Password::Text("salah-g2fix"))
+                    .await
+                    .unwrap();
+                c.db.rollback_and_chain().await.unwrap();
+                let cred = cred.unwrap_or_else(|| panic!("{raw:?}: user tidak ditemukan"));
+                assert_eq!(cred.name, "Administrator", "{raw:?}");
+                assert!(!cred.is_authenticated, "{raw:?}");
+            }
+            // Bukan spasi Python (U+200B): tetap tidak ditemukan, seperti oracle.
+            let mut c = ctx(&site).await;
+            let none = find_by_credentials(&mut c, "\u{200b}administrator", Password::Text("x"))
+                .await
+                .unwrap();
+            c.db.rollback_and_chain().await.unwrap();
+            assert!(none.is_none());
         }
     }
 }
