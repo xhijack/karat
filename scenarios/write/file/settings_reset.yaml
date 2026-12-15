@@ -1,0 +1,165 @@
+# Setelan unggah System Settings (K-G2-7 M4 ditunda ke M5; M5 S9, gaps G4, controller System Settings `Ported`).
+# - Simpan: `core/doctype/system_settings/system_settings.py:SystemSettings.validate` (`validate_file_extensions`:
+#   `"\n".join(ext.strip().upper() for ext in value.strip().splitlines())`; `link_field_results_limit` > 50 -> 50 dan
+#   pesan alert; `validate_backup_limit` 0 -> 1 dan pesan) lalu `on_update` (`set_defaults`: setiap field bernilai yang
+#   berubah -> `frappe.db.set_default` menulis DefaultValue `__default`; `clear_system_settings_cache`).
+# - `frappe/handler.py:upload_file`: Guest hanya bila `allow_guests_to_upload_files`; `allowed_doctypes_for_guest_uploads`
+#   (baris di-strip) membatasi `form_dict.doctype` (PermissionError "Guests are not allowed to upload files for {0}
+#   Doctype"); Guest/website user hanya `ALLOWED_MIMETYPES`.
+# - `core/doctype/file/file.py:File.validate_file_extension` (`before_insert`, hanya bila `frappe.request`):
+#   ekstensi di luar `allowed_file_extensions` -> `FileTypeNotAllowed` "File type of {0} is not allowed";
+#   `enforce_public_file_restrictions` (`validate`): berkas publik saat
+#   `only_allow_system_managers_to_upload_public_files` -> `frappe.only_for("System Manager")` gagal -> "Only System
+#   Managers can make this file public." (Guest dan user_limited); Administrator lolos.
+# - `core/api/file.py:get_max_file_size`: `cint(SS.max_file_size) * 1024 * 1024 or conf or 25 MiB` (juga batas body
+#   `/api/method/upload_file` di `app.py:init_request`; body > 1 MiB tidak diuji karena isi skenario literal).
+# Menulis System Settings, jadi `isolation: reset` (M5-D5 c): hanya di OE, jendela gerbang, atau CI. Berkas unggahan
+# memuat `${run_id}` (sama di kedua sisi; tiap sisi mulai dari pristine) dan dihapus di akhir (Deleted Document ikut
+# dbdiff).
+name: write/file/settings_reset
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  t: "e2e-${uniq}-sr"
+steps:
+  - name: batas unggah bawaan 25 MiB
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.get_max_file_size
+      json: {}
+    expect_same: [status, body]
+
+  - name: Guest ditolak sebelum allow_guests_to_upload_files
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-g0.txt", content: "g0 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Public, is_private: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: simpan System Settings setelan unggah
+    request:
+      method: PUT
+      path: /api/resource/System Settings/System Settings
+      json:
+        allow_guests_to_upload_files: 1
+        allowed_doctypes_for_guest_uploads: "KT Public\n KT Simple \n"
+        allowed_file_extensions: " txt\npng \n\n  csv"
+        only_allow_system_managers_to_upload_public_files: 1
+        max_file_size: 1
+        link_field_results_limit: 80
+        backup_limit: 0
+    expect_same:
+      - status
+      - body.data.allowed_file_extensions
+      - body.data.allowed_doctypes_for_guest_uploads
+      - body.data.link_field_results_limit
+      - body.data.backup_limit
+      - body.data.max_file_size
+      - body._server_messages
+    db_check:
+      - table: tabDefaultValue
+        where: "parent = '__default' and defkey in ('allow_guests_to_upload_files', 'allowed_doctypes_for_guest_uploads', 'allowed_file_extensions', 'only_allow_system_managers_to_upload_public_files', 'max_file_size', 'link_field_results_limit', 'backup_limit')"
+        columns: [defkey, defvalue, parenttype, parentfield]
+
+  - name: batas unggah dari System Settings (1 MiB)
+    request:
+      method: POST
+      path: /api/method/frappe.core.api.file.get_max_file_size
+      json: {}
+    expect_same: [status, body]
+
+  - name: Guest untuk DocType di luar daftar ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-g1.txt", content: "g1 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Parent, is_private: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: Guest berkas publik ditolak (hanya System Manager)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-g2.txt", content: "g2 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Public }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: Guest ekstensi di luar daftar ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-g3.gif", content_hex: "4749463839610100010000000021f90401000000002c00000000010001000002", content_type: image/gif }
+        fields: { doctype: KT Simple, is_private: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: Guest berkas privat ke DocType yang diizinkan
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-g4.txt", content: "g4 ${run_id}\n", content_type: text/plain }
+        fields: { doctype: KT Public, is_private: 1 }
+    expect_same: [status, body.message.file_name, body.message.is_private, body.message.attached_to_doctype, body.message.owner]
+    capture: { fg: body.message.name }
+
+  - name: user_limited berkas publik ditolak (hanya System Manager)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      multipart:
+        files:
+          - { field: file, filename: "${t}-l1.csv", content: "a,b\n1,${run_id}\n", content_type: text/csv }
+        fields: { doctype: KT Simple }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: Administrator ekstensi di luar daftar ditolak
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${t}-a1.json", content: "{\"u\": \"${run_id}\"}\n", content_type: application/json }
+        fields: { doctype: KT Simple, is_private: 1 }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: Administrator berkas publik diterima (System Manager)
+    request:
+      method: POST
+      path: /api/method/upload_file
+      multipart:
+        files:
+          - { field: file, filename: "${t}-a2.csv", content: "a,b\n2,${run_id}\n", content_type: text/csv }
+        fields: { doctype: KT Simple }
+    expect_same: [status, body.message.file_name, body.message.is_private, body.message.file_url]
+    capture: { fa: body.message.name }
+
+  - name: hapus berkas Guest
+    request:
+      method: DELETE
+      path: /api/resource/File/${fg}
+    expect_same: [status]
+
+  - name: hapus berkas Administrator
+    request:
+      method: DELETE
+      path: /api/resource/File/${fa}
+    expect_same: [status]

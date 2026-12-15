@@ -1031,22 +1031,18 @@ pub async fn check_write_permission(
     }
 }
 
-/// `enforce_public_file_restrictions` (243-250).
+/// `enforce_public_file_restrictions` (243-250): `try: frappe.only_for("System Manager") except PermissionError:
+/// frappe.throw(_("Only System Managers can make this file public."))`. `PermissionError` di `file.py` adalah
+/// `PermissionError` bawaan Python (`OSError`; modul itu tidak mengimpor `frappe.PermissionError`), jadi
+/// `frappe.PermissionError` dari `only_for` tidak tertangkap: 403 tanpa `_server_messages` dan pesan itu tidak pernah
+/// keluar (OE, M5 S9 `write/file/settings_reset`). Bug upstream yang terlihat dari luar, ditiru.
 async fn enforce_public_file_restrictions(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     if tget(st, "is_private")
         || system_setting_int(ctx, "only_allow_system_managers_to_upload_public_files").await? == 0
     {
         return Ok(());
     }
-    match karat_perm::roles::only_for(ctx, &["System Manager"], false).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.exc == ExcType::PermissionError => Err(throw(
-            ctx,
-            ExcType::ValidationError,
-            "Only System Managers can make this file public.",
-        )),
-        Err(e) => Err(e),
-    }
+    karat_perm::roles::only_for(ctx, &["System Manager"], false).await
 }
 
 /// `validate_file_on_disk` (539-547).

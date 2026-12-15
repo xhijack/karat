@@ -76,6 +76,7 @@ done
 if [ "$2" = 1 ]; then
   tar -xf - --no-same-owner
 fi
+find public/files private/files -type d -user "$(id -u)" -exec chmod a+rwx {} +
 find public/files private/files -type f | wc -l"#;
 
 /// Skrip manifest: `sha256sum` setiap berkas biasa (tanpa `.temp-*`), path relatif direktori site, urut `LC_ALL=C`.
@@ -86,7 +87,10 @@ find public/files private/files -type f ! -name '.temp-*' -print0 2>/dev/null | 
   | xargs -0 -r sha256sum"#;
 
 /// Kosongkan `public/files` dan `private/files` di `site_dir` (direktori site, `<sites>/<site>`) lalu ekstrak `tar`
-/// (bila ada). `tar = None` hanya mengosongkan (snapshot tanpa berkas, mis. fixture v3).
+/// (bila ada). `tar = None` hanya mengosongkan (snapshot tanpa berkas, mis. fixture v3). Sesudahnya direktori berkas
+/// milik pemroses dibuka `a+rwx` (tar membawa mode 755): di OE (M5-D18) direktori kerja milik host, sedangkan
+/// gunicorn container berjalan sebagai uid `frappe` dan `frappe/handler.py:upload_file` menulis
+/// `public/files/.temp-*` di sana (M5 S9, `write/file/settings_reset`). Direktori milik uid lain dilewati.
 ///
 /// Dipanggil runner untuk `isolation: reset` (`runner.rs: reset_side`, tahap S3) sesudah `dbdiff::reset_db`, dengan
 /// `site_dir` = `--karat-sites/<karat-host>` untuk sisi Karat dan `ORACLE_SITES_DIR/<oracle-host>` untuk oracle.
@@ -484,6 +488,54 @@ mod tests {
             dirty_path_of(Path::new("/tmp/x.lock")),
             PathBuf::from("/tmp/x.lock.dirty")
         );
+    }
+
+    /// Sisi lokal: isi lama dibuang, tar diekstrak, dan direktori berkas bisa ditulis uid lain (OE, M5 S9) walau tar
+    /// membawa mode 755.
+    #[test]
+    fn sisi_lokal_direktori_berkas_terbuka() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!(
+            "karat-fsrestore-lokal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = base.join("src");
+        std::fs::create_dir_all(src.join("public/files")).unwrap();
+        std::fs::create_dir_all(src.join("private/files")).unwrap();
+        std::fs::write(src.join("public/files/a.txt"), "a").unwrap();
+        for d in ["public/files", "private/files"] {
+            std::fs::set_permissions(src.join(d), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let tar = base.join("files.tar");
+        let ok = Command::new("tar")
+            .arg("-cf")
+            .arg(&tar)
+            .arg("-C")
+            .arg(&src)
+            .args(["public/files", "private/files"])
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let site = base.join("site");
+        std::fs::create_dir_all(site.join("public/files")).unwrap();
+        std::fs::write(site.join("site_config.json"), "{}").unwrap();
+        std::fs::write(site.join("public/files/sisa.txt"), "x").unwrap();
+        let r = reset_files_with("docker", &FsSide::Local, &site, Some(&tar), false).unwrap();
+        assert_eq!(r.files, 1);
+        assert!(!site.join("public/files/sisa.txt").exists());
+        assert!(site.join("public/files/a.txt").is_file());
+        for d in ["public/files", "private/files"] {
+            let mode = std::fs::metadata(site.join(d))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o777, "{d}: {mode:o}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Sisi oracle lewat program `docker` tiruan yang menjalankan `sh -c` lokal: susunan argumen
