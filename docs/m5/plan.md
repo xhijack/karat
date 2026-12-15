@@ -164,6 +164,32 @@ Sampai M5 site tetap dibuat oracle (`SPEC.md:133`); `karat new-site` baru M6.
   - **K-M5-28**: penjaga seed mencakup seed v5 di luar `tabKT*`; `seed-docs.txt` dibangkitkan ulang dari DB pristine v5.
   - **K-M5-29**: tafsir K-M5-11 mencakup `tabUser.last_known_versions` dari `/desk` pertama user v5.
 
+- **15 Des 2026 malam, keputusan ORCH sesudah review G2** (dicatat agen "ORCH pra-gelombang 3" di workflow
+  `wf_a27a395f-ba5`; rincian dan rujukan temuan di `docs/m5/decisions.md` bagian "Keputusan ORCH sesudah review G2 (15
+  Des 2026 malam)", temuan di [review-g2.md](review-g2.md)). Isi dokumen di luar entri ini berubah hanya di bagian 3.1
+  butir gelombang 3 (K-M5-30), rincian S20 butir "Spec" dan bagian 5.2–5.3 nama spec S20 (K-M5-35), dan bagian 6 baris
+  DEV-55..57.
+  - **K-M5-30**: semua temuan review G2 (13 ditambah G2A-4) jalur M5, diperbaiki tiga agen paralel dengan gelombang 3
+    tanpa integrasi kode ORCH lebih dulu: G2-fix (keamanan dan paritas), G2-fix-b (schema dan antrean), G2-fix-c (CI
+    dan harness, jalur bersyarat M5-D4); baris `owners.tsv` tanpa path milik S16..S21 (M5-D22 c); maksimal 6 agen
+    serentak di workflow.
+  - **K-M5-31**: G2D-1 (major): L1 meta dimuat lewat koneksi lepas autocommit dengan epoch ganda, tanpa `tx.rs`
+    (S21); cadangan stamp epoch tingkat request lalu M5-D11 (e); DEV-55; uji revoke serentak di
+    `perm_two_appstate.rs`; race cache user/role diperiksa S17.
+  - **K-M5-32**: G2E-1 (major) dan G2E-2 bug Karat, tiru upstream (Check Single di-cast; `parent_label` `^`
+    startswith).
+  - **K-M5-33**: mask memperhalus K-M5-6: GROUP BY, DISTINCT, filter, agregat tetap `PermissionError`; ORDER BY atas
+    field ber-mask diganti diam-diam ke urutan bawaan upstream; DEV-45 diperluas.
+  - **K-M5-34**: G2B-1 tiru 1067; G2A-1 dan G2A-2 diperbaiki (after-commit sebelum ack, AfterRollback di jalur ulang);
+    G2A-3 tiru Error Log deferred; G2A-4 diterima (minor); G2C-1 opsi (a) DEV-46; `todo.rs:add` tetap tiru; login
+    U+001C-U+001F tiru `str.strip()`.
+  - **K-M5-35**: permintaan lintas tahap ke S16..S21; spec S20 bernama `desk-jobs-scheduler.spec.ts`.
+  - **K-M5-36**: G2D-1 sisi upstream dan perluasan DEV-45 masuk draf GHSA ORCH di luar repo.
+  - **K-M5-37**: konsolidasi tabel Unicode ke M7; kalimat bahasa subjek Notification Log di S-MISC-05 oleh S24; OE
+    verifikator gerbang kelas `v` sesudah G2-fix-c.
+  - **K-M5-38**: CI M5-D4 opsi A draft ADR 0009 dijalankan (O2b, `scheduled_job_type_stop`); G3 mengukur ulang; O5
+    bila proyeksi G3 masih > 45 menit; O6 atau anggaran hanya keputusan user.
+
 Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji di bagian 5.3):
 
 1. **Customize Form** (`SPEC.md:558`): Admin menambah Custom Field lewat Customize Form; field muncul di form dan
@@ -372,8 +398,13 @@ melintasi gerbang; serah terima lewat `docs/m5/handoff-sNN.md`.
 - **Gelombang 2: 7 slot**. S9, S10, S11, S12, S14, S15, dan S3b mulai serentak. S13, lalu G1-fix, mengambil slot pertama
   yang kosong; S3b berukuran M dan biasanya selesai pertama. ORCH boleh menukar urutan S13 dan G1-fix. Temuan G1 kelas
   blocker sudah diperbaiki agen gerbang sebelum gelombang 2 mulai (M5-D20).
-- **Gelombang 3: 7 agen** (S16–S21 dan G2-fix). `G2-fix-c` (O2b, bila M5-D4 memicunya) baru mulai sesudah G2-fix atau
-  satu tahap selesai.
+- **Gelombang 3: S16–S21 ditambah tiga agen perbaikan G2** (K-M5-30, pola K-M5-21): `G2-fix` (keamanan dan paritas:
+  G2D-1 lebih dulu, lalu G2E-1/2, G2D-2/3, G2C-1, strip login, uji A4 sisa), `G2-fix-b` (schema dan antrean: G2B-2/1/3
+  sebelum S16 menambah jalur DDL, lalu G2A-1..4, `truncate.lua`), dan `G2-fix-c` (CI dan harness: O2b `ciopt`
+  karena M5-D4 dipicu G2, `scheduled_job_type_stop`, runner OE realtime dan `redis_check`, G2C-2, `oracle-sandbox.sh`,
+  `karat-env.sh`, rentang port OE). Maksimal 6 agen serentak di workflow (keputusan ORCH sesudah G2; batas 7 agen bagian 9
+  tetap batas atas); agen yang menunggu slot mulai begitu satu agen selesai. Semula plan
+  menulis 7 agen (S16–S21 dan G2-fix) dengan `G2-fix-c` sesudah G2-fix atau satu tahap selesai.
 - **Gelombang 4: 5 agen** (S22–S25 dan G3-fix).
 - **Gelombang 5**: S26a paralel dengan G4-fix, lalu S26b (perbaikan integrasi kecil bertag G5).
 - **Reviewer**: 2 di review pembuka, 4–5 per gerbang G1–G4.
@@ -1155,7 +1186,8 @@ Urutan commit: badan kait di atas kerangka S1 (commit pertama ≤ 30 menit) → 
   - `execute_event` SJT menghasilkan SJL `Complete` yang dikerjakan worker di proses yang sama;
   - dengan scheduler enable dan `scheduler_tick_interval` 1, satu slot ter-enqueue;
   - nol `Karat M1:` di log; SIGTERM berhenti hangat ≤ `--grace`.
-- **Spec**: `e2e/tests/jobs-scheduler.spec.ts` (`@M5`; langkah tulis hanya Karat, oracle hanya baca).
+- **Spec**: `e2e/tests/desk-jobs-scheduler.spec.ts` (`@M5`; langkah tulis hanya Karat, oracle hanya baca; nama diganti
+  K-M5-35 dari `jobs-scheduler.spec.ts` supaya masuk proyek desk).
 - **Pemilik**: `crates/karat-jobs/src/{scheduler.rs,manifest.rs}`,
   `crates/karat-cli/src/{schedule.rs,dev.rs,scheduler_cmd.rs}` (+ baris registrasi),
   `crates/karat-desk/src/deferred_insert.rs`, `crates/karat-meta/src/user_settings.rs` (hunk `sync_user_settings`),
@@ -1462,7 +1494,7 @@ data admin memanggil `requireRestoredRun()` di oracle.
 | `desk-my-settings.spec.ts` | K-G2-8: dialog My Settings, Change Password, View Full Profile, Sign Out sesi lain (Sign Out sesi lain, ganti tema, dan session defaults memanggil `requireRestoredRun()` di oracle) | S18 (3) | S24 |
 | `desk-timeline.spec.ts` | Acceptance 4 a–e (M5-D2 butir 4) | S19 (3) | S24 |
 | `desk-timeline-two.spec.ts` | Acceptance 4 dua proses: comment/assignment lewat realtime, mengetik `@` di komentar (`get_names_for_mentions`), membuka panel lonceng (`set_seen_value`), `assign_to.close`, mark all as read (langkah lonceng dan mark all as read memanggil `requireRestoredRun()` di oracle) | S19 (3) | S24 |
-| `jobs-scheduler.spec.ts` | Execute SJT, SJL `Complete`, indikator dan tombol Enable Scheduler (tulis hanya Karat) | S20 (3) | S24 |
+| `desk-jobs-scheduler.spec.ts` (K-M5-35; semula `jobs-scheduler.spec.ts`, diganti supaya masuk proyek `desk-*` di `e2e/playwright.config.ts`) | Execute SJT, SJL `Complete`, indikator dan tombol Enable Scheduler (tulis hanya Karat) | S20 (3) | S24 |
 | `desk-sweep-m5.spec.ts` | Sapuan A7 tombol M5 (Administrator dan `user_limited`), termasuk panel lonceng, `@` di komentar, dan form KT Queued Submit F12 | S24 (4) | S24 |
 | Spec M4 (16) | Dipertahankan; helper `waitListLoaded` dipakai di semua spec yang menunggu `list_update` | — | S24 |
 
@@ -1478,7 +1510,7 @@ data admin memanggil `requireRestoredRun()` di oracle.
 | 2c. Izin langsung berlaku, grant dan revoke ≤ 2 detik | `desk-user-role` c–d (proses B) | `write/perm_manager/effect_immediate`, `write/user/add_role_then_login`, `write/user_permission/insert_validate` | `crates/karat-http/tests/perm_two_appstate.rs`: request pertama benar untuk role (S17) dan User Permission (S18), benar sesudah invalidasi untuk Custom DocPerm (S15) |
 | 2d. Nonaktif/cabut role desk memutus sesi | `desk-user-role` e | `write/user/disable_user`, `user_type_change` | — |
 | 2e. My Settings (K-G2-8) | `desk-user-role` f, `desk-my-settings` | `write/user/self_settings`, `read/user/getdoc_user_self` | — |
-| 3. Dua scheduler, tepat sekali per slot | `jobs-scheduler` (baca/tulis Karat) | `read/jobs/*`, `write/jobs/execute_event` (efek job vs oracle di jendela) | `scheduler_two_procs.rs` (I0–I4: pengalihan terbukti, per slot, tanpa ganda), uji `FixedClock` termasuk split-brain |
+| 3. Dua scheduler, tepat sekali per slot | `desk-jobs-scheduler` (baca/tulis Karat) | `read/jobs/*`, `write/jobs/execute_event` (efek job vs oracle di jendela) | `scheduler_two_procs.rs` (I0–I4: pengalihan terbukti, per slot, tanpa ganda), uji `FixedClock` termasuk split-brain |
 | FR-CLI-5 `karat dev` (web, worker, dan scheduler dalam satu proses) | — | — | `crates/karat-cli/tests/dev_smoke.rs` (S20) |
 | 4a. Comment di timeline | `desk-timeline` a, `desk-timeline-two` | `write/timeline/comment`, `desk/realtime/timeline_comment_events` | — |
 | 4b. Assignment di timeline dan notifikasi | `desk-timeline` b, `desk-timeline-two` | `write/timeline/assign`, `desk/realtime/timeline_assign_events` | — |
@@ -1504,6 +1536,9 @@ users; gaps C8) diganti tabel ini.
 | DEV-51 | S21 | Kredensial DB untuk biner client lewat `--defaults-extra-file` 0600, bukan argv; byte header gzip member pertama berkas backup berbeda dari Python/gzip CLI (tidak terlihat oleh pembaca gzip) | Pasti (NFR-1) |
 | DEV-52 | S20 | `CroniterBadDateError` satu SJT dicatat lalu scheduler lanjut ke SJT berikutnya; upstream menghentikan sisa loop site pada tick itu, dengan urutan acak (`utils/scheduler.py:111-150`) | Pasti (dialokasikan revisi 1, F3) |
 | DEV-53 | S20 | `karat schedule` kedua untuk site yang sama tetap hidup sebagai cadangan dengan lease pemimpin Redis; upstream `bench schedule` kedua keluar segera (exit 0) karena FileLock non-blocking gagal diambil (`utils/scheduler.py:35-53`) | Pasti (FR-JOB-3 dan acceptance 3 meminta dua proses scheduler aktif) |
+| DEV-55 | G2-fix | L1 meta tidak menyimpan meta dari read view transaksi lama (koneksi lepas autocommit, epoch ganda); revoke izin lintas proses berlaku di bawah beban. Upstream juga basi (meta Redis tanpa TTL sesudah revoke) | Fail-safe (K-M5-31, review G2 G2D-1; dialokasikan ORCH pra-gelombang 3) |
+| DEV-56 | G2-fix-c | Cadangan paritas `write/jobs/scheduled_job_type_stop` atau beda harness lain yang terlihat dari luar | Bila dipakai (K-M5-30) |
+| DEV-57 | G2-fix-b | Cadangan antrean/schema bila perbaikan G2A-*/G2B-* tidak bisa meniru upstream persis | Cadangan (K-M5-34 meniru semuanya) |
 | DEV-29 (dipersempit) | S10 | Hanya callback `frappe.db.after_commit` in-process (`File._delete_file_on_disk`) yang sinkron sebelum respons; semua `frappe.enqueue` lewat antrean | Pasti |
 | DEV-37 (diperluas) | S9 (S10, S11, S17 lewat handoff) | Isi Error Log gaya Karat juga untuk metadata `background_job`, `details` Scheduled Job Log `Failed`, Error Log email selamat datang/reset, dan 5xx (C4: tanpa DEV baru) | Pasti |
 | DEV-21 (tetap) | — | `encryption_key` tidak dibangkitkan Karat sampai `karat new-site` M6 | — |

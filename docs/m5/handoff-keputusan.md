@@ -540,8 +540,9 @@ K-M5-30..K-M5-38 (keputusan ORCH sesudah review G2, [review-g2.md](review-g2.md)
   dua tahap tanpa catatan hunk): tidak ada. `owners.tsv` disunting di tempat (Edit dan tulis ulang Python, bukan `mv`
   di bawah `flock target/locks/owners.tsv.lock` seperti ORCH sebelumnya): jendela baca setengah tulis sangat kecil,
   tetapi bukan pola M5-D22 f; dicatat apa adanya.
-  **`scripts/commit-own-test.sh` kasus 9** (commit yang sama): G2-fix, G2-fix-b, G2-fix-c diterima di 76 path miliknya
-  (termasuk hunk) dan ditolak di 43 path S16..S21 bukan hunk-nya dan path ORCH (termasuk `tx.rs`, `login.rs`,
+  **`scripts/commit-own-test.sh` kasus 9** (commit yang sama): G2-fix, G2-fix-b, G2-fix-c diterima di 70 kasus path
+  miliknya (G2-fix 28, G2-fix-b 19, G2-fix-c 23, termasuk hunk) dan masing-masing ditolak di 41 path S16..S21 bukan
+  hunk-nya dan path ORCH (termasuk `tx.rs`, `login.rs`,
   `session.rs`, `main.rs` karat-cli, `scenarios/write/dbdiff.yaml`, `decisions.md`, `owners.tsv`), serta di 20 path
   agen G2-fix* lain (tidak saling mewarisi baris); normalisasi `G02-FIX`, `g2-fix-B`, `G02-FIX-C`; huruf tanpa baris
   (`G2-fix-a`, `G2-fix-d`, `G1-fix-c`) ditolak; file bersama `*` dan handoff sendiri; sidik tabel diperbarui (tahap
@@ -550,8 +551,21 @@ K-M5-30..K-M5-38 (keputusan ORCH sesudah review G2, [review-g2.md](review-g2.md)
   ditambah baris suntikan G2-fix `tx.rs` tanpa hunk (tertangkap sebagai konflik dengan pemilik berkas S21); S20 ditolak
   untuk nama spec lama. Ditulis ke berkas baru di scratch, diuji di salinan pohon (874 lulus; terhadap `owners.tsv`
   HEAD lama 263 gagal, jadi uji mengikat), lalu `mv` atomik di bawah `flock target/locks/commit-own-test.sh.lock`
-  dengan cek sha256 berkas lama. Hasil di repo: **874 lulus, 0 gagal**.
-- [ ] **2. `decisions.md` K-M5-30..K-M5-38 dan `plan.md`** (riwayat revisi, bagian 3.1, 5.2, 6).
-- [ ] **3. Dokumen kecil review-g2 4.4** (`interfaces.md` 31 pemeriksaan, alasan DEV-37).
+  dengan cek sha256 berkas lama. Hasil di repo: **874 lulus, 0 gagal**. Koreksi: pesan commit `753026a` menyebut "76
+  path" dan "43 path"; hitungan dari keluaran uji adalah 70 kasus diterima dan 41 penolakan per agen (ditambah 20
+  penolakan silang antar-agen, `owners.tsv`, dan handoff).
+- [x] **2. `decisions.md` K-M5-30..K-M5-38 dan `plan.md`** (commit yang sama dengan butir ini). `decisions.md`: bagian
+  baru "Keputusan ORCH sesudah review G2 (15 Des 2026 malam)" (tabel K-M5-30..K-M5-38 dengan rujukan `review-g2.md`
+  bagian 4.1-4.5, butir 4.5 nomor 1-14 terjawab, butir 14 dicatat selesai oleh orchestrator), baris DEV-55, DEV-56,
+  DEV-57, dan DEV-45 (diperluas) di "Alokasi deviasi", serta empat entri "Perubahan keputusan" (K-M5-30 komposisi
+  gelombang 3, K-M5-33 memperhalus K-M5-6, K-M5-35 nama spec S20, alokasi DEV-55..57). `plan.md`: entri "Riwayat
+  revisi" 15 Des 2026 malam (K-M5-30..38); bagian 3.1 gelombang 3 = S16–S21 ditambah G2-fix, G2-fix-b, G2-fix-c,
+  maksimal 6 agen serentak di workflow; rincian S20 butir "Spec", bagian 5.2 dan 5.3 memakai
+  `desk-jobs-scheduler.spec.ts`; bagian 6 baris DEV-55 (G2-fix), DEV-56 (G2-fix-c, bila dipakai), DEV-57 (G2-fix-b,
+  cadangan). Isi teks keputusan dirapikan dari prompt orchestrator tanpa mengubah maknanya.
+- [x] **3. Dokumen kecil review-g2 4.4** (commit yang sama): `interfaces.md:453` "30 pemeriksaan" menjadi 31 (cocok
+  `crates/karat-doc/src/doctype_validate.rs:validate_fields`, M5-D22 d); alasan DEV-37 diperhalus (judul eksplisit
+  snapshot 5xx memuat `str(exception)`, jadi galat sejenis dengan pesan berbeda masuk kelompok "Show Similar Errors"
+  terpisah), di-commit lewat `--patch` hanya hunk itu.
 - [ ] **4. Baris workflow** (`wf_fdc86ea9-766` selesai, `wf_a27a395f-ba5`, `workflows.tsv`, bagian 7).
 - [ ] **5. Kesehatan.**

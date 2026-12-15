@@ -450,7 +450,7 @@ pub async fn sql_ddl(ctx: &mut Ctx, sql: &str) -> FrappeResult<()>;   // commit,
 pub async fn updatedb(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()>; // `mariadb/database.py:updatedb`
 // S13: crates/karat-doc/src/doctype_validate.rs
 pub async fn validate_fields_for_doctype(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()>;
-                                                           // `doctype.py:validate_fields_for_doctype` (30 pemeriksaan)
+                                                           // `doctype.py:validate_fields_for_doctype` (31 pemeriksaan)
 ```
 
 Catatan HEAD (S12, dicocokkan G2): `get_definition` tidak meresolusi Link ke DocType UUID karena `karat-db` tanpa meta
