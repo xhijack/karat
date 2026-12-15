@@ -255,6 +255,7 @@ G1-fix	crates/karat-auth/src/user.rs	hunk: find_by_credentials strip()/lower() P
 G1-fix	crates/karat-auth/tests/auth_db.rs	hunk: uji find_by_credentials (review-g1 bagian 4.4)
 G1-fix	THIRD_PARTY_NOTICES.md	hunk: bagian zxcvbn-python dan tabel Unicode CPython karat-zxcvbn (K-M5-18, K-M5-27); hunk filelock: G1-fix-b
 G1-fix	docs/m5/handoff-g1fix.md
+G1-fix	Cargo.lock	hunk: daftar dependency paket karat-zxcvbn (karat-core, crate workspace, tanpa crate baru; G1D-3 satu implementasi repr float); ditambah G1-fix dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S10/S11)
 
 # --- G1-fix-b: harness, registri, port kecil (K-M5-21; K-M5-8, K-M5-17, K-M5-19, K-M5-26, K-M5-28; review-g1 G1A-1, G1A-2, G1B-1, G1C-2, G1C-3, G1D-5, G1E-2, G1E-3, bagian 4.4) ---
 G1-fix-b	crates/karat-http/src/registry.rs	hunk: Atom::Tuple (K-M5-8)
