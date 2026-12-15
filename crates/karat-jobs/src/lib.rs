@@ -11,6 +11,7 @@
 pub mod cron;
 pub mod execute;
 pub mod inline;
+pub mod manifest;
 pub mod queue;
 pub mod sjt;
 pub mod testing;

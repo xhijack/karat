@@ -13,7 +13,8 @@ uji hitam acceptance 3 `crates/karat-cli/tests/scheduler_two_procs.rs`, `dev_smo
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
+| Kerangka handoff | selesai | a0c520f |
+| Manifest `scheduler_events` (`karat-jobs/src/manifest.rs`): 42 method, status Ported/NoOpGuarded/Unported/Permanen, WARN sekali per proses, handler NoOp terjaga (`monitor.flush`, `send_queued_events`, `update_link_count`, `check_for_update`), handler D-4 Unported (`register_unported`), `has_app_update_notifications` (SISMEMBER) | selesai (registrasi di `karat_cli::registry` menyusul bersama perintah CLI) | (commit ini) |
 
 ## 1. Antarmuka nyata
 
