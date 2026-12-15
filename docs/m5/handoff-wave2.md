@@ -37,10 +37,10 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
 | Karat saja (di luar kebutuhan kunci): kerangka berjalan acceptance 4b dan 2a, spec @M5 `TARGET=karat --repeat-each=3` | 19.03 | 19.05 | spec sementara `e2e/tests/g2-skeleton.spec.ts` (tidak di-commit, dihapus sesudah run) lewat konfigurasi Playwright scratch (proyek `g2-skeleton`, `g2-m5`), Karat pribadi 19520 `karat_m5g2` + worker: run pertama 4b gagal karena selektor spec (checkbox ganda di dialog), sesudah diperbaiki **2/2 lulus**, lalu `--repeat-each=3` kerangka + `desk-password.spec.ts` + `error-log.spec.ts`: **12/12 lulus** (1,0 menit), 0 baris `Karat M1:` di log serve/worker |
 | W4 Oracle vs Karat penuh `--milestone M4 --repeat 3 --property 1000` (O4, gerbang flake; memuat daftar oracle vs Karat gelombang 2 dan skenario yang dimigrasi ke worker) | 19.05 | 19.47 | `DIFFTEST_RESTORE=all scripts/difftest.sh --milestone M4 --repeat 3 --property 1000` (O4 bawaan, worker Karat menyala, MyISAM `gate` bawaan S9): **rc 0**, 2.504 dtk. 596 skenario x 3 = 1.788: 1.767 lulus, **0 gagal bergerbang**, 21 gagal di atas gerbang (7 skenario M5 yang sama di ketiga putaran, bagian 3); langkah 18.228 PASS, 90 FAIL, 189 DEV. Daftar langkah FAIL dan DEV per putaran identik (30 FAIL dan 63 DEV per putaran, `diff` kosong), semua skenario lain lulus 3/3; property 3 x 1000 kasus lulus (seed `6b61726174`, tidak sah 13 identik). H5: 12 baris D-4 di 6 skenario M5 (laporan); 5xx khusus Karat 0, 501 Karat 12 (semua M5), tiruan oracle 565. MyISAM: 0 selisih. `sisi A/B (O4): serentak, 20907 langkah serentak`. Tunggu job 1.059 kali 451,6 dtk (522 memo O3); `oracle_jobs_idle` 0 (kelas antrean OE S3b tidak muncul di oracle hidup) |
 | W5 Realtime di bawah O4 vs berurutan (permintaan handoff-s03b bagian 5 butir 1): 20 skenario ber-langkah `realtime` (5 S3b, `desk/realtime/*`, `write/bulk/submit_cancel`/`submit_error_log`, `write/linked/cancel_all_*`) `--repeat 3` dengan `DIFFTEST_SERIAL_SIDES=1`; pembanding O4 = W4 | 19.48 | 19.59 | `DIFFTEST_RESTORE=all DIFFTEST_SERIAL_SIDES=1 scripts/difftest.sh --milestone M4 --repeat 3 --only-exact <20>`: **60/60 lulus**, 612 PASS, 0 FAIL, 0 DEV, 0 D-4, 0 5xx khusus Karat, 684 dtk (`sisi A/B (O4): berurutan`). Di W4 (O4, suite penuh berjalan) ke-20 skenario yang sama juga 60/60 lulus dengan langkah identik. Badan skenario per putaran: O4 127,5 dtk vs berurutan 226,0 dtk (-44%; `desk/realtime` 80 vs 146 dtk). Stabil = status dan langkah sama di ketiga putaran dan kedua mode; jalan kembali `DIFFTEST_SERIAL_SIDES=1` tidak diperlukan (handoff-s03b 5 butir 4) |
-| W5b Review G1 D1: property password seed BARU (baca saja) | 20.00 | 20.03 | `scripts/difftest.sh --property-password 600 --seed fb3bdc54e8` (seed baru G2): **600/600 lulus**, 11 kategori termasuk `unicode` 54/54 dan `user` 54/54, 52 dtk; ulang seed review G1 yang dulu gagal (sesudah G1-fix `shortest_digits`): `d14e5eed01` 300/300 dan `7e57c0de42` 600/600 lulus |
-| W6 Playwright oracle: spec `@M5` (`desk-password`, `error-log`) dan kerangka 4b/2a `--repeat-each=3` | 20.06 | 20.08 | `CI=1 res-lock run playwright -- scripts/e2e-oracle-local.sh -c <scratch pw-g2.config.ts> --project=g2-m5 --project=g2-skeleton --repeat-each=3`: **12/12 lulus** (1,1 menit; `desk-password` 3, `error-log` 3, kerangka 4b 3 dan 2a 3). Penjaga counter globalSetup menolak run (rc 1) dengan satu selisih yang diharapkan: `rows Custom DocPerm` 2 -> 7, karena langkah 2a menjalankan `permissions.py:add_permission` -> `setup_custom_perms(KT Simple)` (salin DocPerm standar ke Custom DocPerm) plus aturan KT Manager; tidak ada counter `tabSeries`/DNR/sequence yang bergeser. Oracle dipulihkan di W7 dan `ci.sh full`. Karat (kerangka versi akhir, dokumen `e2e-`): `--repeat-each=3` 6/6 lulus, 0 baris `Karat M1:` |
-| W7 Rekaman method oracle v5 (`e2e/tests/data/oracle-methods.json`, pola G4 `3995bc7`) dari run berpemulihan | 20.09 | 20.15 | pembukaan: `restore_oracle` 1,5 dtk (cepat), `verify-v5` 0, counter 94 entri sama, berkas cocok, `verify-only` sama, `tabSessions` 0; lalu `E2E_RECORD_METHODS=... TARGET=oracle CI=1 E2E_SUBMITTABLE="KT Submittable" npx playwright test --project=www --project=desk --grep @M4 --repeat-each=3`: **33/33 lulus** (3,8 menit), 656 rekaman; `aggregate-methods.mjs`: **30 method** (sebelumnya 29): baru `run_doc_method` POST `user_limited` dari `desk-attach.spec.ts` (tombol Optimize, G4-fix `2a2392c`); `user_settings.save` kali ini tanpa `www-user-limited.spec.ts` (simpan ber-debounce). `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test oracle_methods` 4/4. Spec kerangka sementara dihapus sesudahnya |
-| W8 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD kode akhir | 20.18 | | berjalan |
+| W5b Review G1 D1: property password seed BARU (baca saja) | 19.59 | 20.02 | `scripts/difftest.sh --property-password 600 --seed fb3bdc54e8` (seed baru G2): **600/600 lulus**, 11 kategori termasuk `unicode` 54/54 dan `user` 54/54, 52 dtk; ulang seed review G1 yang dulu gagal (sesudah G1-fix `shortest_digits`): `d14e5eed01` 300/300 dan `7e57c0de42` 600/600 lulus |
+| W6 Playwright oracle: spec `@M5` (`desk-password`, `error-log`) dan kerangka 4b/2a `--repeat-each=3` | 20.02 | 20.04 | `CI=1 res-lock run playwright -- scripts/e2e-oracle-local.sh -c <scratch pw-g2.config.ts> --project=g2-m5 --project=g2-skeleton --repeat-each=3`: **12/12 lulus** (1,1 menit; `desk-password` 3, `error-log` 3, kerangka 4b 3 dan 2a 3). Penjaga counter globalSetup menolak run (rc 1) dengan satu selisih yang diharapkan: `rows Custom DocPerm` 2 -> 7, karena langkah 2a menjalankan `permissions.py:add_permission` -> `setup_custom_perms(KT Simple)` (salin DocPerm standar ke Custom DocPerm) plus aturan KT Manager; tidak ada counter `tabSeries`/DNR/sequence yang bergeser. Oracle dipulihkan di W7 dan `ci.sh full`. Karat (kerangka versi akhir, dokumen `e2e-`): `--repeat-each=3` 6/6 lulus, 0 baris `Karat M1:` |
+| W7 Rekaman method oracle v5 (`e2e/tests/data/oracle-methods.json`, pola G4 `3995bc7`) dari run berpemulihan | 20.04 | 20.08 | pembukaan: `restore_oracle` 1,5 dtk (cepat), `verify-v5` 0, counter 94 entri sama, berkas cocok, `verify-only` sama, `tabSessions` 0; lalu `E2E_RECORD_METHODS=... TARGET=oracle CI=1 E2E_SUBMITTABLE="KT Submittable" npx playwright test --project=www --project=desk --grep @M4 --repeat-each=3`: **33/33 lulus** (3,8 menit), 656 rekaman; `aggregate-methods.mjs`: **30 method** (sebelumnya 29): baru `run_doc_method` POST `user_limited` dari `desk-attach.spec.ts` (tombol Optimize, G4-fix `2a2392c`); `user_settings.save` kali ini tanpa `www-user-limited.spec.ts` (simpan ber-debounce). `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test oracle_methods` 4/4. Spec kerangka sementara dihapus sesudahnya |
+| W8 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD kode akhir | 20.09 | | berjalan: run `20261215T130939Z`, HEAD `6e2d6c3` (kode akhir `756550f`) |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -55,6 +55,66 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
   diperbaiki `d2446cc`/`f66dcc9`.
 - `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh`: `target/` 8,3 GB tetap (sudah kecil); `df -h /` 10 GB bebas
   (90%), `/home` 87 GB bebas.
+
+## 3. Hasil skenario di jendela `G2-wave2`
+
+Semua run di jendela memakai Karat pribadi 19520 (`karat_m5g2`, worker `karat worker` menyala, `KARAT_JOBS_BACKEND`
+redis) dan oracle hidup (worker container `queue`) di kedua sisi; pemulihan cepat `restore_oracle` 1,4-1,6 dtk.
+
+**Skenario `reset`/`ddl: true` gelombang 2 (S9, S10, S11, S14, S15, G1-fix-b) dan seluruh skenario `milestone: M5`
+(64).** Self-check oracle `--repeat 3` berpemulihan (W3): 191/192, satu-satunya gagal adalah urutan baris
+`get_permissions` S15 (diperbaiki `5090466`, `--repeat 5` 5/5). Oracle vs Karat `--repeat 3` (W4): 57 skenario lulus
+3/3, 7 gagal 3/3 dengan langkah identik di ketiga putaran:
+
+| Skenario | Isolasi | Sebab (pemilik) |
+| --- | --- | --- |
+| `write/harness/ddl_index`, `ddl_modify`, `ddl_reset` | reset, `ddl: true` | D-4 501 simpan Property Setter/Custom Field (S16, sama dengan G1) |
+| `read/perm/website_shared` langkah 2 | shared | D-4 501 `getdoc` User lewat share (controller User S17) |
+| `read/filter_shape/between_non_ascii` | shared | D-4 501 `getdate` dateutil (S23) |
+| `write/naming/review_dnr_sanitize_column_upper` | reset | D-4 501 `sanitize_column` sqlparse S-META-09 (S23) |
+| `write/jobs/scheduled_job_type_stop` langkah 7-10 dan dbdiff | reset | paritas: oracle gagal serialisasi respons dan menahan kunci baris (bagian 9 butir 5; pemilik S11) |
+
+Skenario reset gelombang 2 yang lulus oracle vs Karat 3/3 antara lain: S9 `write/global_search/sync`,
+`write/jobs/error_log_clear`, `write/file/settings_reset`; S10 `write/bulk/submit_missing_doc_error_log`,
+`write/harness/settle_job_karat`; S11 `write/jobs/execute_event`, `write/jobs/skip_next_execution`,
+`desk/jobs_scheduled_job_type_form`; S14 `write/www/login_footer_topbar` dan seluruh `write/timeline/*`; S15
+`write/perm_manager/add_update_remove`, `custom_docperm_set_value`; G1-fix-b `write/file/remove_attach_non_str`;
+G1 `write/auth/login_fail_cold_cache`; S8 `write/auth/login_lockout`, `send_login_link_rate`.
+
+**`execute_event` dan `sync_global_search` dengan worker di kedua sisi** (pembanding efek job acceptance 3):
+`write/jobs/execute_event` (S11; `scheduled_job_type.py:execute_event` untuk `sync_global_search` mengantre job
+lalu `db_check` ber-`settle` menunggu worker kedua sisi) dan `write/global_search/sync` (S9; `sync_global_search`
+lewat antrean, tabel MyISAM `__global_search` dibandingkan di mode `gate`) lulus self-check 3/3 dan oracle vs Karat
+3/3; MyISAM 0 selisih di W4 (mode bergerbang sejak S9).
+
+**Verifikasi tulis temuan review G1** (bagian 8): skenario tulis yang ditambah atau diubah untuk temuan G1 lulus oracle
+vs Karat 3/3: `write/auth/login_fail_cold_cache` (G1), `write/file/remove_attach_non_str` (G1-fix-b),
+`read/perm/mask_filter` (G1-fix), `read/misc/country_timezone_info` (G1-fix-b), `write/delete/non_str_name` (DEV-46),
+`read/misc/get_open_count` (DEV-46 diperluas), `read/fixture/v5_getdoc`; property password seed baru 600/600 (D1, W5b).
+
+**Skenario M3/M4 yang dimigrasi ke worker** (S10, M5-D9 a: `delete_dynamic_links`, `delete_bulk`, `_bulk_action`,
+`update_last_synced_on`, `is_job_enqueued` boot): di W4 (`--repeat 3`, O4) semua lulus 3/3 dengan langkah identik:
+`write/delete/*` 13 skenario, `write/bulk/*` 5, `write/linked/*` 5, `desk/realtime/delete_items_progress`,
+`write/desk/workspace_widgets_admin`, `write/harness/settle_job` dan `settle_job_karat`, `desk/boot_*` 5. Tunggu job
+1.059 kali (451,6 dtk, 522 dari memo idle O3); kelas `oracle_jobs_idle` OE (handoff-s03b 5 butir 5) tidak muncul.
+
+**O4 (S3b)**: suite penuh `--repeat 3` dengan sisi serentak (W4, 20.907 langkah serentak) tanpa beda antarputaran;
+20 skenario ber-langkah `realtime` (termasuk lima S3b yang tidak bisa diuji di OE) lulus 3/3 di O4 (W4) dan 3/3
+berurutan (W5) dengan langkah identik. Jalan kembali `DIFFTEST_SERIAL_SIDES=1` tidak diperlukan. Angka waktu di
+bagian 6.
+
+**Kerangka berjalan (mode laporan)**: acceptance 4 langkah b (assign lewat sidebar form: `.add-assignment-btn` ->
+dialog "Add to ToDo" -> "Assign to me" -> avatar di `.assignments` dan linimasa "self assigned this task";
+upstream `public/js/frappe/form/sidebar/assign_to.js`, `desk/doctype/todo/todo.py:ToDo.validate`) dan acceptance 2
+langkah a (Permission Manager `/desk/permission-manager/KT Simple` -> "Add A New Rule" -> role `KT Manager` -> baris
+tabel; upstream `core/page/permission_manager/permission_manager.js`, `permissions.py:add_permission`).
+`TARGET=karat`: 2/2 lalu `--repeat-each=3` 6/6 lulus (versi akhir), 0 baris `Karat M1:`; `TARGET=oracle` (W6)
+`--repeat-each=3` 6/6 lulus. Spec sementara tidak di-commit; spec resmi milik S19 (`desk-timeline`) dan S18
+(`desk-user-role`). Spec `@M5` yang ada (`desk-password.spec.ts`, `error-log.spec.ts`) `--repeat-each=3`: Karat 6/6,
+oracle 6/6.
+
+**W4 MyISAM**: `DIFFTEST_MYISAM` bawaan `gate` sejak S9 (`MyisamMode::Gate`); W4 dan `ci.sh full` bergerbang dengan 0
+selisih tabel non-transaksional (baris laporan tetap bertuliskan "tidak bergerbang", bagian 9 butir 6).
 
 ## 4. Perbaikan integrasi G2
 
@@ -182,3 +242,46 @@ H: ORCH membawa U3 (jadwal ulang S23) ke user (K-M5-1, plan bagian 8; sama denga
    dua kali tunggu kunci 50 dtk (bukan pencarian croniter).
 6. **Kosmetik harness**: baris `difftest:myisam laporan ... (tidak bergerbang)` tetap dicetak dengan hitungan 0 walau
    mode W4 kini bergerbang (`MyisamMode::Gate` bawaan sejak S9); teksnya bisa menyebut mode (pemilik `main.rs`).
+
+## 10. Catatan untuk gelombang 3
+
+1. **Skenario M5 yang masih gagal oracle vs Karat (bergerbang mulai gerbang M5)**, semuanya D-4 501 milik tahap
+   gelombang 3/4 kecuali satu (bagian 3 W4): `write/harness/ddl_index`, `ddl_modify`, `ddl_reset` (simpan Property
+   Setter/Custom Field, S16); `read/perm/website_shared` langkah 2 (`getdoc` User lewat share, controller User S17);
+   `read/filter_shape/between_non_ascii` (`getdate` dateutil, S23) dan `write/naming/review_dnr_sanitize_column_upper`
+   (`sanitize_column` sqlparse S-META-09, S23); serta `write/jobs/scheduled_job_type_stop` (S11, paritas, bagian 9
+   butir 5). Sisa 57 skenario M5 lulus oracle vs Karat di ketiga putaran W4.
+2. **Pola urutan Permission Manager**: `get_permissions` tanpa role memakai `order_by="permlevel"`, jadi baris
+   Custom DocPerm baru (nama hash) dengan permlevel sama berurutan acak di oracle. Skenario S16/S17/S18 yang menambah
+   lebih dari satu baris pada permlevel yang sama memakai `unordered: ["body.message", ...]` (pola `5090466`);
+   urutan baris snapshot tetap deterministik.
+3. **Spec `@M5` di luar proyek Playwright**: `e2e/tests/error-log.spec.ts` (S9) tidak cocok dengan proyek mana pun di
+   `e2e/playwright.config.ts` (`desk-*.spec.ts`, `www-*.spec.ts`), jadi tidak dijalankan `ci.sh`; G2 menjalankannya
+   lewat konfigurasi scratch (bagian 3). Penambahan proyek tetap milik S24 (permintaan handoff-s09). Spec acceptance
+   baru gelombang 3 sebaiknya bernama `desk-*.spec.ts` supaya langsung masuk proyek `desk`.
+4. **Kerangka berjalan acceptance 4b dan 2a** (bagian 3, spec sementara G2 yang tidak di-commit): di Karat, sidebar
+   form `.add-assignment-btn` -> dialog "Add to ToDo" -> "Assign to me" menghasilkan avatar di `.assignments` dan
+   baris linimasa "self assigned this task"; Permission Manager `/desk/permission-manager/KT Simple` -> "Add A New
+   Rule" -> role `KT Manager` -> baris tabel baru. Langkah ini bisa langsung dipakai S19 (`desk-timeline-*`) dan
+   S18 (`desk-user-role`/Permission Manager); pembersihan memakai dokumen `e2e-` dan `remove` Custom DocPerm.
+5. **Realtime terhadap OE**: sampai runner membaca `DIFFTEST_ORACLE_SOCKETIO` (bagian 9 butir 2), langkah realtime
+   tahap gelombang 3 (S19 mention/notifikasi, S20 Submission Queue) hanya bisa dibandingkan terhadap oracle hidup di
+   jendela gerbang G3.
+6. **Penjaga oracle hidup**: `scheduled_job_type_stop` di oracle hidup meninggalkan transaksi tertahan sampai koneksi
+   worker gunicorn itu dipakai lagi (bagian 9 butir 5). Skenario lain yang menyentuh properti Scheduled Job Type
+   dengan cron tanpa tanggal berikut akan menahan kunci yang sama; jangan menambahnya sebelum pemilik S11 memutuskan.
+
+## 11. Lingkungan dan pembersihan
+
+- Jendela `G2-wave2` dibuka 18.44 (pid penahan 1000340, token di scratch `m5-g2/window.env`); `.dirty` ditulis saat
+  buka (`prev=` kosong). Semua tulis oracle (W1-W8) terjadi di dalam jendela dan diakhiri `ci.sh oracle-final`.
+- Karat G2 hanya di 19520 (`karat_m5g2`, `var/sites-karat_m5g2`), lewat `scripts/difftest.sh` (proses dimatikan
+  skrip) dan skrip Playwright scratch `m5-g2/karat-pw.sh` (serve + worker, dimatikan `trap`). Port 19525 dan OE
+  19792/19892/19992 tidak dipakai; tidak ada container `karat-m5-*` yang dibuat G2; slot `res-lock` hanya
+  `playwright` lewat `res-lock run` (dilepas otomatis).
+- Redis oracle hanya disentuh `restore_oracle` (FLUSHALL redis-cache di jendela). Redis Karat hanya prefix
+  `karat_m5g2|*` dan, di langkah 0, 24 kunci bocor uji DB S11 (`karat_test_s11mm_*`/`karat_test_s11sjt_*`).
+- Spec sementara `e2e/tests/g2-skeleton.spec.ts` dan konfigurasi Playwright scratch tidak pernah di-commit; spec
+  dihapus sebelum `ci.sh full`.
+- Scratch G2 (`/tmp/claude-1001/s/655688306844/scratchpad/m5-g2/`) hanya log, pesan commit, skrip kecil, rekaman
+  method, dan konfigurasi Playwright; tanpa rahasia dan tanpa salinan biner.
