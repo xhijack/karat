@@ -18,9 +18,10 @@ Customize Form; `interfaces.md` bagian 10), S12 (`validate_column_name` versi Un
 | Kerangka: signature `karat_doc::doctype_validate::validate_fields_for_doctype` (badan sementara D-4 tanpa pemakai, diganti di commit S13 berikutnya), baris `mod`, handoff | selesai | `5019818` |
 | Predikat Unicode CPython: generator `oracle/scripts/gen_unicode_tables.py` (container sandbox `--network none`, Python 3.14.8, Unicode 16.0.0), tabel `crates/karat-core/data/unicode_tables.rs` (rentang ALPHA 677, DECIMAL 71, DIGIT 90, NUMERIC 226; digest sha256 per predikat dihitung CPython per code point, `\w` lewat `re.fullmatch`), `karat_core::pystr::{py_isalpha, py_isdecimal, py_isdigit, py_isnumeric, py_isalnum, py_word_char, py_str_isalpha, py_str_isdigit, py_str_isalnum, PY_VERSION, PY_UNIDATA_VERSION}`; uji `tabel_unicode_sama_dengan_cpython` (0x110000 code point x 6 predikat sama dengan digest CPython; mutasi satu rentang `(0x41, 0x5A)` -> `(0x41, 0x59)` membuatnya gagal) dan `predikat_unicode_beda_dari_rust`; pembangkitan ulang identik byte demi byte | selesai | `f4c3139` |
 | Manifest `dir()` per controller: `oracle/scripts/gen_core_controllers.py` diperluas (kunci `dir_base` Document lengkap 9 property + 183 callable dan delta NestedSet; per DocType `dir_delta`, `dir_init_attrs`, `dir_error`) dan kini dijalankan di container sandbox `--network none` (meng-import modul controller tanpa DB); `crates/karat-doc/data/core_controllers.v16.63.1.json` dibangkitkan ulang (kunci lama per DocType identik dengan manifest sebelumnya; 1 `dir_error`: Connected App `import: RuntimeError`); `tests/core_controllers.rs` 12 lulus | selesai | `2252879` |
-| Manifest `dir()` lengkap: `gen_core_controllers.py` mengisi `frappe.local.conf` kosong sebelum meng-import modul controller (Connected App membaca `frappe.conf.developer_mode` saat di-import, `integrations/doctype/connected_app/connected_app.py`); manifest dibangkitkan ulang (beda hanya Connected App: `dir_error` `import: RuntimeError` -> null, `dir_delta` 10 callable), kini 0 `dir_error`; `tests/core_controllers.rs` 12 lulus, `karat-doc --lib` 272 lulus | selesai | (commit ini) |
-| `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | sebagian (uji DB dan verifikasi OE menyusul) | `1143416` |
-| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | draf (hasil OE menyusul) | (commit ini) |
+| Manifest `dir()` lengkap: `gen_core_controllers.py` mengisi `frappe.local.conf` kosong sebelum meng-import modul controller (Connected App membaca `frappe.conf.developer_mode` saat di-import, `integrations/doctype/connected_app/connected_app.py`); manifest dibangkitkan ulang (beda hanya Connected App: `dir_error` `import: RuntimeError` -> null, `dir_delta` 10 callable), kini 0 `dir_error`; `tests/core_controllers.rs` 12 lulus, `karat-doc --lib` 272 lulus | selesai | `c9968f3` |
+| `doctype_validate.rs`: 31 pemeriksaan `validate_fields` yang dipanggil upstream (`check_width`/`check_precision` tidak pernah dipanggil, tidak di-port) dalam urutan dan mutasi upstream, `validate_links_table_fieldnames`, `validate_fields_for_doctype`, `validate_series` (+ `validate_empty_name`), `validate_autoincrement_autoname`, `validate_decimal_length`, `check_email_append_to`, `get_fields_not_allowed_in_list_view`, `check_fieldname_conflicts` (manifest `dir()`); delapan kelas exception `doctype.py` di `ExcType` (baris owners `65a073a`); uji murni per pemeriksaan (pesan, kelas, judul persis) 28 lulus | selesai (uji DB vs oracle: baris berikut) | `1143416` |
+| Uji DB vs oracle (OE): `kasus_sama_dengan_oracle_db` (116 kasus `CASES`: 72 mutasi meta/field/links untuk `validate_links_table_fieldnames` + `validate_fields`, 10 `validate_series`, 7 `validate_autoincrement_autoname` (2 lewat dokumen Customize Form), 19 `check_fieldname_conflicts` termasuk Connected App, 3 `validate_decimal_length`, 5 `check_email_append_to`; hasil oracle: 41 lulus, 47 `ValidationError`, 10 `InvalidFieldNameError`, 18 kelas lain termasuk `IndexError`/`TypeError`/`AttributeError` Python) dan `semua_doctype_sama_dengan_oracle_db` (`validate_fields_for_doctype` atas 383 DocType snapshot v5; di oracle hanya Automation Action memberi toast `Invalid Data Field`, Data Import Value Mapping `HiddenAndMandatoryWithoutDefaultError`, Flow Provider `NonUniqueError`); kelas, `str(e)`, dan `message_log` sama persis dengan konstanta `ORACLE` (keluaran OE 15 Des 13.20-13.30 WIB, frappe 16.63.1, dua run identik); mutasi satu pesan dan satu nama DocType di `ORACLE` membuat kedua uji gagal | selesai | (commit ini) |
+| Handoff bagian Antarmuka nyata, Cara uji, Skenario, Registri, Notice, Upstream map, Beda kecil, Ukuran, Lingkungan | draf; hasil OE dan cara uji final di commit uji DB | `6abe36a`, `ab79de1`, (commit ini) |
 
 ## Permintaan ke tahap lain, ORCH, dan G2
 
@@ -87,58 +88,137 @@ PY_UNIDATA_VERSION}`.
 ## 2. Cara uji
 
 ```text
-cargo test -p karat-doc --lib doctype_validate                 # 28 uji murni per pemeriksaan (pesan, kelas, judul)
+cargo test -p karat-doc --lib doctype_validate      # 28 uji murni per pemeriksaan + 2 uji DB (dilewati tanpa DB)
 KARAT_DB=karat_m5s13 KARAT_SITES_DIR=var/sites-karat_m5s13 scripts/karat-env.sh
-KARAT_TEST_SITES=$PWD/var/sites-karat_m5s13 cargo test -p karat-doc --lib doctype_validate   # + uji DB vs oracle
-cargo test -p karat-core --lib pystr                           # tabel Unicode = digest CPython
-cargo test -p karat-doc --test core_controllers                # manifest dir()
+KARAT_TEST_SITES=$PWD/var/sites-karat_m5s13 cargo test -p karat-doc --lib doctype_validate   # 30, uji DB vs oracle
+cargo test -p karat-core --lib pystr                # tabel Unicode = digest CPython
+cargo test -p karat-doc --test core_controllers     # manifest dir()
 ```
 
-Uji DB `kasus_sama_dengan_oracle_db` menjalankan kasus `CASES` (blok `// CASES-BEGIN` .. `// CASES-END` di modul uji)
-dan membandingkan kelas exception, `str(e)`, dan entri `message_log` (tanpa `__frappe_exc_id`) dengan `ORACLE`;
-`semua_doctype_sama_dengan_oracle_db` menjalankan `validate_fields_for_doctype` untuk semua DocType snapshot. Hanya
-baca (rollback; meta yang dimutasi berupa salinan, tidak masuk cache: aturan A9). `S13_DUMP=1` mencetak hasil Karat.
+Uji DB `kasus_sama_dengan_oracle_db` menjalankan 116 kasus `CASES` (blok `// CASES-BEGIN` .. `// CASES-END` di modul
+uji; jenis `fields` bawaan, `series`, `autoinc`, `autoinc_cf`, `conflict`, `decimal`, `email`) dan membandingkan kelas
+exception, `str(e)`, entri `message_log` (tanpa `__frappe_exc_id`), dan nilai kembali
+`validate_autoincrement_autoname` dengan konstanta `ORACLE`; `semua_doctype_sama_dengan_oracle_db` menjalankan
+`validate_fields_for_doctype` untuk 383 DocType snapshot v5 dan membandingkan DocType yang gagal atau memberi pesan.
+Hanya baca: rollback sesudah tiap kasus; meta yang dimutasi berupa salinan dan tidak masuk cache, cache meta L1 hanya
+diisi meta DB yang sudah commit, tidak ada tulisan Redis (aturan A9). `S13_DUMP=1` mencetak hasil Karat (JSON). Di CI
+(`karat_citest`, snapshot v5 yang sama) kedua uji ikut berjalan lewat `KARAT_TEST_SITES`.
 
-`ORACLE` dibangkitkan di OE (prosedur `handoff-s02.md` "Prosedur OE terbukti"): kasus disisipkan ke skrip berikut,
-lalu `scripts/oracle-sandbox.sh exec env/bin/python -I - < skrip > hasil.json` dengan env OE S13
-(`SANDBOX_STAGE=s13 SANDBOX_DB=karat_m5s13_oe SANDBOX_HTTP_PORT=19713 SANDBOX_REDIS_PORT=19813`). Skrip (Python bench
-oracle):
+`ORACLE` dibangkitkan di OE (prosedur `handoff-s02.md` "Prosedur OE terbukti"; terakhir 15 Des 13.19-13.30 WIB, `serve`
+55 detik, skrip 2 menit 26 detik, dua run identik). Langkah:
+
+1. `export SANDBOX_STAGE=s13 SANDBOX_DB=karat_m5s13_oe SANDBOX_HTTP_PORT=19713 SANDBOX_REDIS_PORT=19813
+   SANDBOX_SOCKETIO_PORT=19913; scripts/oracle-sandbox.sh serve > <scratch>/oe.env` (slot `oe`).
+2. Isi blok `CASES` (teks di antara `r#"` dan `"#;`) menggantikan `__CASES__` di skrip di bawah.
+3. `scripts/oracle-sandbox.sh exec env/bin/python -I - < skrip > hasil.json` (cwd `frappe-bench`, bukan `sites`;
+   `heartbeat` tiap <= 5 menit).
+4. Sisipkan `hasil.json` ke `const ORACLE` (satu kasus per baris, urutan `CASES`; `all_doctypes` urut nama), lalu
+   `scripts/oracle-sandbox.sh down --drop`.
+
+Skrip (Python bench oracle):
 
 ```python
-import json, sys
+"""Verifikasi oracle doctype_validate (S13): kasus tersisip, lalu semua DocType tanpa mutasi. Hanya baca (rollback)."""
+import json
+import sys
+
 import frappe
-OUT = sys.stdout; sys.stdout = sys.stderr
-frappe.init(site="oracle.localhost", sites_path="sites"); frappe.connect(); frappe.set_user("Administrator")
-from frappe.core.doctype.doctype.doctype import (validate_fields, validate_fields_for_doctype,
-    validate_links_table_fieldnames)
+
+OUT = sys.stdout
+sys.stdout = sys.stderr
+frappe.init(site="oracle.localhost", sites_path="sites")
+frappe.connect()
+frappe.set_user("Administrator")
+
+from frappe.core.doctype.doctype.doctype import (  # noqa: E402
+	check_email_append_to,
+	check_fieldname_conflicts,
+	validate_autoincrement_autoname,
+	validate_decimal_length,
+	validate_fields,
+	validate_fields_for_doctype,
+	validate_links_table_fieldnames,
+	validate_series,
+)
+
 LOG_KEYS = ("message", "as_table", "title", "indicator", "alert", "raise_exception")
+
+
 def outcome(fn):
-    frappe.local.message_log = []
-    try:
-        fn(); out = {"ok": True}
-    except Exception as e:
-        out = {"exc": type(e).__name__, "message": str(e)}
-    out["log"] = [{k: m.get(k) for k in LOG_KEYS if k in m} for m in frappe.local.message_log]
-    frappe.db.rollback(); frappe.clear_cache()
-    return out
-cases = json.loads(r"""<isi blok CASES>""")
-results = {}
-for c in cases:
-    def run(c=c):
-        meta = frappe.get_meta(c["dt"], cached=False)
-        for k, v in c.get("attrs", {}).items(): meta.set(k, v)
-        for fn, ch in c.get("fields", {}).items():
-            df = [d for d in meta.fields if d.fieldname == fn][0]
-            for k, v in ch.items(): df.set(k, v)
-        for link in c.get("links", []): meta.append("links", dict(link))
-        validate_links_table_fieldnames(meta); validate_fields(meta)
-    results[c["id"]] = outcome(run)
+	frappe.local.message_log = []
+	try:
+		ret = fn()
+		out = {"ok": True} if ret is None else {"ok": True, "ret": ret}
+	except Exception as e:
+		out = {"exc": type(e).__name__, "message": str(e)}
+	out["log"] = [{k: m.get(k) for k in LOG_KEYS if k in m} for m in frappe.local.message_log]
+	frappe.db.rollback()
+	frappe.clear_cache()
+	return out
+
+
+EMAIL_FIELDS = [
+	{"fieldname": "judul", "fieldtype": "Data"},
+	{"fieldname": "surel", "fieldtype": "Data", "options": "Email"},
+	{"fieldname": "angka", "fieldtype": "Int"},
+]
+
+
+def run(c):
+	kind = c.get("kind", "fields")
+	if kind == "fields":
+		meta = frappe.get_meta(c["dt"], cached=False)
+		for k, v in c.get("attrs", {}).items():
+			meta.set(k, v)
+		for fn, ch in c.get("fields", {}).items():
+			df = [d for d in meta.fields if d.fieldname == fn][0]
+			for k, v in ch.items():
+				df.set(k, v)
+		for link in c.get("links", []):
+			meta.append("links", dict(link))
+		validate_links_table_fieldnames(meta)
+		validate_fields(meta)
+		return None
+	if kind in ("series", "autoinc"):
+		doc = frappe.get_doc("DocType", c["dt"])
+		doc._doc_before_save = frappe.get_doc("DocType", c["dt"])
+		for k, v in c.get("set", {}).items():
+			doc.set(k, v)
+		if kind == "series":
+			validate_series(doc)
+			return None
+		return validate_autoincrement_autoname(doc)
+	if kind == "autoinc_cf":
+		doc = frappe.get_doc({"doctype": "Customize Form", **c["doc"]})
+		return validate_autoincrement_autoname(doc)
+	if kind == "conflict":
+		check_fieldname_conflicts(
+			frappe._dict(dt=c["dt"], fieldname=c["fieldname"], is_virtual=c.get("is_virtual", 0))
+		)
+		return None
+	if kind == "decimal":
+		old = c.get("old")
+		validate_decimal_length(frappe._dict(c["df"]), frappe._dict(old) if old else None)
+		return None
+	if kind == "email":
+		doc = frappe.get_doc({"doctype": "Customize Form", **c["doc"], "fields": [dict(f) for f in EMAIL_FIELDS]})
+		check_email_append_to(doc)
+		return None
+	raise ValueError(kind)
+
+
+cases = json.loads(r"""__CASES__""")
+results = {c["id"]: outcome(lambda c=c: run(c)) for c in cases}
+
 alldt = {}
 for (dt,) in frappe.db.sql("select name from tabDocType order by name"):
-    o = outcome(lambda dt=dt: validate_fields_for_doctype(dt))
-    if not o.get("ok") or o["log"]: alldt[dt] = o
-json.dump({"frappe": frappe.__version__, "cases": results, "all_doctypes": alldt}, OUT, indent=1,
-    ensure_ascii=False, default=str)
+	o = outcome(lambda dt=dt: validate_fields_for_doctype(dt))
+	if not o.get("ok") or o["log"]:
+		alldt[dt] = o
+
+json.dump({"frappe": frappe.__version__, "cases": results, "all_doctypes": alldt}, OUT, indent=1, ensure_ascii=False,
+	default=str)
+OUT.write("\n")
 ```
 
 ## 3. Skenario
@@ -207,12 +287,14 @@ tidak punya hunk berkas itu).
 6. **`validate_empty_name`** (M6) memakai manifest untuk `hasattr(controller, "autoname")`; DocType di luar manifest
    dianggap `Document` (tanpa `autoname`), termasuk DocType yang belum ada (upstream `ImportError` -> toast juga).
 7. **Teks `str(e)` `_test_connection_query`** mengikuti pesan mesin query Karat (FR-DB-4); diverifikasi OE untuk
-   kolom dan DocType tidak dikenal (bagian 2).
+   kolom dan DocType tidak dikenal (kasus `links_kolom_salah`, `links_doctype_salah`). Teks kolom tidak dikenal memuat
+   pesan MariaDB apa adanya (`(1054, "Unknown column 'kolom_tidak_ada' in 'WHERE'")`), jadi bergantung versi server
+   MariaDB; oracle dan Karat memakai server yang sama (127.0.0.1:3320).
 
 ## Ukuran dibanding plan bagian 8
 
-`doctype_validate.rs` sesudah `rustfmt`: produksi ±2.450 baris (±2.100 tanpa komentar/baris kosong), uji ±1.360
-baris; di atas plan (produksi 1.100-1.500, uji 750-950) karena pemeriksaan yang butuh DB/meta dipecah menjadi bagian
+`doctype_validate.rs` sesudah `rustfmt`: produksi 2.451 baris (2.100 tanpa komentar/baris kosong), uji 1.639
+baris (termasuk data `CASES` 119 baris dan `ORACLE` 123 baris); di atas plan (produksi 1.100-1.500, uji 750-950) karena pemeriksaan yang butuh DB/meta dipecah menjadi bagian
 murni dan bagian `Ctx` supaya pesan bisa diuji per pemeriksaan, trait `FieldsHost` untuk pemakaian ulang M6, parser
 bentuk `json.loads`, dan manifest `dir()` untuk `check_fieldname_conflicts`. Tambahan gelombang ini: `error.rs` 18
 baris, generator `gen_core_controllers.py` ±6 baris. Commit sebelumnya: `pystr.rs` predikat ±80 baris, tabel
@@ -227,4 +309,14 @@ terbangkit 229 baris, generator Unicode 99 baris.
   (`scripts/oracle-sandbox.sh`, slot `oe` res-lock).
 - OE: percobaan 1 `serve` (15 Des 08.54-09.09 WIB) kode 3, kedua slot dipegang `OE-s09` (sejak 08.51) dan `OE-s14`
   (sejak 08.24); percobaan 2 (09.12-09.27) kode 3, slot dipegang `OE-s09` dan `OE-g1` (sejak 09.22); percobaan 3
-  mulai 09.28.
+  (mulai ±09.25, kode 3 pada 09.40 sesudah 900 detik) slot dipegang `OE-s09` dan `OE-g1`; run terpotong batas pemakaian sesudahnya. Sesudah resume
+  kedua: percobaan 4 `serve` 15 Des 13.19 WIB berhasil (slot `oe` 2, impor snapshot ke `karat_m5s13_oe`), dua run skrip
+  verifikasi (bagian 2), lalu `down --drop` ±13.34 WIB (DB OE dan user-nya dihapus, slot dilepas).
+- Manifest `dir()` dibangkitkan ulang 15 Des 13.27 WIB dengan `docker run --rm --network none` image
+  `karat-oracle:v16.63.1` (tanpa DB, 17 detik), seperti docstring generator.
+- Worktree tahap `target/wt-s13` (target dir sendiri ±7,5 GB) dipakai untuk build dan uji tanpa perubahan belum
+  di-commit tahap lain; working tree utama dan worktree diselaraskan dengan menyalin berkas S13.
+- Pengamatan (bukan milik S13, tidak disentuh): container `jolly_goldwasser` (image oracle, `--network none`, `bash -c
+  'cd sites && ../env/bin/python -I -'`, dibuat 15 Des 09.32 WIB, bersamaan dengan berkas scratch G1-fix
+  `json_fixtures.cur.json`) masih hidup 13.20 WIB dengan proses python 99% CPU selama ±3 jam 44 menit; dilaporkan ke
+  ORCH.

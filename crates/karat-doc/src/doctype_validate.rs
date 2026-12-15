@@ -3558,4 +3558,533 @@ mod tests {
         assert_eq!(d.get("options"), Some(&st("A\nB")));
         assert_eq!(d.get("fetch_from"), Some(&st("x.y")));
     }
+
+    // --- Uji DB: kasus yang sama dengan verifikasi oracle (handoff-s13 bagian 2) ---
+
+    /// Kasus verifikasi: DocType fixture v5, mutasi atribut meta (`attrs`), atribut field per fieldname (`fields`),
+    /// dan baris Document Links tambahan (`links`), lalu `validate_links_table_fieldnames` + `validate_fields`.
+    /// Skrip oracle (handoff-s13 bagian 2) membaca blok di antara penanda di bawah.
+    // CASES-BEGIN
+    const CASES: &str = r#"[
+ {"id": "customize_utuh", "dt": "KT Customize"},
+ {"id": "types_utuh", "dt": "KT Types"},
+ {"id": "user_utuh", "dt": "User"},
+ {"id": "customized_custom_field", "dt": "KT Customized"},
+ {"id": "single_unique_direset", "dt": "KT Single", "fields": {"company_name": {"unique": 1, "search_index": 1}}},
+ {"id": "unique_nilai_ganda", "dt": "KT Customize", "fields": {"code": {"unique": 1}}},
+ {"id": "unique_tanpa_ganda", "dt": "KT Customize", "fields": {"title": {"unique": 1}}},
+ {"id": "unique_fieldtype", "dt": "KT Types", "fields": {"summary": {"unique": 1}}},
+ {"id": "unique_islocal", "dt": "KT Customize", "fields": {"code": {"unique": 1, "__islocal": 1}}},
+ {"id": "search_index_teks", "dt": "KT Types", "fields": {"text": {"search_index": 1}}},
+ {"id": "link_beda_huruf", "dt": "KT Customize", "fields": {"simple": {"options": "kt simple"}}},
+ {"id": "link_spasi_akhir", "dt": "KT Customize", "fields": {"simple": {"options": "KT Simple "}}},
+ {"id": "link_tidak_ada", "dt": "KT Customize", "fields": {"simple": {"options": "KT Tidak Ada"}}},
+ {"id": "link_tanpa_opsi", "dt": "KT Customize", "fields": {"simple": {"options": null}}},
+ {"id": "table_bukan_child", "dt": "KT Customize", "fields": {"rows": {"options": "KT Simple"}}},
+ {"id": "child_punya_table", "dt": "KT Customize Row", "fields": {"item": {"fieldtype": "Table", "options": "KT Customize Row"}}},
+ {"id": "multiselect_tanpa_link", "dt": "KT Types", "fields": {"tags": {"options": "KT Child"}}},
+ {"id": "multiselect_tidak_ada", "dt": "KT Types", "fields": {"tags": {"options": "KT Tidak Ada"}}},
+ {"id": "vue_island_tidak_ada", "dt": "KT Types", "fields": {"vue": {"options": "karat.tidak.ada"}}},
+ {"id": "vue_tanpa_opsi", "dt": "KT Types", "fields": {"vue": {"options": null}}},
+ {"id": "fold_ganda", "dt": "KT Types", "fields": {"masked_note": {"fieldtype": "Fold"}}},
+ {"id": "fold_bukan_sebelum_section", "dt": "KT Types", "fields": {"section_tags": {"fieldtype": "Column Break"}}},
+ {"id": "search_field_no_value", "dt": "KT Types", "attrs": {"search_fields": "title, html_block"}},
+ {"id": "search_field_koma_akhir", "dt": "KT Types", "attrs": {"search_fields": "title,"}},
+ {"id": "title_field_tidak_ada", "dt": "KT Types", "attrs": {"title_field": "judul"}},
+ {"id": "title_pola_salah", "dt": "KT Types", "fields": {"title": {"default": "{kind} {nama} {{x}}"}}},
+ {"id": "title_pola_benar", "dt": "KT Types", "fields": {"title": {"options": "{kind} - {count}"}}},
+ {"id": "timeline_bukan_link", "dt": "KT Types", "attrs": {"timeline_field": "title"}},
+ {"id": "timeline_link", "dt": "KT Types", "attrs": {"timeline_field": "ref_simple"}},
+ {"id": "image_bukan_attach_image", "dt": "KT Types", "attrs": {"image_field": "attach"}},
+ {"id": "image_caret", "dt": "KT Types", "attrs": {"image_field": "^attach_im"}},
+ {"id": "image_tidak_ada", "dt": "KT Types", "attrs": {"image_field": "foto"}},
+ {"id": "sort_field_dengan_urutan", "dt": "KT Types", "attrs": {"sort_field": "posting_dt desc"}},
+ {"id": "sort_field_koma", "dt": "KT Types", "attrs": {"sort_field": "posting_dt desc, parent"}},
+ {"id": "sort_field_koma_kosong", "dt": "KT Types", "attrs": {"sort_field": "posting_dt desc, "}},
+ {"id": "website_search_tanpa_title", "dt": "KT Customize Row", "attrs": {"website_search_field": "item"}},
+ {"id": "website_search_tidak_ada", "dt": "KT Types", "attrs": {"website_search_field": "x"}},
+ {"id": "is_published_tidak_ada", "dt": "KT Types", "attrs": {"is_published_field": "terbit"}},
+ {"id": "dynamic_link_salah", "dt": "KT Types", "fields": {"ref_name": {"options": "title"}}},
+ {"id": "rating_di_luar", "dt": "KT Types", "fields": {"rating": {"options": "11"}}},
+ {"id": "rating_bukan_angka", "dt": "KT Types", "fields": {"rating": {"options": "lima"}}},
+ {"id": "data_opsi_alert", "dt": "KT Types", "fields": {"email": {"options": "Mail"}}},
+ {"id": "select_default_luar", "dt": "KT Types", "fields": {"kind": {"default": "Delta"}}},
+ {"id": "select_opsi_dirapikan", "dt": "KT Types", "fields": {"kind": {"options": "\n Alpha \n\nBeta", "default": "Beta"}}},
+ {"id": "check_default_salah", "dt": "KT Types", "fields": {"flag": {"default": "2"}}},
+ {"id": "check_default_spasi", "dt": "KT Types", "fields": {"flag": {"default": " 1 "}}},
+ {"id": "list_view_html", "dt": "KT Types", "fields": {"html_block": {"in_list_view": 1}}},
+ {"id": "global_search_heading", "dt": "KT Types", "fields": {"heading": {"in_global_search": 1}}},
+ {"id": "mandatory_section", "dt": "KT Types", "fields": {"section_links": {"reqd": 1}}},
+ {"id": "hidden_mandatory", "dt": "KT Types", "fields": {"title": {"hidden": 1, "reqd": 1}}},
+ {"id": "presisi_lebih_dari_length", "dt": "KT Types", "fields": {"amount": {"length": 5, "precision": "6"}}},
+ {"id": "link_filters_bukan_json", "dt": "KT Types", "fields": {"ref_simple": {"link_filters": "[["}}},
+ {"id": "link_filters_bentuk", "dt": "KT Types", "fields": {"ref_simple": {"link_filters": "[[\"KT Simple\", \"status\", \"=\"]]"}}},
+ {"id": "link_filters_nan", "dt": "KT Types", "fields": {"ref_simple": {"link_filters": "[[\"KT Simple\", \"qty\", \">\", NaN]]"}}},
+ {"id": "gallery_bukan_file", "dt": "KT Types", "fields": {"gallery": {"link_filters": "[[\"User\", \"name\", \"=\", \"x\"]]"}}},
+ {"id": "depends_on_penugasan", "dt": "KT Types", "fields": {"title": {"depends_on": "kind=Alpha"}}},
+ {"id": "depends_on_eval", "dt": "KT Types", "fields": {"title": {"depends_on": "eval:doc.kind=='Alpha'"}}},
+ {"id": "max_height_salah", "dt": "KT Types", "fields": {"body": {"max_height": "100"}}},
+ {"id": "fetch_from_diri", "dt": "KT Types", "fields": {"count": {"fetch_from": " count.qty "}}},
+ {"id": "fieldname_ganda", "dt": "KT Types", "fields": {"masked_note": {"fieldname": "title"}}},
+ {"id": "fieldname_reserved_keyword", "dt": "KT Types", "fields": {"masked_note": {"fieldname": "flags"}}},
+ {"id": "fieldname_autoname", "dt": "KT Types", "fields": {"masked_note": {"fieldname": "autoname"}}},
+ {"id": "fieldname_karakter", "dt": "KT Types", "fields": {"masked_note": {"fieldname": "catatan-rahasia x"}}},
+ {"id": "fieldname_panjang", "dt": "KT Types", "fields": {"masked_note": {"fieldname": "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde"}}},
+ {"id": "fieldname_none", "dt": "KT Types", "fields": {"masked_note": {"fieldname": null}}},
+ {"id": "links_kolom_salah", "dt": "KT Simple", "links": [{"link_doctype": "KT Child", "link_fieldname": "kolom_tidak_ada"}]},
+ {"id": "links_doctype_salah", "dt": "KT Simple", "links": [{"link_doctype": "KT Tidak Ada", "link_fieldname": "parent"}]},
+ {"id": "links_internal_tanpa_parent", "dt": "KT Simple", "links": [{"link_doctype": "KT Child", "link_fieldname": "parent", "is_child_table": 1}]},
+ {"id": "links_internal_tanpa_table", "dt": "KT Simple", "links": [{"link_doctype": "KT Child", "link_fieldname": "parent", "is_child_table": 1, "parent_doctype": "KT Parent"}]},
+ {"id": "links_internal_field_salah", "dt": "KT Simple", "links": [{"link_doctype": "KT Child", "link_fieldname": "parent", "is_child_table": 1, "parent_doctype": "KT Parent", "table_fieldname": "baris"}]},
+ {"id": "links_internal_benar", "dt": "KT Simple", "links": [{"link_doctype": "KT Child", "link_fieldname": "parent", "is_child_table": 1, "parent_doctype": "KT Parent", "table_fieldname": "items"}]},
+ {"id": "links_filter_notifikasi", "dt": "KT Simple", "links": [{"link_doctype": "Communication", "link_fieldname": "reference_name"}]},
+ {"id": "series_dipakai", "kind": "series", "dt": "KT Simple", "set": {"autoname": "KTS-.####"}},
+ {"id": "series_hash", "kind": "series", "dt": "KT Simple", "set": {"autoname": "hash"}},
+ {"id": "series_naming_series_otomatis", "kind": "series", "dt": "KT Series", "set": {"autoname": ""}},
+ {"id": "series_field_tidak_ada", "kind": "series", "dt": "KT Simple", "set": {"autoname": "field:nope"}},
+ {"id": "series_field_ada", "kind": "series", "dt": "KT Simple", "set": {"autoname": "field:title"}},
+ {"id": "series_tanpa_field_naming_series", "kind": "series", "dt": "KT Simple", "set": {"autoname": "naming_series:"}},
+ {"id": "series_kosong_toast", "kind": "series", "dt": "KT Simple", "set": {"autoname": ""}},
+ {"id": "series_kosong_user", "kind": "series", "dt": "User", "set": {"autoname": ""}},
+ {"id": "series_kosong_single", "kind": "series", "dt": "KT Single", "set": {"autoname": ""}},
+ {"id": "series_format", "kind": "series", "dt": "KT Simple", "set": {"autoname": "format:KTS-{####}"}},
+ {"id": "autoinc_ada_data", "kind": "autoinc", "dt": "KT Simple", "set": {"autoname": "autoincrement"}},
+ {"id": "autoinc_dari_autoinc", "kind": "autoinc", "dt": "KT AutoInc", "set": {"autoname": "hash"}},
+ {"id": "autoinc_single", "kind": "autoinc", "dt": "KT Single", "set": {"autoname": "autoincrement"}},
+ {"id": "autoinc_tanpa_data", "kind": "autoinc", "dt": "KT Rule Col", "set": {"autoname": "autoincrement"}},
+ {"id": "autoinc_tidak_berubah", "kind": "autoinc", "dt": "KT Simple", "set": {"autoname": "hash"}},
+ {"id": "autoinc_customize_form", "kind": "autoinc_cf", "doc": {"doc_type": "KT Simple", "autoname": "autoincrement"}},
+ {"id": "autoinc_customize_form_sama", "kind": "autoinc_cf", "doc": {"doc_type": "KT AutoInc", "autoname": "autoincrement"}},
+ {"id": "conflict_save", "kind": "conflict", "dt": "KT Simple", "fieldname": "save"},
+ {"id": "conflict_title", "kind": "conflict", "dt": "KT Simple", "fieldname": "title"},
+ {"id": "conflict_meta", "kind": "conflict", "dt": "KT Simple", "fieldname": "meta"},
+ {"id": "conflict_docstatus", "kind": "conflict", "dt": "KT Simple", "fieldname": "docstatus"},
+ {"id": "conflict_name", "kind": "conflict", "dt": "KT Simple", "fieldname": "name"},
+ {"id": "conflict_dunder_init", "kind": "conflict", "dt": "KT Simple", "fieldname": "__init__"},
+ {"id": "conflict_virtual", "kind": "conflict", "dt": "KT Simple", "fieldname": "as_dict", "is_virtual": 1},
+ {"id": "conflict_user_method", "kind": "conflict", "dt": "User", "fieldname": "add_roles"},
+ {"id": "conflict_user_property", "kind": "conflict", "dt": "User", "fieldname": "active_sessions"},
+ {"id": "conflict_user_field", "kind": "conflict", "dt": "User", "fieldname": "full_name"},
+ {"id": "conflict_file_init_attr", "kind": "conflict", "dt": "File", "fieldname": "decode"},
+ {"id": "conflict_file_content", "kind": "conflict", "dt": "File", "fieldname": "content"},
+ {"id": "conflict_tree_fixture", "kind": "conflict", "dt": "KT Tree", "fieldname": "get_children"},
+ {"id": "conflict_todo_hook", "kind": "conflict", "dt": "ToDo", "fieldname": "on_update"},
+ {"id": "conflict_custom_field_ada", "kind": "conflict", "dt": "KT Customized", "fieldname": "custom_note"},
+ {"id": "conflict_submit_kolom", "kind": "conflict", "dt": "KT Customize", "fieldname": "submit"},
+ {"id": "conflict_table_field", "kind": "conflict", "dt": "KT Customize", "fieldname": "rows"},
+ {"id": "conflict_connected_app_method", "kind": "conflict", "dt": "Connected App", "fieldname": "get_scopes"},
+ {"id": "conflict_connected_app_field", "kind": "conflict", "dt": "Connected App", "fieldname": "client_id"},
+ {"id": "decimal_pendek", "kind": "decimal", "df": {"fieldtype": "Currency", "label": "Harga", "length": 10}},
+ {"id": "decimal_tidak_berubah", "kind": "decimal", "df": {"fieldtype": "Float", "fieldname": "x", "length": 10}, "old": {"fieldtype": "Float", "length": 10}},
+ {"id": "decimal_maks", "kind": "decimal", "df": {"fieldtype": "Percent", "fieldname": "x", "length": 66}},
+ {"id": "email_benar", "kind": "email", "doc": {"email_append_to": 1, "subject_field": " judul ", "sender_field": "surel"}},
+ {"id": "email_subject_salah_tipe", "kind": "email", "doc": {"email_append_to": 1, "subject_field": "angka", "sender_field": "surel"}},
+ {"id": "email_sender_kosong", "kind": "email", "doc": {"email_append_to": 1, "subject_field": "judul"}},
+ {"id": "email_sender_bukan_email", "kind": "email", "doc": {"email_append_to": 1, "sender_field": "judul"}},
+ {"id": "email_mati", "kind": "email", "doc": {"subject_field": "x"}}
+]"#;
+    // CASES-END
+
+    /// Ctx Administrator atas DB pribadi (`KARAT_TEST_SITES`) dengan `ServerPaths` (`var/assets` untuk
+    /// `get_ui_islands`); None = dilewati.
+    async fn db_ctx() -> Option<Ctx> {
+        let sites = std::env::var("KARAT_TEST_SITES").ok()?;
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.ok()?;
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .ok()?;
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::for_test("POST", "/api/method/x", &[]),
+            std::sync::Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../var");
+        ctx.ext.insert(std::sync::Arc::new(karat_http::ServerPaths {
+            apps: karat_core::AppFiles::new(root.join("apps")),
+            assets: root.join("assets"),
+            sites: std::path::PathBuf::new(),
+        }));
+        Some(ctx)
+    }
+
+    fn apply_case(meta: &mut DocMeta, case: &Json) {
+        if let Some(attrs) = case.get("attrs").and_then(Json::as_object) {
+            for (k, v) in attrs {
+                meta.set_attr(k, pyval::from_json(v));
+            }
+        }
+        if let Some(fields) = case.get("fields").and_then(Json::as_object) {
+            for (fieldname, changes) in fields {
+                let df = meta
+                    .fields
+                    .iter_mut()
+                    .find(|f| f.fieldname() == Some(fieldname.as_str()))
+                    .expect("field kasus");
+                for (k, v) in changes.as_object().expect("objek") {
+                    df.set(k.clone(), pyval::from_json(v));
+                }
+            }
+        }
+        if let Some(links) = case.get("links").and_then(Json::as_array) {
+            for l in links {
+                let mut values: Row = l
+                    .as_object()
+                    .expect("objek")
+                    .iter()
+                    .map(|(k, v)| (k.clone(), pyval::from_json(v)))
+                    .collect();
+                values.insert("parent".into(), Value::Str(meta.name.clone()));
+                values.insert("parentfield".into(), st("links"));
+                values.insert("parenttype".into(), st("DocType"));
+                meta.links.push(MetaRow::new("DocType Link", values));
+            }
+        }
+    }
+
+    /// Hasil satu pemanggilan seperti skrip oracle: `{"ok": true}` atau kelas dan `str(e)`, ditambah entri
+    /// `message_log` (tanpa `__frappe_exc_id`).
+    fn outcome(ctx: &mut Ctx, r: FrappeResult<Option<bool>>) -> Json {
+        let mut pending = None;
+        let mut out = match r {
+            Ok(None) => json!({"ok": true}),
+            Ok(Some(ret)) => json!({"ok": true, "ret": ret}),
+            Err(e) => {
+                // Pesan `FrappeError::throw` yang masih ditahan error masuk `message_log` di lapisan HTTP (sesudah
+                // pesan yang sudah ada), seperti `frappe.throw` upstream.
+                pending = e.pending_message;
+                json!({"exc": e.exc.name(), "message": e.message})
+            }
+        };
+        let log: Vec<Json> = ctx
+            .message_log
+            .drain(..)
+            .chain(pending.map(|m| *m))
+            .map(|m| {
+                let mut j = m.to_json();
+                if let Some(o) = j.as_object_mut() {
+                    o.shift_remove("__frappe_exc_id");
+                }
+                j
+            })
+            .collect();
+        out["log"] = Json::Array(log);
+        out
+    }
+
+    /// `frappe.get_doc("DocType", dt)` sebatas yang dibaca pendamping: kolom `name`, `autoname`, `issingle`,
+    /// `istable` dan child `fields` (fieldname, fieldtype, options).
+    async fn doctype_doc(ctx: &mut Ctx, dt: &str) -> Document {
+        let mut doc = Document::new("DocType");
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "SELECT `name`, `autoname`, `issingle`, `istable` FROM `tabDocType` WHERE `name` = ?",
+            &[Value::from(dt)],
+        )
+        .await
+        .unwrap();
+        for (k, v) in rows.into_iter().next().expect("DocType") {
+            doc.set(k, v);
+        }
+        let fields = karat_db::sql(
+            &mut ctx.db,
+            "SELECT `fieldname`, `fieldtype`, `options` FROM `tabDocField` WHERE `parent` = ? \
+             AND `parentfield` = 'fields' ORDER BY `idx`",
+            &[Value::from(dt)],
+        )
+        .await
+        .unwrap();
+        let children = fields
+            .into_iter()
+            .map(|r| {
+                let mut d = Document::new("DocField");
+                d.fields = r;
+                d
+            })
+            .collect();
+        doc.children.insert("fields".into(), children);
+        doc
+    }
+
+    fn json_doc(doctype: &str, v: &Json) -> Document {
+        let mut doc = Document::new(doctype);
+        for (k, x) in v.as_object().expect("objek") {
+            doc.set(k.clone(), pyval::from_json(x));
+        }
+        doc
+    }
+
+    async fn run_kind(ctx: &mut Ctx, case: &Json) -> FrappeResult<Option<bool>> {
+        let kind = case.get("kind").and_then(Json::as_str).unwrap_or("fields");
+        let dt = case.get("dt").and_then(Json::as_str).unwrap_or_default();
+        match kind {
+            "fields" => {
+                let mut meta = DocMeta::clone(&karat_meta::get_meta(ctx, dt).await.expect("meta"));
+                apply_case(&mut meta, case);
+                validate_links_table_fieldnames(ctx, &meta).await?;
+                validate_fields(ctx, &mut meta).await.map(|()| None)
+            }
+            "series" | "autoinc" => {
+                let before = doctype_doc(ctx, dt).await;
+                let mut doc = before.clone();
+                for (k, v) in case["set"].as_object().expect("set") {
+                    doc.set(k.clone(), pyval::from_json(v));
+                }
+                if kind == "series" {
+                    validate_series(ctx, &mut doc, None, None)
+                        .await
+                        .map(|()| None)
+                } else {
+                    validate_autoincrement_autoname(ctx, &doc, Some(&before))
+                        .await
+                        .map(Some)
+                }
+            }
+            "autoinc_cf" => {
+                let doc = json_doc("Customize Form", &case["doc"]);
+                validate_autoincrement_autoname(ctx, &doc, None)
+                    .await
+                    .map(Some)
+            }
+            "conflict" => check_fieldname_conflicts(
+                ctx,
+                dt,
+                case["fieldname"].as_str(),
+                case.get("is_virtual").is_some_and(|v| v == &json!(1)),
+            )
+            .await
+            .map(|()| None),
+            "decimal" => {
+                let df = json_doc("DocField", &case["df"]);
+                let old = case.get("old").map(|o| json_doc("DocField", o));
+                validate_decimal_length(&df.fields, old.as_ref().map(|o| &o.fields))
+                    .map(|()| None)
+                    .map_err(|f| f.into_error(ctx))
+            }
+            "email" => {
+                let mut doc = json_doc("Customize Form", &case["doc"]);
+                let fields = json!([
+                    {"fieldname": "judul", "fieldtype": "Data"},
+                    {"fieldname": "surel", "fieldtype": "Data", "options": "Email"},
+                    {"fieldname": "angka", "fieldtype": "Int"}
+                ]);
+                let rows = fields
+                    .as_array()
+                    .expect("list")
+                    .iter()
+                    .map(|f| json_doc("Customize Form Field", f))
+                    .collect();
+                doc.children.insert("fields".into(), rows);
+                check_email_append_to(&mut doc)
+                    .map(|()| None)
+                    .map_err(|f| f.into_error(ctx))
+            }
+            other => panic!("jenis kasus {other}"),
+        }
+    }
+
+    async fn run_case(ctx: &mut Ctx, case: &Json) -> Json {
+        let r = run_kind(ctx, case).await;
+        let out = outcome(ctx, r);
+        ctx.db.rollback_and_chain().await.expect("rollback");
+        out
+    }
+
+    /// Semua kasus terhadap DB pribadi: hasil (kelas, `str(e)`, `message_log`) sama dengan oracle. Hanya baca; meta
+    /// yang dimutasi adalah salinan (tidak masuk cache, aturan A9).
+    #[tokio::test]
+    async fn kasus_sama_dengan_oracle_db() {
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let cases: Vec<Json> = serde_json::from_str(CASES).unwrap();
+        let oracle: Json = serde_json::from_str(ORACLE).unwrap();
+        let mut beda = Vec::new();
+        let mut got = Map::new();
+        for case in &cases {
+            let id = case["id"].as_str().unwrap();
+            let out = run_case(&mut ctx, case).await;
+            if oracle["cases"].get(id) != Some(&out) {
+                beda.push(format!(
+                    "{id}:\n  karat  {out}\n  oracle {}",
+                    oracle["cases"].get(id).unwrap_or(&Json::Null)
+                ));
+            }
+            got.insert(id.to_owned(), out);
+        }
+        if std::env::var("S13_DUMP").is_ok() {
+            println!("{}", serde_json::to_string_pretty(&got).unwrap());
+        }
+        assert!(
+            beda.is_empty(),
+            "{} kasus beda:\n{}",
+            beda.len(),
+            beda.join("\n")
+        );
+    }
+
+    /// `validate_fields_for_doctype` atas semua DocType di snapshot: DocType yang gagal atau memberi pesan sama dengan
+    /// oracle (kelas, `str(e)`, `message_log`).
+    #[tokio::test]
+    async fn semua_doctype_sama_dengan_oracle_db() {
+        let Some(mut ctx) = db_ctx().await else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let oracle: Json = serde_json::from_str(ORACLE).unwrap();
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select name from tabDocType order by name",
+            &[],
+        )
+        .await
+        .unwrap();
+        let names: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.values().next().and_then(pyval::as_str).map(str::to_owned))
+            .collect();
+        assert!(names.len() > 300);
+        let mut got = Map::new();
+        for dt in &names {
+            let r = validate_fields_for_doctype(&mut ctx, dt)
+                .await
+                .map(|()| None);
+            let out = outcome(&mut ctx, r);
+            ctx.db.rollback_and_chain().await.unwrap();
+            if out != json!({"ok": true, "log": []}) {
+                got.insert(dt.clone(), out);
+            }
+        }
+        if std::env::var("S13_DUMP").is_ok() {
+            println!("{}", serde_json::to_string_pretty(&got).unwrap());
+        }
+        assert_eq!(Json::Object(got), oracle["all_doctypes"]);
+    }
+
+    /// Keluaran skrip oracle (OE, handoff-s13 bagian 2) untuk [`CASES`] dan semua DocType.
+    const ORACLE: &str = r#"{"cases": {
+ "customize_utuh": {"ok": true, "log": []},
+ "types_utuh": {"ok": true, "log": []},
+ "user_utuh": {"ok": true, "log": []},
+ "customized_custom_field": {"ok": true, "log": []},
+ "single_unique_direset": {"ok": true, "log": []},
+ "unique_nilai_ganda": {"exc": "NonUniqueError", "message": "KT Customize: Field 'Code' cannot be set as Unique as it has non-unique values", "log": [{"message": "KT Customize: Field 'Code' cannot be set as Unique as it has non-unique values", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "unique_tanpa_ganda": {"ok": true, "log": []},
+ "unique_fieldtype": {"exc": "NonUniqueError", "message": "KT Types: Fieldtype Small Text for Summary cannot be unique", "log": [{"message": "KT Types: Fieldtype Small Text for Summary cannot be unique", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "unique_islocal": {"ok": true, "log": []},
+ "search_index_teks": {"exc": "CannotIndexedError", "message": "KT Types:Fieldtype Text for Text cannot be indexed", "log": [{"message": "KT Types:Fieldtype Text for Text cannot be indexed", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_beda_huruf": {"exc": "DoctypeLinkError", "message": "KT Customize: Options kt simple must be the same as doctype name KT Simple for the field Simple", "log": [{"message": "KT Customize: Options kt simple must be the same as doctype name KT Simple for the field Simple", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_spasi_akhir": {"exc": "DoctypeLinkError", "message": "KT Customize: Options KT Simple  must be the same as doctype name KT Simple for the field Simple", "log": [{"message": "KT Customize: Options KT Simple  must be the same as doctype name KT Simple for the field Simple", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_tidak_ada": {"exc": "WrongOptionsDoctypeLinkError", "message": "KT Customize: Options must be a valid DocType for field Simple in row 7", "log": [{"message": "KT Customize: Options must be a valid DocType for field Simple in row 7", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_tanpa_opsi": {"exc": "DoctypeLinkError", "message": "KT Customize: Options required for Link or Table type field Simple in row 7", "log": [{"message": "KT Customize: Options required for Link or Table type field Simple in row 7", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "table_bukan_child": {"exc": "ValidationError", "message": "Option <strong>KT Simple</strong> for field <strong>rows</strong> is not a child table", "log": [{"message": "Option <strong>KT Simple</strong> for field <strong>rows</strong> is not a child table", "as_table": false, "title": "Invalid Option", "indicator": "red", "raise_exception": 1}]},
+ "child_punya_table": {"exc": "ValidationError", "message": "'In Grid View' not allowed for type Table in row 1", "log": [{"message": "'In Grid View' not allowed for type Table in row 1", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "multiselect_tanpa_link": {"exc": "ValidationError", "message": "DocType <b>KT Child</b> provided for the field <b>tags</b> must have atleast one Link field", "log": [{"message": "DocType <b>KT Child</b> provided for the field <b>tags</b> must have atleast one Link field", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "multiselect_tidak_ada": {"exc": "DoesNotExistError", "message": "DocType KT Tidak Ada not found", "log": [{"message": "DocType KT Tidak Ada not found", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "vue_island_tidak_ada": {"exc": "ValidationError", "message": "Island \"karat.tidak.ada\" is not on this site.", "log": [{"message": "Island \"karat.tidak.ada\" is not on this site.", "as_table": false, "title": "Missing Island", "indicator": "red", "raise_exception": 1}]},
+ "vue_tanpa_opsi": {"exc": "ValidationError", "message": "Options required for Vue Component field <strong>Vue</strong>", "log": [{"message": "Options required for Vue Component field <strong>Vue</strong>", "as_table": false, "title": "Missing Island", "indicator": "red", "raise_exception": 1}]},
+ "fold_ganda": {"exc": "ValidationError", "message": "There can be only one Fold in a form", "log": [{"message": "There can be only one Fold in a form", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "fold_bukan_sebelum_section": {"exc": "ValidationError", "message": "Fold must come before a Section Break", "log": [{"message": "Fold must come before a Section Break", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "search_field_no_value": {"exc": "ValidationError", "message": "Search field html_block is not valid", "log": [{"message": "Search field html_block is not valid", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "search_field_koma_akhir": {"exc": "ValidationError", "message": "Search field  is not valid", "log": [{"message": "Search field  is not valid", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "title_field_tidak_ada": {"exc": "InvalidFieldNameError", "message": "Title field must be a valid fieldname", "log": [{"message": "Title field must be a valid fieldname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "title_pola_salah": {"exc": "InvalidFieldNameError", "message": "{nama} is not a valid fieldname pattern. It should be {field_name}.", "log": [{"message": "{nama} is not a valid fieldname pattern. It should be {field_name}.", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "title_pola_benar": {"ok": true, "log": [{"message": "<strong>Title</strong> is an invalid Data field.<br><br>Only Options allowed for Data field are:<br><ul><li>Email</li><li>Name</li><li>Phone</li><li>URL</li><li>Barcode</li><li>IBAN</li></ul>", "as_table": false, "title": "Invalid Data Field", "alert": 1}]},
+ "timeline_bukan_link": {"exc": "InvalidFieldNameError", "message": "Timeline field must be a Link or Dynamic Link", "log": [{"message": "Timeline field must be a Link or Dynamic Link", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "timeline_link": {"ok": true, "log": []},
+ "image_bukan_attach_image": {"exc": "InvalidFieldNameError", "message": "Image field must be of type Attach Image", "log": [{"message": "Image field must be of type Attach Image", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "image_caret": {"ok": true, "log": []},
+ "image_tidak_ada": {"exc": "InvalidFieldNameError", "message": "Image field must be a valid fieldname", "log": [{"message": "Image field must be a valid fieldname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "sort_field_dengan_urutan": {"exc": "InvalidFieldNameError", "message": "Sort field posting_dt desc must be a valid fieldname", "log": [{"message": "Sort field posting_dt desc must be a valid fieldname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "sort_field_koma": {"ok": true, "log": []},
+ "sort_field_koma_kosong": {"exc": "IndexError", "message": "list index out of range", "log": []},
+ "website_search_tanpa_title": {"exc": "ValidationError", "message": "Field \"title\" is mandatory if \"Website Search Field\" is set.", "log": [{"message": "Field \"title\" is mandatory if \"Website Search Field\" is set.", "as_table": false, "title": "Missing Field", "indicator": "red", "raise_exception": 1}]},
+ "website_search_tidak_ada": {"exc": "InvalidFieldNameError", "message": "Website Search Field must be a valid fieldname", "log": [{"message": "Website Search Field must be a valid fieldname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "is_published_tidak_ada": {"exc": "InvalidFieldNameError", "message": "Is Published Field must be a valid fieldname", "log": [{"message": "Is Published Field must be a valid fieldname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "dynamic_link_salah": {"exc": "ValidationError", "message": "Options 'Dynamic Link' type of field must point to another Link Field with options as 'DocType'", "log": [{"message": "Options 'Dynamic Link' type of field must point to another Link Field with options as 'DocType'", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "rating_di_luar": {"exc": "ValidationError", "message": "Options for Rating field can range from 3 to 10", "log": [{"message": "Options for Rating field can range from 3 to 10", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "rating_bukan_angka": {"exc": "ValueError", "message": "invalid literal for int() with base 10: 'lima'", "log": []},
+ "data_opsi_alert": {"ok": true, "log": [{"message": "<strong>Email</strong> is an invalid Data field.<br><br>Only Options allowed for Data field are:<br><ul><li>Email</li><li>Name</li><li>Phone</li><li>URL</li><li>Barcode</li><li>IBAN</li></ul>", "as_table": false, "title": "Invalid Data Field", "alert": 1}]},
+ "select_default_luar": {"exc": "ValidationError", "message": "Default value for <strong>kind</strong> must be in the list of options.", "log": [{"message": "Default value for <strong>kind</strong> must be in the list of options.", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "select_opsi_dirapikan": {"ok": true, "log": []},
+ "check_default_salah": {"exc": "ValidationError", "message": "The default value for the Check field <strong>Flag</strong> must be either '0' or '1'", "log": [{"message": "The default value for the Check field <strong>Flag</strong> must be either '0' or '1'", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "check_default_spasi": {"ok": true, "log": []},
+ "list_view_html": {"exc": "ValidationError", "message": "'In List View' not allowed for type HTML in row 46", "log": [{"message": "'In List View' not allowed for type HTML in row 46", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "global_search_heading": {"exc": "ValidationError", "message": "'In Global Search' not allowed for type Heading in row 45", "log": [{"message": "'In Global Search' not allowed for type Heading in row 45", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "mandatory_section": {"exc": "IllegalMandatoryError", "message": "KT Types: Field Links of type Section Break cannot be mandatory", "log": [{"message": "KT Types: Field Links of type Section Break cannot be mandatory", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "hidden_mandatory": {"exc": "HiddenAndMandatoryWithoutDefaultError", "message": "KT Types: Field Title in row 1 cannot be hidden and mandatory without default", "log": [{"message": "KT Types: Field Title in row 1 cannot be hidden and mandatory without default", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "presisi_lebih_dari_length": {"exc": "ValidationError", "message": "Precision (6) for <strong>Amount</strong> cannot be greater than its length (5).", "log": [{"message": "Precision (6) for <strong>Amount</strong> cannot be greater than its length (5).", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_filters_bukan_json": {"exc": "ValidationError", "message": "Invalid Filters for field <strong>Ref Simple</strong>. Filters must be valid JSON.", "log": [{"message": "Invalid Filters for field <strong>Ref Simple</strong>. Filters must be valid JSON.", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_filters_bentuk": {"exc": "ValidationError", "message": "Invalid Filters for field <strong>Ref Simple</strong>. Filters must be a list of filters, where each filter is a list with four values: doctype, fieldname, operator, and value.", "log": [{"message": "Invalid Filters for field <strong>Ref Simple</strong>. Filters must be a list of filters, where each filter is a list with four values: doctype, fieldname, operator, and value.", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "link_filters_nan": {"ok": true, "log": []},
+ "gallery_bukan_file": {"exc": "ValidationError", "message": "Attachment Gallery filters must target File.", "log": [{"message": "Attachment Gallery filters must target File.", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "depends_on_penugasan": {"exc": "ValidationError", "message": "Invalid Depends On condition", "log": [{"message": "Invalid Depends On condition", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "depends_on_eval": {"ok": true, "log": []},
+ "max_height_salah": {"exc": "ValidationError", "message": "Max for <strong>body</strong> height must be in px, em, rem", "log": [{"message": "Max for <strong>body</strong> height must be in px, em, rem", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "fetch_from_diri": {"exc": "ValidationError", "message": "Count contains an invalid Fetch From expression, Fetch From can't be self-referential.", "log": [{"message": "Count contains an invalid Fetch From expression, Fetch From can't be self-referential.", "as_table": false, "title": "Recursive Fetch From", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_ganda": {"exc": "UniqueFieldnameError", "message": "KT Types: Fieldname title appears multiple times in rows 1, 54", "log": [{"message": "KT Types: Fieldname title appears multiple times in rows 1, 54", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_reserved_keyword": {"exc": "ValidationError", "message": "<strong>KT Types</strong>: fieldname cannot be set to reserved keyword <strong>flags</strong>", "log": [{"message": "<strong>KT Types</strong>: fieldname cannot be set to reserved keyword <strong>flags</strong>", "as_table": false, "title": "Invalid Fieldname", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_autoname": {"exc": "ValidationError", "message": "<strong>KT Types</strong>: fieldname cannot be set to reserved field <strong>autoname</strong> in DocType", "log": [{"message": "<strong>KT Types</strong>: fieldname cannot be set to reserved field <strong>autoname</strong> in DocType", "as_table": false, "title": "Invalid Fieldname", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_karakter": {"exc": "InvalidColumnName", "message": "Fieldname <strong>catatan-rahasia x</strong> cannot have special characters like \"-\", \" \"", "log": [{"message": "Fieldname <strong>catatan-rahasia x</strong> cannot have special characters like \"-\", \" \"", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_panjang": {"exc": "ValidationError", "message": "Fieldname is limited to 64 characters (abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde)", "log": [{"message": "Fieldname is limited to 64 characters (abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde)", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "fieldname_none": {"exc": "TypeError", "message": "expected string or bytes-like object, got 'NoneType'", "log": []},
+ "links_kolom_salah": {"exc": "InvalidFieldNameError", "message": "Document Links Row #1: Invalid doctype or fieldname.<br>(1054, \"Unknown column 'kolom_tidak_ada' in 'WHERE'\")", "log": [{"message": "Document Links Row #1: Invalid doctype or fieldname.<br>(1054, \"Unknown column 'kolom_tidak_ada' in 'WHERE'\")", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "links_doctype_salah": {"exc": "InvalidFieldNameError", "message": "Document Links Row #1: Invalid doctype or fieldname.<br>DocType KT Tidak Ada not found", "log": [{"message": "Document Links Row #1: Invalid doctype or fieldname.<br>DocType KT Tidak Ada not found", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "links_internal_tanpa_parent": {"exc": "ValidationError", "message": "Document Links Row #1: Parent DocType is mandatory for internal links", "log": [{"message": "Document Links Row #1: Parent DocType is mandatory for internal links", "as_table": false, "title": "Parent Missing", "indicator": "red", "raise_exception": 1}]},
+ "links_internal_tanpa_table": {"exc": "ValidationError", "message": "Document Links Row #1: Table Fieldname is mandatory for internal links", "log": [{"message": "Document Links Row #1: Table Fieldname is mandatory for internal links", "as_table": false, "title": "Table Fieldname Missing", "indicator": "red", "raise_exception": 1}]},
+ "links_internal_field_salah": {"exc": "ValidationError", "message": "Document Links Row #1: Could not find field <strong>baris</strong> in <strong>KT Parent</strong> DocType", "log": [{"message": "Document Links Row #1: Could not find field <strong>baris</strong> in <strong>KT Parent</strong> DocType", "as_table": false, "title": "Invalid Table Fieldname", "indicator": "red", "raise_exception": 1}]},
+ "links_internal_benar": {"ok": true, "log": []},
+ "links_filter_notifikasi": {"ok": true, "log": []},
+ "series_dipakai": {"exc": "ValidationError", "message": "Series KTS- already used in KT Submittable", "log": [{"message": "Series KTS- already used in KT Submittable", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "series_hash": {"ok": true, "log": []},
+ "series_naming_series_otomatis": {"ok": true, "log": [{"message": "Warning: Naming is not set", "as_table": false, "title": "Message", "indicator": "yellow", "alert": 1}]},
+ "series_field_tidak_ada": {"exc": "ValidationError", "message": "Invalid fieldname 'nope' in autoname", "log": [{"message": "Invalid fieldname 'nope' in autoname", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "series_field_ada": {"ok": true, "log": []},
+ "series_tanpa_field_naming_series": {"exc": "ValidationError", "message": "Fieldname called <strong>naming_series</strong> must exist to enable autonaming", "log": [{"message": "Fieldname called <strong>naming_series</strong> must exist to enable autonaming", "as_table": false, "title": "Field Missing", "indicator": "red", "raise_exception": 1}]},
+ "series_kosong_toast": {"ok": true, "log": [{"message": "Warning: Naming is not set", "as_table": false, "title": "Message", "indicator": "yellow", "alert": 1}]},
+ "series_kosong_user": {"ok": true, "log": []},
+ "series_kosong_single": {"ok": true, "log": []},
+ "series_format": {"ok": true, "log": []},
+ "autoinc_ada_data": {"exc": "ValidationError", "message": "Can only change to/from Autoincrement naming rule when there is no data in the doctype", "log": [{"message": "Can only change to/from Autoincrement naming rule when there is no data in the doctype", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "autoinc_dari_autoinc": {"exc": "ValidationError", "message": "Can only change to/from Autoincrement naming rule when there is no data in the doctype", "log": [{"message": "Can only change to/from Autoincrement naming rule when there is no data in the doctype", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "autoinc_single": {"ok": true, "ret": false, "log": []},
+ "autoinc_tanpa_data": {"ok": true, "ret": true, "log": []},
+ "autoinc_tidak_berubah": {"ok": true, "ret": false, "log": []},
+ "autoinc_customize_form": {"exc": "ValidationError", "message": "Cannot change to/from autoincrement autoname in Customize Form", "log": [{"message": "Cannot change to/from autoincrement autoname in Customize Form", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "autoinc_customize_form_sama": {"ok": true, "ret": false, "log": []},
+ "conflict_save": {"exc": "ValidationError", "message": "Fieldname save conflicting with meta object", "log": [{"message": "Fieldname save conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_title": {"ok": true, "log": []},
+ "conflict_meta": {"exc": "ValidationError", "message": "Fieldname meta conflicting with meta object", "log": [{"message": "Fieldname meta conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_docstatus": {"exc": "ValidationError", "message": "Fieldname docstatus conflicting with meta object", "log": [{"message": "Fieldname docstatus conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_name": {"ok": true, "log": []},
+ "conflict_dunder_init": {"exc": "ValidationError", "message": "Fieldname __init__ conflicting with meta object", "log": [{"message": "Fieldname __init__ conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_virtual": {"ok": true, "log": [{"message": "Fieldname as_dict conflicting with meta object", "as_table": false, "title": "Message"}]},
+ "conflict_user_method": {"exc": "ValidationError", "message": "Fieldname add_roles conflicting with meta object", "log": [{"message": "Fieldname add_roles conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_user_property": {"exc": "ValidationError", "message": "Fieldname active_sessions conflicting with meta object", "log": [{"message": "Fieldname active_sessions conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_user_field": {"ok": true, "log": []},
+ "conflict_file_init_attr": {"ok": true, "log": []},
+ "conflict_file_content": {"ok": true, "log": []},
+ "conflict_tree_fixture": {"ok": true, "log": []},
+ "conflict_todo_hook": {"exc": "ValidationError", "message": "Fieldname on_update conflicting with meta object", "log": [{"message": "Fieldname on_update conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_custom_field_ada": {"ok": true, "log": []},
+ "conflict_submit_kolom": {"exc": "ValidationError", "message": "Fieldname submit conflicting with meta object", "log": [{"message": "Fieldname submit conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_table_field": {"ok": true, "log": []},
+ "conflict_connected_app_method": {"exc": "ValidationError", "message": "Fieldname get_scopes conflicting with meta object", "log": [{"message": "Fieldname get_scopes conflicting with meta object", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "conflict_connected_app_field": {"ok": true, "log": []},
+ "decimal_pendek": {"exc": "ValidationError", "message": "Length of <strong>Harga</strong> must be between 21 and 65", "log": [{"message": "Length of <strong>Harga</strong> must be between 21 and 65", "as_table": false, "title": "Invalid Length", "indicator": "red", "raise_exception": 1}]},
+ "decimal_tidak_berubah": {"ok": true, "log": []},
+ "decimal_maks": {"exc": "ValidationError", "message": "Length of <strong>x</strong> must be between 21 and 65", "log": [{"message": "Length of <strong>x</strong> must be between 21 and 65", "as_table": false, "title": "Invalid Length", "indicator": "red", "raise_exception": 1}]},
+ "email_benar": {"ok": true, "log": []},
+ "email_subject_salah_tipe": {"exc": "ValidationError", "message": "Subject Field type should be Data, Text, Long Text, Small Text, Text Editor", "log": [{"message": "Subject Field type should be Data, Text, Long Text, Small Text, Text Editor", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "email_sender_kosong": {"exc": "AttributeError", "message": "'NoneType' object has no attribute 'options'", "log": []},
+ "email_sender_bukan_email": {"exc": "ValidationError", "message": "Sender Field should have Email in options", "log": [{"message": "Sender Field should have Email in options", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "email_mati": {"ok": true, "log": []}
+}, "all_doctypes": {
+ "Automation Action": {"ok": true, "log": [{"message": "<strong>Step Type</strong> is an invalid Data field.<br><br>Only Options allowed for Data field are:<br><ul><li>Email</li><li>Name</li><li>Phone</li><li>URL</li><li>Barcode</li><li>IBAN</li></ul>", "as_table": false, "title": "Invalid Data Field", "alert": 1}]},
+ "Data Import Value Mapping": {"exc": "HiddenAndMandatoryWithoutDefaultError", "message": "Data Import Value Mapping: Field Column in row 8 cannot be hidden and mandatory without default", "log": [{"message": "Data Import Value Mapping: Field Column in row 8 cannot be hidden and mandatory without default", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]},
+ "Flow Provider": {"exc": "NonUniqueError", "message": "Flow Provider: Fieldtype Autocomplete for Provider cannot be unique", "log": [{"message": "Flow Provider: Fieldtype Autocomplete for Provider cannot be unique", "as_table": false, "title": "Message", "indicator": "red", "raise_exception": 1}]}
+}}"#;
 }
