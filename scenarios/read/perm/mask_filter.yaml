@@ -7,12 +7,17 @@
 # dan urutan ORDER BY membuka urutan nilai. Alias ORDER BY/GROUP BY (`field_aliases`/`function_aliases`) dilewati
 # tanpa cek sama sekali, termasuk alias yang sama dengan nama field lain (`masked_note as title` lalu `order_by: title`:
 # MariaDB menyelesaikan nama ORDER BY ke alias select lebih dulu).
-# Karat fail-safe (DEV-45 diperluas): field ber-mask diperlakukan seperti field permlevel tak terbaca di jalur yang
-# sama, yaitu PermissionError `You do not have permission to access field: <strong>DocType.field</strong>` (judul
-# `Permission Error`), satu titik `crates/karat-db/src/query/perm.rs:check_field`; alias ORDER BY/GROUP BY yang merujuk
-# kolom ber-mask diperlakukan seperti alias field tak terbaca (upstream: alias tidak terdaftar, lalu
-# `KT Types.<alias>` ditolak). Langkah tempat oracle membocorkan ber-`deviation: DEV-45` (oracle nilai/urutan asli,
-# Karat 403); `error_shape` tidak dibandingkan di langkah itu. Kontrol: filter field biasa, field permlevel 2
+# Karat fail-safe (DEV-45 diperluas): field ber-mask di filter, `or_filters`, dan GROUP BY diperlakukan seperti field
+# permlevel tak terbaca di jalur yang sama, yaitu PermissionError `You do not have permission to access field:
+# <strong>DocType.field</strong>` (judul `Permission Error`), satu titik `crates/karat-db/src/query/perm.rs:check_field`;
+# alias GROUP BY yang merujuk kolom ber-mask diperlakukan seperti alias field tak terbaca (upstream: alias tidak
+# terdaftar, lalu `KT Types.<alias>` ditolak). Sejak K-M5-33 (G2-fix, G2D-3) deklarasi ORDER BY atas field ber-mask
+# (langsung, backtick, alias select termasuk alias bernama field lain) tidak ditolak: diganti diam-diam di tempatnya
+# dengan `creation desc`, urutan bawaan upstream untuk DocType tanpa `sort_field` (`frappe/model/db_query.py:
+# get_order_by`), jadi Karat 200 berurutan `creation desc` (seed ktt-003..005 dibuat berurutan, beda dari urutan nilai
+# oracle). DISTINCT atas kolom ber-mask (G2D-2) ditolak seperti GROUP BY: oracle membuka banyaknya nilai berbeda.
+# Langkah tempat oracle membocorkan ber-`deviation: DEV-45` (oracle nilai/urutan/hitungan asli, Karat 403 atau urutan
+# `creation desc`); `error_shape` tidak dibandingkan di langkah itu. Kontrol: filter field biasa, field permlevel 2
 # (`hidden_amount`, jalur upstream yang ditiru: 403 di kedua sisi), dan user_sysmgr (System Manager, punya izin `mask`
 # atas KT Types) identik dengan oracle. Hanya baca (token API: hanya tabUser.last_active/last_ip, K-M5-11); setiap
 # filter dibatasi seed (`ktt-%`, `ktv-seed-%`, `kt4-attach-%`) supaya dokumen e2e/riset tahap lain di oracle hidup
@@ -110,7 +115,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: frappe.client.get_list order_by masked_note (urutan nilai terbuka)
+  - name: frappe.client.get_list order_by masked_note (oracle urutan nilai, Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -118,7 +123,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by backtick tabKT Types masked_note desc
+  - name: order_by backtick tabKT Types masked_note desc (Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -134,7 +139,7 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by alias masked_note as m
+  - name: order_by alias masked_note as m (Karat creation desc, m dimasker)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
@@ -142,13 +147,36 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
-  - name: order_by alias masked_note bernama field lain (title)
+  - name: order_by alias masked_note bernama field lain (title; Karat creation desc)
     request:
       method: GET
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", "masked_note as title"]', order_by: title asc }
     expect_same: [status, body]
     deviation: DEV-45
+
+  - name: order_by campuran field biasa lalu masked_note (Karat kind asc, creation desc)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-028", "ktt-043", "ktt-004", "ktt-019"]]]', fields: '["name", "kind"]', order_by: "kind asc, masked_note asc" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: reportview.get distinct masked_note (oracle banyaknya nilai berbeda, Karat 403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005", "ktt-006"]]]', fields: '["`tabKT Types`.`masked_note`"]', distinct: 1 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: kontrol reportview.get distinct field biasa kind
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005", "ktt-006"]]]', fields: '["`tabKT Types`.`kind`"]', distinct: 1, order_by: "`tabKT Types`.`kind` asc" }
+    expect_same: [status, body]
 
   - name: group_by alias fungsi LOCATE atas masked_note
     request:
@@ -212,6 +240,14 @@ steps:
       path: /api/method/frappe.desk.reportview.get_count
       headers: { Authorization: "${sysmgr}" }
       query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "like", "0812%"]]' }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr distinct masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${sysmgr}" }
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005", "ktt-006"]]]', fields: '["`tabKT Types`.`masked_note`"]', distinct: 1, order_by: "`tabKT Types`.`masked_note` asc" }
     expect_same: [status, body]
 
   - name: kontrol user_sysmgr order_by alias masked_note

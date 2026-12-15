@@ -269,6 +269,30 @@ async fn apply_permissions(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryRes
     })
 }
 
+/// G2D-2 (K-M5-33, DEV-45): `SELECT DISTINCT` yang memuat kolom ber-mask bagi session user ditolak seperti GROUP BY
+/// atas field itu (`You do not have permission to access field`, 403). Nilai ber-mask memang dimasker sesudah query,
+/// tetapi DISTINCT menggabungkan baris menurut nilai asli, sehingga jumlah baris membuka kesamaan nilai dua dokumen.
+/// Upstream (`database/query.py:Engine._check_field_permission`) mengizinkannya. `SELECT *` tidak diperiksa: kolom
+/// `name` ikut terpilih sehingga DISTINCT tidak pernah menggabungkan baris.
+async fn reject_masked_distinct(e: &Engine<'_>, env: &mut dyn QueryEnv) -> QueryResult<()> {
+    if e.applied.is_none() {
+        return Ok(());
+    }
+    let mut cols: Vec<super::ast::Column> = Vec::new();
+    for s in &e.sel.select {
+        let mut refs = Vec::new();
+        s.term.columns(&mut refs);
+        cols.extend(refs.into_iter().cloned());
+    }
+    for c in &cols {
+        if order::masked_column(e, env, c).await? {
+            let doctype = c.table.as_ref().map_or(e.q.doctype, |t| t.doctype.as_str());
+            return Err(perm::no_field_permission(doctype, &c.name));
+        }
+    }
+    Ok(())
+}
+
 /// `Engine.get_query(table, fields, filters, ..., db_query_compat)` untuk SELECT.
 pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<SelectQuery> {
     let applied = match q.access {
@@ -318,6 +342,7 @@ pub async fn get_query(q: &GetQuery<'_>, env: &mut dyn QueryEnv) -> QueryResult<
         e.sel.offset = Some(q.offset.unsigned_abs());
     }
     if q.distinct {
+        reject_masked_distinct(&e, env).await?;
         e.sel.distinct = true;
     }
     if let Some(g) = q.group_by.filter(|g| py::truthy(g)) {
