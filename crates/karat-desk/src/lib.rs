@@ -16,6 +16,7 @@ pub mod boot;
 pub mod bulk;
 pub mod client;
 pub mod client_write;
+pub mod customize;
 pub mod deferred_insert;
 pub mod delete_items;
 pub mod export;
@@ -56,6 +57,7 @@ pub fn register(reg: &mut karat_http::Registry) {
     timeline::register(reg);
     user_settings::register(reg);
     user_admin::register(reg);
+    customize::register(reg);
 }
 
 /// Route di luar siklus request Frappe.

@@ -15,7 +15,9 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff (bagian Progres) | selesai | 320708f |
-| Skenario `read/customize/helpers` (shared; self-check oracle hidup 24/24 lulus, Karat 501 S-HTTP-02) | skenario siap, kode belum | (commit ini) |
+| Skenario `read/customize/helpers` (shared; self-check oracle hidup 24/24 lulus, Karat 501 S-HTTP-02) | selesai | c4022aa |
+| Baris owners.tsv hunk `CONTROLLER_ATTRS` di `crates/karat-desk/src/rest/mod.rs` (ORCH atas kebutuhan S16) | selesai | (commit ORCH sebelum ini) |
+| Endpoint bantu `crates/karat-desk/src/customize.rs` (5 method termasuk `rename_fieldname` DEV-49); controller `crates/karat-doc/src/custom/` (Custom Field, Property Setter, Customize Form `Ported`; DocType Link/Action/State `Plain`); `read/customize/helpers` oracle hidup vs Karat 24/24 lulus | kode masuk; skenario tulis menyusul | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 

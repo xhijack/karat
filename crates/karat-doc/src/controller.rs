@@ -326,6 +326,8 @@ impl ControllerRegistry {
         crate::collab::register(&mut reg);
         // Users I (M5 S15): Custom DocPerm `Ported` (`on_update` clear_cache, Permission Log `for_doctype`).
         crate::custom_docperm::register(&mut reg);
+        // Customize III (M5 S16): Custom Field, Property Setter, Customize Form `Ported`; DocType Link/Action/State `Plain`.
+        crate::custom::register(&mut reg);
         // Jobs III (M5 S11): Scheduled Job Type `Ported`, Scheduled Job Log `Plain`.
         crate::scheduled_job_type::register(&mut reg);
         crate::scheduled_job_log::register(&mut reg);

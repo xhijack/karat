@@ -24,6 +24,7 @@ pub mod collab;
 pub mod comment;
 pub mod controller;
 pub mod copy;
+pub mod custom;
 pub mod custom_docperm;
 pub mod db;
 pub mod defaults;
