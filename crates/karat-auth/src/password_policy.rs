@@ -575,7 +575,9 @@ mod tests {
             .unwrap();
         assert_eq!(args.get("user_data"), Some(&serde_json::json!(["x", null])));
         let args = spec
-            .bind(&form(serde_json::json!({"new_password": "abc", "user_data": null})))
+            .bind(&form(
+                serde_json::json!({"new_password": "abc", "user_data": null}),
+            ))
             .unwrap();
         assert_eq!(args.get("user_data"), Some(&Json::Null));
     }
