@@ -1,0 +1,231 @@
+# K-M5-6 (R0A-2 review G0, review G1): field ber-mask (`mask` = 1, user tanpa izin `mask`) di filter, `or_filters`,
+# `order_by`, dan `group_by`. Upstream `frappe/database/query.py:Engine._check_field_permission(for_filtering=True)`
+# (lewat `check_filter_field_permission` di `_validate_and_prepare_filter_field` dan
+# `_validate_and_parse_field_for_clause`) hanya menolak field di luar `_get_filterable_fields` (permlevel tak terbaca):
+# field ber-mask berpermlevel 0 tetap boleh difilter, diurutkan, dan dikelompokkan, padahal nilainya dimasker di hasil
+# (`frappe/model/utils/mask.py`). Akibatnya `masked_note like '0812%'` memulihkan nilai per karakter (get_count 15 vs 0)
+# dan urutan ORDER BY membuka urutan nilai. Alias ORDER BY/GROUP BY (`field_aliases`/`function_aliases`) dilewati
+# tanpa cek sama sekali, termasuk alias yang sama dengan nama field lain (`masked_note as title` lalu `order_by: title`:
+# MariaDB menyelesaikan nama ORDER BY ke alias select lebih dulu).
+# Karat fail-safe (DEV-45 diperluas): field ber-mask diperlakukan seperti field permlevel tak terbaca di jalur yang
+# sama, yaitu PermissionError `You do not have permission to access field: <strong>DocType.field</strong>` (judul
+# `Permission Error`), satu titik `crates/karat-db/src/query/perm.rs:check_field`; alias ORDER BY/GROUP BY yang merujuk
+# kolom ber-mask diperlakukan seperti alias field tak terbaca (upstream: alias tidak terdaftar, lalu
+# `KT Types.<alias>` ditolak). Langkah tempat oracle membocorkan ber-`deviation: DEV-45` (oracle nilai/urutan asli,
+# Karat 403); `error_shape` tidak dibandingkan di langkah itu. Kontrol: filter field biasa, field permlevel 2
+# (`hidden_amount`, jalur upstream yang ditiru: 403 di kedua sisi), dan user_sysmgr (System Manager, punya izin `mask`
+# atas KT Types) identik dengan oracle. Hanya baca (token API: hanya tabUser.last_active/last_ip, K-M5-11); setiap
+# filter dibatasi seed (`ktt-%`, `ktv-seed-%`, `kt4-attach-%`) supaya dokumen e2e/riset tahap lain di oracle hidup
+# tidak ikut.
+name: read/perm/mask_filter
+milestone: M5
+headers:
+  Accept: application/json
+  Authorization: "token ktlimitedkey001:ktlimitedsec001"
+vars:
+  seed: '["name", "like", "ktt-%"]'
+  sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
+steps:
+  - name: kontrol get_count filter field biasa (title like)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Types, filters: '[${seed}, ["title", "like", "Types 00%"]]' }
+    expect_same: [status, body]
+
+  - name: kontrol get_count filter field permlevel 2 hidden_amount ditolak di kedua sisi
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Types, filters: '[${seed}, ["hidden_amount", ">", 0]]' }
+    expect_same: [status, error_shape, body]
+
+  - name: kontrol order_by hidden_amount ditolak di kedua sisi
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[${seed}]', fields: '["name"]', order_by: hidden_amount asc }
+    expect_same: [status, error_shape, body]
+
+  - name: kontrol alias field permlevel 2 di order_by ditolak di kedua sisi
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[${seed}]', fields: '["name", "hidden_amount as h"]', order_by: h asc }
+    expect_same: [status, error_shape, body]
+
+  - name: get_count masked_note like prefiks (oracle 15, Karat 403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "like", "0812%"]]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: get_count masked_note like prefiks salah (oracle 0, Karat 403)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "like", "0813%"]]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: client.get_value name dengan filter dict masked_note like
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_value
+      query: { doctype: KT Types, fieldname: name, filters: '{"name": ["like", "ktt-%"], "masked_note": ["like", "0812-3456-78%"]}' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: frappe.client.get_list filter masked_note in
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "in", ["catatan rahasia"]]]', fields: '["name"]', order_by: name asc, limit_page_length: 5 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: /api/resource filter masked_note between
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      query: { filters: '[${seed}, ["masked_note", "between", ["0812", "0813"]]]', fields: '["name"]', order_by: name asc, limit_page_length: 5 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: /api/v2/document filter masked_note is set
+    request:
+      method: GET
+      path: /api/v2/document/KT Types
+      query: { filters: '[${seed}, ["masked_note", "is", "set"]]', fields: '["name"]', order_by: name asc, limit: 5 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: reportview.get or_filters masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: '[${seed}]', or_filters: '[["masked_note", "=", "catatan rahasia"], ["masked_note", "=", "x"]]', fields: '["name"]', order_by: name asc, page_length: 5 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: frappe.client.get_list order_by masked_note (urutan nilai terbuka)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name"]', order_by: masked_note asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: order_by backtick tabKT Types masked_note desc
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name"]', order_by: "`tabKT Types`.`masked_note` desc" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: reportview.get group_by masked_note dengan COUNT
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      query: { doctype: KT Types, filters: '[${seed}]', fields: '[{"COUNT": "*", "as": "c"}]', group_by: masked_note, order_by: c desc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: order_by alias masked_note as m
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", "masked_note as m"]', order_by: m asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: order_by alias masked_note bernama field lain (title)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", "masked_note as title"]', order_by: title asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: group_by alias fungsi LOCATE atas masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[${seed}]', fields: '[{"LOCATE": ["''0812''", "masked_note"], "as": "p"}, {"COUNT": "*", "as": "c"}]', group_by: p, order_by: c desc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: select LOCATE atas masked_note (posisi 0 tidak dimasker mask_field_value)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", {"LOCATE": ["''0812''", "masked_note"], "as": "p"}]', order_by: name asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: select NULLIF masked_note tebakan (NULL tidak dimasker mask_field_value)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", {"NULLIF": ["masked_note", "''catatan rahasia''"], "as": "n"}]', order_by: name asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: agregat MAX masked_note per kind (fungsi atas field ber-mask)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: KT Types, filters: '[${seed}, ["kind", "in", ["Alpha", "Beta"]]]', fields: '["kind", {"MAX": "masked_note", "as": "mx"}]', group_by: kind, order_by: kind asc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: KT Validate filter child KT Validate Row row_masked
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Validate, filters: '[["name", "like", "ktv-seed-%"], ["KT Validate Row", "row_masked", "like", "mask baris 1%"]]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: KT Validate filter link amended_from.masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Validate, filters: '[["name", "like", "ktv-seed-%"], ["amended_from.masked_note", "like", "rahasia%"]]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: KT Attach filter masked_amount Currency
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      query: { doctype: KT Attach, filters: '[["name", "like", "kt4-attach-%"], ["masked_amount", ">", 1000]]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: kontrol user_sysmgr (izin mask) get_count masked_note like
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get_count
+      headers: { Authorization: "${sysmgr}" }
+      query: { doctype: KT Types, filters: '[${seed}, ["masked_note", "like", "0812%"]]' }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr order_by alias masked_note
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "${sysmgr}" }
+      query: { doctype: KT Types, filters: '[["name", "in", ["ktt-003", "ktt-004", "ktt-005"]]]', fields: '["name", "masked_note as m"]', order_by: m asc }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr KT Attach masked_amount tetap di-mask (System Manager tanpa izin mask di KT Attach)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "${sysmgr}" }
+      query: { doctype: KT Attach, filters: '[["name", "like", "kt4-attach-%"]]', fields: '["name", "masked_amount"]', order_by: name asc }
+    expect_same: [status, body]

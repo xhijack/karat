@@ -17,9 +17,10 @@ Butir (urut prioritas):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff | selesai | (commit ini) |
-| 1a. K-M5-6 kode: field ber-mask di filter/`or_filters`/ORDER BY/GROUP BY ditolak di `perm::check_field` (`for_filtering`, teks field permlevel tak terbaca), alias ORDER BY/GROUP BY atas kolom ber-mask (`order.rs:masked_alias_guard`, juga nama tanpa tabel yang sama dengan alias, tanpa beda huruf besar/kecil), argumen fungsi/operator ber-mask (`FieldCx::check_function_field`); uji unit `order::tests::field_bermask_di_filter_order_group_k_m5_6` dan `perm::tests::field_bermask_ditolak_hanya_untuk_filter` | selesai | (commit ini) |
-| 1b. Skenario `read/perm/mask_filter` (self-check OE, lalu oracle vs Karat), baris DEV-45, uji DB | berjalan | |
+| Kerangka handoff | selesai | `b00ed50` |
+| 1a. K-M5-6 kode: field ber-mask di filter/`or_filters`/ORDER BY/GROUP BY ditolak di `perm::check_field` (`for_filtering`, teks field permlevel tak terbaca), alias ORDER BY/GROUP BY atas kolom ber-mask (`order.rs:masked_alias_guard`, juga nama tanpa tabel yang sama dengan alias, tanpa beda huruf besar/kecil), argumen fungsi/operator ber-mask (`FieldCx::check_function_field`); uji unit `order::tests::field_bermask_di_filter_order_group_k_m5_6` dan `perm::tests::field_bermask_ditolak_hanya_untuk_filter` | selesai | `81aec98` |
+| 1b. Skenario `read/perm/mask_filter` (26 langkah: 19 ber-`deviation: DEV-45`, 7 kontrol): self-check OE `karat_m5g11_oe` 26 PASS, dbdiff OE vs pristine hanya `tabUser.last_active/last_ip` user_limited dan user_sysmgr (token, K-M5-11); OE vs Karat pribadi `mask_filter` + `mask_alias` + `mask` 15 PASS 29 DEV 0 FAIL; Karat sebelum perbaikan (`f61d526`) 20 PASS 6 DEV (langkah filter/ORDER BY/GROUP BY identik dengan oracle = bocor sama); baris DEV-45 diperluas | selesai | (commit ini) |
+| 1c. Oracle hidup (baca saja, kunci bersama): self-check dan oracle vs Karat pribadi `read/perm/mask*`; uji DB `query_mask_db` | berjalan | |
 | 2. G1D-1 tabel casing Unicode CPython | belum | |
 | 3. G1D-2 batas orjson, G1D-3 repr float half-even | belum | |
 | 4. Verifikasi OE `find_by_credentials` | belum | |
