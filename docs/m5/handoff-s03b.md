@@ -131,7 +131,7 @@ dan dengan `DIFFTEST_SERIAL_SIDES=1`. Rencana (15 Des, HEAD `54f65f5`; semula `f
 - Penjaga aset OE: `assets.json` di container OE diperiksa sebelum run dan tiap 30 detik; run yang menemukannya basi
   tidak sah (Lingkungan, insiden 13.25 WIB).
 
-Hasil OE: run O4 kedua berjalan (13.53 WIB).
+Hasil OE (resume ketiga, binary `9338f76`; sementara, mode berurutan berjalan): run O4 16.46-17.15 WIB, dinding 1.740 dtk, 8.349 langkah serentak, property 3 x 1.000 kasus lulus; badan skenario per putaran 836,2 / 342,5 / 462,2 dtk (load host 15-20 di putaran 1). 208 dari 210 skenario memberi status dan langkah gagal yang sama di ketiga putaran; dua berbeda, keduanya karena antrean job OE belum idle dalam batas tunggu (`oracle_jobs_idle`): `write/harness/settle_job_karat` (M5, putaran 1 dan 3 langkah 13) dan `write/delete/review_ignore_linked` (M3, putaran 3 langkah 23-24; job `delete_dynamic_links` KT Submittable 65 dtk di `oe-worker.log`). Penilaian menunggu mode berurutan.
 
 ### 4a. Pelengkap: oracle hidup `read/` vs Karat pribadi `--repeat 3` (15 Des)
 
