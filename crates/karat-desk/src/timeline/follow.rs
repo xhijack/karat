@@ -15,7 +15,8 @@ const UNFOLLOW_DOCUMENT: &str = "frappe.desk.form.document_follow.unfollow_docum
 /// `following: bool | str`.
 const BOOL_OR_STR: &[Atom] = &[Atom::Bool, Atom::Str];
 
-/// Teks argumen apa adanya (`str(x)` untuk nilai bukan string dari parameter tanpa anotasi).
+/// Teks argumen ber-anotasi `str` (`update_follow`, `follow_document`: validasi tipe `ParamType::Str` sudah menolak
+/// nilai bukan str, jadi hanya str atau absen yang sampai sini).
 fn arg_text(args: &Args, name: &str) -> String {
     match args.get(name) {
         None | Some(Json::Null) => String::new(),
@@ -75,11 +76,69 @@ fn follow_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
     })
 }
 
-/// `unfollow_document(doctype, doc_name)` (82-84, tanpa anotasi): `True` bila Document Follow dihapus.
+/// Nama dokumen bukan str untuk filter teks `ref_docname` (DEV-46, G2C-1): hanya DocType autoincrement
+/// ([`karat_doc::naming::name_comparable`]) dan hanya angka bulat (int, `bool` sebagai 0/1, float tanpa pecahan), yang
+/// teks desimalnya sama dengan nama tersimpan; selain itu `None` (dokumen dianggap tidak di-follow, tanpa query).
+fn numeric_doc_name(meta: &karat_core::DocMeta, doc_name: &Json) -> Option<String> {
+    let value = karat_doc::pyval::from_json(doc_name);
+    if !karat_doc::naming::name_comparable(meta, &value) {
+        return None;
+    }
+    match doc_name {
+        Json::Bool(b) => Some(i64::from(*b).to_string()),
+        Json::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => Some(i.to_string()),
+            (None, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => {
+                Some(format!("{}", f as i64))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Argumen `unfollow_document` (tanpa anotasi) yang boleh sampai ke filter `get_all` (DEV-46, G2C-1, K-M5-34 opsi a).
+/// Upstream meneruskan nilai JSON apa adanya ke `frappe.get_all("Document Follow", filters={"ref_doctype": doctype,
+/// "ref_docname": doc_name, ...})`: angka/`bool` dibandingkan MariaDB secara numerik dengan kolom teks (`0`/`False`
+/// cocok dengan hampir semua nama), list menjadi operator filter (`["like", "%"]`). Karat hanya menerima `doctype`
+/// str dan `doc_name` str, atau angka bulat untuk DocType autoincrement; selain itu `None` (respons `False`, tanpa
+/// query dan tanpa hapus).
+async fn unfollow_target(ctx: &mut Ctx, args: &Args) -> FrappeResult<Option<(String, String)>> {
+    let Some(Json::String(doctype)) = args.get("doctype") else {
+        tracing::warn!(
+            doctype = ?args.get("doctype"),
+            "DEV-46: doctype bukan str di unfollow_document diperlakukan sebagai dokumen yang tidak di-follow"
+        );
+        return Ok(None);
+    };
+    let doc_name = match args.get("doc_name") {
+        Some(Json::String(s)) => Some(s.clone()),
+        Some(v @ (Json::Number(_) | Json::Bool(_))) => {
+            match karat_meta::get_meta(ctx, doctype).await {
+                Ok(meta) => numeric_doc_name(&meta, v),
+                Err(karat_meta::MetaError::NotFound { .. }) => None,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        _ => None,
+    };
+    if doc_name.is_none() {
+        tracing::warn!(
+            doctype,
+            doc_name = ?args.get("doc_name"),
+            "DEV-46: doc_name bukan str di unfollow_document diperlakukan sebagai dokumen yang tidak di-follow"
+        );
+    }
+    Ok(doc_name.map(|n| (doctype.clone(), n)))
+}
+
+/// `unfollow_document(doctype, doc_name)` (82-84, tanpa anotasi): `True` bila Document Follow dihapus. Argumen bukan
+/// str: [`unfollow_target`] (DEV-46).
 fn unfollow_document<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
-        let doctype = arg_text(&args, "doctype");
-        let doc_name = arg_text(&args, "doc_name");
+        let Some((doctype, doc_name)) = unfollow_target(ctx, &args).await? else {
+            return Ok(Some(Json::Bool(false)));
+        };
         let user = ctx.user.clone();
         let done = follow::unfollow_document(ctx, &doctype, &doc_name, &user).await?;
         Ok(Some(Json::Bool(done)))
@@ -108,6 +167,24 @@ pub fn register(reg: &mut Registry) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// G2C-1 (DEV-46): angka bulat hanya untuk DocType autoincrement; `bool` dan float tanpa pecahan sebagai teks
+    /// desimal; float berpecahan, list, dan DocType ber-`name` teks ditolak.
+    #[test]
+    fn doc_name_numerik_dev46() {
+        let mut auto = karat_core::DocMeta::new("KT AutoInc");
+        auto.set_attr("autoname", karat_core::Value::from("autoincrement"));
+        let text = karat_core::DocMeta::new("KT Timeline");
+        assert_eq!(numeric_doc_name(&auto, &json!(5)).as_deref(), Some("5"));
+        assert_eq!(numeric_doc_name(&auto, &json!(true)).as_deref(), Some("1"));
+        assert_eq!(numeric_doc_name(&auto, &json!(false)).as_deref(), Some("0"));
+        assert_eq!(numeric_doc_name(&auto, &json!(7.0)).as_deref(), Some("7"));
+        assert_eq!(numeric_doc_name(&auto, &json!(7.5)), None);
+        assert_eq!(numeric_doc_name(&auto, &json!(["like", "%"])), None);
+        for v in [json!(0), json!(false), json!(1.0), json!(["like", "%"])] {
+            assert_eq!(numeric_doc_name(&text, &v), None, "{v}");
+        }
+    }
 
     #[test]
     fn truthy_sesudah_sbool() {
