@@ -129,6 +129,7 @@ S10	crates/karat-desk/tests/boot_db.rs	hunk: antrean uji karat_jobs::testing (bo
 S10	crates/karat-desk/tests/pool_db.rs	hunk: antrean job di registri uji (boot is_job_enqueued nyata); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 S10	docs/deps.md	hunk: kolom "Dipakai di" karat-jobs untuk redis dan axum (dev), tanpa dependency baru; ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 34f3d8b)
 S10	docs/m5/handoff-s10.md
+S10	crates/karat-doc/src/module_onboarding.rs	baru: controller Module Onboarding Ported (on_update) untuk job mark_as_completed S-DESK-05 (c); ditambah S10 dengan izin orchestrator (perubahan kecil tak terhindarkan, pola S5 6029200)
 
 # --- S11 Jobs III: cron, Scheduled Job Type, metode scheduler (plan bagian 3.2 S11) ---
 S11	crates/karat-jobs/src/cron.rs	port croniter 6.0.0
