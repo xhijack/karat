@@ -382,24 +382,26 @@ pub async fn checksum_all(
 /// Perlakuan tabel non-transaksional (MyISAM, Aria; W4, ci.md 2.4/7.6) di dbdiff skenario: `DIFFTEST_MYISAM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MyisamMode {
-    /// Bawaan sampai G2: selisih tabel non-transaksional dihitung dengan benar tetapi hanya dilaporkan
-    /// ([`Delta::report`], [`compare_report`]; baris `difftest:myisam laporan` ditulis runner/CI S3), tidak menggagalkan.
-    #[default]
+    /// Jalan kembali (`DIFFTEST_MYISAM=report`, bawaan sampai M5 S9): selisih tabel non-transaksional dihitung dengan
+    /// benar tetapi hanya dilaporkan ([`Delta::report`], [`compare_report`]; baris `difftest:myisam laporan` ditulis
+    /// runner/CI S3), tidak menggagalkan.
     Report,
-    /// Sesudah aturan Error Log S9: selisihnya ikut [`Delta::tables`] dan [`compare`] (bergerbang).
+    /// Bawaan sejak M5 S9 (W4 dibalik sesudah aturan Error Log S9, M5-D3, paling lambat G2): selisihnya ikut
+    /// [`Delta::tables`] dan [`compare`] (bergerbang).
+    #[default]
     Gate,
 }
 
 impl MyisamMode {
-    /// `DIFFTEST_MYISAM` (`report`/kosong = [`MyisamMode::Report`], `gate`); nilai lain galat.
+    /// `DIFFTEST_MYISAM` (`gate`/kosong = [`MyisamMode::Gate`], `report`); nilai lain galat.
     pub fn from_env() -> Result<MyisamMode, DbError> {
         Self::parse(std::env::var("DIFFTEST_MYISAM").ok().as_deref())
     }
 
     pub fn parse(raw: Option<&str>) -> Result<MyisamMode, DbError> {
         match raw.map(str::trim).unwrap_or("") {
-            "" | "report" => Ok(MyisamMode::Report),
-            "gate" => Ok(MyisamMode::Gate),
+            "" | "gate" => Ok(MyisamMode::Gate),
+            "report" => Ok(MyisamMode::Report),
             other => Err(DbError::SiteConfig {
                 path: "DIFFTEST_MYISAM".into(),
                 msg: format!("nilai `{other}` tidak dikenal (report, gate)"),
@@ -1797,8 +1799,9 @@ mod tests {
 
     #[test]
     fn mode_myisam_dari_env() {
-        assert_eq!(MyisamMode::parse(None).unwrap(), MyisamMode::Report);
-        assert_eq!(MyisamMode::parse(Some("")).unwrap(), MyisamMode::Report);
+        assert_eq!(MyisamMode::parse(None).unwrap(), MyisamMode::Gate);
+        assert_eq!(MyisamMode::parse(Some("")).unwrap(), MyisamMode::Gate);
+        assert_eq!(MyisamMode::default(), MyisamMode::Gate);
         assert_eq!(
             MyisamMode::parse(Some("report")).unwrap(),
             MyisamMode::Report

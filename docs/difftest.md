@@ -930,9 +930,14 @@ Activity Log, `tabUser.last_*`); login/logout yang menjadi langkah skenario term
 **Tabel non-transaksional (W4, M5 S2, ci.md 2.4/7.6).** `START TRANSACTION WITH CONSISTENT SNAPSHOT` tidak berlaku
 untuk MyISAM (`tabError Log`, `tabData Import Log`, `__global_search` di snapshot v4): dibaca dari snapshot pun isinya
 "sesudah", jadi dulu selisihnya selalu kosong. Sejak M5 `Snapshot::begin` membaca isi "sebelum" tabel dasar ber-engine
-selain InnoDB saat `begin` (seperti baris sequence). `DIFFTEST_MYISAM=report` (bawaan sampai G2): selisihnya disimpan
-di `Delta::report` dan `compare_report` memberi baris `myisam laporan: …` yang dicatat runner/CI (`difftest:myisam
-laporan`) tanpa menggagalkan; `DIFFTEST_MYISAM=gate` (sesudah aturan Error Log S9): ikut perbandingan bergerbang.
+selain InnoDB saat `begin` (seperti baris sequence). `DIFFTEST_MYISAM=gate` (bawaan sejak M5 S9, sesudah aturan Error
+Log S9: `scenarios/write/dbdiff.yaml` `tabError Log`, DEV-37): selisihnya ikut perbandingan bergerbang.
+`DIFFTEST_MYISAM=report` (jalan kembali, bawaan sampai M5 S9): selisihnya disimpan di `Delta::report` dan
+`compare_report` memberi baris `myisam laporan: …` yang dicatat runner/CI (`difftest:myisam laporan`) tanpa
+menggagalkan. Bukti pembalikan (M5 S9, 15 Des 2026): semua `write/` OE vs Karat dalam mode laporan hanya menyisakan
+selisih artefak OE (langkah realtime tanpa socket.io) dan `write/global_search/sync` (`milestone: M5`, menunggu
+`execute_event` S11); selisih satu-satunya run CI G1 (`write/www/login_footer_topbar`, Error Log "Error Attaching
+File") lulus OE vs Karat dengan `gate` (handoff-s09 bagian "Progres").
 
 Self-check `isolation: shared` tidak menjalankan dbdiff (kedua sisi menulis DB yang sama berselang-seling);
 self-check `isolation: reset` menjalankannya per fase. Terhadap oracle hidup tanpa pemulihan, tulisan agen lain di

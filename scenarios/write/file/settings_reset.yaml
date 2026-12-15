@@ -163,3 +163,23 @@ steps:
       method: DELETE
       path: /api/resource/File/${fa}
     expect_same: [status]
+
+  - name: pulihkan setelan unggah ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
+    # Skenario `shared` sesudahnya (`upload_*`, `zip_*`) memakai setelan bawaan; tanpa langkah ini ekstensi ZIP ditolak
+    # `validate_file_extension` dan batas 1 MiB berlaku sampai skenario reset berikutnya.
+    request:
+      method: PUT
+      path: /api/resource/System Settings/System Settings
+      json:
+        allow_guests_to_upload_files: 0
+        allowed_doctypes_for_guest_uploads: null
+        allowed_file_extensions: null
+        only_allow_system_managers_to_upload_public_files: 0
+        max_file_size: 0
+        link_field_results_limit: 10
+        backup_limit: 3
+    expect_same: [status, body.data.allowed_file_extensions, body.data.max_file_size, body._server_messages]
+    db_check:
+      - table: tabDefaultValue
+        where: "parent = '__default' and defkey in ('allow_guests_to_upload_files', 'allowed_doctypes_for_guest_uploads', 'allowed_file_extensions', 'only_allow_system_managers_to_upload_public_files', 'max_file_size', 'link_field_results_limit', 'backup_limit')"
+        columns: [defkey, defvalue]
