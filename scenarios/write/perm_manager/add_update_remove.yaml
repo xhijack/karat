@@ -53,7 +53,11 @@ steps:
       headers: { Origin: "${origin}" }
       form: { doctype: KT Perm Target }
     expect_same: [status, body]
-    unordered: ["body.message[*].linked_doctypes"]
+    # Urutan baris berpermlevel sama tidak ditentukan upstream: `get_permissions` memakai
+    # `frappe.get_all("Custom DocPerm", order_by="permlevel")` dan nama baris salinan `copy_perms` serta aturan baru
+    # adalah hash acak, jadi System Manager dan KT Manager level 0 bertukar tempat antar-run (self-check G2 putaran
+    # 3/3, 15 Des 2026). Isi tiap baris tetap dibandingkan (multiset).
+    unordered: ["body.message", "body.message[*].linked_doctypes"]
 
   - name: update write 1 (string form)
     request:
