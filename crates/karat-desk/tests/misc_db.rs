@@ -381,3 +381,42 @@ async fn get_doc_single_mempertahankan_nama_diminta() {
     .unwrap();
     assert_eq!(name(&got), Some(Value::from("KT Single V4")));
 }
+
+/// Sisa A4 (review pembuka R0A-3 "Sisa", K-M5-30): `get_open_count` dengan nama int pada DocType ber-`name` teks
+/// menjawab `DoesNotExistError` tanpa query (pagar DEV-46 `name_comparable` di `misc/notifications.rs`). Tanpa pagar,
+/// `get_lazy_doc` mengikat int sehingga MariaDB membandingkan `name` secara numerik dan memilih `734190277q` (uji ini
+/// gagal bila pagar dicabut). Nama teks yang sama tetap menemukan dokumennya. Transaksi di-rollback.
+#[tokio::test]
+async fn get_open_count_nama_int_dev46() {
+    let Some(mut ctx) = ctx().await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    exec(
+        &mut ctx,
+        "INSERT INTO `tabKT Simple` (`name`, `creation`, `modified`, `modified_by`, `owner`, `docstatus`, `idx`, \
+         `title`) VALUES ('734190277q', NOW(6), NOW(6), 'Administrator', 'Administrator', 0, 0, 'misc-a4')",
+        &[],
+    )
+    .await;
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    let spec = reg
+        .get("frappe.desk.notifications.get_open_count")
+        .unwrap()
+        .clone();
+    let form = json!({"doctype": "KT Simple", "name": 734190277});
+    let args = spec.bind(form.as_object().unwrap()).unwrap();
+    let err = (spec.handler)(&mut ctx, args)
+        .await
+        .expect_err("nama int pada DocType ber-name teks harus tidak ada (DEV-46)");
+    assert_eq!(err.exc, karat_core::ExcType::DoesNotExistError, "{err:?}");
+    // Nama teks: dashboard dari form meta (`get_form_meta` memakai PermBridge untuk Kanban Board).
+    ctx.ext
+        .insert(Arc::new(karat_perm::Bridge) as Arc<dyn karat_http::PermBridge>);
+    let form = json!({"doctype": "KT Simple", "name": "734190277q"});
+    let args = spec.bind(form.as_object().unwrap()).unwrap();
+    let out = (spec.handler)(&mut ctx, args).await.unwrap().unwrap();
+    assert!(out.get("count").is_some(), "{out}");
+    ctx.db.rollback_and_chain().await.unwrap();
+}
