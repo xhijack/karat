@@ -53,14 +53,27 @@ pub const SEED_DOCS: &str = include_str!("../data/seed-docs.txt");
 pub const SEED_DOCS_PATH: &str = "crates/karat-difftest/data/seed-docs.txt";
 
 /// Tabel seed selain semua `tabKT %` (fixture `karat_fixtures`): Report `kt4-report-*` (insiden S9), User Permission
-/// dan DocShare fixture (M4-D4 b: tidak ditulis di oracle hidup), Number Card dan Custom Icon v4. Tabel yang ditulis
-/// pemakaian biasa (`tabUser` saat login, `tabDashboard Chart.last_synced_on`, Workspace) tidak dimasukkan.
-pub const SEED_EXTRA_TABLES: [&str; 5] = [
+/// dan DocShare fixture (M4-D4 b: tidak ditulis di oracle hidup), Number Card dan Custom Icon v4. Sejak K-M5-28 (review
+/// G1 G1E-3) juga seed v5 di luar `tabKT*`: Comment `kt5-cmt-*` (v16 `comment.py:update_comment_in_doc` hanya menaruh
+/// `{"name"}` di `_comments` induk, jadi isi Comment yang berubah tidak terlihat di ringkasan induk), Communication
+/// `kt5-comm-*`, Document Follow `kt5-follow-1`, ToDo, Version, User Group `kt5-group` beserta User Group Member, dan
+/// Session Default `kt5-session-default-1`; semua baris snapshot tabel itu ikut daftar (baris baru buatan agen tidak).
+/// Tabel yang ditulis pemakaian biasa (`tabUser` saat login, `tabDashboard Chart.last_synced_on`, Workspace,
+/// DefaultValue, File folder) tidak dimasukkan.
+pub const SEED_EXTRA_TABLES: [&str; 13] = [
+    "tabComment",
+    "tabCommunication",
     "tabCustom Icon",
     "tabDocShare",
+    "tabDocument Follow",
     "tabNumber Card",
     "tabReport",
+    "tabSession Default",
+    "tabToDo",
+    "tabUser Group",
+    "tabUser Group Member",
     "tabUser Permission",
+    "tabVersion",
 ];
 
 /// DocType yang controller-nya menaikkan counter tanpa autoname ber-counter di meta.
@@ -1191,6 +1204,22 @@ mod tests {
                 .any(|n| n == "kt4-simple-tag-1")
         );
         assert!(list.tables.contains_key("tabUser Permission"));
+        // K-M5-28 (review G1 G1E-3): seed v5 di luar `tabKT*` ikut dijaga.
+        for (table, name) in [
+            ("tabComment", "kt5-cmt-markdown"),
+            ("tabCommunication", "kt5-comm-1"),
+            ("tabDocument Follow", "kt5-follow-1"),
+            ("tabToDo", "kt5-todo-1"),
+            ("tabVersion", "kt5-version-2"),
+            ("tabUser Group", "kt5-group"),
+            ("tabSession Default", "kt5-session-default-1"),
+        ] {
+            assert!(
+                list.tables.get(table).is_some_and(|ns| ns.iter().any(|n| n == name)),
+                "{table} {name}"
+            );
+        }
+        assert!(list.tables.contains_key("tabUser Group Member"));
         assert!(list.tables.keys().all(|t| is_seed_table(t)));
         assert_eq!(SeedList::parse(&list.render()).unwrap(), list);
         assert_eq!(
@@ -1218,7 +1247,9 @@ mod tests {
         assert_eq!(l.tables["tabReport"], ["a", "b"]);
         assert_eq!(l.len(), 3);
         assert!(is_seed_table("tabKT Simple") && is_seed_table("tabDocShare"));
+        assert!(is_seed_table("tabComment") && is_seed_table("tabUser Group Member"));
         assert!(!is_seed_table("tabUser") && !is_seed_table("tabKTX"));
+        assert!(!is_seed_table("tabFile") && !is_seed_table("tabDefaultValue"));
     }
 
     /// Ringkasan seed yang berubah (jumlah atau crc) adalah pergeseran, seperti counter.

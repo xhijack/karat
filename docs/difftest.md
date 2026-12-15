@@ -50,7 +50,7 @@ Subperintah tambahan M4 (tahap S3, M4-D21; lihat "Oracle hidup bersama (M4)"):
 | --- | --- |
 | `karat-difftest counters --out FILE` / `--compare FILE` | Rekam / bandingkan counter oracle (`tabSeries.current`, `counter` Document Naming Rule, `next_not_cached_value` sequence autoincrement), jejak baris terlarang M4-D4 b/g (jenis `rows`: jumlah baris `tabDashboard Settings` dan `tabUser Permission`, ada/tidaknya Notification Settings `user_nosettings@example.com`, `MAX(last_synced_on)` Dashboard Chart; review G1 B-4), dan ringkasan dokumen seed (jenis `seed`, review G3 A-5, lihat "Penjaga seed") dari `--oracle-db`. Berbeda (nilai berubah, kunci hilang, kunci seri baru) = exit 1 "counter oracle bergeser". Rekaman dari biner sebelum G3-fix-h tidak memuat `seed`: bandingkan hanya rekaman dari biner yang sama |
 | `karat-difftest counter-doctypes [--db URL] [--check]` | Bangkitkan daftar tolak `crates/karat-difftest/data/counter-doctypes.txt` dari DB hasil snapshot (bawaan DB Karat `--karat-sites`); `--check` gagal bila file ter-commit berbeda. Dibangkitkan ulang G1 setelah fixture v4 |
-| `karat-difftest seed-docs [--db URL] [--check]` | Bangkitkan daftar dokumen seed `crates/karat-difftest/data/seed-docs.txt` (penjaga seed, review G3 A-5) dari DB yang **baru** dipulihkan dari snapshot (bawaan DB Karat `--karat-sites`): semua baris tabel `tabKT %` dan Report, User Permission, DocShare, Number Card, Custom Icon; `--check` gagal bila file ter-commit berbeda. Bangkitkan ulang setiap kali fixture/snapshot berubah (jendela gerbang) |
+| `karat-difftest seed-docs [--db URL] [--check]` | Bangkitkan daftar dokumen seed `crates/karat-difftest/data/seed-docs.txt` (penjaga seed, review G3 A-5) dari DB yang **baru** dipulihkan dari snapshot (bawaan DB Karat `--karat-sites`): semua baris tabel `tabKT %` dan Report, User Permission, DocShare, Number Card, Custom Icon, ditambah sejak K-M5-28 Comment, Communication, Document Follow, ToDo, Version, User Group, User Group Member, Session Default (`guard.rs:SEED_EXTRA_TABLES`); `--check` gagal bila file ter-commit berbeda. Bangkitkan ulang setiap kali fixture/snapshot berubah (jendela gerbang) |
 
 Exit code: 0 semua skenario yang menentukan lulus, 1 ada yang gagal, 2 skenario tidak valid atau konfigurasi
 salah.
@@ -725,8 +725,9 @@ Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S
   bila ada yang berubah (agen yang memanggil `karat-difftest --only-exact` langsung ke oracle hidup ikut terjaga bila
   mengisi `--oracle-db`).
 - **Penjaga seed** (review G3 A-5, insiden S9 `kt4-report-limited`): `counters` juga merekam jenis `seed`, satu entri
-  per tabel seed (`tabKT %`, Report, User Permission, DocShare, Number Card, Custom Icon), bernilai
-  `<ada>/<terdaftar> <BIT_XOR(CRC32(name|modified))>` atas dokumen snapshot di
+  per tabel seed (`tabKT %`, Report, User Permission, DocShare, Number Card, Custom Icon; sejak K-M5-28 juga seed v5
+  di luar `tabKT*`: Comment, Communication, Document Follow, ToDo, Version, User Group, User Group Member, Session
+  Default), bernilai `<ada>/<terdaftar> <BIT_XOR(CRC32(name|modified))>` atas dokumen snapshot di
   `crates/karat-difftest/data/seed-docs.txt`, ditambah jenis `rows` "User Permission (jumlah baris)". Skenario shared
   yang menyimpan atau menghapus seed lewat method apa pun (`save_report`, `delete_items`, `frappe.client.save`, PUT
   resource) lolos perbandingan antarsisi karena kedua sisi menulis hal yang sama, tetapi penjaga melihat `seed
@@ -734,7 +735,12 @@ Agen paralel M4 memakai oracle yang sama (docs/m4/plan.md M4-D4, M4-D21; tahap S
   dan nama hash buatan agen tidak ada di daftar, jadi tidak memicu penjaga. `--check` tidak menolak bentuk ini secara
   statis (langkah tulis atas seed yang memang diharapkan DITOLAK, mis. `save_report_limited_reject`, sah); penjaganya
   saat run. Penjaga counter Playwright (`e2e/tests/global-setup.ts`, `TARGET=oracle` di luar CI) memakai daftar dan
-  rumus yang sama.
+  rumus yang sama. Perluasan K-M5-28 (review G1 G1E-3): v16 `comment.py:update_comment_in_doc` hanya menaruh
+  `{"name"}` di `_comments` induk, jadi isi Comment seed yang diubah dulu tidak terlihat di ringkasan induk; kini semua
+  baris snapshot tabel di atas ikut daftar (baris baru buatan agen tidak), sedangkan tabel yang ditulis pemakaian biasa
+  (`tabUser` saat login, `tabDashboard Chart.last_synced_on`, Workspace, DefaultValue, folder File) tetap di luar.
+  Seperti `tabKT*`, yang terlihat adalah jalur Frappe (simpan memperbarui `modified`, hapus mengurangi `<ada>`); `UPDATE`
+  SQL langsung tanpa `modified` di luar jangkauan penjaga.
 - **Daftar tolak `--check`** (M4-D21 d): `crates/karat-difftest/data/counter-doctypes.txt` (dibangkitkan
   `counter-doctypes` dari DB snapshot: autoname `naming_series:`, `format:` ber-`#`, autoname ber-`#`,
   autoincrement, DocType ber-Document Naming Rule, Property Setter `autoname`, induk tabel anak ber-counter, dan

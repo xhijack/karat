@@ -3,6 +3,54 @@
 # globalSetup Playwright TARGET=oracle). Dibangkitkan `karat-difftest seed-docs` dari DB hasil pemulihan
 # fixtures/snapshot.sql.gz; jangan diedit manual (bangkitkan ulang setelah fixture berubah).
 # tabel<TAB>nama
+tabComment	24i5nlp3il
+tabComment	24jm6cc6l2
+tabComment	kt4-comment-1
+tabComment	kt4-comment-10
+tabComment	kt4-comment-2
+tabComment	kt4-comment-3
+tabComment	kt4-comment-4
+tabComment	kt4-comment-5
+tabComment	kt4-comment-6
+tabComment	kt4-comment-7
+tabComment	kt4-comment-8
+tabComment	kt4-comment-9
+tabComment	kt5-cmt-html
+tabComment	kt5-cmt-like
+tabComment	kt5-cmt-markdown
+tabComment	kt5-cmt-published
+tabComment	kt5-comment-1
+tabComment	kt5-comment-10
+tabComment	kt5-comment-11
+tabComment	kt5-comment-2
+tabComment	kt5-comment-3
+tabComment	kt5-comment-4
+tabComment	kt5-comment-5
+tabComment	kt5-comment-6
+tabComment	kt5-comment-7
+tabComment	kt5-comment-8
+tabComment	kt5-comment-9
+tabComment	rdhelln1d8
+tabComment	rdih9pl8ba
+tabComment	t62mlao82m
+tabComment	t63077jcil
+tabComment	t677bdf33n
+tabComment	t67ap2obsh
+tabComment	t680rja51f
+tabComment	t68m148qca
+tabComment	t6974kbrdj
+tabComment	t69apinlvh
+tabComment	t6aq6dl39t
+tabComment	t6aqt9epld
+tabComment	t6b059oi60
+tabComment	t6bhr13qen
+tabComment	t6c5oglosn
+tabComment	t6c8pl3j0u
+tabComment	t6j622tr0q
+tabComment	t6jdb2agl4
+tabCommunication	kt5-comm-1
+tabCommunication	kt5-comm-2
+tabCommunication	kt5-comm-3
 tabCustom Icon	kt4-icon-plain
 tabCustom Icon	kt4-icon-stroke
 tabDocShare	24iajkta13
@@ -21,6 +69,7 @@ tabDocShare	t62cse4v5i
 tabDocShare	t63grlfqdh
 tabDocShare	t6j6if6094
 tabDocShare	t6jo6f7jfm
+tabDocument Follow	kt5-follow-1
 tabKT Attach	kt4-attach-1
 tabKT Attach	kt4-attach-2
 tabKT Attach Public	kt4-attach-public-1
@@ -367,6 +416,15 @@ tabReport	Website Analytics
 tabReport	kt4-report-admin
 tabReport	kt4-report-limited
 tabReport	kt4-report-norole
+tabSession Default	kt5-session-default-1
+tabToDo	kt4-todo-1
+tabToDo	kt4-todo-2
+tabToDo	kt5-todo-1
+tabToDo	kt5-todo-2
+tabToDo	kt5-todo-3
+tabUser Group	kt5-group
+tabUser Group Member	nlnhtigrqn
+tabUser Group Member	nlnsgcehsb
 tabUser Permission	rdjrrcek6d
 tabUser Permission	t6j2pv5434
 tabUser Permission	t6j42j44d9
@@ -374,3 +432,5 @@ tabUser Permission	t6kfv2sunn
 tabUser Permission	t6kpb0ijvg
 tabUser Permission	v6p2bg2pg3
 tabUser Permission	v6pavp4hk4
+tabVersion	kt5-version-1
+tabVersion	kt5-version-2
