@@ -1,6 +1,6 @@
 {
   "source": "oracle, page.on(response) /api/method/* semua spec @M4 (e2e/tests/helpers.ts recordMethods)",
-  "count": 29,
+  "count": 30,
   "methods": [
     {
       "method": "frappe.auth.get_logged_user",
@@ -465,8 +465,7 @@
         "desk-perm-nav.spec.ts",
         "desk-realtime-two.spec.ts",
         "desk-workspace.spec.ts",
-        "www-session-expired.spec.ts",
-        "www-user-limited.spec.ts"
+        "www-session-expired.spec.ts"
       ]
     },
     {
@@ -520,6 +519,21 @@
       ],
       "specs": [
         "www-user-limited.spec.ts"
+      ]
+    },
+    {
+      "method": "run_doc_method",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-attach.spec.ts"
       ]
     },
     {
