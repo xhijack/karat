@@ -25,7 +25,7 @@ Butir:
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | (commit ini) |
-| 1. K-M5-19 `get_country_timezone_info` | belum | |
+| 1. K-M5-19 `get_country_timezone_info` | selesai: self-check oracle hidup `--repeat 2` 6 PASS; oracle vs Karat 3 PASS, 0 baris D-4; respons byte-identik (sha256 sama); spec `desk-password.spec.ts` TARGET=karat 1 passed, 0 baris `Karat M1:` | (commit ini) |
 | 2. K-M5-8 `Atom::Tuple` | belum | |
 | 3. K-M5-17 tabel probe | belum | |
 | 4a. G1A-1 `get_open_count` fieldname None | belum | |
@@ -36,11 +36,16 @@ Butir:
 
 ## Registri
 
-(diisi)
+- Butir 1: `frappe.geo.country_info.get_country_timezone_info` tidak lagi D-4 (sebelumnya jatuh ke S-HTTP-02 umum; tidak
+  ada baris stub khusus, jadi `docs/stubs.md` tidak berubah). Upstream map (untuk agen gerbang): `geo/country_info.py`
+  (`get_country_timezone_info`, `_get_country_timezone_info`, `get_all`) dan `utils/momentjs.py::get_all_timezones`
+  di `crates/karat-desk/src/misc/country_info.rs`.
 
 ## Notice
 
-(diisi)
+- Butir 1: `crates/karat-desk/data/country_info.json` salinan byte-identik `frappe/geo/country_info.json` (Frappe
+  Framework, MIT, sudah tercakup bagian Frappe di `THIRD_PARTY_NOTICES.md`; uji `data_byte_identik` membandingkan
+  sha256 dengan `var/apps`). Tidak butuh bagian notice baru.
 
 ## Permintaan lintas tahap
 

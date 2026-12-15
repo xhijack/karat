@@ -7,7 +7,9 @@
 //! - [`user_permission`]: `get_current_user_permissions` (User Permission session user);
 //! - [`notifications`]: `frappe.desk.notifications.get_open_count` (dashboard form, M5 S7);
 //! - [`error_log`]: endpoint Error Log, snapshot 5xx, dan job global search (M5 S9).
+//! - [`country_info`]: `frappe.geo.country_info.get_country_timezone_info` (kontrol Phone, M5 K-M5-19).
 
+pub mod country_info;
 pub mod desk_page;
 pub mod error_log;
 pub mod notification_log;
@@ -18,6 +20,7 @@ pub mod user_permission;
 
 pub fn register(reg: &mut karat_http::Registry) {
     session_defaults::register(reg);
+    country_info::register(reg);
     desk_page::register(reg);
     error_log::register(reg);
     notification_log::register(reg);
