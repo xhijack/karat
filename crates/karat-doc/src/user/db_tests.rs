@@ -457,3 +457,123 @@ async fn create_contact_db() {
     );
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+/// Muat dokumen untuk disimpan ulang.
+async fn load_st(ctx: &mut Ctx, doctype: &str, name: &str) -> DocState {
+    let loaded = crate::load::get_doc(ctx, doctype, name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    DocState::from_loaded(loaded.doc, loaded.metas)
+}
+
+/// Insert Role lalu User tanpa email sambutan yang memegang role itu.
+async fn role_and_user(ctx: &mut Ctx, role: &str, desk_access: i64, email: &str) {
+    let doc = json!({"doctype": "Role", "role_name": role, "desk_access": desk_access});
+    let mut st = DocState::from_dict(ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(ctx, &mut st).await.unwrap();
+    let doc = json!({"doctype": "User", "email": email, "first_name": "S17 Role",
+        "send_welcome_email": 0, "roles": [{"role": role}]});
+    let mut st = DocState::from_dict(ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(ctx, &mut st).await.unwrap();
+}
+
+/// Role (`role.py`): `disable_role` membuang Has Role role itu (semua `parenttype`), role standar tidak bisa
+/// dinonaktifkan, dan Has Role yang di-insert sendiri dengan pasangan `(parent, role)` yang sudah ada ditolak
+/// (`has_role.py:before_insert`). Transaksi di-rollback.
+#[tokio::test]
+async fn role_disable_dan_has_role_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let role = "S17 Role Disable";
+    role_and_user(&mut ctx, role, 1, "s17-role-dis@example.com").await;
+    let p = [Value::from(role)];
+    let has_role = "SELECT COUNT(*) FROM `tabHas Role` WHERE `role` = ?";
+    assert_eq!(count(&mut ctx, has_role, &p).await, 1);
+    let user_type = "SELECT `user_type` FROM `tabUser` WHERE `name` = 's17-role-dis@example.com'";
+    assert_eq!(
+        value(&mut ctx, user_type, &[]).await,
+        Value::from("System User")
+    );
+
+    let mut st = load_st(&mut ctx, "Role", role).await;
+    st.doc.set("disabled", Value::Int(1));
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    assert_eq!(count(&mut ctx, has_role, &p).await, 0);
+
+    let mut sm = load_st(&mut ctx, "Role", "System Manager").await;
+    sm.doc.set("disabled", Value::Int(1));
+    let err = lifecycle::save(&mut ctx, &mut sm).await.unwrap_err();
+    assert_eq!(err.exc, ExcType::ValidationError);
+    assert_eq!(err.message, "Standard roles cannot be disabled");
+
+    let doc = json!({"doctype": "Has Role", "parent": "Administrator", "parenttype": "User",
+        "parentfield": "roles", "role": "System Manager"});
+    let mut hr = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    let err = lifecycle::insert(&mut ctx, &mut hr).await.unwrap_err();
+    assert_eq!(
+        err.message,
+        "User 'Administrator' already has the role 'System Manager'"
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// Role `on_update` -> `update_user_type_on_change`: mencabut `desk_access` role satu-satunya membuat pemegangnya
+/// Website User. Transaksi di-rollback.
+#[tokio::test]
+async fn role_desk_access_change_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let role = "S17 Role Desk";
+    role_and_user(&mut ctx, role, 1, "s17-role-desk@example.com").await;
+    let user_type = "SELECT `user_type` FROM `tabUser` WHERE `name` = 's17-role-desk@example.com'";
+    assert_eq!(
+        value(&mut ctx, user_type, &[]).await,
+        Value::from("System User")
+    );
+    let mut st = load_st(&mut ctx, "Role", role).await;
+    st.doc.set("desk_access", Value::Int(0));
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    assert_eq!(
+        value(&mut ctx, user_type, &[]).await,
+        Value::from("Website User")
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}
+
+/// `replicate_role(cur_role, new_role)`: role baru + salinan Custom DocPerm setiap aturan `get_all_perms(cur_role)`;
+/// role yang sudah ada -> `errprint` dan hasil None. Transaksi di-rollback.
+#[tokio::test]
+async fn replicate_role_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let expected = karat_perm::perm_list::get_all_perms(&mut ctx, "KT User")
+        .await
+        .unwrap()
+        .len();
+    assert!(expected > 0);
+    let out = crate::role::replicate_role(&mut ctx, "KT User", "S17 KT Copy")
+        .await
+        .unwrap();
+    assert_eq!(out.as_deref(), Some("S17 KT Copy"));
+    let copies = "SELECT COUNT(*) FROM `tabCustom DocPerm` WHERE `role` = 'S17 KT Copy'";
+    assert_eq!(count(&mut ctx, copies, &[]).await as usize, expected);
+    let again = crate::role::replicate_role(&mut ctx, "KT User", "S17 KT Copy")
+        .await
+        .unwrap();
+    assert_eq!(again, None);
+    assert_eq!(
+        ctx.error_log.last().map(String::as_str),
+        Some("Role S17 KT Copy already exist.")
+    );
+    ctx.db.rollback_and_chain().await.unwrap();
+}

@@ -13,7 +13,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | --- | --- | --- |
 | Kerangka handoff | selesai | `c8e3146` |
 | **Controller User `Ported`: insert dan simpan User lewat `karat_doc::lifecycle` berjalan** (S18 boleh mulai memakai simpan User). `init`, `before_naming`, `autoname` (DNR lalu email, `flags.name_set`), `before_insert` (throttle), `validate` lengkap, `db_insert` dengan savepoint `user_username`, `after_insert`, `on_update`, `onload` (`all_modules`), `populate_role_profile_roles`, `perm_log_options`; `add_roles`/`remove_roles`/`bulk_*` (logika, belum didaftarkan sebagai method HTTP); hapus User D-4 S-DOC-21; defaults tulis (`set_default`, `add_default`, `clear_default`); `karat_auth::login::logout_user`; uji DB (insert minimal, username retry, nonaktifkan User bersesi J1, eskalasi role lewat simpan diri sendiri J20, `active_sessions` User lain J21). Verifikasi HTTP terhadap OE dan skenario menyusul | selesai (doc layer) | `ac3af70` |
-| Contact `Ported` sempit (`autoname` dengan DNR lalu `get_full_name` + tautan pertama + `append_number_if_name_exists`, `validate`: `full_name`, email/telepon primer, `set_user`, `set_link_title`, `deduplicate_dynamic_links`, `validate_primary_contact`), job `create_contact` (`DuplicateEntryError` ditelan, `TimestampMismatchError` -> `RetryBackgroundJobError`), method `bulk_add_roles`/`bulk_remove_roles` (POST) dan job `_assign_roles`/`_unassign_roles` terdaftar di `karat_desk::user_admin::impersonate`; uji DB `create_contact_db` | selesai | (commit ini) |
+| Contact `Ported` sempit (`autoname` dengan DNR lalu `get_full_name` + tautan pertama + `append_number_if_name_exists`, `validate`: `full_name`, email/telepon primer, `set_user`, `set_link_title`, `deduplicate_dynamic_links`, `validate_primary_contact`), job `create_contact` (`DuplicateEntryError` ditelan, `TimestampMismatchError` -> `RetryBackgroundJobError`), method `bulk_add_roles`/`bulk_remove_roles` (POST) dan job `_assign_roles`/`_unassign_roles` terdaftar di `karat_desk::user_admin::impersonate`; uji DB `create_contact_db` | selesai | `84bc1d7` |
+| Role `Ported` (`after_insert` hdel `roles` Administrator + ulang sesudah commit, `validate`: `disable_role`/`remove_roles` dengan `clear_site_cache` dan ulang cache user sesudah commit, `set_desk_properties`, `validate_homepage`; `on_update` -> `update_user_type_on_change`; method dokumen `replicate_role`), Has Role `Ported` (`before_insert` berdiri sendiri); uji DB `role_disable_dan_has_role_db`, `role_desk_access_change_db`, `replicate_role_db` | selesai (doc layer; `replicate_role` dari HTTP menunggu permintaan 4) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -29,6 +30,17 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 3. **ORCH:** uji DB S17 ditulis di dalam modul sendiri (`crates/karat-doc/src/user/db_tests.rs`, pola
    `perm_admin.rs`), bukan di `crates/*/tests/`, jadi tidak perlu baris kepemilikan baru. `hook_order.rs` (urutan hook
    insert User dibanding rekaman OE) tetap butuh baris atau dikerjakan G3.
+4. **ORCH/S19 (`crates/karat-doc/src/ops.rs:run_method_on`, `crates/karat-desk/src/handler.rs`,
+   `crates/karat-desk/src/rest/mod.rs:CONTROLLER_ATTRS`, S-HTTP-21 a):** `run_doc_method` belum meneruskan argumen ke
+   method controller (`run_method_on` menolak kwargs apa pun, v1 memanggil dengan `Map::new()`; upstream
+   `handler.py:run_doc_method` memakai `inspect.getfullargspec` lalu `doc.run_method(method, **args)`), dan
+   `controller_attr` hanya mengenal File dan Customize Form, jadi `Role.replicate_role(cur_role, new_role)` dan
+   `User.populate_role_profile_roles` (keduanya ada di `DocController::methods`) tetap D-4 S-HTTP-21 dari HTTP. Usul:
+   `run_method_on` meneruskan kwargs ke method controller (method memeriksa argumennya sendiri, pesan `TypeError` gaya
+   Python sudah ada di `role.rs:missing_args`), v1 meneruskan `args` dict seperti upstream, dan baris `CONTROLLER_ATTRS`
+   untuk Role (`no_value_attr`: kelas Role tanpa properti/atribut kelas/`__init__`) dan User (perlu penentu nilai
+   `active_sessions` cached_property). S19 butuh jalur argumen yang sama untuk `add_comment`. Skenario
+   `write/role/replicate_role` lulus di OE dan menunggu ini untuk Karat.
 
 ## 1. Antarmuka nyata
 
@@ -66,7 +78,12 @@ Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
 - **S-DOC-08**: Lokasi tambah `crates/karat-doc/src/user/validate.rs:set_system_user` (User Type non-standar,
   `set_roles_and_modules_based_on_user_type`, dijawab D-4; oracle hanya punya User Type standar System User dan
   Website User).
-- **S-DOC-12**: User `Ported` keluar dari daftar controller `Unported` M5.
+- **S-DOC-12**: User, Contact, Role, dan Has Role `Ported` keluar dari daftar controller `Unported` M5.
+- **S-HTTP-24**: Lokasi tambah `crates/karat-doc/src/role.rs:validate_homepage`; teks bagian (c) menjadi "`home_page`
+  Website Settings terisi, atau `home_page` Role terisi saat request (`role.py:validate_homepage` ->
+  `validate_path`)". Oracle: tidak ada Role ber-`home_page` (diperiksa 15 Des 2026).
+- **S-HTTP-21** (a): `Role.replicate_role` dan `User.populate_role_profile_roles` di-port di `karat-doc`
+  (`DocController::methods`), tetapi tetap D-4 dari `run_doc_method` sampai permintaan 4 selesai.
 
 ## Notice
 

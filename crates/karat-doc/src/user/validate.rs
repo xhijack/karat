@@ -410,7 +410,7 @@ fn check_roles_added(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
 /// `set_system_user` (445-456): User Type non-standar -> `user_type_mapper` atau
 /// `set_roles_and_modules_based_on_user_type` (D-4); selain itu `user_type` = "System User" bila ada role
 /// ber-`desk_access` (`has_desk_access`), selain itu "Website User".
-async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+pub(crate) async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let user_type = st.doc.get("user_type").cloned().unwrap_or(Value::Null);
     if pyval::truthy(&user_type) {
         let rows = karat_db::sql(
