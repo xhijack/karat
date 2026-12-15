@@ -13,6 +13,7 @@ pub mod execute;
 pub mod inline;
 pub mod manifest;
 pub mod queue;
+pub mod scheduler;
 pub mod sjt;
 pub mod testing;
 pub mod worker;
