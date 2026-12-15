@@ -18,7 +18,8 @@ Butir (urut prioritas):
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | (commit ini) |
-| 1. K-M5-6 R0A-2 mask di filter/order_by/group_by | berjalan | |
+| 1a. K-M5-6 kode: field ber-mask di filter/`or_filters`/ORDER BY/GROUP BY ditolak di `perm::check_field` (`for_filtering`, teks field permlevel tak terbaca), alias ORDER BY/GROUP BY atas kolom ber-mask (`order.rs:masked_alias_guard`, juga nama tanpa tabel yang sama dengan alias, tanpa beda huruf besar/kecil), argumen fungsi/operator ber-mask (`FieldCx::check_function_field`); uji unit `order::tests::field_bermask_di_filter_order_group_k_m5_6` dan `perm::tests::field_bermask_ditolak_hanya_untuk_filter` | selesai | (commit ini) |
+| 1b. Skenario `read/perm/mask_filter` (self-check OE, lalu oracle vs Karat), baris DEV-45, uji DB | berjalan | |
 | 2. G1D-1 tabel casing Unicode CPython | belum | |
 | 3. G1D-2 batas orjson, G1D-3 repr float half-even | belum | |
 | 4. Verifikasi OE `find_by_credentials` | belum | |

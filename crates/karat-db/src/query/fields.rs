@@ -247,6 +247,44 @@ impl FieldCx<'_> {
     }
 }
 
+impl FieldCx<'_> {
+    /// `_check_function_field_permission` / `check_select_field_permission(doctype, field)` untuk argumen fungsi atau
+    /// operator aritmetika (`SQLFunctionParser._parse_and_validate_argument`), ditambah K-M5-6 (DEV-45 diperluas):
+    /// argumen yang ber-mask bagi session user ditolak seperti field permlevel tak terbaca. Nilai hasil ekspresi tidak
+    /// bisa dimasker dengan aman: `mask_field_value` membiarkan nilai falsy, sehingga `LOCATE('0812', masked_note)`
+    /// (0 atau `XXXXXXXX`), `NULLIF(masked_note, tebakan)`, atau `SUB(masked_amount, x)` tetap memulihkan nilai.
+    pub(crate) async fn check_function_field(
+        &mut self,
+        doctype: &str,
+        fieldname: &str,
+    ) -> QueryResult<()> {
+        self.check_permission(doctype, None, fieldname, false)
+            .await?;
+        let Some(main_plan) = self.filter_plan.clone() else {
+            return Ok(());
+        };
+        if OPTIONAL_FIELDS.contains(&fieldname) {
+            return Ok(());
+        }
+        let masked = if doctype == self.doctype {
+            main_plan.is_masked(fieldname)
+        } else {
+            perm_of(self.env)?
+                .doc_plan(DocPlanRequest {
+                    doctype,
+                    parenttype: None,
+                    ptype: None,
+                })
+                .await?
+                .is_masked(fieldname)
+        };
+        if masked {
+            return Err(perm::no_field_permission(doctype, fieldname));
+        }
+        Ok(())
+    }
+}
+
 /// `Engine._check_field_permission` dengan permission diterapkan; `main` = (doctype utama, meta, plan
 /// `doc_plan(doctype)`), dipakai ulang tanpa bertanya lagi bila `doctype` = utama tanpa parent.
 pub(crate) async fn check_field_permission(

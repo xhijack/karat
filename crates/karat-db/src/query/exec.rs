@@ -820,14 +820,8 @@ mod tests {
                 json!(["title as posting_date"]),
                 vec![("posting_date", "XX-XX-XXXX".into())],
             ),
-            (
-                json!([{"MAX": "title"}]),
-                vec![("MAX(`title`)", "XXXXXXXX".into())],
-            ),
-            (
-                json!([{"MAX": "title", "as": "m"}]),
-                vec![("m", "XXXXXXXX".into())],
-            ),
+            // Fungsi/operator atas kolom ber-mask (`{"MAX": "title"}`) ditolak saat query dibangun sejak K-M5-6
+            // (`FieldCx::check_function_field`, uji `order::tests::field_bermask_di_filter_order_group_k_m5_6`).
             (
                 json!(["name", "qty"]),
                 vec![("name", value_of("name")), ("qty", Value::Int(3))],

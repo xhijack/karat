@@ -144,6 +144,11 @@ impl DocPlan {
     pub fn has_permlevel(&self, permlevel: Option<i64>) -> bool {
         self.permlevel_access.contains(&permlevel)
     }
+
+    /// `fieldname` ada di `meta.get_masked_fields(parenttype)` session user (K-M5-6, DEV-45).
+    pub fn is_masked(&self, fieldname: &str) -> bool {
+        self.masked.iter().any(|m| m.fieldname == fieldname)
+    }
 }
 
 /// Masukan [`crate::query::QueryPermission::conditions`] (`Engine.get_permission_conditions(doctype, table)`).

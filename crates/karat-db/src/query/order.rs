@@ -4,7 +4,8 @@
 //!
 //! - Digit (`"1"`) menjadi identifier kolom tabel utama apa adanya (pypika `orderby(str)` -> `Field(str,
 //!   table=_from[0])`), lalu ditolak MariaDB 1054 (tiruan allowlist FR-DB-4).
-//! - Alias field/fungsi -> `Field(alias)` tanpa tabel dan tanpa cek permission.
+//! - Alias field/fungsi -> `Field(alias)` tanpa tabel dan tanpa cek permission, kecuali alias yang merujuk kolom
+//!   ber-mask (K-M5-6, DEV-45 diperluas: [`masked_alias_guard`], juga untuk nama tanpa tabel yang sama dengan alias).
 //! - `` `tabX`.`f` `` -> kolom `tabX` (cek permission filter pada DocType X); kolom tabel asing di ORDER BY/GROUP
 //!   BY tidak memicu namespace pypika.
 //! - `link.f` / `table.f` -> join ([`super::dynamic`]) dengan cek permission field link dan target, atau field
@@ -17,6 +18,7 @@ use super::dynamic::{self, DynamicField, LinkPerm};
 use super::engine::Engine;
 use super::env::QueryEnv;
 use super::fields::{self, check_field_permission};
+use super::plan::DocPlanRequest;
 use super::py;
 use super::{QueryError, QueryMode, QueryResult};
 use karat_core::ExcType;
@@ -74,6 +76,62 @@ async fn check_filter(
     .await
 }
 
+/// Kolom select `c` ber-mask bagi session user (K-M5-6): tabel utama menurut plan filter dan plan select
+/// (`get_masked_fields` tanpa parent dan dengan `parent_doctype`), DocType lain (child atau target link) menurut
+/// `doc_plan` tabelnya (child dengan parent = DocType utama).
+async fn masked_column(
+    e: &Engine<'_>,
+    env: &mut dyn QueryEnv,
+    c: &super::ast::Column,
+) -> QueryResult<bool> {
+    let Some(a) = e.applied.as_ref() else {
+        return Ok(false);
+    };
+    let doctype = c.table.as_ref().map_or(e.q.doctype, |t| t.doctype.as_str());
+    if doctype == e.q.doctype {
+        return Ok(a.filter.is_masked(&c.name) || a.select.is_masked(&c.name));
+    }
+    let parenttype = match env.meta(doctype).await? {
+        Some(m) if m.istable() => Some(e.q.doctype),
+        _ => None,
+    };
+    let plan = super::engine::perm_of(env)?
+        .doc_plan(DocPlanRequest {
+            doctype,
+            parenttype,
+            ptype: None,
+        })
+        .await?;
+    Ok(plan.is_masked(&c.name))
+}
+
+/// K-M5-6 (DEV-45 diperluas): nama ORDER BY/GROUP BY yang sama dengan alias select field (tanpa beda huruf
+/// besar/kecil: MariaDB menyelesaikan nama kolom tanpa tabel di ORDER BY ke alias select lebih dulu) yang merujuk kolom
+/// ber-mask ditolak seperti alias field tak terbaca di upstream: `validate_args` membuang field itu sehingga aliasnya
+/// tidak terdaftar, lalu `check_filter_field_permission(self.doctype, alias)` melempar `You do not have permission to
+/// access field: <strong>DocType.alias</strong>`. Upstream melewati alias tanpa cek (`field_name in
+/// self.function_aliases or field_name in self.field_aliases`), sehingga urutan dan kelompok nilai ber-mask terbuka.
+async fn masked_alias_guard(e: &Engine<'_>, env: &mut dyn QueryEnv, name: &str) -> QueryResult<()> {
+    if e.applied.is_none() {
+        return Ok(());
+    }
+    let wanted = name.to_lowercase();
+    let mut cols: Vec<super::ast::Column> = Vec::new();
+    for s in &e.sel.select {
+        if s.alias.as_deref().map(str::to_lowercase).as_deref() == Some(wanted.as_str()) {
+            let mut refs = Vec::new();
+            s.term.columns(&mut refs);
+            cols.extend(refs.into_iter().cloned());
+        }
+    }
+    for c in &cols {
+        if masked_column(e, env, c).await? {
+            return Err(super::perm::no_field_permission(e.q.doctype, name));
+        }
+    }
+    Ok(())
+}
+
 /// `_validate_and_parse_field_for_clause(field_name, clause_name)`.
 async fn clause_field(
     e: &mut Engine<'_>,
@@ -81,6 +139,7 @@ async fn clause_field(
     field_name: &str,
     clause: &str,
 ) -> QueryResult<Term> {
+    masked_alias_guard(e, env, field_name).await?;
     if py::is_digit(field_name) {
         return Ok(Term::col(&e.table, field_name));
     }
@@ -92,6 +151,10 @@ async fn clause_field(
     if field_name.contains('`') {
         if let Some((table_doctype, name)) = fields::parse_backtick_field(field_name)? {
             check_filter(e, env, &table_doctype, None, &name).await?;
+            if table_doctype == e.q.doctype {
+                // Kolom tabel utama ditulis tanpa nama tabel bila query tanpa join (aturan pypika).
+                masked_alias_guard(e, env, &name).await?;
+            }
             let table = if table_doctype == e.q.doctype {
                 e.table.clone()
             } else {
@@ -248,7 +311,287 @@ pub(crate) fn apply_default_order_by(e: &mut Engine<'_>) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::query::engine::{Access, GetQuery, get_query};
+    use crate::query::env::FixedPermission;
+    use crate::query::perm::tests::kt_simple;
+    use crate::query::plan::{CondPlan, DocPlan, MaskedField, PermPlan, PermTable, PlanType};
+    use crate::query::testenv::TestEnv;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// `user_limited` tanpa izin unmask atas `title` (Data) KT Simple; field lain terbaca dan bisa difilter.
+    fn masked_env() -> TestEnv {
+        let permitted: Vec<String> = [
+            "name",
+            "owner",
+            "creation",
+            "modified",
+            "modified_by",
+            "docstatus",
+            "idx",
+            "title",
+            "qty",
+            "rate",
+            "amount",
+            "status",
+            "posting_date",
+            "user",
+            "notes",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let plan = Arc::new(DocPlan {
+            doctype: "KT Simple".into(),
+            parenttype: None,
+            ptype: PlanType::Read,
+            has_permissions: true,
+            permitted: permitted.clone(),
+            filterable: permitted,
+            permlevel_access: vec![Some(0)],
+            readable: true,
+            masked: vec![MaskedField {
+                fieldname: "title".into(),
+                fieldtype: "Data".into(),
+                options: None,
+            }],
+        });
+        let mut docs = HashMap::new();
+        docs.insert(
+            ("KT Simple".to_owned(), None, Some(PlanType::Read)),
+            plan.clone(),
+        );
+        docs.insert(("KT Simple".to_owned(), None, None), plan);
+        let mut conds = HashMap::new();
+        conds.insert(
+            ("KT Simple".to_owned(), "tabKT Simple".to_owned()),
+            CondPlan::Unrestricted,
+        );
+        let user = "user_limited@example.com";
+        TestEnv::new(vec![kt_simple()]).fixed(FixedPermission {
+            user: user.into(),
+            plan: PermPlan {
+                user: user.into(),
+                doctype: "KT Simple".into(),
+                parent_doctype: None,
+                has_select: true,
+                permission_doctype: "KT Simple".into(),
+                permission_table: PermTable::Own,
+                ptype: PlanType::Read,
+                ignore_user_permissions: false,
+                reference_doctype: None,
+            },
+            docs,
+            conds,
+        })
+    }
+
+    /// Argumen query uji: `(fields, filters, or_filters, order_by, group_by)`.
+    type Case = (Json, Option<Json>, Option<Json>, Option<Json>, Option<Json>);
+
+    async fn build(env: &mut TestEnv, access: Access, c: &Case) -> QueryResult<()> {
+        let (fields, filters, or_filters, order_by, group_by) = c;
+        let mut gq = GetQuery::new("KT Simple", fields);
+        gq.filters = filters.as_ref();
+        gq.or_filters = or_filters.as_ref();
+        gq.order_by = order_by.as_ref();
+        gq.group_by = group_by.as_ref();
+        gq.access = access;
+        get_query(&gq, env).await.map(|_| ())
+    }
+
+    fn case(fields: Json, filters: Option<Json>, order_by: Option<&str>) -> Case {
+        (fields, filters, None, order_by.map(|o| json!(o)), None)
+    }
+
+    /// K-M5-6 (DEV-45 diperluas, R0A-2): filter, `or_filters`, ORDER BY, GROUP BY, dan alias ORDER BY/GROUP BY atas
+    /// field ber-mask ditolak seperti field permlevel tak terbaca (`You do not have permission to access field`,
+    /// judul `Permission Error`); select field ber-mask, field lain, Administrator, dan `ignore_permissions` tetap.
+    #[tokio::test]
+    async fn field_bermask_di_filter_order_group_k_m5_6() {
+        let mut env = masked_env();
+        let name = || json!(["name"]);
+        let denied: Vec<(Case, &str)> = vec![
+            (
+                case(name(), Some(json!([["title", "like", "rah%"]])), None),
+                "title",
+            ),
+            (
+                case(name(), Some(json!({"title": "rahasia"})), None),
+                "title",
+            ),
+            (
+                case(
+                    name(),
+                    Some(json!([["KT Simple", "title", "in", ["a", "b"]]])),
+                    None,
+                ),
+                "title",
+            ),
+            (
+                case(
+                    name(),
+                    Some(json!([["title", "between", ["a", "b"]]])),
+                    None,
+                ),
+                "title",
+            ),
+            (
+                case(name(), Some(json!([["title", "is", "set"]])), None),
+                "title",
+            ),
+            (
+                case(name(), Some(json!([["title", "not like", "%x"]])), None),
+                "title",
+            ),
+            (
+                (name(), None, Some(json!([["title", "=", "x"]])), None, None),
+                "title",
+            ),
+            (case(name(), None, Some("title asc")), "title"),
+            (case(name(), None, Some("qty desc, title")), "title"),
+            (
+                case(name(), None, Some("`tabKT Simple`.`title` desc")),
+                "title",
+            ),
+            (
+                (
+                    json!([{"COUNT": "*", "as": "c"}]),
+                    None,
+                    None,
+                    None,
+                    Some(json!("title")),
+                ),
+                "title",
+            ),
+            (
+                case(json!(["name", "title as m"]), None, Some("m asc")),
+                "m",
+            ),
+            // Alias bernama field lain: MariaDB menyelesaikan nama ORDER BY ke alias select lebih dulu.
+            (
+                case(json!(["name", "title as qty"]), None, Some("qty asc")),
+                "qty",
+            ),
+            (
+                case(json!(["name", "title as QTY"]), None, Some("qty")),
+                "qty",
+            ),
+            (
+                case(
+                    json!(["name", "title as qty"]),
+                    None,
+                    Some("`tabKT Simple`.`qty`"),
+                ),
+                "qty",
+            ),
+            // Argumen fungsi/operator ber-mask (select): nilai ekspresi tidak bisa dimasker aman (`mask_field_value`
+            // membiarkan nilai falsy: LOCATE 0, NULLIF NULL, selisih 0).
+            (case(json!([{"MAX": "title"}]), None, None), "title"),
+            (
+                case(json!([{"MAX": "title", "as": "mx"}]), None, Some("mx desc")),
+                "title",
+            ),
+            (
+                case(
+                    json!([{"LOCATE": ["'ra'", "title"], "as": "p"}]),
+                    None,
+                    None,
+                ),
+                "title",
+            ),
+            (
+                case(json!([{"NULLIF": ["title", "'rahasia'"]}]), None, None),
+                "title",
+            ),
+            (
+                case(json!([{"IFNULL": ["title", "''"]}]), None, None),
+                "title",
+            ),
+            (
+                case(json!([{"SUB": ["qty", "title"], "as": "d"}]), None, None),
+                "title",
+            ),
+            (
+                case(
+                    json!([{"COUNT": "`tabKT Simple`.`title`", "as": "c"}]),
+                    None,
+                    None,
+                ),
+                "title",
+            ),
+            (
+                case(
+                    json!([{"ABS": [{"SUB": ["title", 1]}], "as": "d"}]),
+                    None,
+                    None,
+                ),
+                "title",
+            ),
+        ];
+        for (c, field) in &denied {
+            let err = build(&mut env, Access::Perm, c).await;
+            let want = format!(
+                "You do not have permission to access field: <strong>KT Simple.{field}</strong>"
+            );
+            assert!(
+                matches!(
+                    &err,
+                    Err(QueryError::Throw {
+                        exc: ExcType::PermissionError,
+                        message,
+                        title: Some("Permission Error"),
+                    }) if *message == want
+                ),
+                "{c:?}: {err:?}"
+            );
+        }
+
+        let allowed: Vec<Case> = vec![
+            case(json!(["name", "title"]), None, None),
+            case(
+                json!(["name", "title as m", {"MAX": "qty", "as": "mx"}]),
+                None,
+                None,
+            ),
+            case(
+                json!([{"LOCATE": ["'ra'", "name"], "as": "p"}]),
+                None,
+                Some("p desc"),
+            ),
+            case(
+                name(),
+                Some(json!([["qty", ">", 1], ["name", "like", "kt-%"]])),
+                None,
+            ),
+            case(json!(["name", "qty as q"]), None, Some("q desc")),
+            case(json!(["name", "title as m"]), None, Some("qty desc, name")),
+            case(name(), None, Some("`tabKT Simple`.`qty` asc")),
+            (
+                json!([{"COUNT": "*", "as": "c"}]),
+                None,
+                None,
+                None,
+                Some(json!("status")),
+            ),
+        ];
+        for c in &allowed {
+            let r = build(&mut env, Access::Perm, c).await;
+            assert!(r.is_ok(), "{c:?}: {r:?}");
+        }
+
+        // `ignore_permissions` (query internal) dan Administrator (tanpa field ber-mask): tidak ada penolakan.
+        for (c, _) in &denied {
+            let r = build(&mut env, Access::Ignore, c).await;
+            assert!(r.is_ok(), "ignore {c:?}: {r:?}");
+            let mut admin = TestEnv::new(vec![kt_simple()]);
+            let r = build(&mut admin, Access::Perm, c).await;
+            assert!(r.is_ok(), "admin {c:?}: {r:?}");
+        }
+    }
 
     #[test]
     fn deklarasi_order() {

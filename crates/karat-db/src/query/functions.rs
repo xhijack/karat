@@ -699,10 +699,9 @@ impl FnParser<'_, '_> {
         }
         if arg.contains('`') {
             if let Some((table_doctype, field)) = super::fields::parse_backtick_field(arg)? {
-                // `check_select_field_permission(table_name, field_name)` lalu `Table(f"tab{dt}")[f]`.
-                self.cx
-                    .check_permission(&table_doctype, None, &field, false)
-                    .await?;
+                // `check_select_field_permission(table_name, field_name)` lalu `Table(f"tab{dt}")[f]`; K-M5-6: field
+                // ber-mask ditolak (`FieldCx::check_function_field`).
+                self.cx.check_function_field(&table_doctype, &field).await?;
                 return Ok(Arg::Expr(PExpr {
                     term: Term::col(&TableRef::doctype(&table_doctype), &field),
                     agg: Some(false),
@@ -719,9 +718,10 @@ impl FnParser<'_, '_> {
             return Ok(Arg::Num(Num::Int(digits.to_owned())));
         }
         if super::fields::is_simple_field(arg)? {
-            // `_check_function_field_permission`: `check_select_field_permission(engine.doctype, arg)`.
+            // `_check_function_field_permission`: `check_select_field_permission(engine.doctype, arg)`; K-M5-6: field
+            // ber-mask ditolak (`FieldCx::check_function_field`).
             let doctype = self.cx.doctype.to_owned();
-            self.cx.check_permission(&doctype, None, arg, false).await?;
+            self.cx.check_function_field(&doctype, arg).await?;
             return Ok(Arg::Expr(PExpr {
                 term: Term::col(self.cx.table, arg),
                 agg: Some(false),

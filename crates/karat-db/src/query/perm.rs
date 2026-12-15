@@ -137,6 +137,12 @@ pub fn administrator_doc_plan_for(
 
 /// `Engine._check_field_permission(doctype, fieldname, parent_doctype, for_filtering)` terhadap jawaban
 /// `doc_plan(doctype, parent_doctype)`: `for_filtering` memakai `filterable`, selain itu `permitted`.
+///
+/// K-M5-6 (DEV-45 diperluas, R0A-2): untuk `for_filtering` (filter, `or_filters`, ORDER BY, GROUP BY), field
+/// ber-mask bagi session user (`DocPlan::masked`, `Meta.get_masked_fields`) diperlakukan seperti field permlevel tak
+/// terbaca: [`no_field_permission`]. Upstream hanya menolak field di luar `_get_filterable_fields`, sehingga
+/// `masked_note like '0812%'` atau ORDER BY atas field ber-mask memulihkan nilai yang dimasker di hasil
+/// (`frappe/model/utils/mask.py`). Select tidak ditolak: nilainya dimasker [`super::exec`] (DEV-45).
 pub(crate) fn check_field(
     meta: &DocMeta,
     doctype: &str,
@@ -148,7 +154,7 @@ pub(crate) fn check_field(
         return Ok(());
     }
     if !plan.has_permissions {
-        return Ok(());
+        return masked_guard(doctype, plan, fieldname, for_filtering);
     }
     if plan.parenttype.is_some() && plan.ptype == PlanType::Select {
         return Err(QueryError::throw(
@@ -165,7 +171,7 @@ pub(crate) fn check_field(
         plan.is_permitted(fieldname)
     };
     if allowed {
-        return Ok(());
+        return masked_guard(doctype, plan, fieldname, for_filtering);
     }
     if let Some(df) = meta.get_field(fieldname)
         && is_table_fieldtype(df.fieldtype())
@@ -181,14 +187,34 @@ pub(crate) fn check_field(
             "Invalid Field",
         ));
     }
-    Err(QueryError::throw_titled(
+    Err(no_field_permission(doctype, fieldname))
+}
+
+/// `frappe.throw(_("You do not have permission to access field: {0}").format(frappe.bold(f"{doctype}.{fieldname}")),
+/// frappe.PermissionError, title=_("Permission Error"))` (`database/query.py:Engine._check_field_permission`).
+pub(crate) fn no_field_permission(doctype: &str, fieldname: &str) -> QueryError {
+    QueryError::throw_titled(
         ExcType::PermissionError,
         format!(
             "You do not have permission to access field: {}",
             bold(&format!("{doctype}.{fieldname}"))
         ),
         "Permission Error",
-    ))
+    )
+}
+
+/// K-M5-6: field yang lolos cek permlevel tetapi ber-mask bagi session user tidak boleh dipakai filter, ORDER BY,
+/// atau GROUP BY (DEV-45 diperluas). Select (`for_filtering` false) tidak berubah.
+fn masked_guard(
+    doctype: &str,
+    plan: &DocPlan,
+    fieldname: &str,
+    for_filtering: bool,
+) -> QueryResult<()> {
+    if for_filtering && plan.is_masked(fieldname) {
+        return Err(no_field_permission(doctype, fieldname));
+    }
+    Ok(())
 }
 
 /// Tabel `PermCond` (nama tabel atau alias SQL) sebagai [`TableRef`] query.
@@ -342,5 +368,34 @@ pub(crate) mod tests {
                 if message == "You do not have permission to access field: <strong>KT Simple.secret_note</strong>"
         ));
         assert!(check_field(&m, "KT Simple", &p, "_assign", true).is_ok());
+    }
+
+    /// K-M5-6 (DEV-45 diperluas): field ber-mask bagi session user ditolak untuk filter/ORDER BY/GROUP BY
+    /// (`for_filtering`) dengan teks field permlevel tak terbaca, juga bila DocType tanpa DocPerm; select tetap.
+    #[test]
+    fn field_bermask_ditolak_hanya_untuk_filter() {
+        let m = kt_simple();
+        let mut p = administrator_doc_plan(&m, "KT Simple");
+        p.masked = vec![super::super::plan::MaskedField {
+            fieldname: "title".into(),
+            fieldtype: "Data".into(),
+            options: None,
+        }];
+        let denied = |r: QueryResult<()>| {
+            matches!(
+                r,
+                Err(QueryError::Throw { exc: ExcType::PermissionError, message, title: Some("Permission Error") })
+                    if message == "You do not have permission to access field: <strong>KT Simple.title</strong>"
+            )
+        };
+        assert!(check_field(&m, "KT Simple", &p, "title", false).is_ok());
+        assert!(denied(check_field(&m, "KT Simple", &p, "title", true)));
+        assert!(check_field(&m, "KT Simple", &p, "qty", true).is_ok());
+        assert!(check_field(&m, "KT Simple", &p, "_assign", true).is_ok());
+        p.has_permissions = false;
+        assert!(denied(check_field(&m, "KT Simple", &p, "title", true)));
+        assert!(check_field(&m, "KT Simple", &p, "title", false).is_ok());
+        p.masked.clear();
+        assert!(check_field(&m, "KT Simple", &p, "title", true).is_ok());
     }
 }
