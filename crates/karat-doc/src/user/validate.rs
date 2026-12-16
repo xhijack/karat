@@ -66,7 +66,38 @@ pub async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = crate::naming::validate_name_value(ctx, &meta, &name).await?;
     st.doc.set("name", name);
     st.flags.name_set = true;
-    Ok(())
+    name_children_after_autoname(ctx, st).await
+}
+
+/// Bagian child `Document.set_new_name(set_child_names=True)` (`model/document.py` 970-994) untuk controller yang
+/// mengunci nama di `autoname` (User, Contact): baris child yang sudah ada saat itu dinamai `naming.set_new_name(d)`
+/// (`before_naming`, `autoname` per baris, lalu nama baru) tepat sesudah induk, seperti upstream. Lifecycle Karat
+/// melewati langkah itu bila `flags.name_set` (permintaan 1 handoff-s17), sehingga tanpa ini baris dinamai saat
+/// `db_insert` (urutan hook berbeda dari rekaman OE, `hook_order_user_db`). Baris yang ditambahkan sesudahnya (mis.
+/// User Social Login dari `validate`) tetap dinamai saat `db_insert`, seperti upstream.
+pub(crate) async fn name_children_after_autoname(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+) -> FrappeResult<()> {
+    let doctypes: Vec<String> = st
+        .doc
+        .children
+        .values()
+        .flatten()
+        .map(|r| r.doctype.clone())
+        .collect();
+    for doctype in doctypes {
+        let child_meta = st.metas.meta_of(&doctype)?.clone();
+        crate::dispatch::check_child_method(
+            ctx,
+            &child_meta,
+            crate::controller::Event::BeforeNaming,
+        )
+        .await?;
+        crate::dispatch::check_child_method(ctx, &child_meta, crate::controller::Event::Autoname)
+            .await?;
+    }
+    crate::child::set_new_name_in_children(ctx, st).await
 }
 
 /// Badan `User.autoname` (`user.py` 206-212).

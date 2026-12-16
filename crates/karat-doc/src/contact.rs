@@ -171,7 +171,7 @@ async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = crate::naming::validate_name_value(ctx, &meta, &name).await?;
     st.doc.set("name", name);
     st.flags.name_set = true;
-    Ok(())
+    crate::user::validate::name_children_after_autoname(ctx, st).await
 }
 
 /// `validate` (65-78).

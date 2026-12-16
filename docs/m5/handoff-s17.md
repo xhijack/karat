@@ -22,9 +22,10 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Skenario `write/role/insert_and_disable`, `write/role/desk_access_change`, `write/perm_manager/effect_immediate` (self-check OE dan OE vs Karat lulus) dan `write/role/replicate_role` (self-check OE lulus; Karat 501 `execute_doc_method Role.replicate_role (controller)` sampai permintaan 4) | selesai (replicate_role menunggu permintaan 4) | `1013c02` |
 | Skenario baca `read/user/getdoc_user_admin` (getdoc/client.get/REST v1/v2 User lain oleh Administrator; `last_login`/`last_ip`/`last_active` user_limited dikecualikan karena bergantung urutan run) dan `read/user/getdoc_user_self` (user_limited lewat share_with_self, bentuk baris `active_sessions`): self-check OE dan OE vs Karat lulus | selesai | `476a9b5` |
 | `impersonate(user, reason)` POST (`karat_desk::user_admin::impersonate`): izin `impersonate` User, Activity Log `Impersonate`, Notification Log `Alert`, email Security Alert D-4 (S-AUTH-13) bila Email Account keluar ada, `karat_auth::login::impersonate` (`login_as` dengan `session_end`/`audit_user` sesi lama, `session::start_with`, `session::set_impersonated` -> `impersonated_by`). Dibandingkan manual OE vs Karat 19317 (respons, cookie, Activity Log, Notification Log, `sessiondata` termasuk `full_name` Administrator yang terbawa seperti upstream): sama. Tidak ada skenario impersonate di daftar milik S17 (G3 boleh menambah) | selesai | `4a0c2a9` |
-| Hook izin User Invitation (S-PERM-01 bagian M5, `karat_perm::hooks::users`): `user_invitation.py:get_allowed_apps` (hook dict `user_invitation` `allowed_roles` per app terpasang), `get_permission_query_conditions` (System Manager tanpa kondisi, `false` tanpa app, `app_name IN (...)`), `has_permission` (`permission_type` selalu None lewat `frappe.call`/`get_newargs`, jadi `ptype` tidak berpengaruh, ditiru); unit `hooks::users::tests` (4). Tidak terjangkau HTTP selain System Manager di fixture (DocPerm hanya System Manager, `tabUser Invitation` kosong di oracle) | selesai | (commit ini) |
-| Kasus role `crates/karat-http/tests/perm_two_appstate.rs` (syarat selesai S17, M5-D2 butir 2, K-M5-31/D6): `s17_role_simpan_user_dan_role_disabled_lintas_proses` (simpan User lewat `frappe.client.save` di A mencabut/menambah Has Role KT User; role uji ber-Custom DocPerm KT Series lalu `Role.disabled` 1/0 lewat `frappe.client.set_value`; request pertama B dan A benar sesudah respons A) dan `s17_role_cabut_serentak_di_bawah_beban` (pola beban G2D-1: empat task GET sesi target di B selama A mencabut/menambah Has Role lewat simpan User; `S17_ROLE_ITER`, bawaan 6). Hasil DB `karat_m5s17`: 0 dari 12 dan 0 dari 40 (`S17_ROLE_ITER=20`, 40.646 request beban) perubahan role basi; biner penuh 6/6 lulus. Target login lewat sesi (token API menulis `last_active` tiap respons sehingga simpan User yang sama 1020, perilaku upstream yang sama) dan memegang KT Custom Role supaya `user_type` tidak berubah; job `create_contact` dibuang antrean uji (tidak ada job tertinggal di Redis) | selesai | (commit ini) |
-| Race cache user/role (K-M5-31, K-M5-35, review G2 D6; pola G2D-1). Pemeriksaan: cache role dan User Permission Karat adalah hash Redis bersama `roles`/`user_permissions` tanpa L1 per proses; miss dibaca lewat koneksi lepas autocommit (`karat_perm::sql::config_rows`, read view per statement), jadi mekanisme G2D-1 (read view transaksi request yang lama + stamp epoch baru) tidak berlaku, dan uji beban `s17_role_cabut_serentak_di_bawah_beban` 0/40 basi. Sisa jendela klasik isi-sesudah-buang: pengisi yang membaca sebelum commit proses lain lalu tertahan sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL (upstream: race yang sama dengan jendela lebih lebar, generator `frappe.cache.hget` membaca lewat transaksi request). Perbaikan fail-safe: sesudah HSET data sumber dibaca ulang; bila berubah, field dibuang dan request memakai bacaan ulang (`karat_perm::cache::{needs_recheck, refill_checked, shared_hdel}`, `roles.rs:get_roles`/`load_roles`, `user_perm.rs:get_user_permissions`/`load_rows`/`build`/`recheck_rows`; baris owners hunk dari ORCH `2ecc1f2`). Biaya: satu SELECT lepas tambahan per miss (miss hanya sesudah invalidasi). Uji DB deterministik `roles::tests::isi_redis_roles_diperiksa_ulang_db` dan `user_perm::tests::isi_redis_user_permissions_diperiksa_ulang_db` (interleaving muat sebelum commit A, HSET sesudah pembuangan A: field dibuang). Bukan perilaku teramati di luar (tanpa DEV baru; DEV-55 tetap milik meta) | selesai | (commit ini) |
+| Hook izin User Invitation (S-PERM-01 bagian M5, `karat_perm::hooks::users`): `user_invitation.py:get_allowed_apps` (hook dict `user_invitation` `allowed_roles` per app terpasang), `get_permission_query_conditions` (System Manager tanpa kondisi, `false` tanpa app, `app_name IN (...)`), `has_permission` (`permission_type` selalu None lewat `frappe.call`/`get_newargs`, jadi `ptype` tidak berpengaruh, ditiru); unit `hooks::users::tests` (4). Tidak terjangkau HTTP selain System Manager di fixture (DocPerm hanya System Manager, `tabUser Invitation` kosong di oracle) | selesai | `24632d8` |
+| Kasus role `crates/karat-http/tests/perm_two_appstate.rs` (syarat selesai S17, M5-D2 butir 2, K-M5-31/D6): `s17_role_simpan_user_dan_role_disabled_lintas_proses` (simpan User lewat `frappe.client.save` di A mencabut/menambah Has Role KT User; role uji ber-Custom DocPerm KT Series lalu `Role.disabled` 1/0 lewat `frappe.client.set_value`; request pertama B dan A benar sesudah respons A) dan `s17_role_cabut_serentak_di_bawah_beban` (pola beban G2D-1: empat task GET sesi target di B selama A mencabut/menambah Has Role lewat simpan User; `S17_ROLE_ITER`, bawaan 6). Hasil DB `karat_m5s17`: 0 dari 12 dan 0 dari 40 (`S17_ROLE_ITER=20`, 40.646 request beban) perubahan role basi; biner penuh 6/6 lulus. Target login lewat sesi (token API menulis `last_active` tiap respons sehingga simpan User yang sama 1020, perilaku upstream yang sama) dan memegang KT Custom Role supaya `user_type` tidak berubah; job `create_contact` dibuang antrean uji (tidak ada job tertinggal di Redis) | selesai | `70f6565` |
+| Race cache user/role (K-M5-31, K-M5-35, review G2 D6; pola G2D-1). Pemeriksaan: cache role dan User Permission Karat adalah hash Redis bersama `roles`/`user_permissions` tanpa L1 per proses; miss dibaca lewat koneksi lepas autocommit (`karat_perm::sql::config_rows`, read view per statement), jadi mekanisme G2D-1 (read view transaksi request yang lama + stamp epoch baru) tidak berlaku, dan uji beban `s17_role_cabut_serentak_di_bawah_beban` 0/40 basi. Sisa jendela klasik isi-sesudah-buang: pengisi yang membaca sebelum commit proses lain lalu tertahan sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL (upstream: race yang sama dengan jendela lebih lebar, generator `frappe.cache.hget` membaca lewat transaksi request). Perbaikan fail-safe: sesudah HSET data sumber dibaca ulang; bila berubah, field dibuang dan request memakai bacaan ulang (`karat_perm::cache::{needs_recheck, refill_checked, shared_hdel}`, `roles.rs:get_roles`/`load_roles`, `user_perm.rs:get_user_permissions`/`load_rows`/`build`/`recheck_rows`; baris owners hunk dari ORCH `2ecc1f2`). Biaya: satu SELECT lepas tambahan per miss (miss hanya sesudah invalidasi). Uji DB deterministik `roles::tests::isi_redis_roles_diperiksa_ulang_db` dan `user_perm::tests::isi_redis_user_permissions_diperiksa_ulang_db` (interleaving muat sebelum commit A, HSET sesudah pembuangan A: field dibuang). Bukan perilaku teramati di luar (tanpa DEV baru; DEV-55 tetap milik meta) | selesai | `2c18e0e` |
+| Urutan hook insert/simpan User dibanding rekaman OE (syarat selesai S17): perekam OE `oracle/scripts/record_hook_order_user.{sh,py}` (bungkus `Document.run_method` semua DocType kecuali Version, insert User ber-role KT User, simpan dengan tambahan KT Custom Role, simpan `enabled` 0; rollback di `bench console` OE) -> `crates/karat-doc/src/user/hook_order_user.oracle.txt`; uji DB `user::db_tests::hook_order_user_db` (tracer `dispatch::set_tracer`, operasi sama, rollback) membandingkan baris per baris. Perbaikan yang ditemukan: baris child yang sudah ada saat `autoname` User/Contact kini dinamai tepat sesudah induk (`user::validate::name_children_after_autoname`, `document.py` 970-994; sebelumnya bergeser ke `db_insert` karena `flags.name_set`, permintaan 1) | perbaikan penamaan selesai; perekam, data OE, dan uji menyusul (menunggu slot `oe`) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -38,8 +39,10 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 2. **S20 (`crates/karat-desk/src/form/save.rs`, K-M5-8):** `savedocs` memanggil `run_onload_dispatch` sesudah simpan
    (`send_updated_docs` -> `doc.run_onload()` upstream) supaya `__onload.all_modules` User ikut di respons simpan.
 3. **ORCH:** uji DB S17 ditulis di dalam modul sendiri (`crates/karat-doc/src/user/db_tests.rs`, pola
-   `perm_admin.rs`), bukan di `crates/*/tests/`, jadi tidak perlu baris kepemilikan baru. `hook_order.rs` (urutan hook
-   insert User dibanding rekaman OE) tetap butuh baris atau dikerjakan G3.
+   `perm_admin.rs`), bukan di `crates/*/tests/`, jadi tidak perlu baris kepemilikan baru. Pembanding urutan hook yang
+   di plan disebut `hook_order.rs` juga ada di modul itu (`hook_order_user_db`, data
+   `crates/karat-doc/src/user/hook_order_user.oracle.txt`); perekamnya `oracle/scripts/record_hook_order_user.{sh,py}`
+   (baris owners S17 dari ORCH `2ecc1f2`). Selesai, tidak perlu tindakan.
 4. **ORCH/S19 (`crates/karat-doc/src/ops.rs:run_method_on`, `crates/karat-desk/src/handler.rs`,
    `crates/karat-desk/src/rest/mod.rs:CONTROLLER_ATTRS`, S-HTTP-21 a):** `run_doc_method` belum meneruskan argumen ke
    method controller (`run_method_on` menolak kwargs apa pun, v1 memanggil dengan `Map::new()`; upstream
@@ -71,11 +74,92 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 
 ## 2. Cara uji
 
-Diisi selama tahap.
+Uji crate (DB pribadi dari snapshot v5; tanpa `KARAT_TEST_SITES` uji DB lulus kosong):
+
+```text
+KARAT_DB=karat_m5s17 KARAT_SITES_DIR=var/sites-karat_m5s17 scripts/karat-env.sh
+export KARAT_TEST_SITES=$PWD/var/sites-karat_m5s17 KARAT_DB_MAX_CONNECTIONS=4
+cargo test -p karat-doc --lib user::        # 10 uji DB user::db_tests + unit User
+cargo test -p karat-doc --lib -- contact role has_role defaults
+cargo test -p karat-perm --lib -- hooks::users diperiksa_ulang
+cargo test -p karat-desk --lib user_admin::impersonate
+cargo test -p karat-http --test perm_two_appstate s17_   # S17_ROLE_ITER=20 untuk beban panjang (bawaan 6)
+```
+
+`user::db_tests` (`crates/karat-doc/src/user/db_tests.rs`): `insert_minimal_db`, `username_retry_db` (savepoint
+`user_username`, `IntegrityError` username lalu nama berangka), `disable_user_with_sessions_db` (J1),
+`self_save_role_escalation_ditolak_db` (J20), `active_sessions_user_lain_kosong_db` (J21), `create_contact_db`,
+`role_disable_dan_has_role_db`, `role_desk_access_change_db`, `replicate_role_db`, `hook_order_user_db`. Uji
+berjalan berurutan (`SERIAL`, gap lock indeks unik `username`) dan di-rollback; uji yang ikut commit di tengah seperti
+upstream (`delete_session`, J1) memakai User buangan bernama tetap `s17-*@example.com` yang dibersihkan sebelum dan
+sesudah uji (`purge_user`). Cache Redis bersama hanya dibuang, tidak pernah ditulis (A9, K-M5-9). Dua uji DB
+`karat-perm` memakai user acak `s17rc<hash>`/`s17up<hash>` dan membuang field Redis-nya. `perm_two_appstate` S17 memakai
+prefix site per tes, membuang Custom DocPerm/Has Role/Role/Permission Log/sesi/User buatannya sendiri di akhir
+(juga saat gagal) dan memegang `G2D1_LOCK` bersama kasus G2D-1.
+
+Urutan hook User dibandingkan rekaman OE (syarat selesai S17; uji `hook_order_user_db` membandingkan baris per baris
+dengan `crates/karat-doc/src/user/hook_order_user.oracle.txt`):
+
+```text
+export SANDBOX_STAGE=s17 SANDBOX_DB=karat_m5s17_oe SANDBOX_HTTP_PORT=19717 SANDBOX_REDIS_PORT=19817 \
+  SANDBOX_SOCKETIO_PORT=19917
+scripts/oracle-sandbox.sh serve > oe.env            # slot oe
+oracle/scripts/record_hook_order_user.sh            # tulis ulang hook_order_user.oracle.txt (rollback di OE)
+cargo test -p karat-doc --lib hook_order_user_db
+scripts/oracle-sandbox.sh down --drop
+```
+
+Perekam (`oracle/scripts/record_hook_order_user.py`) membungkus `Document.run_method` untuk semua DocType kecuali
+Version, menjalankan insert User (`roles` KT User), simpan dengan tambahan KT Custom Role, dan simpan `enabled` 0 di
+`bench console`, lalu rollback. Uji Karat memakai `karat_doc::dispatch::set_tracer` dan operasi yang sama.
+
+Skenario `reset` (OE, prosedur [handoff-s02.md](handoff-s02.md) "Prosedur OE terbukti"; worker kedua sisi untuk job
+`create_contact`):
+
+```text
+scripts/oracle-sandbox.sh serve > oe.env; eval "$(grep '^export ' oe.env)"; scripts/oracle-sandbox.sh worker
+bash -c 'source scripts/harness.sh; ensure_pristine_db karat_m5s17_pristine'
+KARAT_DB_MAX_CONNECTIONS=4 karat serve --bind 127.0.0.1:19317 --sites var/sites-karat_m5s17 &
+KARAT_SITES=var/sites-karat_m5s17 karat worker &          # log diperiksa: nol baris `Karat M1:`
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s17_pristine \
+DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+DIFFTEST_KARAT_SITES=var/sites-karat_m5s17 karat-difftest --self-check \
+  --only-exact write/user/insert_minimal --only-exact write/user/insert_with_role \
+  --only-exact write/user/disable_user --only-exact write/user/user_type_change \
+  --only-exact write/user/username_collision --only-exact write/user/errors \
+  --only-exact write/role/insert_and_disable --only-exact write/role/desk_access_change \
+  --only-exact write/role/replicate_role --only-exact write/perm_manager/effect_immediate
+# OE vs Karat: tambah DIFFTEST_KARAT_URL=http://127.0.0.1:19317 dan
+# DIFFTEST_KARAT_DB=mysql://root:karat-oracle@127.0.0.1:3320/karat_m5s17, tanpa --self-check
+scripts/oracle-sandbox.sh down --drop
+```
+
+Skenario baca `read/user/getdoc_user_admin` dan `read/user/getdoc_user_self` aman di oracle hidup (`--only-exact`,
+M5-D21) dan juga lulus di OE. Sesudah run `reset`, pulihkan DB (`karat-difftest reset-db --target <db> --pristine
+karat_m5s17_pristine`) dan `flush_karat_redis karat_m5s17` sebelum run `read/`.
 
 ## 3. Skenario
 
-Diisi selama tahap.
+| Skenario | Isolasi | Status |
+| --- | --- | --- |
+| `write/user/insert_minimal` | reset | self-check OE dan OE vs Karat lulus (dbdiff, job `create_contact` di worker kedua sisi) |
+| `write/user/insert_with_role` | reset | lulus (REST PUT role, Permission Log, `bulk_add_roles`/`bulk_remove_roles`) |
+| `write/user/disable_user` | reset | lulus (J1: sesi User lain dibuang, sid lama 401) |
+| `write/user/user_type_change` | reset | lulus (`clear_sessions` force) |
+| `write/user/username_collision` | reset | lulus |
+| `write/user/errors` | reset | lulus (termasuk J20) |
+| `write/role/insert_and_disable` | reset | lulus |
+| `write/role/desk_access_change` | reset | lulus |
+| `write/role/replicate_role` | reset | self-check OE lulus; Karat 501 S-HTTP-21 (a) sampai permintaan 4 |
+| `write/perm_manager/effect_immediate` | reset | lulus |
+| `read/user/getdoc_user_admin` | shared | self-check OE dan OE vs Karat lulus |
+| `read/user/getdoc_user_self` | shared | self-check OE dan OE vs Karat lulus |
+
+Bagian User `scenarios/write/dbdiff.yaml` memasker `tabUser.reset_password_key`, `tabUser Social Login.userid`, dan
+entri Version `reset_password_key`/`last_reset_password_key_generated_on` (nilai acak di kedua sisi). Bukti OE vs
+Karat terakhir per skenario: commit di tabel Progres (HEAD saat itu); path dan hunk S17 sesudahnya yang menyentuh
+jalur skenario hanya `name_children_after_autoname` (urutan penamaan baris child, tidak terlihat dari HTTP karena nama
+baris tetap hash).
 
 ## Registri
 
@@ -103,21 +187,92 @@ Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
 - **S-PERM-01**: User Invitation keluar dari daftar "Belum" (port `user_invitation.py:get_permission_query_conditions` dan
   `has_permission`, `karat_perm::hooks::users`, M5 S17); kolom "Dihapus di" tidak lagi menyebut "User Invitation M5
   (`SPEC.md:357`)".
+- **DEV-37** (perluasan S17 lewat handoff ke gerbang, plan bagian 6): Error Log "Unable to send new password
+  notification" (`User.send_password_notification` menangkap `OutgoingEmailError` saat insert User ber-
+  `send_welcome_email` 1 atau `set_new_password` tanpa Email Account keluar; `crates/karat-doc/src/user/update.rs`
+  lewat `error_log::log_error_with`): kolom `error` gaya Karat (`OutgoingEmailError: <pesan>`), `fingerprint` md5
+  (judul eksplisit), `metadata` bentuk `http_request`; `reference_doctype`/`reference_name` User dan kolom lain sama
+  (skenario `write/user/insert_minimal` dbdiff, aturan `tabError Log`). Usul kalimat tambahan kolom Deviasi: "(S17)
+  Error Log `Unable to send new password notification` dari `User.send_password_notification` (insert User tanpa
+  Email Account keluar)".
 - **S-HTTP-21** (a): `Role.replicate_role` dan `User.populate_role_profile_roles` di-port di `karat-doc`
   (`DocController::methods`), tetapi tetap D-4 dari `run_doc_method` sampai permintaan 4 selesai.
 
 ## Notice
 
-Diisi selama tahap.
+Tidak ada pustaka atau data pihak ketiga baru. Kode S17 adalah port dari Frappe (MIT): `frappe/core/doctype/user/user.py`,
+`role/role.py`, `has_role/has_role.py`, `contacts/doctype/contact/contact.py`, `user_invitation/user_invitation.py`,
+`frappe/defaults.py`, `frappe/auth.py`, `frappe/sessions.py`; tidak ada perubahan `THIRD_PARTY_NOTICES.md`. Alamat email
+di uji, skenario, dan perekam memakai domain `example.com`.
 
 ## Upstream map
 
-Diisi selama tahap.
+| Upstream (frappe v16.63.1) | Karat |
+| --- | --- |
+| `core/doctype/user/user.py:User.before_naming` (201), `autoname` (206) | `karat_doc::user::validate::{before_naming, autoname}` (+ `name_children_after_autoname`) |
+| `User.onload` (214), `get_blockable_module_names` | `karat_doc::user` `onload`, `get_blockable_module_names` |
+| `User.before_insert` (224, throttle), `after_insert` (228) | `user::validate::before_insert`, `user::update::after_insert` |
+| `User.validate` (233) dan pemeriksaan di dalamnya (`check_roles_added`, `set_system_user` 445, `clean_name`, `check_enable_disable` 394, `validate_username` 864, `remove_disabled_roles`, `validate_user_email_inbox` 951, `validate_allowed_modules` 330, `validate_user_image` 337, `validate_ip_addr` 1071, `set_social_login_userid`) | `user::validate::validate` dan fungsi privat bernama sama |
+| `User.populate_role_profile_roles` (287) | `user::validate::populate_role_profile_roles` (+ method dokumen) |
+| `User.on_update` (341), `share_with_self` (484), `send_password_notification` (492), `reset_password`, `send_welcome_mail_to_user` | `user::update::{on_update, share_with_self, send_password_notification, reset_password, send_welcome_mail_to_user}` |
+| `User.db_insert` (892, savepoint `user_username`) | `UserController::db_insert` (`user/mod.rs`, `next_username`) |
+| `User.on_trash` (640) | `user/mod.rs:on_trash` D-4 S-DOC-21 (sesudah `clear_cache(user)` dan penolakan `STANDARD_USERS`) |
+| `User.add_roles` (826), `remove_roles` (832), `bulk_add_roles`/`bulk_remove_roles` (1792-1836), `_validate_bulk_role_args` | `user::roles::{add_roles, remove_roles, bulk_roles, run_bulk, validate_bulk_role_args}`; method HTTP di `karat_desk::user_admin::impersonate` |
+| `User.get_permission_log_options` (1053) | `UserController::perm_log_options` |
+| `create_contact` (1626) | `karat_doc::contact::create_contact`; job `user::update::CREATE_CONTACT` didaftarkan `karat_desk::user_admin::impersonate` |
+| `impersonate` (1735) | `karat_desk::user_admin::impersonate::impersonate` |
+| `auth.py:LoginManager.login_as`/`impersonate` (364-373), `logout(user=...)` | `karat_auth::login::{login_as, impersonate, logout_user}` |
+| `sessions.py:Session.start` (295-345), `set_impersonated` (491-494) | `karat_auth::session::{start_with, set_impersonated}` |
+| `defaults.py:set_default`, `add_default`, `clear_default`, `_clear_cache` (149-275); `cache_manager.py:clear_defaults_cache` | `karat_doc::defaults::{set_default, add_default, clear_default, clear_defaults_cache}` |
+| `core/doctype/role/role.py:Role` (`after_insert`, `validate`, `disable_role`, `set_desk_properties`, `validate_homepage`, `on_update`, `update_user_type_on_change`), `remove_roles`, `get_users`, `replicate_role` | `karat_doc::role` fungsi bernama sama |
+| `core/doctype/has_role/has_role.py:HasRole.before_insert` | `karat_doc::has_role` `before_insert` |
+| `contacts/doctype/contact/contact.py:Contact.autoname`, `validate` (`set_primary_email`, `set_primary`, `set_user`, `set_link_title`, `deduplicate_dynamic_links`, `validate_primary_contact`), `get_full_name`, `add_email`, `add_phone`; `model/naming.py:append_number_if_name_exists` | `karat_doc::contact` fungsi bernama sama |
+| `core/doctype/user_invitation/user_invitation.py:get_allowed_apps`, `get_permission_query_conditions`, `has_permission` | `karat_perm::hooks::users` |
+| `frappe.cache.hget("roles"/"user_permissions", generator)` | `karat_perm::roles::get_roles`, `user_perm::get_user_permissions` (+ periksa ulang sesudah HSET, `cache::refill_checked`) |
+
+## Beda kecil yang perlu diketahui gerbang
+
+1. **Penamaan baris child sesudah `autoname` controller** (permintaan 1): selama `lifecycle.rs:set_new_name` memanggil
+   `run_method(Autoname)` sebelum `naming::document_set_new_name`, `autoname` User dan Contact memanggil sendiri
+   `before_naming`/`autoname` baris child lalu `set_new_name_in_children`
+   (`user::validate::name_children_after_autoname`), supaya urutan hook sama dengan `document.py` 970-994 (baris
+   child dinamai di `set_new_name`, bukan di `db_insert`). Sesudah permintaan 1 selesai, fungsi itu dibuang bersama
+   `flags.name_set`.
+2. **Token API dan simpan User yang sama**: setiap respons request ber-token menulis `tabUser.last_active`
+   (`Session.update`), jadi simpan User yang sama dari request lain bisa `1020` (snapshot isolation). Perilaku upstream
+   sama; spec dan uji yang menyimpan User sambil membebani User itu memakai sesi cookie.
+3. **`_save_passwords` dengan field Password kosong** menghapus `__Auth` field itu (upstream sama). User yang dibuat
+   lewat SQL dengan `api_secret` NULL di kolom kehilangan secret API sesudah `frappe.client.save` dari klien yang
+   mengirim doc tanpa `api_secret`.
+4. **Hapus User tetap D-4** (S-DOC-21, K-M5-42 disetujui user), jadi `karat_doc::todo::{close_all_assignments, clear}`
+   tidak dipakai S17.
+5. **Kelas race isi-sesudah-buang yang sama di `masked_fields`** (`karat-perm/src/fields.rs:masked_fields`, kunci
+   Redis `masked_fields::<doctype>::<parenttype>::<user>` tanpa TTL, bukan berkas S17): nilai dihitung dari role/meta
+   lama bisa ditulis sesudah pembuangan. Tidak diperbaiki di S17 (tanpa baris owners); kandidat G3 dengan pola
+   `cache::refill_checked`.
+6. **`savedocs`** belum memanggil `run_onload_dispatch` (permintaan 2 ke S20), jadi respons simpan User dari form
+   belum memuat `__onload.all_modules`; `getdoc` sudah.
 
 ## Ukuran dibanding plan bagian 8
 
-Diisi selama tahap.
+Plan S17: produksi 1.900–2.400, uji 1.100–1.300, ±12 skenario. Nyata (jumlah baris tambah commit S17 M5, sesudah
+`rustfmt`): produksi ±3.450 (`user/` 1.890 tanpa uji, `contact.rs` 622, `role.rs` 331, `has_role.rs` 97,
+`defaults.rs` +168, `impersonate.rs` 174, `hooks/users.rs` 133, hunk `login.rs`/`session.rs` ±125, hunk
+`karat-perm` cache/roles/user_perm ±130), uji ±1.900 (`user/db_tests.rs` ±690, hunk `perm_two_appstate.rs` 536, uji
+DB `karat-perm` ±200, unit di modul ±300), skenario 12 (sesuai plan) + bagian User `dbdiff.yaml`, perekam OE 2 berkas
+(±110 baris). Di atas plan karena `User.validate` upstream sangat bercabang (zxcvbn, role profile, modul, username,
+social login, inbox), Contact sempit tetap butuh `get_full_name`/`append_number_if_name_exists`/tautan dinamis, dan
+`impersonate` + `login_as` masuk S17 (U4 a).
 
 ## Lingkungan
 
-Diisi selama tahap.
+- DB pribadi `karat_m5s17` + `var/sites-karat_m5s17` dari snapshot v5 (`scripts/karat-env.sh`), `karat serve` 19317
+  dan `karat worker` untuk skenario; uji dua AppState di dalam proses (tanpa port). Pristine `karat_m5s17_pristine`
+  untuk `DIFFTEST_RESET=all`.
+- OE `karat_m5s17_oe` (19717/19817/19917) untuk self-check dan OE vs Karat skenario `reset` (15 Des) dan perekaman
+  urutan hook (16 Des, lihat di bawah). Oracle hidup hanya dipakai skenario `read/user/*` (baca saja, `--only-exact`).
+- Worktree tahap `target/wt-s17` (target dir `target/wt-s17-target`) untuk build dan uji tanpa perubahan belum
+  di-commit tahap lain; dibuat ulang 16 Des ±10.15 WIB di HEAD `4482af0`, berkas S17 yang belum di-commit disalin.
+- 16 Des: percobaan `serve` OE pertama (±09.35 WIB) berhenti oleh `timeout` 600 detik saat kedua slot dipegang
+  `OE-s18` dan `OE-s19`; proses pemegang slot yang tertinggal dihentikan (`release` melaporkan slot sudah lepas).
+  Percobaan kedua 10.02 WIB dengan `RES_LOCK_WAIT=5400` di latar.
