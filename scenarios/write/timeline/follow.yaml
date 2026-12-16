@@ -7,7 +7,9 @@
 # (force) dan toast "Un-following document <n>". Insert dokumen oleh user ber-follow_created_documents
 # (model/document.py:insert 763-765) mengikutinya otomatis (dulu STUB S-DOC-19). user_follow (fixture v5 F9:
 # document_follow_notify 1, semua follow_* 1) login dengan password; user_limited lewat token. Dokumen e2e- bernama
-# hash dihapus di akhir; Document Follow-nya dihapus delete_dynamic_links (job sesudah commit, settle).
+# hash dihapus di akhir; Document Follow-nya dihapus delete_dynamic_links (job sesudah commit, settle). DEV-46 (G2C-1,
+# K-M5-34 opsi a): `unfollow_document` (tanpa anotasi) dengan argumen bukan str dijawab `false` tanpa query di Karat;
+# oracle meneruskannya ke filter `get_all` (langkah ber-`deviation` lalu langkah "bersihkan").
 name: write/timeline/follow
 as: Administrator
 milestone: M5
@@ -152,6 +154,29 @@ steps:
       path: /api/method/frappe.desk.form.document_follow.follow_document
       form: { doctype: KT Simple, doc_name: "${m}" }
     expect_same: [status, body]
+
+  - name: user_follow unfollow_document doctype int 0 (DEV-46, oracle menghapus, Karat false)
+    # G2C-1 (K-M5-34 opsi a): upstream meneruskan 0 apa adanya ke filter `ref_doctype`, MariaDB membandingkan kolom teks
+    # secara numerik ('KT Simple' = 0), jadi Document Follow dokumen ini terhapus; Karat menjawab `false` tanpa query.
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.unfollow_document
+      json: { doctype: 0, doc_name: "${m}" }
+    expect_same: [status, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
+
+  - name: bersihkan Document Follow lewat unfollow_document str (DEV-46, oracle false, Karat true)
+    # Menyamakan DB kedua sisi (Document Follow, Deleted Document, Comment "Deleted") sebelum dokumen dihapus.
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.document_follow.unfollow_document
+      form: { doctype: KT Simple, doc_name: "${m}" }
+    expect_same: [status, body]
+    deviation: DEV-46
+    db_check:
+      - { table: tabDocument Follow, where: "ref_docname = '${m}'", columns: [ref_doctype, ref_docname, user] }
 
   - name: user_follow hapus dokumen sendiri (Document Follow ikut terhapus)
     request:
