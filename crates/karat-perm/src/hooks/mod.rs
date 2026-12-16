@@ -21,6 +21,7 @@
 //! | [`misc`] | Notification Settings, Event | M4 S14 |
 //! | [`file`] | File (`permission_query_conditions`; `has_permission` lewat `karat_sdk::perm_hooks`) | M4 S11 |
 //! | [`collab`] | Tag Link (`permission_query_conditions`), Document Follow | M5 S14 |
+//! | [`users`] | User Invitation | M5 S17 |
 //!
 //! Port frappe menulis string SQL upstream sebagai `sea_query::Condition` dengan nilai bind (D-6); kolom selalu
 //! berkualifikasi tabel seperti string upstream ([`col`]).
@@ -32,6 +33,7 @@ pub mod core;
 pub mod desk;
 pub mod file;
 pub mod misc;
+pub mod users;
 
 use crate::{cache, sql};
 use karat_core::{Ctx, Document, FrappeResult, Value};
@@ -106,6 +108,13 @@ pub const SUBMODULES: &[Submodule] = &[
         query_conditions: self::collab::query_conditions_hook,
         ported_has_permission: &self::collab::PORTED_HAS_PERMISSION,
         ported_query: &self::collab::PORTED_QUERY,
+    },
+    Submodule {
+        name: "users",
+        has_permission: self::users::has_permission_hook,
+        query_conditions: self::users::query_conditions_hook,
+        ported_has_permission: &self::users::PORTED_HAS_PERMISSION,
+        ported_query: &self::users::PORTED_QUERY,
     },
 ];
 

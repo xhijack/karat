@@ -9,6 +9,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 
 ## Progres
 
+**Pengumuman untuk S18 (plan bagian 9, daftar tunggu "S18 ← S17 controller User"): simpan User lewat `karat_doc::lifecycle` berfungsi sejak `ac3af70`** (insert, simpan, Has Role, `share_with_self`, `clear_cache(user)` dan pengulangan sesudah commit, `create_contact` di antrean). `karat_auth::login::login_as` dan `impersonate` sejak `4a0c2a9`.
+
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff | selesai | `c8e3146` |
@@ -19,7 +21,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Skenario `write/user/disable_user` (sesi User lain dibuang `logout_user`, J1), `write/user/user_type_change` (`clear_sessions` force), `write/user/username_collision` (`free_username`, saran username), `write/user/errors` (email tidak sah/ganda, Administrator, 403, eskalasi role J20): self-check OE dan OE vs Karat lulus | selesai | `1f61a8e` |
 | Skenario `write/role/insert_and_disable`, `write/role/desk_access_change`, `write/perm_manager/effect_immediate` (self-check OE dan OE vs Karat lulus) dan `write/role/replicate_role` (self-check OE lulus; Karat 501 `execute_doc_method Role.replicate_role (controller)` sampai permintaan 4) | selesai (replicate_role menunggu permintaan 4) | `1013c02` |
 | Skenario baca `read/user/getdoc_user_admin` (getdoc/client.get/REST v1/v2 User lain oleh Administrator; `last_login`/`last_ip`/`last_active` user_limited dikecualikan karena bergantung urutan run) dan `read/user/getdoc_user_self` (user_limited lewat share_with_self, bentuk baris `active_sessions`): self-check OE dan OE vs Karat lulus | selesai | `476a9b5` |
-| `impersonate(user, reason)` POST (`karat_desk::user_admin::impersonate`): izin `impersonate` User, Activity Log `Impersonate`, Notification Log `Alert`, email Security Alert D-4 (S-AUTH-13) bila Email Account keluar ada, `karat_auth::login::impersonate` (`login_as` dengan `session_end`/`audit_user` sesi lama, `session::start_with`, `session::set_impersonated` -> `impersonated_by`). Dibandingkan manual OE vs Karat 19317 (respons, cookie, Activity Log, Notification Log, `sessiondata` termasuk `full_name` Administrator yang terbawa seperti upstream): sama. Tidak ada skenario impersonate di daftar milik S17 (G3 boleh menambah) | selesai | (commit ini) |
+| `impersonate(user, reason)` POST (`karat_desk::user_admin::impersonate`): izin `impersonate` User, Activity Log `Impersonate`, Notification Log `Alert`, email Security Alert D-4 (S-AUTH-13) bila Email Account keluar ada, `karat_auth::login::impersonate` (`login_as` dengan `session_end`/`audit_user` sesi lama, `session::start_with`, `session::set_impersonated` -> `impersonated_by`). Dibandingkan manual OE vs Karat 19317 (respons, cookie, Activity Log, Notification Log, `sessiondata` termasuk `full_name` Administrator yang terbawa seperti upstream): sama. Tidak ada skenario impersonate di daftar milik S17 (G3 boleh menambah) | selesai | `4a0c2a9` |
+| Hook izin User Invitation (S-PERM-01 bagian M5, `karat_perm::hooks::users`): `user_invitation.py:get_allowed_apps` (hook dict `user_invitation` `allowed_roles` per app terpasang), `get_permission_query_conditions` (System Manager tanpa kondisi, `false` tanpa app, `app_name IN (...)`), `has_permission` (`permission_type` selalu None lewat `frappe.call`/`get_newargs`, jadi `ptype` tidak berpengaruh, ditiru); unit `hooks::users::tests` (4). Tidak terjangkau HTTP selain System Manager di fixture (DocPerm hanya System Manager, `tabUser Invitation` kosong di oracle) | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -95,6 +98,9 @@ Baris multi-tahap (agen gerbang menerapkan, M5-D22 a):
 - **S-HTTP-24**: Lokasi tambah `crates/karat-doc/src/role.rs:validate_homepage`; teks bagian (c) menjadi "`home_page`
   Website Settings terisi, atau `home_page` Role terisi saat request (`role.py:validate_homepage` ->
   `validate_path`)". Oracle: tidak ada Role ber-`home_page` (diperiksa 15 Des 2026).
+- **S-PERM-01**: User Invitation keluar dari daftar "Belum" (port `user_invitation.py:get_permission_query_conditions` dan
+  `has_permission`, `karat_perm::hooks::users`, M5 S17); kolom "Dihapus di" tidak lagi menyebut "User Invitation M5
+  (`SPEC.md:357`)".
 - **S-HTTP-21** (a): `Role.replicate_role` dan `User.populate_role_profile_roles` di-port di `karat-doc`
   (`DocController::methods`), tetapi tetap D-4 dari `run_doc_method` sampai permintaan 4 selesai.
 
