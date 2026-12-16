@@ -52,6 +52,17 @@ impl VirtualRegistry {
             "next_execution",
             crate::scheduled_job_type::next_execution_field,
         );
+        // M5 S20: properti `SubmissionQueue.created_at`/`enqueued_by` (`submission_queue.py` 36-42).
+        reg.field(
+            crate::submission_queue::DOCTYPE,
+            "created_at",
+            crate::submission_queue::created_at_field,
+        );
+        reg.field(
+            crate::submission_queue::DOCTYPE,
+            "enqueued_by",
+            crate::submission_queue::enqueued_by_field,
+        );
         reg
     }
 

@@ -340,6 +340,8 @@ impl ControllerRegistry {
         reg.plain("Route History")
             .plain("Access Log")
             .plain("API Request Log");
+        // Jobs IV (M5 S20): Submission Queue `Ported` (`after_insert`, override `insert`, `unlock_doc`).
+        crate::submission_queue::register(&mut reg);
         // Jobs II (M5 S10, S-DESK-05 c): Module Onboarding `Ported` (`on_update`) untuk job `mark_as_completed`.
         crate::module_onboarding::register(&mut reg);
         // Users II (M5 S17): User `Ported` (users.md 2.2), Contact `Ported` sempit, Role, Has Role.

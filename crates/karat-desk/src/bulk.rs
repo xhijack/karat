@@ -169,15 +169,17 @@ async fn bulk_one(
     let doctype = &args.doctype;
     let message = match args.action.as_str() {
         "submit" if docstatus == 0 => {
-            if st.meta().truthy("queue_in_background") {
-                // STUB S-DOC-18: `queue_submission(doc, action)` (Submission Queue) untuk DocType
-                // `queue_in_background` (scheduler dianggap aktif).
-                return Err(FrappeError::not_implemented(format!(
-                    "bulk submit {doctype} lewat Submission Queue (queue_in_background)"
-                )));
+            if st.meta().truthy("queue_in_background")
+                && !crate::misc::scheduler::is_scheduler_inactive(ctx)
+            {
+                // `queue_submission(doc, action)` (M5 S20).
+                karat_doc::submission_queue::queue_submission(ctx, &st.doc, &args.action, true)
+                    .await?;
+                format!("Queuing {doctype} for Submission")
+            } else {
+                lifecycle::submit(ctx, st).await?;
+                format!("Submitting {doctype}")
             }
-            lifecycle::submit(ctx, st).await?;
-            format!("Submitting {doctype}")
         }
         "cancel" if docstatus == 1 => {
             lifecycle::cancel(ctx, st).await?;

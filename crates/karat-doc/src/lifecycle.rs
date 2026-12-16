@@ -698,6 +698,8 @@ pub async fn insert_with(
     // `flags.internal_use`; tanpa itu pemakaian registri adalah `Save`.
     let use_ = st.flags.internal_use.unwrap_or(Use::Save);
     shadow::reach(st, "insert")?;
+    // Override `SubmissionQueue.insert(to_be_queued_doc, action)` (M5 S20).
+    crate::submission_queue::bind_insert(ctx, st)?;
     guard::check_save(ctx, &st.metas.clone(), use_).await?;
     st.doc.set("__islocal", Value::Json(Json::Bool(true)));
     shadow::reach(st, "_set_defaults")?;
@@ -781,7 +783,7 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         return insert(ctx, st).await;
     }
     guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
-    check_if_locked();
+    crate::submission_queue::check_if_locked(ctx, st)?;
     shadow::reach(st, "_set_defaults")?;
     set_defaults(ctx, st).await?;
     // M3 S9: perm_write::restore_masked_fields_from_db.
@@ -829,12 +831,6 @@ pub async fn save(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     Ok(())
 }
 
-/// `Document.check_if_locked()`: lock file hanya dibuat antrean submit (`queue_action`) yang dijawab D-4, jadi
-/// tidak pernah ada lock di Karat.
-fn check_if_locked() {
-    // STUB S-DOC-18: lock file `check_if_locked` (tidak ada lock karena queue_in_background D-4).
-}
-
 /// `Document.submit()` (`_submit`): `docstatus = 1` lalu `save()`.
 pub async fn submit(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     st.doc.set("docstatus", Value::Int(1));
@@ -851,7 +847,7 @@ pub async fn cancel(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
 pub async fn discard(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     guard::check_save(ctx, &st.metas.clone(), Use::Save).await?;
     st.action = Some(Action::Discard);
-    check_if_locked();
+    crate::submission_queue::check_if_locked(ctx, st)?;
     set_user_and_timestamp(ctx, st)?;
     check_if_latest(ctx, st).await?;
     let ds = docstatus::docstatus_value(st.doc.get("docstatus").unwrap_or(&Value::Null))?;

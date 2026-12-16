@@ -67,6 +67,7 @@ pub mod serialize;
 pub mod shadow;
 pub mod share;
 pub mod single;
+pub mod submission_queue;
 pub mod system_settings;
 pub mod tags;
 pub mod todo;

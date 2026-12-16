@@ -65,16 +65,10 @@ fn set_local_name(st: &mut DocState) {
     }
 }
 
-/// D-4 antrean submit/cancel (`queue_submission`) untuk DocType ber-`queue_in_background`.
-fn check_queue_in_background(st: &DocState, action: &str) -> FrappeResult<()> {
-    if st.meta().truthy("queue_in_background") {
-        // STUB S-DOC-18: `queue_submission` (Submission Queue) untuk DocType `queue_in_background`.
-        return Err(FrappeError::not_implemented(format!(
-            "{action} {} lewat Submission Queue (queue_in_background)",
-            st.doc.doctype
-        )));
-    }
-    Ok(())
+/// `doc.meta.queue_in_background and not is_scheduler_inactive()`: submit/cancel diantre lewat Submission Queue
+/// ([`karat_doc::submission_queue::queue_submission`], M5 S20).
+fn queued_in_background(ctx: &Ctx, st: &DocState) -> bool {
+    st.meta().truthy("queue_in_background") && !crate::misc::scheduler::is_scheduler_inactive(ctx)
 }
 
 /// `send_updated_docs(doc)`: docinfo (masuk respons lebih dulu), `apply_fieldlevel_read_permissions`, `as_dict()`
@@ -141,8 +135,11 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         st.email_frames = st.email_frames_for(docstatus != 0);
         st.doc.set("docstatus", Value::Int(docstatus));
         if docstatus == 1 {
-            if action == "Submit" {
-                check_queue_in_background(&st, "savedocs Submit")?;
+            if action == "Submit" && queued_in_background(ctx, &st) {
+                // `queue_submission(doc, action); return`: tanpa `run_onload`, `send_updated_docs`, maupun alert
+                // "Submitted".
+                karat_doc::submission_queue::queue_submission(ctx, &st.doc, &action, true).await?;
+                return Ok(None);
             }
             lifecycle::submit(ctx, &mut st).await?;
         } else {
@@ -169,7 +166,10 @@ fn cancel<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let doctype = args.get("doctype").cloned().unwrap_or(Json::Null);
         let name = args.get("name").cloned().unwrap_or(Json::Null);
         let mut st = client_write::get_doc2(ctx, &doctype, &name).await?;
-        check_queue_in_background(&st, "frappe.desk.form.save.cancel")?;
+        if queued_in_background(ctx, &st) {
+            karat_doc::submission_queue::queue_submission(ctx, &st.doc, "Cancel", true).await?;
+            return Ok(None);
+        }
         lifecycle::cancel(ctx, &mut st).await?;
         send_updated_docs(ctx, &mut st).await?;
         ctx.msgprint(MsgPrint::new("Cancelled").indicator("red").alert())?;

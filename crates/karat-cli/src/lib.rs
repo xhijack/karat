@@ -170,6 +170,8 @@ pub fn registry() -> Registry {
     karat_meta::register(&mut reg);
     // M5 S10 (M5-D9 a): job karat-doc (`delete_dynamic_links`); karat-doc tidak punya fungsi register sendiri.
     karat_doc::delete::register_jobs(&mut reg);
+    // M5 S20: Submission Queue (`get_latest_submissions`, `unlock_document`, job `execute_action`).
+    karat_doc::submission_queue::register_http(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
     // M5 S20: job NoOp terjaga scheduler_events (S-JOB-02), lalu handler D-4 untuk method Unported/Permanen yang
