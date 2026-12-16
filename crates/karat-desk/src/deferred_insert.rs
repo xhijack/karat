@@ -386,4 +386,78 @@ mod tests {
         assert_eq!(get_doctype_name(key), Some("Route History"));
         assert_eq!(get_key_name("tanpa_pipa"), None);
     }
+
+    /// Ketiga DocType antrean `deferred_insert` di Karat (Route History, Access Log, API Request Log) berkelas tanpa
+    /// hook/init di manifest controller inti (hanya `clear_old_logs` statis), jadi promosi `Plain` S20 sah (M5-D17).
+    #[test]
+    fn doctype_antrean_plain_tanpa_hook_manifest() {
+        let m = karat_doc::controller::core_manifest().unwrap();
+        for dt in ["Route History", "Access Log", "API Request Log"] {
+            let c = m.get(dt).unwrap();
+            assert!(c.hooks.is_empty(), "{dt}: {:?}", c.hooks);
+            assert!(c.init.is_empty(), "{dt}: {:?}", c.init);
+            assert!(c.overrides.is_empty(), "{dt}: {:?}", c.overrides);
+            assert_eq!(c.bases, vec!["Document"], "{dt}");
+        }
+    }
+
+    /// `insert_record` (`deferred_insert.py:insert_record`): `keep_user_and_timestamp` mempertahankan `owner` dan
+    /// `creation` rekaman antrean; DocType yang belum di-port dicatat dan `false`. Transaksi di-rollback.
+    ///
+    /// ```text
+    /// KARAT_TEST_SITES=$PWD/var/sites-<db> cargo test -p karat-desk --lib deferred_insert
+    /// ```
+    #[tokio::test]
+    async fn insert_record_mempertahankan_owner_dan_creation_db() {
+        let Ok(sites) = std::env::var("KARAT_TEST_SITES") else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            karat_core::RequestHead::none(),
+            Arc::new(karat_core::SystemClock),
+            ss,
+        );
+        ctx.set_user("Administrator", Some("System User".into()));
+        let route = format!("app/s20-{}", std::process::id());
+        let mut rec = json!({
+            "route": route,
+            "user": "user_limited@example.com",
+            "owner": "user_limited@example.com",
+            "creation": "2026-12-01 10:00:00.000001",
+            "modified": "2026-12-01 10:00:00.000001",
+        });
+        assert!(
+            insert_record(&mut ctx, &mut rec, "Route History")
+                .await
+                .unwrap()
+        );
+        assert_eq!(rec["doctype"], json!("Route History"));
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select `owner`, cast(`creation` as char) as `c` from `tabRoute History` where `route` = ?",
+            &[karat_core::Value::Str(route.clone())],
+        )
+        .await
+        .unwrap();
+        let row = rows.first().unwrap();
+        assert_eq!(
+            row["owner"],
+            karat_core::Value::Str("user_limited@example.com".into())
+        );
+        let karat_core::Value::Str(c) = &row["c"] else {
+            panic!("{row:?}");
+        };
+        assert!(c.starts_with("2026-12-01 10:00:00"), "{c}");
+        // DocType tanpa controller Karat (D-4) dicatat dan dilewati, seperti `except Exception` upstream.
+        let mut bad = json!({"subject": "s20"});
+        assert!(!insert_record(&mut ctx, &mut bad, "Address").await.unwrap());
+        ctx.db.rollback_and_chain().await.unwrap();
+    }
 }

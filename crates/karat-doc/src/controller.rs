@@ -335,6 +335,11 @@ impl ControllerRegistry {
         // Jobs III (M5 S11): Scheduled Job Type `Ported`, Scheduled Job Log `Plain`.
         crate::scheduled_job_type::register(&mut reg);
         crate::scheduled_job_log::register(&mut reg);
+        // Jobs IV (M5 S20): Route History, Access Log, API Request Log `Plain` (kelas tanpa hook/init, hanya
+        // `clear_old_logs` statis), disisipkan `deferred_insert.py:save_to_db`/`insert_record` (S-MISC-04 dihapus).
+        reg.plain("Route History")
+            .plain("Access Log")
+            .plain("API Request Log");
         // Jobs II (M5 S10, S-DESK-05 c): Module Onboarding `Ported` (`on_update`) untuk job `mark_as_completed`.
         crate::module_onboarding::register(&mut reg);
         // Users II (M5 S17): User `Ported` (users.md 2.2), Contact `Ported` sempit, Role, Has Role.

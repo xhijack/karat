@@ -661,8 +661,10 @@ impl Engine {
                 return out;
             }
         };
-        let tz_offset_s =
-            (now_local.assume_utc() - now_utc.replace_offset(time::UtcOffset::UTC)).whole_seconds();
+        // `utc_to_zone` memotong ke mikrodetik: dibulatkan supaya offset zona bulat (25200, bukan 25199).
+        let tz_offset_s = (now_local.assume_utc() - now_utc.replace_offset(time::UtcOffset::UTC))
+            .as_seconds_f64()
+            .round() as i64;
         if !schedule_based_on_activity(site, conf, &snap.activity, now_local) {
             tracing::debug!(target: "scheduler", site = %site, "site dorman sudah menjalankan job dalam 24 jam");
             out.inactive = Some("dormant");
@@ -818,9 +820,13 @@ fn abort(out: &mut SiteTick, site: &str, err: String) {
     out.aborted = Some(err);
 }
 
-/// Baca keadaan site langsung dari DB: `tabSingles` System Settings (`enable_scheduler`, `time_zone`) dan SJT
-/// `stopped = 0`.
-pub async fn load_snapshot(pool: &sqlx::MySqlPool) -> Result<SiteSnapshot, sqlx::Error> {
+/// Baca keadaan site langsung dari DB: `tabSingles` System Settings (`enable_scheduler`, `time_zone`,
+/// `dormant_days`) dan SJT `stopped = 0`; masukan `is_dormant` (User `last_active` dan SJL terbaru) hanya bila
+/// `activity_needed` (site berdomain Frappe Cloud) dan `dormant_days` > 0.
+pub async fn load_snapshot(
+    pool: &sqlx::MySqlPool,
+    activity_needed: bool,
+) -> Result<SiteSnapshot, sqlx::Error> {
     let singles: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT `field`, `value` FROM `tabSingles` WHERE `doctype` = 'System Settings' \
          AND `field` IN ('enable_scheduler', 'time_zone', 'dormant_days')",
@@ -873,7 +879,7 @@ pub async fn load_snapshot(pool: &sqlx::MySqlPool) -> Result<SiteSnapshot, sqlx:
         dormant_days,
         ..Activity::default()
     };
-    if dormant_days != 0 {
+    if activity_needed && dormant_days != 0 {
         // `is_dormant`/`_get_last_creation_timestamp`: hanya relevan di site Frappe Cloud, dibaca bila ambang ada.
         let last: Option<(Option<PrimitiveDateTime>,)> = sqlx::query_as(
             "SELECT `last_active` FROM `tabUser` ORDER BY `last_active` DESC LIMIT 1",
@@ -907,7 +913,13 @@ pub struct DbSource;
 
 impl SnapshotSource for DbSource {
     fn load<'a>(&'a self, site: &'a Site) -> BoxFuture<'a, Result<SiteSnapshot, String>> {
-        Box::pin(async move { load_snapshot(&site.pool).await.map_err(|e| e.to_string()) })
+        Box::pin(async move {
+            // `is_dormant` hanya berlaku di domain Frappe Cloud: query aktivitas tidak dijalankan untuk site lain.
+            let fc = FRAPPE_CLOUD_DOMAINS.iter().any(|d| site.name.ends_with(d));
+            load_snapshot(&site.pool, fc)
+                .await
+                .map_err(|e| e.to_string())
+        })
     }
 }
 
@@ -972,6 +984,24 @@ impl Scheduler {
 
     /// `enqueue_events_for_site(site)`.
     pub async fn tick_site(&mut self, name: &str) -> SiteTick {
+        let started = std::time::Instant::now();
+        let out = self.tick_site_inner(name).await;
+        // Satu baris per tick per site (debug): pemeriksa acceptance 3 memakainya untuk mengenali tick yang macet
+        // (host sibuk) dan memisahkan kejadian per tick.
+        tracing::debug!(
+            target: "scheduler",
+            site = %name,
+            token = %self.engine.token,
+            leader = out.leader,
+            enqueued = out.enqueued.len(),
+            refused = out.refused.len(),
+            dur_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "tick scheduler"
+        );
+        out
+    }
+
+    async fn tick_site_inner(&mut self, name: &str) -> SiteTick {
         let mut out = SiteTick::default();
         let (site, sr) = match self.sched_redis(name).await {
             Ok(v) => v,
