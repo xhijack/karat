@@ -28,6 +28,7 @@ Butir (urut prioritas, prompt tahap):
 | 4. G2C-1 (K-M5-34 opsi a, DEV-46) | selesai (kode, DEV-46); langkah OE `write/timeline/follow` butir 4b. `crates/karat-desk/src/timeline/follow.rs:unfollow_target`: `unfollow_document` (tanpa anotasi upstream, `desk/form/document_follow.py:82-100`) hanya meneruskan `doctype` str dan `doc_name` str, atau angka bulat (int, `bool` sebagai 0/1, float tanpa pecahan) untuk DocType autoincrement menurut `karat_doc::naming::name_comparable` (`numeric_doc_name`); selain itu `false` tanpa query, tanpa hapus, dengan `tracing::warn!` "DEV-46". Sebelumnya `arg_text` mengubah argumen menjadi teks (jawaban sama `false`, tetapi beda dengan upstream tidak terdaftar; komentar `arg_text` diperbaiki). Uji unit `timeline::follow::tests::doc_name_numerik_dev46`. Karat pribadi: `{0,"x"}`, `{KT Timeline,0}`, `{KT Timeline,["like","%"]}` -> `false` dengan warn DEV-46, `{KT AutoInc,1}` -> `false` tanpa warn (tidak di-follow). DEV-46 diberi paragraf G2C-1 | `627765e` |
 | 4b. G2C-1 langkah OE `write/timeline/follow` (DEV-46) | selesai. Langkah 18 `unfollow_document` `doctype: 0` (JSON int) atas dokumen yang diikuti user_follow: oracle meneruskan 0 ke filter `ref_doctype` (`desk/form/document_follow.py:unfollow_document` -> `frappe.get_all` filter), MariaDB membandingkan kolom teks secara numerik ('KT Simple' = 0), jadi Document Follow terhapus dan jawaban `true` + toast "Un-following document <n>"; Karat `false` tanpa query (`tracing::warn!` DEV-46), Document Follow tetap. Langkah 19 `unfollow_document` str menyamakan DB kedua sisi sebelum dokumen dihapus (oracle `false`, Karat `true` + toast); keduanya ber-`deviation: DEV-46`. Self-check OE 22 langkah PASS; OE vs Karat HEAD lulus 20 PASS 2 DEV (beda persis seperti di atas, dbdiff lulus). Jawaban Karat sebelum `627765e` sama (`false`, lewat `arg_text`), jadi langkah ini mendokumentasikan DEV-46 dan tidak membedakan kode lama/baru; pembeda kode adalah uji unit `timeline::follow::tests::doc_name_numerik_dev46` | commit ini |
 | 5. Paritas strip login (Isu 2 handoff-g1fix, K-M5-34) | selesai. `crates/karat-auth/src/user.rs:find_by_credentials` memakai `karat_core::pystr::py_strip` (`str.strip()` Python, termasuk U+001C-U+001F) menggantikan `str::trim` (`frappe/core/doctype/user/user.py:User.find_by_credentials` `user_name.strip()`). Uji DB `user::tests::db::find_by_credentials_strip_python` (`administrator\x1c`, `\x1dadministrator`, `\x1eAdministrator\x1f`, `\x1c\x1dADMINISTRATOR\x1e\x1f`, spasi + NEL menemukan Administrator dengan sandi salah tanpa tulis; U+200B tetap tidak ditemukan): gagal bila `py_strip` dikembalikan ke `trim` (dicoba di worktree), lulus sesudahnya. Bukti OE: lihat butir 5b | `94032ea` |
+| 5b. Bukti OE strip login (K-M5-34) | selesai. Probe 16 kasus `POST /api/method/login` form `usr`/`pwd` (pola tabel "Verifikasi find_by_credentials" handoff-g1fix) ke OE `g1` dan Karat pribadi biner HEAD `3655fed`: semua status dan pesan sama (bagian "Verifikasi strip login" di bawah). Beda Isu 2 handoff-g1fix (`administrator` berpinggiran U+001C-U+001F: OE 200, Karat 401) hilang: kini 200 di kedua sisi. Login gagal menulis `LoginAttemptTracker`/Activity Log, jadi tidak dijadikan skenario oracle hidup; skenario `auth/` baru bukan path G2-fix (tidak ditambah) | commit ini |
 | 6. Sisa A4 (R0A-3 "Sisa", K-M5-30) | selesai. Uji DB `crates/karat-desk/tests/misc_db.rs:get_open_count_nama_int_dev46`: `frappe.desk.notifications.get_open_count` KT Simple dengan `name` int `734190277` (baris `734190277q` disisipkan di transaksi uji yang di-rollback) menjawab `DoesNotExistError`; nama teks `734190277q` menghitung tautan (PermBridge terpasang untuk form meta). Dicoba di worktree: pagar `name_comparable` di `misc/notifications.rs:linked_document_counts` dimatikan -> uji gagal (int cocok numerik dengan `734190277q`), dipulihkan -> lulus. Tanpa perubahan perilaku | `a741b48` |
 
 ### Lanjutan sesudah sesi terputus (catatan orchestrator, 16 Des 2026 09.30 WIB)
@@ -40,6 +41,20 @@ lanjutan memulai dari bagian ini. Perubahan belum di-commit di working tree utam
 daftar skenario reset untuk jendela G3, dan pembersihan. Sisa lingkungan pendahulu: worktree `target/wt-g2fix`, DB
 `karat_m5g21` dan `karat_m5g21_pristine`; tidak ada proses, container OE, atau penahan res-lock yang hidup. Oracle hidup
 tidak tersentuh (`verify-v5` 0). Keputusan user 16 Des (K-M5-39..42, `docs/m5/decisions.md`) tidak mengubah butir G2-fix.
+
+### Verifikasi strip login
+
+Upstream `frappe/core/doctype/user/user.py:User.find_by_credentials` (`user_name.strip()`, `lower()`); Karat
+`crates/karat-auth/src/user.rs:find_by_credentials` lewat `karat_core::pystr::py_strip` sejak `94032ea`. Probe 16 Des 2026
+09.35 WIB (`login_strip.py` di scratch tahap; OE `karat_m5g21_oe` dari snapshot v5, Karat `karat_m5g21`):
+
+| Kasus | OE | Karat |
+| --- | --- | --- |
+| U+001C di depan / U+001F di belakang email `user_limited` | 200 | 200 |
+| `administrator\x1c`, `administrator\x1d`, `\x1eadministrator`, `\x1fAdministrator`, `\x1c\x1dADMINISTRATOR\x1e\x1f` (sandi benar) | 200 | 200 (sebelumnya 401) |
+| `administrator\x1c` sandi salah | 401 | 401 |
+| `administrator` + NEL, NBSP di depan, + U+3000; `ADMINISTRATOR` | 200 | 200 |
+| `administrator` + U+200B, U+180E di depan, `adminiſtrator`, `ADMİNİSTRATOR` | 401 | 401 |
 
 ### Biaya NFR-2 G2D-1
 
