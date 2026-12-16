@@ -98,6 +98,11 @@ S17	scenarios/write/role/desk_access_change.yaml	reset
 S17	scenarios/write/role/replicate_role.yaml	reset
 S17	scenarios/write/perm_manager/effect_immediate.yaml	reset
 S17	docs/m5/handoff-s17.md
+S17	crates/karat-perm/src/roles.rs	hunk: get_roles mengisi hash Redis roles dengan pemeriksaan ulang sesudah HSET (K-M5-31, K-M5-35: race cache user/role pola G2D-1); ditambah S17 dengan izin orchestrator
+S17	crates/karat-perm/src/user_perm.rs	hunk: get_user_permissions mengisi hash Redis user_permissions dengan pemeriksaan ulang sesudah HSET (K-M5-31, K-M5-35); ditambah S17 dengan izin orchestrator
+S17	crates/karat-perm/src/cache.rs	hunk: shared_hdel untuk pemeriksaan ulang isi Redis (K-M5-31); ditambah S17 dengan izin orchestrator
+S17	oracle/scripts/record_hook_order_user.sh	baru: rekam urutan hook insert/simpan User di OE (syarat selesai plan 3.2 S17, hook_order); ditambah S17 dengan izin orchestrator
+S17	oracle/scripts/record_hook_order_user.py	baru: badan perekam urutan hook User untuk record_hook_order_user.sh; ditambah S17 dengan izin orchestrator
 
 # --- S18 Users III: User Permission, akun, /update-password, My Settings (plan bagian 3.2 S18; port 19318/19418, OE 19718/19818, karat_m5s18, karat_m5s18_oe) ---
 S18	crates/karat-doc/src/user_permission.rs	controller User Permission; baris registrasi di crates/karat-doc/src/controller.rs lewat baris *
