@@ -27,6 +27,17 @@ Butir (urut prioritas, prompt tahap):
 | 5. Paritas strip login (Isu 2 handoff-g1fix, K-M5-34) | selesai. `crates/karat-auth/src/user.rs:find_by_credentials` memakai `karat_core::pystr::py_strip` (`str.strip()` Python, termasuk U+001C-U+001F) menggantikan `str::trim` (`frappe/core/doctype/user/user.py:User.find_by_credentials` `user_name.strip()`). Uji DB `user::tests::db::find_by_credentials_strip_python` (`administrator\x1c`, `\x1dadministrator`, `\x1eAdministrator\x1f`, `\x1c\x1dADMINISTRATOR\x1e\x1f`, spasi + NEL menemukan Administrator dengan sandi salah tanpa tulis; U+200B tetap tidak ditemukan): gagal bila `py_strip` dikembalikan ke `trim` (dicoba di worktree), lulus sesudahnya. Bukti OE: lihat butir 5b | commit ini |
 | 6. Sisa A4 (R0A-3 "Sisa", K-M5-30) | selesai. Uji DB `crates/karat-desk/tests/misc_db.rs:get_open_count_nama_int_dev46`: `frappe.desk.notifications.get_open_count` KT Simple dengan `name` int `734190277` (baris `734190277q` disisipkan di transaksi uji yang di-rollback) menjawab `DoesNotExistError`; nama teks `734190277q` menghitung tautan (PermBridge terpasang untuk form meta). Dicoba di worktree: pagar `name_comparable` di `misc/notifications.rs:linked_document_counts` dimatikan -> uji gagal (int cocok numerik dengan `734190277q`), dipulihkan -> lulus. Tanpa perubahan perilaku | commit ini |
 
+### Lanjutan sesudah sesi terputus (catatan orchestrator, 16 Des 2026 09.30 WIB)
+
+Sesi orchestrator berakhir ±00.14 WIB 16 Des, jadi agen G2-fix terputus sesudah commit `627765e` (G2C-1). Agen
+lanjutan memulai dari bagian ini. Perubahan belum di-commit di working tree utama berikut adalah milik pendahulumu
+(G2-fix), bukan pihak lain: `scenarios/write/file/settings_reset.yaml`, `scenarios/write/www/login_footer_topbar.yaml`
+(butir 2b), `scenarios/write/timeline/follow.yaml` (butir 4b), dan berkas baru `scenarios/write/perm/mask_sort_field.yaml`
+(butir 3b). Periksa isinya, selesaikan bukti OE (self-check, lalu OE vs Karat pribadi), commit per butir, lalu cek akhir,
+daftar skenario reset untuk jendela G3, dan pembersihan. Sisa lingkungan pendahulu: worktree `target/wt-g2fix`, DB
+`karat_m5g21` dan `karat_m5g21_pristine`; tidak ada proses, container OE, atau penahan res-lock yang hidup. Oracle hidup
+tidak tersentuh (`verify-v5` 0). Keputusan user 16 Des (K-M5-39..42, `docs/m5/decisions.md`) tidak mengubah butir G2-fix.
+
 ### Biaya NFR-2 G2D-1
 
 Hanya L1 miss (sesudah invalidasi atau TTL 600 detik) yang membayar: satu koneksi pool lepas (paling banyak 4 per site
