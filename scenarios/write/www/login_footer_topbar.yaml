@@ -12,7 +12,9 @@
 # (`del message_log[messages:]`) dan menulis Error Log "Error Attaching File" (reference Website Settings), lalu simpan
 # tetap 200 (S-DOC-17 dipecah, M5 S9). Error Log MyISAM ditangkap dbdiff W4 dengan aturan DEV-37
 # (`scenarios/write/dbdiff.yaml`). Render footer/top bar juga diuji golden oracle `www::env::tests::
-# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1).
+# web_block_footer_golden_oracle` (konteks yang sama dengan langkah 1). G2-fix (K-M5-32): `parent_label` berawalan `^`
+# dicocokkan `startswith` seperti `Document.get(key, filters)` upstream (G2E-2), dan `Google Settings.enable` di-cast
+# Check (G2E-1); langkah itu sebelum pemulihan.
 name: write/www/login_footer_topbar
 milestone: M5
 isolation: reset
@@ -58,6 +60,57 @@ steps:
       headers: { Cookie: "" }
     expect_same: [status, raw]
 
+  - name: parent_label berawalan ^ cocok startswith (G2E-2)
+    # `validate_top_bar_items`/`validate_footer_items`: `self.get("top_bar_items", {"label": parent_label})` lewat
+    # `model/document.py:_filter`, yang mengubah str berawalan `^` menjadi `("^", sisa)` = `startswith`; "^Men" cocok
+    # "Menu" (tanpa URL) dan "^Pro" cocok "Produk", jadi simpan diterima.
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        footer_items:
+          - { label: Produk }
+          - { label: Anak Produk, parent_label: "^Pro", url: /anak-produk }
+        top_bar_items:
+          - { label: Menu }
+          - { label: Anak, parent_label: "^Men", url: /anak }
+    expect_same: [status, body.data.footer_items, body.data.top_bar_items]
+
+  - name: parent_label ^ tidak cocok label yang sama persis (G2E-2, 417)
+    # Label "^Menu" tidak berawalan "Menu", jadi upstream "^Menu does not exist in row 2".
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        top_bar_items:
+          - { label: "^Menu" }
+          - { label: Anak, parent_label: "^Menu", url: /anak }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: parent_label ^ cocok induk ber-URL (G2E-2, 417 cannot have both URL)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        top_bar_items:
+          - { label: Beranda, url: / }
+          - { label: Anak, parent_label: "^Ber", url: /anak }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: enable_google_indexing tanpa Google Settings aktif ditolak (G2E-1, enable '0' di-cast)
+    # `validate_google_settings`: `frappe.get_cached_value("Google Settings", None, "enable")` bertipe Check (snapshot
+    # '0' -> 0) -> "Enable Google API in Google Settings."; Karat sebelum G2-fix membaca '0' sebagai str truthy.
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        enable_google_indexing: 1
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - table: tabSingles
+        where: "doctype = 'Website Settings' and field = 'enable_google_indexing'"
+        columns: [field, value]
+
   - name: pulihkan footer dan top bar ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
     # Skenario `www/` dan spec sesudahnya merender `/login` dan Desk dengan Website Settings bawaan.
     request:
@@ -70,4 +123,5 @@ steps:
         footer_powered: null
         footer_items: []
         top_bar_items: []
-    expect_same: [status, body.data.copyright, body.data.footer_logo, body.data.footer_items, body.data.top_bar_items]
+        enable_google_indexing: 0
+    expect_same: [status, body.data.copyright, body.data.footer_logo, body.data.footer_items, body.data.top_bar_items, body.data.enable_google_indexing]

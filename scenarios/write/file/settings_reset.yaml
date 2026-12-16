@@ -13,6 +13,7 @@
 #   Managers can make this file public." (Guest dan user_limited); Administrator lolos.
 # - `core/api/file.py:get_max_file_size`: `cint(SS.max_file_size) * 1024 * 1024 or conf or 25 MiB` (juga batas body
 #   `/api/method/upload_file` di `app.py:init_request`; body > 1 MiB tidak diuji karena isi skenario literal).
+# - G2E-1 (K-M5-32): nilai Check Single lain (`LDAP Settings.enabled`) di-cast `cint` di `validate_user_pass_login`.
 # Menulis System Settings, jadi `isolation: reset` (M5-D5 c): hanya di OE, jendela gerbang, atau CI. Berkas unggahan
 # memuat `${run_id}` (sama di kedua sisi; tiap sisi mulai dari pristine) dan dihapus di akhir (Deleted Document ikut
 # dbdiff).
@@ -164,6 +165,22 @@ steps:
       path: /api/resource/File/${fa}
     expect_same: [status]
 
+  - name: disable_user_pass_login tanpa metode login lain ditolak (G2E-1, LDAP enabled '0' di-cast)
+    # `SystemSettings.validate_user_pass_login`: `frappe.db.get_single_value("LDAP Settings", "enabled")` di-cast
+    # `cast_fieldtype("Check")` (snapshot '0' -> 0), Social Login Key aktif tidak ada, `self.login_with_email_link` 0
+    # -> ValidationError; Karat sebelum G2-fix membaca '0' sebagai str truthy dan menyimpan.
+    request:
+      method: PUT
+      path: /api/resource/System Settings/System Settings
+      json:
+        disable_user_pass_login: 1
+        login_with_email_link: 0
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - table: tabSingles
+        where: "doctype = 'System Settings' and field in ('disable_user_pass_login', 'login_with_email_link')"
+        columns: [field, value]
+
   - name: pulihkan setelan unggah ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
     # Skenario `shared` sesudahnya (`upload_*`, `zip_*`) memakai setelan bawaan; tanpa langkah ini ekstensi ZIP ditolak
     # `validate_file_extension` dan batas 1 MiB berlaku sampai skenario reset berikutnya.
@@ -178,7 +195,9 @@ steps:
         max_file_size: 0
         link_field_results_limit: 10
         backup_limit: 3
-    expect_same: [status, body.data.allowed_file_extensions, body.data.max_file_size, body._server_messages]
+        disable_user_pass_login: 0
+        login_with_email_link: 1
+    expect_same: [status, body.data.allowed_file_extensions, body.data.max_file_size, body.data.disable_user_pass_login, body._server_messages]
     db_check:
       - table: tabDefaultValue
         where: "parent = '__default' and defkey in ('allow_guests_to_upload_files', 'allowed_doctypes_for_guest_uploads', 'allowed_file_extensions', 'only_allow_system_managers_to_upload_public_files', 'max_file_size', 'link_field_results_limit', 'backup_limit')"
