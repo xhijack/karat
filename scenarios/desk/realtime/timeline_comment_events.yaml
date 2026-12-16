@@ -1,0 +1,180 @@
+# Realtime komentar, like, mention, dan lonceng di form Desk (FR-DESK-7, FR-RT-3, M5 S19, M5-D13, K-M5-7 R0A-5 tiru;
+# frappe/core/doctype/comment/comment.py Comment.notify_change (key_map `Comment` -> comments, `Like` -> like_logs;
+# `docinfo_update` {doc, key, action} ke room `doc:<dt>/<dn>` after_commit) dari after_insert ("add"), on_update
+# ("update", bukan dokumen baru) dan on_trash ("delete"); frappe/desk/like.py add_comment/remove_like;
+# frappe/desk/notifications.py notify_mentions -> job make_notification_logs -> NotificationLog.after_insert
+# `publish_realtime("notification", after_commit=True, user=for_user)`; notification_log.py trigger_indicator_hide
+# `publish_realtime("indicator_hide", user=session.user)`; tag.py add_tag tanpa event). user_limited (KT User, read KT
+# Simple) `doc_subscribe` ke dokumen e2e-. Pola langkah G2C-2 (review-g2 4.2, K-M5-35): `match` berlaku untuk SEMUA
+# event (`sio.rs:EventFilter::keeps`), sedangkan payload `notification` `{}` dan `indicator_hide` tidak memuat nama
+# dokumen, jadi langkah yang menunggu event itu tidak memakai `match` dan menyaring lewat `expect_events` (socket
+# user_limited hanya join room dokumen dan room user-nya); notifikasi mention dikonsumsi di langkahnya sendiri lewat
+# `require`, sehingga tidak bocor ke langkah `forbid` sesudahnya. Langkah mention ke user_perm memastikan socket
+# user_limited tidak menerima notifikasi user lain. `list_update` Comment tidak dibandingkan (nama hash, M4-D14).
+# Membandingkan socket.io OE baru bisa sesudah runner membaca DIFFTEST_ORACLE_SOCKETIO (G2-fix-c); sampai itu
+# self-check Karat vs Karat dan jendela G3 terhadap oracle hidup. Dokumen dihapus di akhir.
+name: desk/realtime/timeline_comment_events
+as: Administrator
+milestone: M5
+vars:
+  title: "e2e-${uniq}-rtcomment"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { d: body.data.name }
+
+  - name: komentar baru terlihat di form (docinfo_update comments add)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${d}", content: "<p>e2e realtime komentar</p>", comment_email: Administrator, comment_by: Administrator }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+    capture: { c: body.message.name }
+
+  - name: komentar diubah (docinfo_update comments update)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "${c}", content: "<p>e2e realtime komentar diubah</p>" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+
+  - name: mention user_limited (docinfo_update ke room dokumen dan notification ke room user, tanpa match)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${d}"
+        content: '<p>e2e <span class="mention" data-id="user_limited@example.com" data-value="User Limited">@User Limited</span></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update, notification]
+      within_ms: 6000
+      require: [docinfo_update, notification]
+    expect_same: [status, realtime]
+
+  - name: mention user_perm tidak sampai ke socket user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${d}"
+        content: '<p>e2e <span class="mention" data-id="user_perm@example.com" data-value="User Perm">@User Perm</span></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update, notification]
+      within_ms: 4000
+      require: [docinfo_update]
+      forbid: [notification]
+    expect_same: [status, realtime]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${d}'", columns: [type, for_user], settle: 5000 }
+
+  - name: komentar dihapus (docinfo_update comments delete)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Comment, name: "${c}" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+
+  - name: like (docinfo_update like_logs add)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${d}", add: "Yes" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+
+  - name: unlike (docinfo_update like_logs delete)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${d}", add: "No" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update]
+      match: ["${d}"]
+      within_ms: 3000
+      require: [docinfo_update]
+    expect_same: [status, realtime]
+
+  - name: tag seed tanpa event di room dokumen
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.tag.tag.add_tag
+      form: { tag: kt4-tag-a, dt: KT Simple, dn: "${d}" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [docinfo_update, doc_update]
+      match: ["${d}"]
+      within_ms: 2000
+      expect_none: true
+    expect_same: [status, realtime]
+
+  - name: trigger_indicator_hide ke room user sesi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.trigger_indicator_hide
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    realtime:
+      as: user_limited@example.com
+      subscribe:
+        - [doc_subscribe, KT Simple, "${d}"]
+      expect_events: [indicator_hide]
+      within_ms: 3000
+      require: [indicator_hide]
+    expect_same: [status, realtime]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${d}"
+    expect_same: [status]

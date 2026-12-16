@@ -1,0 +1,178 @@
+# Baca notifikasi lonceng (FR-DESK-7, M5 S19, M5-D13, A3; frappe/desk/doctype/notification_log/notification_log.py
+# get_notification_logs 255-277, mark_all_as_read 281-282, mark_as_read 286-288 (docname kosong tidak apa-apa,
+# `str(docname)`), _mark_as_read 291-301 (db.set_value filter for_user sesi dan read 0, update_modified=False),
+# trigger_indicator_hide 305-306; frappe/desk/doctype/notification_settings/notification_settings.py set_seen_value
+# 190-195 (argumen `user` diabaikan, `seen` milik user sesi); notifications.js 465-502 memanggil set_seen_value setiap
+# panel lonceng dibuka; timeline.md 7.2). mark_as_read/mark_all_as_read/set_seen_value hanya di `isolation: reset`
+# (M5-D5 c). Notification Log dibuat lewat assign Administrator ke user_limited dan mention user_limited/user_perm
+# (job make_notification_logs, settle). Event realtime `indicator_hide` diuji di desk/realtime/timeline_comment_events.
+# get_notification_logs `fields=["*"]` diekspansi mesin query dengan urutan iterasi set Python (hash seed per proses),
+# jadi baris log dibandingkan dengan `unordered_keys` (DEV-14, M2-D11).
+name: write/timeline/notification_read
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-notif"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: assign user_limited (Notification Log Assignment)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.assign_to.add
+      form: { assign_to: '["user_limited@example.com"]', description: "<p>e2e notifikasi</p>", doctype: KT Simple, name: "${n}" }
+    expect_same: [status]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, read], settle: 5000 }
+
+  - name: mention user_limited dan user_perm (Notification Log Mention)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p><span class="mention" data-id="user_limited@example.com">@User Limited</span> <span class="mention" data-id="user_perm@example.com">@User Perm</span></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, read], settle: 5000 }
+      - { table: tabNotification Settings, where: "name in ('user_limited@example.com', 'user_perm@example.com', 'Administrator')", columns: [name, seen] }
+
+  - name: user_limited membuka panel lonceng (get_notification_logs)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: 20 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: ["body.message.notification_logs[*]"]
+    capture:
+      l1: body.message.notification_logs[0].name
+      l2: body.message.notification_logs[1].name
+
+  - name: user_limited set_seen_value 1 (argumen user diabaikan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.set_seen_value
+      form: { value: 1, user: user_perm@example.com }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Settings, where: "name in ('user_limited@example.com', 'user_perm@example.com')", columns: [name, seen, modified, modified_by] }
+
+  - name: set_seen_value nilai bukan int ditolak validasi tipe
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.set_seen_value
+      form: { value: abc, user: user_limited@example.com }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: set_seen_value tanpa user
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.set_seen_value
+      form: { value: 0 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabNotification Settings, where: "name = 'user_limited@example.com'", columns: [seen] }
+
+  - name: user_limited mark_as_read satu log
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.mark_as_read
+      form: { docname: "${l1}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, read, modified] }
+
+  - name: mark_as_read docname kosong tidak menulis
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.mark_as_read
+      form: { docname: "" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user, read] }
+
+  - name: Administrator mark_as_read log milik user_limited tidak berpengaruh
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.mark_as_read
+      form: { docname: "${l2}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user, read] }
+
+  - name: trigger_indicator_hide
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.trigger_indicator_hide
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited mark_all_as_read
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.mark_all_as_read
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, read] }
+
+  - name: get_notification_logs sesudah dibaca (read 1) dan filter read 0
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      query: { limit: 5, read: 0 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: ["body.message.notification_logs[*]"]
+
+  - name: user_perm masih punya notifikasi belum dibaca
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.get_notification_logs
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    unordered_keys: ["body.message.notification_logs[*]"]
+
+  - name: mark_all_as_read lewat GET
+    request:
+      method: GET
+      path: /api/method/frappe.desk.doctype.notification_log.notification_log.mark_all_as_read
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user, read] }
+
+  - name: Administrator set_seen_value
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.notification_settings.notification_settings.set_seen_value
+      json: { value: 1, user: Administrator }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Settings, where: "name = 'Administrator'", columns: [seen, modified] }
+
+  - name: hapus dokumen (Notification Log ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }

@@ -1,0 +1,132 @@
+# Form ber-timeline di Desk (FR-DESK-7, M5 S19, M5-D13; urutan request Desk timeline.md 2.1: frappe/desk/form/load.py
+# getdoc 39-90 -> get_docinfo 93-138 (add_comments markdown, communications/automated_messages, attachments,
+# assignments, shared, like_logs, assignment_logs, attachment_logs, versions, tags), get_docinfo QUERY dari
+# `frm.sidebar.reload_docinfo`, frappe/desk/form/utils.py add_comment, frappe/desk/like.py toggle_like,
+# frappe/desk/doctype/tag/tag.py add_tag (tag seed kt4-tag-a, tanpa master Tag baru), frappe/share.py add). KT
+# Timeline fixture v5 `kt5-timeline-1` (Comment HTML/markdown, Like, assignment, share) dan `kt5-timeline-2`
+# (Communication kt5-comm-1..3 + attachments) untuk Administrator dan user_limited; lalu KT Simple e2e- baru yang diberi
+# komentar, like, tag, dan share ke user_perm, dibuka lagi oleh Administrator, user_limited, dan user_perm (lewat
+# share). KT Timeline tanpa track_seen/track_views. Menulis dokumen e2e-, jadi hanya OE atau jendela gerbang (desk/).
+name: desk/timeline_form
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  title: "e2e-${uniq}-timeline-form"
+steps:
+  - name: getdoc kt5-timeline-1 Administrator
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Timeline, name: kt5-timeline-1, _: "1" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: getdoc kt5-timeline-2 Administrator (communications, attachments)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Timeline, name: kt5-timeline-2, _: "2" }
+    expect_same: [status, body]
+
+  - name: getdoc kt5-timeline-1 user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Timeline, name: kt5-timeline-1, _: "3" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: get_docinfo QUERY kt5-timeline-2 user_limited
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Timeline, name: kt5-timeline-2 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: savedocs KT Simple baru
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      form:
+        doc: '{"docstatus":0,"doctype":"KT Simple","name":"new-kt-simple-e2e1","__islocal":1,"__unsaved":1,"owner":"Administrator","title":"${title}"}'
+        action: Save
+    expect_same: [status]
+    capture:
+      n: body.docs[0].name
+
+  - name: komentar dari kotak komentar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<div class="ql-editor read-mode"><p>e2e komentar form <strong>tebal</strong></p></div>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: like dari form
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "Yes" }
+    expect_same: [status, body]
+
+  - name: tag seed dari sidebar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.doctype.tag.tag.add_tag
+      form: { tag: kt4-tag-a, dt: KT Simple, dn: "${n}" }
+    expect_same: [status, body]
+
+  - name: share ke user_perm dari sidebar
+    request:
+      method: POST
+      path: /api/method/frappe.share.add
+      form: { doctype: KT Simple, name: "${n}", user: user_perm@example.com, read: 1, write: 0, submit: 0, share: 0, notify: 0 }
+    expect_same: [status, body]
+
+  - name: get_docinfo QUERY sesudah share (reload_docinfo)
+    request:
+      method: QUERY
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      form: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: getdoc Administrator dokumen e2e (timeline lengkap)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${n}", _: "4" }
+    expect_same: [status, body]
+
+  - name: getdoc user_limited dokumen e2e
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${n}", _: "5" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: getdoc user_perm lewat share
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Simple, name: "${n}", _: "6" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}' and comment_type in ('Comment', 'Like')", columns: [comment_type], settle: 5000 }
+      - { table: tabTag Link, where: "document_name = '${n}'", columns: [tag], settle: 5000 }
+      - { table: tabDocShare, where: "share_name = '${n}'", columns: [user], settle: 5000 }
