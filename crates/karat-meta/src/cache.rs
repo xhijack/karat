@@ -831,6 +831,27 @@ mod tests {
         use karat_core::{RequestHead, SystemClock};
         use std::path::PathBuf;
 
+        /// Tunggu langganan pertama bus invalidasi hub site ini. `karat_db::cache::bus::run` menaikkan epoch `All`
+        /// saat langganan tersambung (pesan sebelum itu tidak terlihat), dan hub menyambung di task latar sejak
+        /// `Sites::get`. Tanpa menunggu, kenaikan itu bisa jatuh di tengah pemuatan pertama uji di bawah beban
+        /// `cargo test --workspace`, sehingga pemeriksaan epoch ganda G2D-1 (`EpochMap::insert`) dengan benar menolak
+        /// simpan L1 dan uji gagal palsu ("form disimpan", 16 Des 2026). Batas 10 detik; tanpa `redis_cache` tidak
+        /// menunggu.
+        async fn tunggu_bus_tersambung(sites: &karat_db::Sites, site: &Site) {
+            let Some(url) = site.config.str("redis_cache") else {
+                return;
+            };
+            use std::sync::atomic::Ordering;
+            let hub = sites.cache_hub(url);
+            for _ in 0..200 {
+                if hub.stats().connects.load(Ordering::Acquire) > 0 {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("bus invalidasi {url} tidak tersambung dalam 10 detik");
+        }
+
         /// B5 terhadap DB pribadi (`KARAT_TEST_SITES`, butuh `var/apps`): `get_form_meta` menyimpan entri yang merujuk
         /// meta biasa (tanpa pohon kedua) untuk DocType inti dan fixture, termasuk yang `links`-nya diberi `added`
         /// (User), dan hit berikutnya sama persis dengan form yang dibangun.
@@ -847,6 +868,7 @@ mod tests {
             }
             let sites = karat_db::Sites::new(PathBuf::from(sites));
             let site = sites.get("karat.localhost").await.unwrap();
+            tunggu_bus_tersambung(&sites, &site).await;
             let ss = karat_db::singles::get_detached(&site, "System Settings")
                 .await
                 .unwrap();
@@ -923,6 +945,7 @@ mod tests {
             };
             let sites = karat_db::Sites::new(PathBuf::from(sites));
             let site = sites.get("karat.localhost").await.unwrap();
+            tunggu_bus_tersambung(&sites, &site).await;
             let ss = karat_db::singles::get_detached(&site, "System Settings")
                 .await
                 .unwrap();
