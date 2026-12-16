@@ -16,8 +16,7 @@
 //! DEV-48 (U5 K3): method yang menulis (`save_customization`, `reset_to_defaults`, `reset_layout`, `trim_table`)
 //! menuntut `frappe.has_permission("Customize Form", "write", throw=True)` sebelum langkah pertama; upstream cukup
 //! `read` dari `run_doc_method`. `label`/Translation (label tidak kosong atau Translation `doc_type` ada untuk
-//! bahasa sesi) dan peralihan autoname ke/dari `autoincrement` (`frappe.db.change_column_type`) dijawab D-4
-//! (STUB S-DESK-08) sebelum tulisan pertama.
+//! bahasa sesi) dijawab D-4 (STUB S-DESK-08) sebelum tulisan pertama.
 //!
 //! `self.check_length_for_fieldtypes` tidak pernah dipasang upstream: memperpendek `length` field standar atau
 //! mengganti fieldtype ke tipe yang panjang `type_map`-nya lebih kecil melempar `AttributeError` (ditiru).
@@ -558,12 +557,10 @@ pub async fn save_customization(ctx: &mut Ctx, st: &mut DocState) -> FrappeResul
     };
     let autoname = text(st.doc.get("autoname")).map(str::to_owned);
     validate_series(ctx, &mut st.doc, autoname.as_deref(), Some(&dt)).await?;
-    if validate_autoincrement_autoname(ctx, &st.doc, None).await? {
-        // STUB S-DESK-08: peralihan autoname ke/dari autoincrement (`frappe.db.change_column_type`).
-        return Err(FrappeError::not_implemented(format!(
-            "Customize Form autoincrement change_column_type {dt}"
-        )));
-    }
+    // Nilai balik diabaikan seperti upstream (`save_customization` 238): untuk Customize Form
+    // `doctype.py:validate_autoincrement_autoname` melempar "Cannot change to/from autoincrement autoname in Customize
+    // Form" atau mengembalikan False, jadi `change_column_type` tidak pernah tercapai dari sini.
+    validate_autoincrement_autoname(ctx, &st.doc, None).await?;
     // `set_name_translation()` (S-DESK-08) diperiksa sebelum tulisan pertama.
     let label_set = st.doc.get("label").is_some_and(truthy);
     if label_set || name_translation(ctx, &dt).await?.is_some() {
@@ -1440,7 +1437,8 @@ mod tests {
     #[test]
     fn tabel_properti_sesuai_upstream() {
         assert_eq!(DOCTYPE_PROPERTIES.len(), 38);
-        assert_eq!(DOCFIELD_PROPERTIES.len(), 55);
+        // `customize_form.py` 791-846: 54 kunci.
+        assert_eq!(DOCFIELD_PROPERTIES.len(), 54);
         assert_eq!(DOCFIELD_PROPERTIES[0].0, "idx");
     }
 
