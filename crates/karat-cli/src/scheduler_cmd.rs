@@ -13,6 +13,8 @@
 
 use crate::sites::{SiteRunner, get_site, get_sites};
 use crate::{CliError, GlobalOpts};
+use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
+use karat_core::cache::{CacheKind, Invalidation};
 use karat_core::{Ctx, FrappeResult, SingleDoc, Value};
 use std::io::IsTerminal;
 
@@ -88,6 +90,9 @@ pub fn inactive_reason(
 }
 
 /// `toggle_scheduler(enable)` = `frappe.db.set_single_value("System Settings", "enable_scheduler", int(enable))`.
+/// `clear_document_cache` upstream membersihkan cache Redis bersama; Karat membuang L1 Single proses lain lewat bus
+/// invalidasi sesudah commit (dan rollback, L5-02; D-13), sehingga `karat serve`/`karat worker` yang sedang hidup
+/// membaca `enable_scheduler` baru (`is_scheduler_inactive`, antrean Submission Queue).
 pub async fn toggle_scheduler(ctx: &mut Ctx, enable: bool) -> FrappeResult<()> {
     let site = ctx.site.clone();
     let mut log = Vec::new();
@@ -101,6 +106,9 @@ pub async fn toggle_scheduler(ctx: &mut Ctx, enable: bool) -> FrappeResult<()> {
         &mut log,
     )
     .await?;
+    let inv = Invalidate::Bus(Invalidation::doctype(CacheKind::Singles, "System Settings"));
+    ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
+    ctx.db.after_rollback(AfterRollback::Invalidate(inv));
     Ok(())
 }
 
