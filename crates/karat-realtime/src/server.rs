@@ -297,6 +297,9 @@ async fn lookup_identity(
     let head = RequestHead::new("GET", GET_USER_INFO, None, headers, None);
     let mut ctx = Ctx::new(site, head, state.clock.clone(), system_settings);
     ctx.ext.insert(state.paths.clone());
+    // `get_user_info` upstream lewat HTTP melewati `init_request`: mode maintenance baca-saja (sesi tidak diperbarui)
+    // atau `SessionStopped` 503 yang di Node menjadi `Unauthorized` (S21, S-HTTP-05).
+    karat_http::pipeline::setup_maintenance(&mut ctx)?;
 
     let session = state.session.clone();
     let resumed = match session.resume(&mut ctx).await {

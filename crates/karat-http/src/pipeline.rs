@@ -382,11 +382,8 @@ async fn run(
     body: Body,
     body_read: tokio::sync::oneshot::Sender<()>,
 ) -> Result<Outcome, Failure> {
-    // conf.maintenance_mode.
-    if ctx.site.config.truthy("maintenance_mode") {
-        // STUB S-HTTP-05: mode baca-saja (allow_reads_during_maintenance) belum ada; semua request ditolak.
-        return Err(FrappeError::new(ExcType::SessionStopped, "Session Stopped").into());
-    }
+    // conf.maintenance_mode (`app.py:init_request` 203-207).
+    setup_maintenance(ctx)?;
 
     // request.max_content_length lalu make_form_dict.
     let limit = max_content_length(ctx);
@@ -502,6 +499,65 @@ async fn run(
     Err(Failure::Http(werkzeug::not_found(
         werkzeug::NOT_FOUND_DESCRIPTION,
     )))
+}
+
+/// Kunci config `allow_reads_during_maintenance` (`app.py:init_request`).
+pub const ALLOW_READS_DURING_MAINTENANCE: &str = "allow_reads_during_maintenance";
+
+/// Mode maintenance `app.py:init_request` 203-207 (M5 S21, S-HTTP-05 bagian M5, FR-CLI-10):
+///
+/// ```python
+/// if frappe.local.conf.maintenance_mode:
+///     if frappe.local.conf.get("allow_reads_during_maintenance", True):
+///         setup_read_only_mode()
+///     else:
+///         raise frappe.SessionStopped("Session Stopped")
+/// ```
+///
+/// Bawaan v16 (kunci tidak ada) adalah mode baca-saja ([`setup_read_only_mode`]); kunci yang ada dengan nilai falsy
+/// Python (`0`, `false`, `null`, `""`) menjawab `SessionStopped` 503. Dipanggil sebelum query pertama `ctx.db`
+/// (upstream: sesudah `frappe.connect`, sebelum `make_form_dict`). Juga dipakai jalur yang membangun `Ctx` request
+/// di luar siklus ini (lookup identitas Socket.IO, padanan `frappe.realtime.get_user_info` lewat HTTP di upstream).
+/// `conf.read_from_replica` tetap D-4 di [`before_request`] (S-HTTP-13), jadi `connect_replica()` tidak pernah
+/// tercapai.
+pub fn setup_maintenance(ctx: &mut Ctx) -> FrappeResult<()> {
+    let conf = &ctx.site.config;
+    // STUB S-HTTP-05: mode maintenance hanya dari `maintenance_mode` di config; `karat set-maintenance-mode` (S22) dan
+    // deteksi versi app tertinggal saat serve (FR-CLI-12) belum ada.
+    if !conf.truthy("maintenance_mode") {
+        return Ok(());
+    }
+    // `conf.get(key, True)`: kunci tidak ada = True; ada = truthiness Python nilainya (`null` -> None, falsy).
+    let allow_reads = !conf.0.contains_key(ALLOW_READS_DURING_MAINTENANCE)
+        || conf.truthy(ALLOW_READS_DURING_MAINTENANCE);
+    if !allow_reads {
+        return Err(FrappeError::new(ExcType::SessionStopped, "Session Stopped"));
+    }
+    setup_read_only_mode(ctx);
+    Ok(())
+}
+
+/// `app.py:setup_read_only_mode` 224-239 tanpa replika: `frappe.flags.read_only = True` lalu
+/// `frappe.db.begin(read_only=True)`. Di Karat `Tx` dipasang mode baca-saja ([`karat_core::tx::Tx::set_read_only`]):
+/// setiap transaksi request berikutnya, termasuk sesudah commit tengah request, dibuka `START TRANSACTION READ ONLY`,
+/// dan tulisan dijawab `InReadOnlyMode` 503 (MariaDB 1792, `database.py:sql`). Efek `flags.read_only` lain sudah ada
+/// di crate pemiliknya (sesi tidak diperbarui/dihapus, `bootinfo.read_only`, `log_error` ditunda, `track_seen`,
+/// Notification Log/Settings, `ErrorLog.onload`, cache dasbor, `read_only_mode` konteks web). `Ctx` job/after-commit
+/// yang diturunkan dari `ctx` mewarisi mode ini ([`inherit_read_only`]).
+pub fn setup_read_only_mode(ctx: &mut Ctx) {
+    ctx.flags.read_only = true;
+    ctx.db.set_read_only(true);
+}
+
+/// Wariskan mode baca-saja `from` (maintenance, [`setup_read_only_mode`]) ke `Ctx` turunan `to` (after-commit, job
+/// in-process). Upstream menjalankan callback after-commit di proses dan koneksi yang sama dengan request, dengan
+/// `frappe.flags.read_only` masih terpasang dan transaksi berikutnya baca-saja (`database.py:commit` -> `begin()`),
+/// jadi tulisan DB di callback itu gagal `InReadOnlyMode` (dicatat `run_after_transaction_callbacks`). `Ctx` turunan
+/// Karat memakai koneksi pool sendiri, sehingga mode ini wajib disalin agar jalur itu tidak menulis.
+pub fn inherit_read_only(from: &Ctx, to: &mut Ctx) {
+    if from.flags.read_only || from.db.is_read_only() {
+        setup_read_only_mode(to);
+    }
 }
 
 /// Hook `before_request` frappe (`hooks.py:before_request`) yang dijalankan `init_request` untuk semua method:

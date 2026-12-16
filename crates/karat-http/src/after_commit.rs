@@ -59,6 +59,9 @@ pub fn job_ctx(ctx: &Ctx, user: &str) -> Ctx {
         None
     };
     job.set_user(user, user_type);
+    // Mode maintenance baca-saja (S21, `app.py:setup_read_only_mode`): callback upstream berjalan di koneksi request
+    // yang transaksinya tetap baca-saja.
+    crate::pipeline::inherit_read_only(ctx, &mut job);
     job
 }
 

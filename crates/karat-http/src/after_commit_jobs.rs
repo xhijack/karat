@@ -92,6 +92,9 @@ pub fn job_ctx_for(parent: &Ctx, env: &JobEnvelope) -> Ctx {
     };
     job.set_user(env.user.clone(), user_type);
     inherit_bridges(parent, &mut job);
+    // Job Inline in-process dari request mode maintenance baca-saja tetap baca-saja (S21); worker Redis membangun
+    // `parent` sendiri tanpa mode itu, seperti `execute_job` RQ.
+    crate::pipeline::inherit_read_only(parent, &mut job);
     as_job_ctx(&mut job, env);
     job
 }

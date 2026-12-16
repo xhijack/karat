@@ -12,15 +12,16 @@ Port 19321 (proses kedua 19421), DB `karat_m5s21` dan `karat_m5s21_a5*`, OE 1972
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| Kerangka handoff; mode baca-saja `Tx` (`set_read_only`, `START TRANSACTION READ ONLY` di setiap transaksi berikutnya, juga sesudah commit/rollback tengah request; `database.py:Database.begin`) dan catatan B5 review G2 4.4 (`commit_and_chain` mengembalikan koneksi ke pool, K-M5-35) di dokumen modul `tx.rs` | selesai | (commit ini) |
-| Mode maintenance di pipeline (`app.py:init_request` 203-207, `setup_read_only_mode` 224-239): `allow_reads_during_maintenance` bawaan True, `flags.read_only` + `Tx` baca-saja, falsy -> `SessionStopped`; uji `maintenance.rs` (golden cli.md 3.8) | belum | |
-| Jalur turunan request dalam mode baca-saja: `Ctx` after-commit/job Inline, lookup identitas Socket.IO | belum | |
+| Kerangka handoff; mode baca-saja `Tx` (`set_read_only`, `START TRANSACTION READ ONLY` di setiap transaksi berikutnya, juga sesudah commit/rollback tengah request; `database.py:Database.begin`) dan catatan B5 review G2 4.4 (`commit_and_chain` mengembalikan koneksi ke pool, K-M5-35) di dokumen modul `tx.rs` | selesai | 4482af0 |
+| Mode maintenance di pipeline (`app.py:init_request` 203-207, `setup_read_only_mode` 224-239): `allow_reads_during_maintenance` bawaan True, `flags.read_only` + `Tx` baca-saja, falsy -> `SessionStopped`; uji `maintenance.rs` (golden cli.md 3.8) | selesai | (commit ini) |
+| Jalur turunan request dalam mode baca-saja: `Ctx` after-commit/job Inline, lookup identitas Socket.IO (baris owners.tsv 9482bdd) | selesai | (commit ini) |
 | `mariadb.rs`: resolusi biner, `--defaults-extra-file` 0600 (DEV-51), argumen `get_command`, tampilan `--verbose` bertopeng | belum | |
 | `karat backup` (cli 2.1, C2) | belum | |
 | `karat restore` dan `karat partial-restore` (cli 2.2, C3/C4) | belum | |
 | Uji integrasi `backup_restore.rs` | belum | |
 | Bukti manual dua arah di OE (`CHECKSUM TABLE` sama kecuali `tabSingles`) | belum | |
-| DEV-51, S-CLI-01, S-HTTP-05 bagian M5 | belum | |
+| S-HTTP-05 bagian M5 (baris diperbarui, Lokasi `pipeline.rs:setup_maintenance`) | selesai | (commit ini) |
+| DEV-51, S-CLI-01 | belum | |
 
 ## 1. Antarmuka nyata
 
