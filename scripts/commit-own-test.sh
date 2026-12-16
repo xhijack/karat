@@ -641,9 +641,9 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S16..S21 = 22 31 24 38 23 11, G2-fix* = 25 20 21, * = 7" \
+check "tabel nyata: jumlah baris S16..S21 = 22 31 24 38 23 14, G2-fix* = 25 20 21, * = 7" \
     test "$(for st in "${wave3[@]}" "${g2fix[@]}" '*'; do
-    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '22 31 24 38 23 11 25 20 21 7 '
+    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '22 31 24 38 23 14 25 20 21 7 '
 check "tabel nyata: G3 dan ORCH hanya punya baris *" \
     test "$(awk -F'\t' '($1 == "G3" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G3:* ORCH:* '
 check "tabel nyata: setiap tahap gelombang 3 punya handoff sendiri" \

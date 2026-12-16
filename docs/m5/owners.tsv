@@ -207,6 +207,9 @@ S21	crates/karat-http/tests/maintenance.rs	golden [C] 3.8
 S21	docs/deviations.md	hunk: baris DEV-51 (plan bagian 6)
 S21	docs/stubs.md	hunk: baris S-CLI-01 (plan bagian 4.2); bagian M5 S-HTTP-05 mode baca-saja (plan bagian 4.1; S22 gel. 4)
 S21	docs/m5/handoff-s21.md
+S21	crates/karat-http/src/after_commit.rs	hunk: job_ctx mewarisi mode baca-saja maintenance (pipeline::inherit_read_only, S-HTTP-05); ditambah S21 dengan izin orchestrator
+S21	crates/karat-http/src/after_commit_jobs.rs	hunk: job_ctx_for mewarisi mode baca-saja maintenance (job Inline in-process, S-HTTP-05); ditambah S21 dengan izin orchestrator
+S21	crates/karat-realtime/src/server.rs	hunk: lookup_identity memanggil pipeline::setup_maintenance (padanan get_user_info lewat HTTP, S-HTTP-05); ditambah S21 dengan izin orchestrator
 
 # --- G2-fix: keamanan dan paritas temuan review G2 (K-M5-30..K-M5-34; docs/m5/review-g2.md bagian 4.2; urutan G2D-1 lebih dulu, lalu G2E-1, G2E-2, G2D-2, G2D-3, G2C-1, strip login, uji A4 sisa) ---
 G2-fix	crates/karat-meta/src/loader.rs	G2D-1 (K-M5-31): saat L1 miss meta dimuat lewat koneksi lepas autocommit (read view baru)
