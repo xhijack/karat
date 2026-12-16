@@ -317,7 +317,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("Comment.{} tanpa controller sempit", ev.as_str()));
             assert!(c.events().contains(&ev));
         }
-        assert!(controller_for(&reg, &comment, Event::OnTrash).is_err());
+        // M5 S19: Comment `Ported` penuh, `on_trash` ikut diklaim.
+        assert!(matches!(
+            controller_for(&reg, &comment, Event::OnTrash),
+            Ok(Some(_))
+        ));
         assert!(matches!(
             controller_for(&reg, &comment, Event::BeforeSave),
             Ok(None)
@@ -349,7 +353,11 @@ mod tests {
             controller_for(&reg, &version, Event::OnUpdate),
             Ok(None)
         ));
-        assert!(controller_for(&reg, &version, Event::Onload).is_err());
+        // M5 S19: `Version.onload` controller sempit `Internal(Load)`.
+        assert!(matches!(
+            controller_for(&reg, &version, Event::Onload),
+            Ok(Some(_))
+        ));
         // DocType di luar manifest (app lain) yang tidak di-port: fail-closed.
         let other = meta("Sales Invoice", "Accounts");
         assert!(controller_for(&reg, &other, Event::BeforeSave).is_err());
