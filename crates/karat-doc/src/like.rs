@@ -53,9 +53,10 @@ pub async fn toggle_like(
 ) -> FrappeResult<()> {
     has_permission_or_throw(ctx, HasPerm::new(doctype, "read").name(name)).await?;
     let user = ctx.user.clone();
-    let meta = karat_meta::get_meta(ctx, doctype).await?;
-    let single = meta.issingle();
-    let raw = if single && name == doctype {
+    // `frappe.db.get_value(doctype, name, "_liked_by")` (`database.py:get_values`): nama sama dengan DocType ->
+    // `get_values_from_single` (tanpa meta); selain itu query tabel, jadi DocType tanpa tabel gagal 1146
+    // `ProgrammingError` (500) sebelum `frappe.get_meta` di bawah.
+    let raw = if name == doctype {
         karat_db::sql(
             &mut ctx.db,
             "SELECT `value` AS v FROM `tabSingles` WHERE `doctype` = ? AND `field` = '_liked_by'",
@@ -99,6 +100,8 @@ pub async fn toggle_like(
         remove_like(ctx, doctype, name).await?;
     }
     let value = karat_core::json::py_json_dumps(&Json::Array(liked_by));
+    // `frappe.get_meta(doctype).issingle` baru dibaca saat menulis.
+    let single = karat_meta::get_meta(ctx, doctype).await?.issingle();
     if single {
         karat_db::execute(
             &mut ctx.db,

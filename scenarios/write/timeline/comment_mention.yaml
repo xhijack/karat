@@ -1,0 +1,128 @@
+# Mention di komentar (FR-DESK-7, M5 S19, M5-D13; frappe/core/doctype/comment/comment.py Comment.after_insert dan
+# Comment.on_update -> frappe/desk/notifications.py notify_mentions 460-504 (hanya mention baru dibanding
+# previous_content; penerima User enabled, System User, allowed_in_mentions) dan extract_mentions 507-530 (BeautifulSoup
+# class `mention`, `data-is-group` -> anggota User Group, `mention["data-id"]` KeyError tanpa atribut); job
+# make_notification_logs (Notification Settings `enabled` 0 dilewati); U5 K8 tiru: penerima tanpa read tetap
+# diberi tahu; timeline.md 7.2). Bentuk span mengikuti Quill mention Desk (text_editor.js). KT Simple e2e- milik
+# Administrator: mention user_limited (dan Administrator sendiri), update_comment menambah user_perm (hanya mention baru),
+# mention grup kt5-group, mention user_disabled/user_nonotif/user_website/user tidak ada (tanpa Notification Log),
+# span tanpa data-id (500 KeyError, Comment ikut rollback), user_limited me-mention user_perm (tanpa read dokumen).
+# Notification Log ditulis job (settle). Dokumen dihapus di akhir (Notification Log ikut terhapus).
+name: write/timeline/comment_mention
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-mention"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: mention user_limited dan Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<div class="ql-editor read-mode"><p>halo <span class="mention" data-index="0" data-denotation-char="@" data-id="user_limited@example.com" data-value="User Limited">﻿<span contenteditable="false"><span class="ql-mention-denotation-char">@</span>User Limited</span>﻿</span> dan <span class="mention" data-index="1" data-denotation-char="@" data-id="Administrator" data-value="Administrator">﻿<span contenteditable="false"><span class="ql-mention-denotation-char">@</span>Administrator</span>﻿</span></p></div>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    capture: { c1: body.message.name }
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, document_type, source_doctype, for_user, from_user, read, subject, email_content], settle: 5000 }
+
+  - name: update_comment menambah mention user_perm (hanya mention baru diberi tahu)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form:
+        name: "${c1}"
+        content: '<div class="ql-editor read-mode"><p>halo <span class="mention" data-index="0" data-denotation-char="@" data-id="user_limited@example.com" data-value="User Limited">@User Limited</span> dan <span class="mention" data-index="1" data-denotation-char="@" data-id="user_perm@example.com" data-value="User Perm">@User Perm</span></p></div>'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user, from_user, subject], settle: 5000 }
+
+  - name: update_comment dengan mention yang sama tidak memberi tahu lagi
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form:
+        name: "${c1}"
+        content: '<p>ubah teks <span class="mention" data-id="user_perm@example.com">@User Perm</span></p>'
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
+
+  - name: mention grup kt5-group
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>grup <span class="mention" data-index="0" data-denotation-char="@" data-id="kt5-group" data-value="kt5-group" data-is-group="true">@kt5-group</span> dan grup tidak ada <span class="mention" data-id="e2e-${uniq}-grup" data-is-group="true">@x</span></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}' and for_user <> 'user_perm@example.com'", columns: [type, for_user, from_user, email_content], settle: 5000 }
+
+  - name: mention user nonaktif, notifikasi mati, Website User, dan user tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p><span class="mention" data-id="user_disabled@example.com">@a</span> <span class="mention" data-id="user_nonotif@example.com">@b</span> <span class="mention" data-id="user_website@example.com">@c</span> <span class="mention" data-id="e2e-${uniq}@example.com">@d</span></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [type, for_user], settle: 5000 }
+
+  - name: span mention tanpa data-id (KeyError, Comment ikut rollback)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>rusak <span class="mention" data-value="Tanpa Id">@Tanpa Id</span> e2e-${uniq}-rusak</p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}' and content like '%e2e-${uniq}-rusak%'", columns: [name] }
+
+  - name: user_limited me-mention user_perm yang tidak bisa membaca dokumen (tetap diberi tahu, U5 K8)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>dari limited <span class="mention" data-id="user_perm@example.com">@User Perm</span></p>'
+        comment_email: x
+        comment_by: x
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}' and from_user = 'user_limited@example.com'", columns: [type, for_user, from_user, subject, email_content], settle: 5000 }
+
+  - name: hapus dokumen (Notification Log ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabNotification Log, where: "document_name = '${n}'", columns: [for_user], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }

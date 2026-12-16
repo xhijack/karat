@@ -23,7 +23,7 @@ fn data_id(attrs: &[(String, String)]) -> FrappeResult<String> {
 
 /// `extract_mentions(txt)`: `data-id` tiap elemen ber-kelas `mention` dalam urutan dokumen; `data-is-group == "true"`
 /// -> anggota User Group (`frappe.get_cached_doc("User Group", data-id).user_group_members[].user`, urut `idx`),
-/// grup yang tidak ada (`DoesNotExistError`) dilewati.
+/// grup yang tidak ada (`DoesNotExistError`) dilewati sesudah pesan "User Group <id> not found" tercatat.
 pub async fn extract_mentions(ctx: &mut Ctx, txt: &str) -> FrappeResult<Vec<String>> {
     let mut emails = Vec::new();
     for attrs in soup::find_all_class(txt, "mention") {
@@ -42,6 +42,10 @@ pub async fn extract_mentions(ctx: &mut Ctx, txt: &str) -> FrappeResult<Vec<Stri
         )
         .await?;
         let Some(group) = exists.first().and_then(|r| r.get("name")).cloned() else {
+            // `frappe.get_cached_doc` -> `Document.load_from_db` melempar lewat `frappe.throw`, jadi pesan merah
+            // "User Group <id> not found" sudah masuk `message_log` sebelum `except frappe.DoesNotExistError: pass`
+            // menelan exception-nya (pesan tetap terkirim di `_server_messages`).
+            let _swallowed = crate::load::not_found(ctx, "User Group", &id);
             continue;
         };
         let rows = karat_db::sql(

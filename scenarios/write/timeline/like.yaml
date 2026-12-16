@@ -1,0 +1,138 @@
+# Like dokumen (FR-DESK-7, M5 S19, M5-D13; frappe/desk/like.py toggle_like/_toggle_like 15-66: has_permission read
+# throw, `_liked_by` JSON lewat db.set_value update_modified=False, add == "Yes" saja yang menambah (nilai lain
+# menghapus, T-4), add_comment Comment `Like` "Liked", remove_like -> delete_doc Comment Like milik user sesi
+# ignore_permissions force; timeline.md 7.2). KT Simple e2e- milik Administrator: Yes, Yes lagi (tanpa duplikat),
+# user_limited Yes, Administrator No, No lagi tanpa like, add=1 (bukan "Yes", menghapus like user_limited), add bool
+# JSON true, user_perm tanpa read 403, dokumen tidak ada, DocType tidak ada. Dokumen dihapus di akhir.
+name: write/timeline/like
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-like"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: Administrator like (Yes)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "Yes" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by, modified_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
+
+  - name: Administrator like lagi tanpa duplikat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "Yes" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, owner] }
+
+  - name: user_limited like
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "Yes" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, owner] }
+
+  - name: docinfo like_logs
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: Administrator unlike (No)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "No" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, owner] }
+      - { table: tabDeleted Document, where: "deleted_doctype = 'Comment' and data like '%${n}%'", columns: [deleted_doctype, restored, owner], settle: 5000 }
+
+  - name: Administrator unlike tanpa like
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "No" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+
+  - name: user_limited add=1 bukan Yes menghapus like (T-4)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: 1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, owner] }
+
+  - name: add bool JSON true juga bukan Yes
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      json: { doctype: KT Simple, name: "${n}", add: true }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+
+  - name: tanpa add (bawaan False)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: user_perm tanpa read ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "${n}", add: "Yes" }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_liked_by] }
+
+  - name: dokumen tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: KT Simple, name: "e2e-${uniq}-tidak-ada", add: "Yes" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: DocType tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.like.toggle_like
+      form: { doctype: "E2E Tidak Ada ${uniq}", name: x, add: "Yes" }
+    expect_same: [status, body.exc_type]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }

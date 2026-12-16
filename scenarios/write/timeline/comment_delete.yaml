@@ -1,0 +1,124 @@
+# Hapus Comment dari timeline (FR-DESK-7, M5 S19, M5-D13; Desk timeline `frappe.client.delete` Comment,
+# frappe/client.py delete -> model/delete_doc.py delete_doc; frappe/core/doctype/comment/comment.py Comment.on_trash
+# -> remove_comment_from_cache (`_comments` dokumen rujukan) dan notify_change("delete"); Comment no_feed_on_delete,
+# Deleted Document tetap; comment.json hanya System Manager/Website Manager yang boleh delete; timeline.md 7.2).
+# KT Simple e2e- milik Administrator dengan tiga komentar (Administrator, user_limited, Administrator): user_limited
+# (KT User) tidak bisa menghapus komentarnya sendiri maupun komentar Administrator (403 lewat frappe.client.delete dan
+# REST), user_sysmgr (System Manager) menghapus komentar user_limited, Administrator menghapus lewat
+# frappe.client.delete dan DELETE /api/resource/Comment (202); `_comments` dan Deleted Document dicek. Dokumen dihapus
+# di akhir.
+name: write/timeline/comment_delete
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-comment-delete"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: komentar pertama Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>e2e satu</p>", comment_email: Administrator, comment_by: Administrator }
+    expect_same: [status]
+    capture: { c1: body.message.name }
+
+  - name: komentar user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>e2e dua</p>", comment_email: x, comment_by: x }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status]
+    capture: { c2: body.message.name }
+
+  - name: komentar ketiga Administrator
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>e2e tiga</p>", comment_email: Administrator, comment_by: Administrator }
+    expect_same: [status]
+    capture: { c3: body.message.name }
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
+
+  - name: user_limited menghapus komentarnya sendiri lewat frappe.client.delete ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Comment, name: "${c2}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabComment, where: "name = '${c2}'", columns: [comment_type, content] }
+
+  - name: user_limited menghapus komentar Administrator lewat REST ditolak
+    request:
+      method: DELETE
+      path: "/api/resource/Comment/${c1}"
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type]
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [comment_type, content] }
+
+  - name: user_sysmgr menghapus komentar user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Comment, name: "${c2}" }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content, owner] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments, modified_by] }
+      - { table: tabDeleted Document, where: "deleted_name = '${c2}'", columns: [deleted_doctype, restored, owner], settle: 5000 }
+
+  - name: Administrator menghapus komentar pertama lewat frappe.client.delete
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Comment, name: "${c1}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
+      - { table: tabDeleted Document, where: "deleted_name = '${c1}'", columns: [deleted_doctype, restored, owner], settle: 5000 }
+
+  - name: Administrator menghapus komentar ketiga lewat REST (202)
+    request:
+      method: DELETE
+      path: "/api/resource/Comment/${c3}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
+      - { table: tabDeleted Document, where: "deleted_name = '${c3}'", columns: [deleted_doctype, restored, owner], settle: 5000 }
+
+  - name: menghapus komentar yang sudah terhapus
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      form: { doctype: Comment, name: "${c3}" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: docinfo tanpa komentar
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: hapus dokumen
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }

@@ -1,0 +1,206 @@
+# Comment lewat kotak komentar Desk (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment 28-50,
+# update_comment 53-68, update_comment_publicity 71-77; frappe/core/doctype/comment/comment.py Comment.validate
+# (sanitize_html always_sanitize, disallowed_tags form/input/button), Comment.on_update -> update_comment_in_doc
+# (`_comments` dokumen rujukan), Comment.after_insert notify_mentions/notify_change; timeline.md 7.2). KT Simple
+# e2e- milik Administrator: komentar HTML Quill, teks biasa, markdown (disimpan apa adanya, dirender docinfo), skrip
+# dan form yang disaring; comment_email/comment_by dari klien diabaikan (sesi dan fullname); user_limited (KT User,
+# read KT Simple) berkomentar lewat token; update_comment pemilik, Administrator, dan bukan pemilik (403);
+# publicity bool, nilai bukan bool (FrappeTypeError), dan bukan pemilik tanpa System Manager; GET ditolak (methods
+# POST/PUT); argumen kurang; user_perm tanpa read (User Permission KT Simple) 403. Dokumen dihapus di akhir (Comment
+# ikut terhapus lewat delete_dynamic_links, settle).
+name: write/timeline/comment
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-comment"
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: komentar HTML Quill Administrator (comment_email/comment_by klien diabaikan)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<div class="ql-editor read-mode"><p>e2e komentar <strong>tebal</strong> &amp; <em>miring</em></p></div>'
+        comment_email: palsu@example.com
+        comment_by: Bukan Saya
+    expect_same: [status, body]
+    capture: { c1: body.message.name }
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [comment_type, comment_email, subject, comment_by, published, seen, reference_doctype, reference_name, reference_owner, content, owner] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments, _liked_by, modified_by] }
+
+  - name: komentar dengan skrip, form, input, dan atribut on* disaring
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p onclick="alert(1)">aman<script>alert(2)</script></p><form action="/x"><input name="a" value="b"><button>kirim</button></form><a href="javascript:alert(3)">tautan</a><img src="x" onerror="alert(4)">'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    capture: { c2: body.message.name }
+    db_check:
+      - { table: tabComment, where: "name = '${c2}'", columns: [content] }
+
+  - name: komentar teks biasa dan markdown disimpan apa adanya
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: "# Judul\n\n**tebal** dan _miring_ & <tanda>\n\n- satu\n- dua"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    capture: { c3: body.message.name }
+    db_check:
+      - { table: tabComment, where: "name = '${c3}'", columns: [content] }
+
+  - name: user_limited berkomentar lewat PUT
+    request:
+      method: PUT
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: "<p>e2e dari user_limited</p>"
+        comment_email: user_limited@example.com
+        comment_by: User Limited
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    capture: { c4: body.message.name }
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, comment_email, comment_by, content, owner] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
+
+  - name: docinfo memuat keempat komentar (markdown dirender)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Simple, name: "${n}" }
+    expect_same: [status, body]
+
+  - name: user_limited mengubah komentar Administrator ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "${c1}", content: "<p>diubah orang lain</p>" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [content, modified_by] }
+
+  - name: user_limited mengubah komentarnya sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "${c4}", content: "<p>e2e diubah pemilik</p><script>x()</script>" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "name = '${c4}'", columns: [content, modified_by] }
+      - { table: tabKT Simple, where: "name = '${n}'", columns: [_comments] }
+
+  - name: Administrator mengubah komentar user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "${c4}", content: "<p>e2e diubah Administrator</p>" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "name = '${c4}'", columns: [content, owner, modified_by] }
+
+  - name: update_comment nama tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "e2e-${uniq}-tidak-ada", content: "<p>x</p>" }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: publicity publish=1 oleh pemilik
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment_publicity
+      form: { name: "${c1}", publish: 1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [published] }
+
+  - name: publicity publish=false (bool JSON)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment_publicity
+      json: { name: "${c1}", publish: false }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [published] }
+
+  - name: publicity nilai bukan bool ditolak validasi tipe
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment_publicity
+      form: { name: "${c1}", publish: abc }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: publicity oleh bukan pemilik tanpa System Manager
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment_publicity
+      form: { name: "${c1}", publish: 1 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabComment, where: "name = '${c1}'", columns: [published] }
+
+  - name: add_comment lewat GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.add_comment
+      query: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>x</p>", comment_email: a, comment_by: b }
+    expect_same: [status, body.exc_type]
+
+  - name: add_comment tanpa content
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", comment_email: a, comment_by: b }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: add_comment dokumen tidak ada
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "e2e-${uniq}-tidak-ada", content: "<p>x</p>", comment_email: a, comment_by: b }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: user_perm tanpa read (User Permission KT Simple) ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>x</p>", comment_email: a, comment_by: b }
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}' and owner = 'user_perm@example.com'", columns: [name] }
+
+  - name: hapus dokumen (Comment ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content], settle: 5000 }

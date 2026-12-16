@@ -21,7 +21,8 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
 | Controller Comment `Ported` penuh (`validate`, `after_insert` = `notify_mentions` + `notify_change("add")`, `on_update` = `update_comment_in_doc` + mention baru saja + `notify_change("update")`, `on_trash` = `remove_comment_from_cache` + `notify_change("delete")`; `_comments` 100 terakhir, lewati Single/virtual, kolom hilang ditelan, cache rute website), `extract_mentions`/`notify_mentions` (`karat-doc/src/collab/mentions.rs`, mention grup User Group), `DocTags` + Tag/Tag Link `Plain` (`karat-doc/src/tags.rs`), `toggle_like` (`karat-doc/src/like.rs`), `Version.onload` no-op `Internal(Load)` (`version.rs` hunk), docinfo: Comment lewat markdown, `communication_data`/`attachments`, metode `get_communications` (`karat-desk/src/form/docinfo.rs`), `mark_as_read`/`mark_all_as_read`/`trigger_indicator_hide`/`set_seen_value` (`karat-desk/src/misc/notification_log.rs`) | selesai (uji dispatch menunggu ORCH, lihat permintaan 1) | ca9e1a0 |
 | Method whitelisted karat-desk: `timeline/form_utils.rs` (`add_comment`, `update_comment`, `update_comment_publicity`, `get_next` + `_sort_field_fallback`), `timeline/tag.rs` (`add_tag`, `add_tags`, `remove_tag`, `get_tags`, `get_tagged_docs`/`get_documents_for_tag` DEV-50, `get_tags_list_for_awesomebar`), `timeline/like.rs` (`toggle_like`), `search/mentions.rs` (`get_names_for_mentions`), `get_events` (R0B-1, resolusi event berulang, `http_cache` GET) di `misc/notification_log.rs` | selesai (uji DB/skenario menyusul) | df92c2e |
 | Skenario baca `read/timeline/{docinfo_comments,communications,tags,get_next,mentions_search}` (56 langkah; self-check oracle hidup 5/5, oracle hidup vs Karat 5/5 dengan 2 langkah DEV-50, penjaga counter 95 entri tetap) dan baris DEV-50 `docs/deviations.md` | selesai | 77e7b88 |
-| Hunk uji `crates/karat-doc/src/dispatch.rs` `tests::status_per_event_dari_manifest` (Comment `on_trash` dan `Version.onload` kini `Ok(Some(_))`; baris owners ORCH `dde5d6a`, permintaan 1 selesai) | selesai | (commit ini) |
+| Hunk uji `crates/karat-doc/src/dispatch.rs` `tests::status_per_event_dari_manifest` (Comment `on_trash` dan `Version.onload` kini `Ok(Some(_))`; baris owners ORCH `dde5d6a`, permintaan 1 selesai) | selesai | abf13e7 |
+| Skenario tulis `write/timeline/{comment,comment_delete,comment_mention,comment_image,like}` (64 langkah; self-check OE 5/5, OE vs Karat pribadi 5/5) dan dua perbaikan dari skenario: mention grup yang tidak ada mencatat pesan "User Group <id> not found" (`frappe.get_cached_doc` melempar lewat `frappe.throw` sebelum `except DoesNotExistError: pass`), `toggle_like` membaca `_liked_by` sebelum `frappe.get_meta` (DocType tanpa tabel 500 `ProgrammingError` seperti `database.py:get_values`) | selesai | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -87,6 +88,11 @@ Diisi selama tahap.
 | `read/timeline/tags` | oracle hidup 15/15 | oracle hidup 13/13 + 2 DEV-50 | langkah user_perm `get_tagged_docs`/`get_documents_for_tag` ber-`deviation: DEV-50` |
 | `read/timeline/get_next` | oracle hidup 17/17 | oracle hidup 17/17 | arah `prev`, fallback IFNULL, filter, izin user_perm, T-17 |
 | `read/timeline/mentions_search` | oracle hidup 11/11 | oracle hidup 11/11 | User Group `kt5-group`, `page_length` 1..20 |
+| `write/timeline/comment` | OE 19/19 | OE vs Karat 20/20 (dbdiff) | HTML Quill, sanitasi, markdown apa adanya, PUT, update pemilik/Administrator/bukan pemilik 403, publicity, GET 403, 500 tanpa content, 404, user_perm 403 |
+| `write/timeline/comment_delete` | OE 12/12 | OE vs Karat 12/12 (dbdiff hanya `tabUser.last_active` lingkungan, lihat Cara uji) | user_limited 403 (client.delete dan REST), user_sysmgr dan Administrator menghapus, `_comments`, Deleted Document |
+| `write/timeline/comment_mention` | OE 9/9 | OE vs Karat 10/10 | mention user dan diri sendiri, mention baru saja di update, grup `kt5-group` dan grup tidak ada, penerima tanpa log, tanpa `data-id` 500, U5 K8 |
+| `write/timeline/comment_image` | OE 8/8 | OE vs Karat 9/9 | data URL -> File privat (`filename=`), content_hash sama, update_comment, base64 rusak, data URL kosong |
+| `write/timeline/like` | OE 14/14 | OE vs Karat 15/15 | Yes/Yes/No/No, `add=1` dan `true` (T-4), user_perm 403, 404, DocType tanpa tabel 500 |
 
 ## Registri
 

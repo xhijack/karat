@@ -1,0 +1,118 @@
+# Gambar data URL di komentar (FR-DESK-7, M5 S19, M5-D13; frappe/desk/form/utils.py add_comment/update_comment ->
+# frappe/core/doctype/file/utils.py extract_images_from_html 255-312 (`is_private=True`: File privat terlampir ke
+# dokumen rujukan, `src` diganti File.unique_url, base64 rusak -> `#broken-image` "Image: Corrupted Data Stream",
+# data URL tanpa isi dibiarkan), File.after_insert -> Comment `Attachment` di dokumen rujukan; utils/file_manager.py
+# safe_b64decode; timeline.md 7.2). Nama berkas lewat `filename=` di header data URL supaya deterministik (tanpa itu
+# get_random_filename acak). KT Simple e2e- milik Administrator: PNG 1x1 Administrator, isi sama dengan nama lain
+# (content_hash sama: file_url berkas pertama), user_limited lewat update_comment komentarnya sendiri, base64 rusak, data
+# URL kosong. Isi berkas berbeda per sisi self-check (`${uniq}`), jadi content_hash dan sha256 berkas tidak dibandingkan;
+# fs_check hanya memastikan tidak ada salinan publik. Dokumen dihapus di akhir (File terlampir dan Comment ikut terhapus).
+name: write/timeline/comment_image
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+vars:
+  title: "e2e-${uniq}-comment-image"
+  # Isi unik per sisi dan per run (`${uniq}` empat kali = kelipatan 4 karakter base64, lalu PNG 1x1) supaya File baru
+  # tidak memakai ulang berkas dengan content_hash sama dari run atau sisi lain (File.save_file duplicate_file).
+  png: "${uniq}${uniq}${uniq}${uniq}iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+steps:
+  - name: dokumen KT Simple
+    request:
+      method: POST
+      path: /api/resource/KT Simple
+      json: { title: "${title}" }
+    expect_same: [status]
+    capture: { n: body.data.name }
+
+  - name: komentar dengan gambar data URL menjadi File privat
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>gambar <img src="data:image/png;filename=e2e-${uniq}-a.png;base64,${png}" width="1"></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    capture: { c1: body.message.name }
+    db_check:
+      - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name, file_url, is_private, attached_to_doctype, attached_to_field, folder, file_size, is_folder, owner] }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type, content, owner] }
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-a.png", absent: true }
+
+  - name: isi gambar sama dengan nama lain (content_hash sama)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p><img src="data:image/png;filename=e2e-${uniq}-b.png;base64,${png}"><img alt="x" src="data:image/png;filename=e2e-${uniq}-c.png;base64,${png}"></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name, file_url, is_private, file_size] }
+
+  - name: komentar user_limited lalu update_comment dengan gambar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form: { reference_doctype: KT Simple, reference_name: "${n}", content: "<p>e2e tanpa gambar</p>", comment_email: x, comment_by: x }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status]
+    capture: { c2: body.message.name }
+
+  - name: update_comment user_limited menambah gambar
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.update_comment
+      form: { name: "${c2}", content: '<p>e2e dengan gambar <img src="data:image/png;filename=e2e-${uniq}-d.png;base64,${png}"></p>' }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "attached_to_name = '${n}' and file_name = 'e2e-${uniq}-d.png'", columns: [file_name, file_url, is_private, owner] }
+      - { table: tabComment, where: "name = '${c2}'", columns: [content] }
+    fs_check:
+      - { path: "public/files/e2e-${uniq}-d.png", absent: true }
+
+  - name: base64 rusak menjadi broken-image tanpa File
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>rusak <img src="data:image/png;filename=e2e-${uniq}-e.png;base64,abcde"></p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "file_name = 'e2e-${uniq}-e.png'", columns: [name] }
+
+  - name: data URL tanpa isi dibiarkan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      form:
+        reference_doctype: KT Simple
+        reference_name: "${n}"
+        content: '<p>kosong <img src="data:image/png;base64,"> e2e-${uniq}-kosong</p>'
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name] }
+
+  - name: hapus dokumen (File terlampir dan Comment ikut terhapus)
+    request:
+      method: DELETE
+      path: "/api/resource/KT Simple/${n}"
+    expect_same: [status, body]
+    db_check:
+      - { table: tabFile, where: "attached_to_name = '${n}'", columns: [file_name], settle: 5000 }
+      - { table: tabComment, where: "reference_name = '${n}'", columns: [comment_type], settle: 5000 }
