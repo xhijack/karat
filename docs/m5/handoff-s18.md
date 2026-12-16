@@ -22,7 +22,8 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
 | --- | --- | --- |
 | Kerangka handoff | selesai | `b5ad09d` |
 | Controller User Permission `Ported` (`validate` duplikat/default, `on_update`/`on_trash` `hdel user_permissions` + realtime `update_user_permissions` after-commit + pengulangan `clear_user_cache` M5-D11 a, Permission Log semua field); endpoint `add_user_permissions`, `clear_user_permissions`; endpoint akun `change_password`, `verify_password`, `generate_keys`, `reset_password` (rate limit), `set_first_password`, `clear_session` (rate limit POST), `switch_theme`, `set_session_default_values`. Verifikasi HTTP terhadap OE dan skenario menyusul. `update_password` belum didaftarkan (butuh `login_as`, permintaan 1) | selesai (kode, unit) | `8dcd834` |
-| Halaman `/update-password` (S-WWW-12 bagian (a)): `www/update_password.rs` (`get_context`: `no_breadcrumbs`, `parents` My Account, `logo` = `get_app_logo`), varian `Ported::UpdatePassword` di `template_page.rs` (baris owners ORCH `ce8da3e`); template frappe dirender dari source app. Bandingan HTML terhadap OE menyusul | selesai (kode, unit) | (commit ini) |
+| Halaman `/update-password` (S-WWW-12 bagian (a)): `www/update_password.rs` (`get_context`: `no_breadcrumbs`, `parents` My Account, `logo` = `get_app_logo`), varian `Ported::UpdatePassword` di `template_page.rs` (baris owners ORCH `ce8da3e`); template frappe dirender dari source app. Bandingan HTML terhadap OE menyusul | selesai (kode, unit) | `e5743cb` |
+| Endpoint `update_password` (`user.py:update_password` 1128-1182, `_get_user_for_update_password` 1254-1280, `reset_user_data` 1306-1313): `MAX_PASSWORD_SIZE`, `test_password_strength` + `handle_password_test_fail`, cabang `key` (`sha256_hash`, kedaluwarsa `reset_password_link_expiry_duration` -> 410 dengan pesan) dan `old_password` (`check_password`), tanpa keduanya `KeyError` 500, `_update_password`, dua `set_value`, `key` + `should_run_2fa` -> `"/login"` (predikat `twofactor.py:should_run_2fa` disalin, permintaan 3), `redirect_after_login`, `karat_auth::login::login_as` (S17 `4a0c2a9`), path Desk/`redirect_url`/`get_default_path`/`get_home_page`. Skenario `write/auth/update_password_old` menyusul | selesai (kode, unit) | (commit ini) |
 
 ## Permintaan ke tahap lain dan ORCH
 
@@ -37,6 +38,10 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
    session_end, audit_user)`.
 2. **ORCH (selesai, `ce8da3e`):** baris owners hunk `crates/karat-desk/src/www/template_page.rs` untuk varian
    `Ported::UpdatePassword`.
+3. **S17 (`crates/karat-auth/src/login.rs`):** jadikan `should_run_2fa(ctx, user)` publik (mis. `pub async fn
+   should_run_2fa`). `account.rs:update_password` memakai salinan predikat yang sama (`twofactor.py:should_run_2fa`
+   45-68, 110-125) karena `login.rs` bukan path S18; sesudah fungsi itu publik, salinan dihapus (tidak mendesak,
+   perilaku sama).
 
 ## 1. Antarmuka nyata
 

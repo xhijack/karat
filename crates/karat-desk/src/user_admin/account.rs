@@ -7,6 +7,7 @@
 //! | Method | Upstream |
 //! | --- | --- |
 //! | `change_password` | `user.py:change_password` 1445-1451 (`check_permission("write")`, simpan User) |
+//! | `update_password` | `user.py:update_password` 1128-1182 (cabang `key` dan `old_password`, `login_as`) |
 //! | `verify_password` | `user.py:verify_password` 1316-1318 (`LoginManager.check_password`) |
 //! | `generate_keys` | `user.py:generate_keys` 1700-1717 (`only_for("System Manager")`) |
 //! | `reset_password` | `user.py:reset_password` 1415-1442 (`@rate_limit` `get_password_reset_limit`/jam) |
@@ -344,6 +345,245 @@ fn set_first_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodR
     })
 }
 
+/// `@frappe.whitelist(allow_guest=True, methods=["POST"]) update_password(new_password: str, logout_all_sessions:
+/// int = 0, key: str | None = None, old_password: str | None = None)` (1128-1182): batas `MAX_PASSWORD_SIZE`,
+/// kebijakan zxcvbn atas data User sesi (`test_password_strength(new_password)`), user dari
+/// [`get_user_for_update_password`] (pesan -> 410 dengan pesan sebagai `message`), `_update_password`
+/// (`logout_all_sessions` atau System Settings `logout_on_password_reset`), `reset_user_data` (simpan User
+/// `ignore_permissions` dengan `reset_password_key` dan `redirect_url` dikosongkan), dua `frappe.db.set_value`
+/// (`last_password_reset_date`, `reset_password_key`), `redirect_after_login`, `login_manager.login_as(user)`, lalu
+/// path Desk (System User) atau `redirect_url`/`get_default_path()`/`get_home_page()`.
+fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let new_password = args.str("new_password").unwrap_or_default().to_owned();
+        let logout_all_sessions = args.int("logout_all_sessions").unwrap_or(0);
+        let key = args.str("key").unwrap_or_default().to_owned();
+        let old_password = args.get("old_password").cloned().unwrap_or(Json::Null);
+        if new_password.chars().count() > MAX_PASSWORD_SIZE {
+            return Err(ctx.throw(
+                ExcType::ValidationError,
+                "Password size exceeded the maximum allowed size.",
+            ));
+        }
+        let result =
+            karat_auth::password_policy::test_password_strength(ctx, &new_password, None).await?;
+        // `result.get("feedback", None)`: password kosong dengan kebijakan aktif -> `None.get` (AttributeError).
+        let Json::Object(result) = result else {
+            return Err(FrappeError::new(
+                ExcType::AttributeError,
+                "'NoneType' object has no attribute 'get'",
+            ));
+        };
+        if let Some(feedback) = result
+            .get("feedback")
+            .filter(|f| karat_db::query::py::truthy(f))
+            && !feedback
+                .get("password_policy_validation_passed")
+                .is_some_and(karat_db::query::py::truthy)
+        {
+            return Err(karat_auth::password_policy::handle_password_test_fail(
+                ctx, feedback,
+            ));
+        }
+        let user = match get_user_for_update_password(ctx, &key, &old_password).await? {
+            UpdatePasswordUser::Message(message) => {
+                ctx.http_status_code = Some(410);
+                return Ok(Some(Json::String(message.to_owned())));
+            }
+            UpdatePasswordUser::User(user) => user,
+            // `res["user"]` pada `frappe._dict` tanpa kunci `user`.
+            UpdatePasswordUser::Missing => {
+                return Err(FrappeError::new(ExcType::KeyError, "'user'"));
+            }
+        };
+        let logout = if logout_all_sessions != 0 {
+            logout_all_sessions
+        } else {
+            ctx.system_settings.get_int("logout_on_password_reset")
+        };
+        karat_auth::password::update_password(ctx, &user, &new_password, logout != 0).await?;
+        let (user_type, redirect_url) = reset_user_data(ctx, &user).await?;
+        // `user_doc.validate_reset_password()`: `pass` di kelas User.
+        let today = karat_core::value::py_str_date(&ctx.now()?.date());
+        set_user_values(
+            ctx,
+            &user,
+            &[("last_password_reset_date".to_owned(), Value::Str(today))],
+        )
+        .await?;
+        set_user_values(
+            ctx,
+            &user,
+            &[("reset_password_key".to_owned(), Value::from(""))],
+        )
+        .await?;
+        // `if key and should_run_2fa(user): return "/login"` (tanpa `login_as`; login berikutnya lewat alur 2FA
+        // `login.rs`, yang D-4 S-AUTH-11).
+        if !key.is_empty() && should_run_2fa(ctx, &user).await? {
+            return Ok(Some(Json::String("/login".into())));
+        }
+        let mut redirect_url = redirect_url;
+        let cache = ctx.site.cache.clone();
+        if let Some(redirect_to) = cache
+            .hget::<Json>("redirect_after_login", &user)
+            .await?
+            .filter(karat_db::query::py::truthy)
+        {
+            redirect_url = redirect_to;
+            cache.hdel("redirect_after_login", &[&user]).await?;
+        }
+        karat_auth::login::login_as(ctx, &user, None, None).await?;
+        let default_path = karat_auth::apps::get_default_path(ctx)
+            .await?
+            .filter(|p| !p.is_empty())
+            .map(Json::String);
+        if user_type.as_deref() == Some("System User") {
+            return Ok(Some(
+                default_path.unwrap_or_else(|| Json::String("/desk".into())),
+            ));
+        }
+        if karat_db::query::py::truthy(&redirect_url) {
+            return Ok(Some(redirect_url));
+        }
+        if let Some(p) = default_path {
+            return Ok(Some(p));
+        }
+        let home = karat_auth::home::get_home_page(ctx).await?;
+        Ok(Some(Json::String(home)))
+    })
+}
+
+/// Hasil `_get_user_for_update_password` (`frappe._dict` dengan `user` dan/atau `message`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UpdatePasswordUser {
+    User(String),
+    Message(&'static str),
+    /// Tanpa `key` dan tanpa `old_password`: `_dict` kosong.
+    Missing,
+}
+
+/// `user.py:_get_user_for_update_password(key, old_password)` (1254-1280): `key` -> User ber-`reset_password_key` =
+/// `sha256_hash(key)` (tidak ada -> "used before or is invalid"; ada tetapi lewat System Settings
+/// `reset_password_link_expiry_duration` detik sejak `last_reset_password_key_generated_on` -> "expired"); `elif
+/// old_password` -> `LoginManager.check_password(frappe.session.user, old_password)` (salah -> 401, Activity Log
+/// `Failed` di-commit) lalu user sesi.
+async fn get_user_for_update_password(
+    ctx: &mut Ctx,
+    key: &str,
+    old_password: &Json,
+) -> FrappeResult<UpdatePasswordUser> {
+    if !key.is_empty() {
+        let hashed = sha256_hex(key);
+        let rows = karat_db::sql(
+            &mut ctx.db,
+            "select `name`, `last_reset_password_key_generated_on` from `tabUser` where `reset_password_key` = ? \
+             limit 1",
+            &[Value::Str(hashed)],
+        )
+        .await?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(UpdatePasswordUser::Message(
+                "The reset password link has either been used before or is invalid",
+            ));
+        };
+        let user = row.get("name").map(pyval::cstr).unwrap_or_default();
+        let expiry = ctx
+            .system_settings
+            .get_int("reset_password_link_expiry_duration");
+        if expiry != 0 {
+            let generated = match row.get("last_reset_password_key_generated_on") {
+                Some(Value::Datetime(dt)) => *dt,
+                _ => {
+                    return Err(FrappeError::new(
+                        ExcType::TypeError,
+                        "unsupported operand type(s) for +: 'NoneType' and 'datetime.timedelta'",
+                    ));
+                }
+            };
+            if ctx.now()? > generated + time::Duration::seconds(expiry) {
+                return Ok(UpdatePasswordUser::Message(
+                    "The reset password link has been expired",
+                ));
+            }
+        }
+        return Ok(UpdatePasswordUser::User(user));
+    }
+    if karat_db::query::py::truthy(old_password) {
+        let user = ctx.user.clone();
+        login_manager_check_password(ctx, &user, old_password).await?;
+        return Ok(UpdatePasswordUser::User(user));
+    }
+    Ok(UpdatePasswordUser::Missing)
+}
+
+/// `frappe/twofactor.py:should_run_2fa(user)` = `two_factor_is_enabled(user)` (45-68): System Settings
+/// `enable_two_factor_auth`; `bypass_2fa_for_retricted_ip_users` dengan `request_ip` berawalan salah satu
+/// `restrict_ip` user mematikannya; lalu `two_factor_is_enabled_for_` (110-125): ada Role ber-`two_factor_auth` di
+/// antara role user ditambah `All`. Salinan predikat privat `karat_auth::login::should_run_2fa` (login.rs bukan path
+/// S18; permintaan handoff-s18 agar fungsi itu publik lalu salinan ini dihapus).
+async fn should_run_2fa(ctx: &mut Ctx, user: &str) -> FrappeResult<bool> {
+    let mut enabled = ctx.system_settings.truthy("enable_two_factor_auth");
+    if enabled
+        && ctx
+            .system_settings
+            .truthy("bypass_2fa_for_retricted_ip_users")
+        && !user.is_empty()
+    {
+        let info = karat_auth::user::get_user_info(ctx, user).await?;
+        if let (Some(list), Some(ip)) = (
+            info.as_ref()
+                .and_then(karat_auth::user::UserInfo::restricted_ip_list),
+            ctx.request_ip.as_deref(),
+        ) && list.iter().any(|p| ip.starts_with(p.as_str()))
+        {
+            enabled = false;
+        }
+    }
+    if user.is_empty() || !enabled {
+        return Ok(enabled);
+    }
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "select count(*) as n from `tabRole` where `two_factor_auth` = 1 and (`name` = 'All' or `name` in \
+         (select `role` from `tabHas Role` where `parenttype` = 'User' and `parent` = ?))",
+        &[Value::from(user)],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("n"))
+        .and_then(Value::as_i64)
+        .is_some_and(|n| n > 0))
+}
+
+/// `frappe.utils.sha256_hash`: hex sha256 UTF-8.
+fn sha256_hex(text: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(text.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// `user.py:reset_user_data(user)` (1306-1313): `frappe.get_doc("User", user)`, simpan `redirect_url` lama,
+/// kosongkan `reset_password_key` dan `redirect_url`, `save(ignore_permissions=True)`. Mengembalikan `user_type`
+/// dan `redirect_url` lama.
+async fn reset_user_data(ctx: &mut Ctx, user: &str) -> FrappeResult<(Option<String>, Json)> {
+    let mut st = get_user_doc(ctx, user).await?;
+    let redirect_url = st
+        .doc
+        .get("redirect_url")
+        .map_or(Json::Null, Value::to_json);
+    st.doc.set("reset_password_key", Value::from(""));
+    st.doc.set("redirect_url", Value::from(""));
+    st.flags.ignore_permissions = true;
+    lifecycle::save(ctx, &mut st).await?;
+    let user_type = st.doc.get("user_type").map(pyval::cstr);
+    Ok((user_type, redirect_url))
+}
+
 /// `frappe.db.set_value("User", user, values)` (`update_modified=True`), lalu `clear_document_cache("User", user)`
 /// (cache info User B7).
 async fn set_user_values(
@@ -463,6 +703,17 @@ pub fn register(reg: &mut Registry) {
             ]),
     );
     reg.method(
+        MethodSpec::new(&format!("{USER_PY}.update_password"), update_password)
+            .methods(&["POST"])
+            .allow_guest()
+            .params(&[
+                Param::required("new_password", ParamType::Str),
+                Param::with_default("logout_all_sessions", ParamType::Int),
+                Param::with_default("key", ParamType::Union(&[Atom::Str, Atom::None])),
+                Param::with_default("old_password", ParamType::Union(&[Atom::Str, Atom::None])),
+            ]),
+    );
+    reg.method(
         MethodSpec::new(&format!("{USER_PY}.verify_password"), verify_password)
             .methods(&["POST"])
             .params(&[Param::required("password", ParamType::Str)]),
@@ -529,6 +780,7 @@ mod tests {
         register(&mut reg);
         for m in [
             "change_password",
+            "update_password",
             "verify_password",
             "generate_keys",
             "reset_password",
@@ -546,6 +798,15 @@ mod tests {
                 "frappe.core.doctype.session_default_settings.session_default_settings.set_session_default_values"
             )
             .is_some()
+        );
+    }
+
+    #[test]
+    fn sha256_hex_seperti_sha256_hash() {
+        // hashlib.sha256(b"abc").hexdigest()
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 }
