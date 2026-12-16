@@ -872,3 +872,539 @@ async fn g2d1_revoke_serentak_di_bawah_beban() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// M5 S17: role lewat jalur controller nyata di A (plan bagian 3.2 S17, M5-D2 butir 2, M5-D11 a, K-M5-31). Simpan User
+// (`frappe.client.save`, `User.on_update` -> `frappe.clear_cache(user=...)` = `clear_user_cache` diulang sesudah commit)
+// yang mencabut/menambah Has Role, dan `Role.disabled` (`frappe.client.set_value`, `role.py:disable_role` ->
+// `remove_roles` = `DELETE` Has Role + `frappe.clear_cache()`): request pertama B sesudah respons A sudah benar, karena
+// hash Redis `roles` dibagi proses dan dibuang sesudah commit. Role uji acak diberi Custom DocPerm `KT Series` read
+// (KT Series sudah ber-Custom DocPerm di fixture, jadi baris baru aditif); karena itu kedua kasus S17 memegang
+// [`G2D1_LOCK`] seperti kasus G2D-1 yang juga mengubah Custom DocPerm KT Series. Kasus kedua mengulang pola beban
+// G2D-1 (D6 review G2) untuk cache role: empat task GET di B selama A mencabut/menambah Has Role lewat simpan User.
+// User target login lewat password (sesi cookie, bukan token API): request token menulis `tabUser.last_active` sesudah
+// setiap respons (`sessions.py:Session.update`, `last_updated` kosong), sehingga simpan User yang sama di A gagal 1020
+// (snapshot isolation MariaDB, perilaku upstream yang sama); sesi hanya menulis DB tiap 600 detik. Target memegang KT
+// Custom Role (desk, tanpa izin KT Simple/KT Series) supaya `user_type` tetap System User dan sesinya tidak dibuang
+// `clear_sessions(force)`. Dokumen yang dikirim balik membawa `api_secret` kosong (kolom `tabUser.api_secret` user
+// SQL kosong), jadi `_save_passwords` menghapus secret-nya seperti upstream; karena itu target tidak memakai token.
+// Job `create_contact` (`User.on_update`) dicatat lalu dibuang antrean uji [`S17Queue`], supaya tidak ada job tertinggal
+// di antrean Redis site. Kunci Redis bersama yang disentuh (A9): field user uji, Administrator, dan seluruh hash user
+// (`clear_user_cache_all` dari `remove_roles`) serta kunci `*KT Series*` lewat `clear_doctype_cache`.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Role desk fixture tanpa izin KT Simple/KT Series yang selalu dipegang user target S17.
+const KT_CUSTOM: &str = "KT Custom Role";
+
+/// Antrean job uji S17: nama method yang di-enqueue dicatat, job tidak pernah didorong ke Redis.
+#[derive(Default)]
+struct S17Queue(std::sync::Mutex<Vec<String>>);
+
+impl karat_core::jobs::JobQueue for S17Queue {
+    fn enqueue<'a>(
+        &'a self,
+        _ctx: &'a mut Ctx,
+        req: karat_core::jobs::EnqueueRequest,
+    ) -> karat_core::BoxFuture<'a, karat_core::FrappeResult<Option<karat_core::jobs::JobId>>> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(req.method.to_string());
+            Ok(None)
+        })
+    }
+
+    fn push<'a>(
+        &'a self,
+        _site: &'a karat_core::Site,
+        _env: karat_core::jobs::JobEnvelope,
+    ) -> karat_core::BoxFuture<'a, karat_core::FrappeResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Proses uji S17: registri produksi `karat_cli::registry()` dengan antrean [`S17Queue`].
+fn s17_start(sites: &Path, queue: Arc<S17Queue>) -> Proc {
+    let mut reg = karat_cli::registry();
+    reg.job_queue(queue);
+    let state = AppState::new(
+        AppConfig {
+            sites: sites.to_owned(),
+            apps: sites
+                .parent()
+                .map_or_else(|| "var/apps".into(), |v| v.join("apps")),
+            assets: sites
+                .parent()
+                .map_or_else(|| "var/assets".into(), |v| v.join("assets")),
+            db_max_connections: 4,
+            ..AppConfig::default()
+        },
+        reg,
+    )
+    .unwrap();
+    let router = karat_http::app(state.clone(), Vec::new());
+    Proc { state, router }
+}
+
+/// Proses A dan B, System Manager uji, user target (KT User), dan role uji ber-awalan `prefix`.
+struct S17Env {
+    a: Proc,
+    b: Proc,
+    queue: Arc<S17Queue>,
+    sysmgr: String,
+    target: String,
+    role: String,
+    sys_token: String,
+    /// `sid` sesi user target (login di B, dipakai di A dan B).
+    sid: String,
+}
+
+impl S17Env {
+    async fn new(sites: &Path, prefix: &str) -> Self {
+        let tag = karat_core::random::generate_hash(8).unwrap();
+        let queue = Arc::new(S17Queue::default());
+        let env = Self {
+            a: s17_start(sites, queue.clone()),
+            b: s17_start(sites, queue.clone()),
+            queue,
+            sysmgr: format!("{prefix}sm{tag}@example.com"),
+            target: format!("{prefix}tg{tag}@example.com"),
+            role: format!("{prefix}role{tag}"),
+            sys_token: format!("{prefix}sm{tag}:ktlimitedsec001"),
+            sid: String::new(),
+        };
+        let mut env = env;
+        let mut ctx = admin_ctx(&env.a).await;
+        s17_purge(&mut ctx, prefix).await;
+        s15_create_user(
+            &mut ctx,
+            &env.sysmgr,
+            &format!("{prefix}sm{tag}"),
+            "System Manager",
+        )
+        .await;
+        s15_create_user(
+            &mut ctx,
+            &env.target,
+            &format!("{prefix}tg{tag}"),
+            "KT User",
+        )
+        .await;
+        // KT Custom Role (desk) dan password `Karat#Test1` (hash salinan `user_limited`).
+        exec(
+            &mut ctx,
+            "INSERT INTO `tabHas Role` (`name`, `parent`, `parenttype`, `parentfield`, `role`, `idx`, `creation`, `modified`) \
+             VALUES (?, ?, 'User', 'roles', 'KT Custom Role', 2, NOW(6), NOW(6))",
+            &[
+                Value::from(format!("{}-role2", env.target)),
+                Value::from(env.target.as_str()),
+            ],
+        )
+        .await;
+        exec(
+            &mut ctx,
+            "INSERT INTO `__Auth` (`doctype`, `name`, `fieldname`, `password`, `encrypted`) \
+             SELECT 'User', ?, 'password', `password`, `encrypted` FROM `__Auth` \
+             WHERE `doctype` = 'User' AND `name` = 'user_limited@example.com' AND `fieldname` = 'password'",
+            &[Value::from(env.target.as_str())],
+        )
+        .await;
+        exec(
+            &mut ctx,
+            "INSERT INTO `tabRole` (`name`, `role_name`, `desk_access`, `creation`, `modified`) \
+             VALUES (?, ?, 1, NOW(6), NOW(6))",
+            &[
+                Value::from(env.role.as_str()),
+                Value::from(env.role.as_str()),
+            ],
+        )
+        .await;
+        exec(
+            &mut ctx,
+            "INSERT INTO `tabCustom DocPerm` (`name`, `parent`, `role`, `permlevel`, `read`, `creation`, `modified`) \
+             VALUES (?, 'KT Series', ?, 0, 1, NOW(6), NOW(6))",
+            &[
+                Value::from(format!("{}-cdp", env.role)),
+                Value::from(env.role.as_str()),
+            ],
+        )
+        .await;
+        karat_meta::cache::clear_doctype_cache(&mut ctx, "KT Series")
+            .await
+            .unwrap();
+        // `Role.after_insert`: daftar role Administrator berubah.
+        karat_auth::session::clear_user_cache(&mut ctx, "Administrator")
+            .await
+            .unwrap();
+        commit(&mut ctx).await;
+        env.sid = s17_login(&env.b, &env.target).await;
+        env
+    }
+
+    async fn teardown(&self) {
+        let mut ctx = admin_ctx(&self.a).await;
+        s17_cleanup(&mut ctx, &self.sysmgr, &self.target, &self.role).await;
+    }
+}
+
+/// Jejak uji S17: role uji (Role, Custom DocPerm, Has Role, Version), user uji (`delete_user` ditambah DocShare
+/// `share_with_self`, Version, DefaultValue, Sessions), dan Permission Log yang ditulis System Manager uji. Nilai
+/// kosong dilewati (sisa run gagal: `clear_user_cache("")` akan membuang semua kunci `user:*` site).
+async fn s17_cleanup(ctx: &mut Ctx, sysmgr: &str, target: &str, role: &str) {
+    ctx.db.rollback_and_chain().await.unwrap();
+    for (sql, v) in [
+        ("DELETE FROM `tabCustom DocPerm` WHERE `role` = ?", role),
+        ("DELETE FROM `tabHas Role` WHERE `role` = ?", role),
+        (
+            "DELETE FROM `tabVersion` WHERE `ref_doctype` = 'Role' AND `docname` = ?",
+            role,
+        ),
+        ("DELETE FROM `tabRole` WHERE `name` = ?", role),
+        ("DELETE FROM `tabPermission Log` WHERE `owner` = ?", sysmgr),
+    ] {
+        if !v.is_empty() {
+            exec(ctx, sql, &[Value::from(v)]).await;
+        }
+    }
+    let users: Vec<&str> = [sysmgr, target]
+        .into_iter()
+        .filter(|u| !u.is_empty())
+        .collect();
+    for &user in &users {
+        // Sesi DB dan Redis (`clear_sessions(user, keep_current=False, force=True)`).
+        karat_auth::session::clear_sessions(ctx, user, false, true)
+            .await
+            .unwrap();
+        for sql in [
+            "DELETE FROM `tabActivity Log` WHERE `user` = ?",
+            "DELETE FROM `tabDocShare` WHERE `share_doctype` = 'User' AND `share_name` = ?",
+            "DELETE FROM `tabVersion` WHERE `ref_doctype` = 'User' AND `docname` = ?",
+            "DELETE FROM `tabDefaultValue` WHERE `parent` = ?",
+            "DELETE FROM `tabSessions` WHERE `user` = ?",
+        ] {
+            exec(ctx, sql, &[Value::from(user)]).await;
+        }
+    }
+    karat_meta::cache::clear_doctype_cache(ctx, "KT Series")
+        .await
+        .unwrap();
+    karat_auth::session::clear_user_cache(ctx, "Administrator")
+        .await
+        .unwrap();
+    commit(ctx).await;
+    for &user in &users {
+        delete_user(ctx, user).await;
+    }
+}
+
+/// Sisa run S17 ber-awalan `prefix` yang gagal sebelum teardown (kunci [`G2D1_LOCK`] dipegang).
+async fn s17_purge(ctx: &mut Ctx, prefix: &str) {
+    let users = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabUser` WHERE `name` LIKE ? OR `name` LIKE ?",
+        &[
+            Value::from(format!("{prefix}sm%@example.com")),
+            Value::from(format!("{prefix}tg%@example.com")),
+        ],
+    )
+    .await
+    .unwrap();
+    let roles = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `name` FROM `tabRole` WHERE `name` LIKE ?",
+        &[Value::from(format!("{prefix}role%"))],
+    )
+    .await
+    .unwrap();
+    let name = |r: &karat_db::Row| match r.get("name") {
+        Some(Value::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
+    for r in &roles {
+        s17_cleanup(ctx, "", "", &name(r)).await;
+    }
+    for u in &users {
+        s17_cleanup(ctx, &name(u), "", "").await;
+    }
+}
+
+/// Jalankan badan uji S17 di task sendiri (teardown juga sesudah panik), lalu periksa daftar basi.
+async fn s17_run<F, Fut>(prefix: &str, body: F)
+where
+    F: FnOnce(Arc<S17Env>) -> Fut,
+    Fut: std::future::Future<Output = Vec<String>> + Send + 'static,
+{
+    let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let _serial = G2D1_LOCK.lock().await;
+    let env = Arc::new(S17Env::new(&sites, prefix).await);
+    let res = tokio::spawn(body(env.clone())).await;
+    env.teardown().await;
+    match res {
+        Ok(stale) => assert!(stale.is_empty(), "perubahan role basi: {stale:#?}"),
+        Err(e) => match e.try_into_panic() {
+            Ok(p) => std::panic::resume_unwind(p),
+            Err(e) => panic!("badan uji S17 batal: {e}"),
+        },
+    }
+}
+
+/// `frappe.client.save` dokumen User `user` di A (System Manager uji) dengan tabel `roles` = `roles`; dokumen dibaca
+/// dulu lewat `frappe.client.get` (`modified` terbaru untuk `check_if_latest`).
+async fn s17_save_roles(a: &Proc, sys_token: &str, user: &str, roles: &[&str]) {
+    let (status, body) = get(
+        a,
+        &format!(
+            "/api/method/frappe.client.get?doctype=User&name={}",
+            urlencode(user)
+        ),
+        sys_token,
+    )
+    .await;
+    assert_eq!(status, 200, "client.get User: {body}");
+    let mut doc = body["message"].clone();
+    doc["roles"] = Json::Array(
+        roles
+            .iter()
+            .map(|r| serde_json::json!({"doctype": "Has Role", "role": r}))
+            .collect(),
+    );
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.client.save",
+        sys_token,
+        &[("doc", doc.to_string().as_str())],
+    )
+    .await;
+    assert_eq!(status, 200, "client.save User roles {roles:?}: {body}");
+}
+
+/// `frappe.client.set_value("Role", role, "disabled", value)` di A.
+async fn s17_set_disabled(a: &Proc, sys_token: &str, role: &str, value: &str) {
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.client.set_value",
+        sys_token,
+        &[
+            ("doctype", "Role"),
+            ("name", role),
+            ("fieldname", "disabled"),
+            ("value", value),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200, "Role disabled={value}: {body}");
+}
+
+/// `POST /api/method/login` (password `Karat#Test1`) di proses `p`: nilai cookie `sid`.
+async fn s17_login(p: &Proc, user: &str) -> String {
+    let body = format!("usr={}&pwd={}", urlencode(user), urlencode("Karat#Test1"));
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/method/login")
+        .header("host", SITE)
+        .header("accept", "application/json")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    let res = p.router.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let sid = res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|c| c.strip_prefix("sid="))
+        .and_then(|c| c.split(';').next())
+        .map(str::to_owned);
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        status,
+        200,
+        "login {user}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    sid.expect("login tanpa cookie sid")
+}
+
+/// GET `path` dengan cookie `sid` di proses `p`: (status, body JSON).
+async fn get_sid(p: &Proc, path: &str, sid: &str) -> (u16, Json) {
+    let req = Request::builder()
+        .method("GET")
+        .uri(path)
+        .header("host", SITE)
+        .header("accept", "application/json")
+        .header("cookie", format!("sid={sid}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = p.router.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Json::Null))
+}
+
+/// Tunggu status `want` di B lewat sesi target (≤ 10 detik).
+async fn s17_eventually(b: &Proc, path: &str, sid: &str, want: u16, what: &str) {
+    let t0 = Instant::now();
+    loop {
+        let (status, body) = get_sid(b, path, sid).await;
+        if status == want {
+            return;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "{what}: B tidak pernah {want} dalam 10 detik (terakhir {status} {body})"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Request pertama B (dan A) sesudah respons A: status `want` untuk `path`, selain itu dicatat sebagai basi.
+async fn s17_check(env: &S17Env, path: &str, want: u16, what: &str, stale: &mut Vec<String>) {
+    let (status_b, body_b) = get_sid(&env.b, path, &env.sid).await;
+    let (status_a, _) = get_sid(&env.a, path, &env.sid).await;
+    if status_b != want || status_a != want {
+        stale.push(format!(
+            "{what}: B {status_b}, A {status_a} pada request pertama (harus {want}) {body_b}"
+        ));
+    }
+}
+
+/// Simpan User yang mencabut/menambah Has Role dan `Role.disabled` di A; B benar di request pertama (syarat selesai
+/// plan bagian 3.2 S17).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn s17_role_simpan_user_dan_role_disabled_lintas_proses() {
+    s17_run("s17rl", |env| async move {
+        let simple = "/api/resource/KT%20Simple?limit_page_length=0";
+        let series = "/api/resource/KT%20Series?limit_page_length=0";
+        let mut stale = Vec::new();
+        // B menghangatkan hash `roles` (KT User).
+        s17_check(&env, simple, 200, "awal KT User", &mut stale).await;
+        s17_check(&env, series, 200, "awal KT User KT Series", &mut stale).await;
+
+        // Simpan User tanpa role: Has Role KT User dicabut.
+        s17_save_roles(&env.a, &env.sys_token, &env.target, &[KT_CUSTOM]).await;
+        s17_check(&env, simple, 403, "simpan User cabut KT User", &mut stale).await;
+        // Simpan User dengan KT User lagi.
+        s17_save_roles(&env.a, &env.sys_token, &env.target, &[KT_CUSTOM, "KT User"]).await;
+        s17_check(&env, simple, 200, "simpan User tambah KT User", &mut stale).await;
+
+        // Hanya role uji (Custom DocPerm KT Series read): KT Series 200, KT Simple 403.
+        s17_save_roles(
+            &env.a,
+            &env.sys_token,
+            &env.target,
+            &[KT_CUSTOM, env.role.as_str()],
+        )
+        .await;
+        s17_check(&env, series, 200, "simpan User role uji", &mut stale).await;
+        s17_check(
+            &env,
+            simple,
+            403,
+            "simpan User role uji KT Simple",
+            &mut stale,
+        )
+        .await;
+        // `Role.disabled` = 1: `remove_roles` menghapus Has Role role uji dari semua user.
+        s17_set_disabled(&env.a, &env.sys_token, &env.role, "1").await;
+        s17_check(&env, series, 403, "Role.disabled 1", &mut stale).await;
+        // Diaktifkan lagi: Has Role tidak kembali sendiri (upstream), jadi ditambahkan lewat simpan User.
+        s17_set_disabled(&env.a, &env.sys_token, &env.role, "0").await;
+        s17_check(
+            &env,
+            series,
+            403,
+            "Role.disabled 0 tanpa Has Role",
+            &mut stale,
+        )
+        .await;
+        s17_save_roles(
+            &env.a,
+            &env.sys_token,
+            &env.target,
+            &[KT_CUSTOM, env.role.as_str()],
+        )
+        .await;
+        s17_check(&env, series, 200, "simpan User role uji lagi", &mut stale).await;
+
+        let jobs = env.queue.0.lock().unwrap().clone();
+        assert!(
+            jobs.iter()
+                .any(|m| m == "frappe.core.doctype.user.user.create_contact"),
+            "User.on_update tidak meng-enqueue create_contact: {jobs:?}"
+        );
+        stale
+    })
+    .await;
+}
+
+/// Pola beban G2D-1 (D6 review G2, K-M5-31) untuk cache role: empat task user target terus GET list KT Simple di B
+/// selama A mencabut dan menambah Has Role KT User lewat simpan User. Sesudah setiap simpan dan jeda 1 detik, request B
+/// dan A wajib sesuai (403 sesudah cabut, 200 sesudah tambah). Keadaan basi dipulihkan dengan `clear_user_cache` di A.
+/// Jumlah iterasi `S17_ROLE_ITER` (bawaan 6); laju basi dicetak.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn s17_role_cabut_serentak_di_bawah_beban() {
+    let iterations: usize = std::env::var("S17_ROLE_ITER")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    s17_run("s17rb", move |env| async move {
+        let list = "/api/resource/KT%20Simple?limit_page_length=0";
+        s17_eventually(&env.b, list, &env.sid, 200, "awal").await;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut loaders = Vec::new();
+        for _ in 0..4 {
+            let (env, stop) = (env.clone(), stop.clone());
+            loaders.push(tokio::spawn(async move {
+                let mut n = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = get_sid(&env.b, list, &env.sid).await;
+                    n += 1;
+                }
+                n
+            }));
+        }
+        let mut ctx = admin_ctx(&env.a).await;
+        let mut stale = Vec::new();
+        let mut changes = 0;
+        for iter in 0..iterations {
+            for (roles, want, what) in [
+                (&[KT_CUSTOM][..], 403, "cabut"),
+                (&[KT_CUSTOM, "KT User"][..], 200, "tambah"),
+            ] {
+                s17_save_roles(&env.a, &env.sys_token, &env.target, roles).await;
+                changes += 1;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let (status_b, _) = get_sid(&env.b, list, &env.sid).await;
+                let (status_a, _) = get_sid(&env.a, list, &env.sid).await;
+                if status_b != want || status_a != want {
+                    stale.push(format!(
+                        "iterasi {iter} {what}: B {status_b}, A {status_a} 1 detik sesudahnya (harus {want})"
+                    ));
+                    ctx.db.rollback_and_chain().await.unwrap();
+                    karat_auth::session::clear_user_cache(&mut ctx, &env.target)
+                        .await
+                        .unwrap();
+                    commit(&mut ctx).await;
+                    s17_eventually(&env.b, list, &env.sid, want, "pulih").await;
+                }
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut requests = 0;
+        for l in loaders {
+            requests += l.await.unwrap();
+        }
+        eprintln!(
+            "S17 beban role: {} dari {changes} perubahan role basi, {requests} request beban di B",
+            stale.len()
+        );
+        stale
+    })
+    .await;
+}
