@@ -1,0 +1,164 @@
+# G2D-3 (K-M5-33, DEV-45 diperluas): `sort_field` meta yang ber-mask bagi user tanpa izin `mask`. Upstream memakai
+# `sort_field` apa adanya untuk urutan bawaan (`frappe/model/db_query.py:get_order_by`, `frappe/database/query.py:
+# Engine._apply_default_order_by` lewat `frappe/database/utils.py:get_doctype_sort_info`, tanpa cek permission) dan
+# untuk `search_widget` (`frappe/desk/search.py`: `idx desc, <get_order_by>, name asc`, ditambah `_relevance desc` bila
+# `txt`), jadi list view (`reportview.get`) dan `search_link` membuka urutan nilai ber-mask walau nilainya dimasker di
+# hasil. `search_widget` mengurutkan ulang hasil di Python (`relevance_sorter`, menurut nama) kecuali `keep_order`, jadi
+# urutan itu terlihat lewat isi halaman (`page_length` lebih kecil dari jumlah yang cocok) dan lewat `keep_order=1`.
+# `frappe.client.get_list` dan `/api/v2/document` tanpa `order_by` meneruskan `None`, dan `Engine.get_query` hanya
+# mengurutkan bila `order_by` truthy (sentinel `DefaultOrderBy` tidak dipakai di sana), jadi `sort_field` tidak dipakai
+# (langkah kontrol, identik). Karat mengganti deklarasi ber-mask diam-diam di tempatnya dengan `creation desc` (urutan
+# upstream untuk DocType tanpa `sort_field`), tanpa 403, sehingga list view dan `search_link` tetap 200
+# (`crates/karat-db/src/query/order.rs:apply_default_order_by`, `apply_order_by`). Langkah user_limited yang membuka
+# urutan ber-`deviation: DEV-45` (oracle urutan `masked_note`, Karat `creation desc`); status `search_link` dibandingkan
+# tegas; user_sysmgr (izin `mask` atas KT Types) dan urutan sesudah Property Setter dihapus identik dengan oracle.
+# Data seed ktt-001..004 (`masked_note` NULL, '', 'catatan rahasia', '0812-3456-7890'; `creation` naik; `posting_dt`
+# 2024, 2025, 1999, 2000) memberi empat urutan yang berbeda: `posting_dt asc` 003,004,001,002; `masked_note asc`
+# 001,002,004,003; `masked_note desc` 003,004,002,001; `creation desc` 004,003,002,001. Untuk `search_link` txt `ktt-00`
+# (ktt-001..009 cocok, `_relevance` dan `idx` sama), halaman 3 baris berurutan `masked_note asc` = NULL lebih dulu
+# (001, 007, 009), sedangkan `creation desc` = 009, 008, 007.
+# Menulis Property Setter KT Types (`frappe.clear_cache(doctype=...)`, meta semua proses), jadi `isolation: reset`
+# (M5-D5 c): hanya OE, jendela gerbang, atau CI. Property Setter dihapus di akhir (Deleted Document ikut dbdiff); langkah
+# token memakai `Cookie: ""` supaya jar sesi Administrator tidak berubah.
+name: write/perm/mask_sort_field
+as: Administrator
+milestone: M5
+isolation: reset
+# Property Setter dianggap berpotensi DDL oleh pemeriksa (H-C3), walau `sort_field` tidak mengubah skema.
+ddl: true
+headers:
+  Accept: application/json
+vars:
+  limited: "token ktlimitedkey001:ktlimitedsec001"
+  sysmgr: "token ktsysmgrkey0001:ktsysmgrsec0001"
+  names: '[["name", "in", ["ktt-001", "ktt-002", "ktt-003", "ktt-004"]]]'
+steps:
+  - name: kontrol user_limited urutan bawaan posting_dt asc sebelum Property Setter
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, filters: '${names}', fields: '["`tabKT Types`.`name`"]' }
+    expect_same: [status, body]
+
+  - name: Property Setter sort_field KT Types = masked_note
+    request:
+      method: POST
+      path: /api/resource/Property Setter
+      json:
+        doctype_or_field: DocType
+        doc_type: KT Types
+        property: sort_field
+        property_type: Data
+        value: masked_note
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Types'", columns: [name, doctype_or_field, property, property_type, value] }
+
+  - name: user_limited reportview.get urutan bawaan (oracle masked_note asc, Karat creation desc)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, filters: '${names}', fields: '["`tabKT Types`.`name`"]' }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: kontrol user_limited frappe.client.get_list tanpa order_by (sort_field tidak dipakai upstream)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, filters: '${names}', fields: '["name"]' }
+    expect_same: [status, body]
+
+  - name: kontrol user_limited /api/v2/document tanpa order_by (sort_field tidak dipakai upstream)
+    request:
+      method: GET
+      path: /api/v2/document/KT Types
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { filters: '${names}', fields: '["name"]' }
+    expect_same: [status, body]
+
+  - name: user_limited search_link tetap 200 (status tegas)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, txt: ktt-00, page_length: 3 }
+    expect_same: [status]
+
+  - name: user_limited search_link isi halaman 3 baris (oracle 001,007,009; Karat 007,008,009)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, txt: ktt-00, page_length: 3 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited search_link keep_order=1 (urutan ORDER BY apa adanya)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, txt: ktt-00, page_length: 4, keep_order: 1 }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited order_by eksplisit masked_note desc (oracle 003,004,002,001; Karat creation desc)
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { filters: '${names}', fields: '["name"]', order_by: masked_note desc }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: kontrol user_sysmgr reportview.get urutan masked_note asc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      query: { doctype: KT Types, filters: '${names}', fields: '["`tabKT Types`.`name`", "`tabKT Types`.`masked_note`"]' }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr search_link isi halaman 3 baris masked_note asc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      query: { doctype: KT Types, txt: ktt-00, page_length: 3 }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr search_link keep_order=1 urutan masked_note asc
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      query: { doctype: KT Types, txt: ktt-00, page_length: 4, keep_order: 1 }
+    expect_same: [status, body]
+
+  - name: kontrol user_sysmgr order_by eksplisit masked_note desc
+    request:
+      method: GET
+      path: /api/resource/KT Types
+      headers: { Authorization: "${sysmgr}", Cookie: "" }
+      query: { filters: '${names}', fields: '["name"]', order_by: masked_note desc }
+    expect_same: [status, body]
+
+  - name: hapus Property Setter sort_field
+    request:
+      method: DELETE
+      path: /api/resource/Property Setter/KT Types-main-sort_field
+    expect_same: [status, body]
+    db_check:
+      - { table: tabProperty Setter, where: "doc_type = 'KT Types'", columns: [name, property, value] }
+
+  - name: kontrol user_limited urutan bawaan posting_dt asc sesudah Property Setter dihapus
+    request:
+      method: GET
+      path: /api/method/frappe.desk.reportview.get
+      headers: { Authorization: "${limited}", Cookie: "" }
+      query: { doctype: KT Types, filters: '${names}', fields: '["`tabKT Types`.`name`"]' }
+    expect_same: [status, body]
