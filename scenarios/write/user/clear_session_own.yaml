@@ -1,0 +1,86 @@
+# Sign Out per sesi di form User (M5 S18, FR-DESK-9, K-G2-8; user.py:clear_session 1773-1788, `@rate_limit(limit=10,
+# seconds=3600, methods="POST")`; User.active_sessions 160-196 hanya untuk user itu sendiri, `name` = hash sid
+# tersimpan): User baru login (sesi pertama), membaca active_sessions dirinya (satu baris, hash sid ditangkap), login
+# kedua, lalu dari sesi kedua clear_session(hash sesi pertama) -> sessions.py:delete_session (logout_feed Activity Log
+# "Force Logged out by the user") + frappe.toast "Successfully signed out". Hash yang bukan miliknya: tanpa efek,
+# tanpa toast. Sesi pertama mati, sesi kedua hidup. reset: menulis User, Has Role, __Auth, Sessions, Activity Log.
+name: write/user/clear_session_own
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert User ber-password
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s18-cs@example.com, first_name: "S18 Sesi", send_welcome_email: 0, new_password: "S18-Sesi#Kuat-41x", roles: [{ role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.user_type"]
+
+  - name: login sesi pertama
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s18=1" }
+      json: { usr: s18-cs@example.com, pwd: "S18-Sesi#Kuat-41x" }
+    expect_same: [status, body]
+    capture:
+      c1: { path: cookies.sid, secret: CSIDA }
+
+  - name: active_sessions sesi pertama
+    request:
+      method: GET
+      path: /api/method/frappe.client.get
+      headers: { Cookie: "sid=${c1}" }
+      query: { doctype: User, name: s18-cs@example.com }
+    expect_same: [status, "body.message.active_sessions.$len", "body.message.active_sessions[0].$keys", "body.message.active_sessions[0].is_current", "body.message.active_sessions[0].owner"]
+    capture:
+      h1: { path: "body.message.active_sessions[0].name", secret: HSIDA }
+
+  - name: login sesi kedua
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s18=2" }
+      json: { usr: s18-cs@example.com, pwd: "S18-Sesi#Kuat-41x" }
+    expect_same: [status, body]
+    capture:
+      c2: { path: cookies.sid, secret: CSIDB }
+
+  - name: clear_session hash bukan milik sendiri tanpa efek
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.clear_session
+      headers: { Cookie: "sid=${c2}" }
+      form: { sid_hash: "s18-bukan-hash" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: clear_session sesi pertama
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.clear_session
+      headers: { Cookie: "sid=${c2}" }
+      form: { sid_hash: "${h1}" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSessions, where: "user = 's18-cs@example.com'", columns: [user, status] }
+      - { table: tabActivity Log, where: "user = 's18-cs@example.com'", columns: [user, status, subject, operation] }
+
+  - name: sesi pertama mati
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${c1}" }
+    expect_same: [status, body]
+
+  - name: sesi kedua hidup
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${c2}" }
+    expect_same: [status, body]

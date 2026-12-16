@@ -1,0 +1,72 @@
+# Generate Keys form User (M5 S18, FR-DESK-9; docs/m5/users.md 2.1 F; user.py:generate_keys 1700-1717):
+# only_for("System Manager"); api_secret baru 15 karakter (frappe.generate_hash(length=15)); api_key dibuat hanya bila
+# kosong; simpan User (api_secret Password -> __Auth terenkripsi). Kunci dan secret acak per sisi (capture secret),
+# lalu token `<key>:<secret>` dipakai per sisi; generate kedua mempertahankan api_key dan mematikan secret lama.
+# Token user_limited 403. reset: menulis User, __Auth, Version.
+name: write/user/generate_keys
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: generate_keys user_nonotif (api_key baru)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.generate_keys
+      headers: { Origin: "${origin}" }
+      form: { user: user_nonotif@example.com }
+    expect_same: [status, headers.content-type, "body.message.$keys"]
+    capture:
+      k1: { path: body.message.api_key, secret: APIKEY }
+      s1: { path: body.message.api_secret, secret: APISECA }
+    db_check:
+      - { table: __Auth, where: "doctype = 'User' and name = 'user_nonotif@example.com'", columns: [doctype, name, fieldname, encrypted] }
+
+  - name: token baru berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ${k1}:${s1}", Cookie: "s18=1" }
+    expect_same: [status, body]
+
+  - name: generate_keys kedua (api_key tetap)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.generate_keys
+      headers: { Origin: "${origin}" }
+      form: { user: user_nonotif@example.com }
+    expect_same: [status, headers.content-type, "body.message.$keys", body.message.api_key]
+    capture:
+      s2: { path: body.message.api_secret, secret: APISECB }
+
+  - name: secret lama mati
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ${k1}:${s1}", Cookie: "s18=1" }
+    expect_same: [status, body]
+
+  - name: secret baru berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Authorization: "token ${k1}:${s2}", Cookie: "s18=1" }
+    expect_same: [status, body]
+
+  - name: token user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.generate_keys
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "s18=1" }
+      form: { user: user_limited@example.com }
+    expect_same: [status, headers.content-type, body]
+
+  - name: GET ditolak
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.generate_keys
+      query: { user: user_nonotif@example.com }
+    expect_same: [status, headers.content-type, body]

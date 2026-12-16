@@ -1,0 +1,83 @@
+# Role ditambahkan ke User lalu langsung berlaku (M5 S18, FR-DESK-9; docs/m5/users.md 2.5, acceptance 2c): User baru
+# tanpa role ber-password kuat (`new_password` saat insert, user.py:send_password_notification in_insert ->
+# _update_password) login di sesi ber-Cookie eksplisit (Website User: home_page /me); KT Simple 403. Administrator
+# menambah role KT User lewat REST PUT (User.validate -> user_type System User, on_update clear_cache(user)) -> request
+# pertama sesi yang sama 200 tanpa login ulang (cache role per user dibuang). Login ulang memberi home /desk.
+# Role dicabut lagi -> 403. reset: menulis User, Has Role, __Auth, Sessions, Activity Log, Contact, Version.
+name: write/user/add_role_then_login
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: insert User tanpa role ber-password
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: s18-role@example.com, first_name: "S18 Role", send_welcome_email: 0, new_password: "S18-Role#Kuat-91x" }
+    expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type", "body.message.enabled", "body.message.new_password"]
+
+  - name: login User tanpa role
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s18=1" }
+      json: { usr: s18-role@example.com, pwd: "S18-Role#Kuat-91x" }
+    expect_same: [status, body]
+    capture:
+      rsid: { path: cookies.sid, secret: RSID }
+
+  - name: KT Simple ditolak sebelum role
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      headers: { Cookie: "sid=${rsid}" }
+    expect_same: [status, body]
+
+  - name: tambah role KT User
+    request:
+      method: PUT
+      path: /api/resource/User/s18-role@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: KT User }] }
+    expect_same: [status, "body.data.roles", "body.data.user_type"]
+    db_check:
+      - { table: tabHas Role, where: "parent = 's18-role@example.com'", columns: [parent, parenttype, parentfield, role] }
+
+  - name: KT Simple terbaca tanpa login ulang
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      headers: { Cookie: "sid=${rsid}" }
+      query: { fields: '["name"]', order_by: "name asc", limit_page_length: "3" }
+    expect_same: [status, body]
+
+  - name: login ulang ke Desk
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s18=1" }
+      json: { usr: s18-role@example.com, pwd: "S18-Role#Kuat-91x" }
+    expect_same: [status, body]
+    capture:
+      rsid2: { path: cookies.sid, secret: RSIDB }
+
+  - name: cabut role KT User
+    request:
+      method: PUT
+      path: /api/resource/User/s18-role@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [] }
+    expect_same: [status, "body.data.roles", "body.data.user_type"]
+
+  - name: KT Simple ditolak lagi
+    request:
+      method: GET
+      path: /api/resource/KT Simple
+      headers: { Cookie: "sid=${rsid2}" }
+    expect_same: [status, body]

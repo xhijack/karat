@@ -8,7 +8,9 @@
 //!
 //! M5 S18 (FR-DESK-9, docs/m5/users.md 2.1 D dan 2.6): endpoint tulis dialog User Permission `add_user_permissions`
 //! dan `clear_user_permissions` (`only_for("System Manager")`); sisip lewat controller
-//! [`karat_doc::user_permission`], hapus lewat `frappe.db.delete` langsung.
+//! [`karat_doc::user_permission`], hapus lewat `frappe.db.delete` langsung. `get_applicable_for_doctype_list` juga
+//! terdaftar sebagai method langsung (`@frappe.whitelist()`); badannya query kustom S15 di
+//! [`crate::search::queries::QUERIES`] yang dipakai `search_widget`.
 
 use crate::boot::query::row_json;
 use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
@@ -345,6 +347,44 @@ fn add_user_permissions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Metho
     })
 }
 
+/// `@frappe.whitelist() @frappe.validate_and_sanitize_search_inputs get_applicable_for_doctype_list(doctype: str,
+/// txt: str, searchfield: str, start: int, page_len: int, filters: dict[str, Any])` (`user_permission.py` 168-187)
+/// dipanggil langsung lewat `/api/method`: argumen kata kunci divalidasi tipenya (`filters` JSON teks ->
+/// `FrappeTypeError` 417), lalu badan yang sama dengan jalur `search_widget` (query kustom S15 di
+/// [`crate::search::queries::QUERIES`]: `sanitize_searchfield`, DocType tidak ada -> `[]`, `get_linked_doctypes`,
+/// irisan `[start:page_len]`). Hasil `[[doctype], ...]`.
+fn get_applicable_for_doctype_list<'a>(
+    ctx: &'a mut Ctx,
+    args: Args,
+) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let path = format!("{UP_PY}.get_applicable_for_doctype_list");
+        let query = crate::search::queries::QUERIES
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, f)| *f)
+            .ok_or_else(|| {
+                FrappeError::internal("query get_applicable_for_doctype_list tidak terdaftar")
+            })?;
+        let s = |k: &str| args.str(k).unwrap_or_default().to_owned();
+        let call = crate::search::queries::QueryCall {
+            doctype: s("doctype"),
+            txt: s("txt"),
+            searchfield: s("searchfield"),
+            start: args.int("start").unwrap_or(0),
+            page_length: args.int("page_len").unwrap_or(0),
+            filters: args.get("filters").cloned().unwrap_or(Json::Null),
+            as_dict: false,
+            reference_doctype: None,
+            ignore_user_permissions: false,
+            link_fieldname: None,
+            ignore_user_permissions_for_doctype: None,
+        };
+        let rows = query(ctx, call).await?;
+        Ok(Some(rows.to_json()))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     // `@frappe.whitelist()` tanpa batasan method HTTP; tanpa parameter.
     reg.method(MethodSpec::new(METHOD, get_current_user_permissions));
@@ -380,6 +420,20 @@ pub fn register(reg: &mut Registry) {
         .params(&[
             Param::required("user", ParamType::Str),
             Param::required("for_doctype", ParamType::Str),
+        ]),
+    );
+    reg.method(
+        MethodSpec::new(
+            &format!("{UP_PY}.get_applicable_for_doctype_list"),
+            get_applicable_for_doctype_list,
+        )
+        .params(&[
+            Param::required("doctype", ParamType::Str),
+            Param::required("txt", ParamType::Str),
+            Param::required("searchfield", ParamType::Str),
+            Param::required("start", ParamType::Int),
+            Param::required("page_len", ParamType::Int),
+            Param::required("filters", ParamType::Union(&[Atom::DictStrAny])),
         ]),
     );
     reg.method(

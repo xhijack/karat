@@ -1,0 +1,102 @@
+# Controller User Permission `Ported` (M5 S18, FR-DESK-9; docs/m5/users.md 2.6, J12;
+# frappe/core/doctype/user_permission/user_permission.py): insert lewat savedocs (validate_user_permission,
+# validate_default_permission, on_update -> frappe.cache.hdel("user_permissions", user) + publish_realtime
+# update_user_permissions after_commit; Permission Log semua field lewat perm_log), duplikat -> DuplicateEntryError
+# "User permission already exists" (filter applicable_for cstr ""), default bentrok -> "{desk link} has already assigned
+# default value for KT Simple." (or_filters applicable_for/apply_to_all_doctypes), simpan ulang (Version karena
+# track_changes 1, Permission Log update), hapus (on_trash membuang cache). Cache user target dibuang: request
+# pertama `get_current_user_permissions` token user_perm sesudah tiap tulis sudah memuat nilai baru (plan 2c).
+# reset: menulis User Permission, Permission Log, Version, Deleted Document.
+name: write/user_permission/insert_validate
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: izin user_perm awal (cache terisi)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "s18=1" }
+    expect_same: [status, body]
+
+  - name: insert User Permission lewat savedocs
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc: { doctype: User Permission, name: new-user-permission-s18a, __islocal: 1, __unsaved: 1, user: user_perm@example.com, allow: KT Simple, for_value: kt-simple-seed-2, apply_to_all_doctypes: 1, is_default: 0, hide_descendants: 0 }
+        action: Save
+    expect_same: [status, "body.docs[0].user", "body.docs[0].allow", "body.docs[0].for_value", "body.docs[0].applicable_for", "body.docs[0].apply_to_all_doctypes", "body.docs[0].is_default", "body.docs[0].hide_descendants", "body.docs[0].docstatus", "body.docs[0].owner", "body.docs[0].modified_by", "body.docs[0].$keys", body._server_messages]
+    capture:
+      up: { path: "body.docs[0].name", secret: UPNAME }
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+      - { table: tabPermission Log, where: "reference_type = 'User Permission'", columns: [changed_by, for_doctype, for_document, reference_type, status, changes] }
+
+  - name: izin user_perm memuat nilai baru tanpa login ulang
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "s18=1" }
+    expect_same: [status, body]
+    unordered: ["body.message.KT Simple"]
+
+  - name: duplikat ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User Permission, user: user_perm@example.com, allow: KT Simple, for_value: kt-simple-seed-2, apply_to_all_doctypes: 1 }
+    expect_same: [status, headers.content-type, body.exc_type, body._server_messages]
+
+  - name: duplikat applicable_for kosong sama dengan NULL
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User Permission, user: user_perm@example.com, allow: KT Simple, for_value: kt-simple-seed-1, apply_to_all_doctypes: 1, applicable_for: "" }
+    expect_same: [status, headers.content-type, body.exc_type, body._server_messages]
+
+  - name: default bentrok ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User Permission, user: user_perm@example.com, allow: KT Simple, for_value: kt-m2-003, apply_to_all_doctypes: 1, is_default: 1 }
+    expect_same: [status, headers.content-type, body.exc_type, body._server_messages]
+
+  - name: simpan ulang (hide_descendants) Version dan Permission Log
+    request:
+      method: PUT
+      path: "/api/resource/User Permission/${up}"
+      headers: { Origin: "${origin}" }
+      json: { hide_descendants: 1 }
+    expect_same: [status, "body.data.user", "body.data.allow", "body.data.for_value", "body.data.hide_descendants", "body.data.apply_to_all_doctypes"]
+    db_check:
+      - { table: tabVersion, where: "ref_doctype = 'User Permission'", columns: [ref_doctype, data] }
+      - { table: tabPermission Log, where: "reference_type = 'User Permission'", columns: [changed_by, for_doctype, for_document, reference_type, status, changes] }
+
+  - name: hapus User Permission
+    request:
+      method: DELETE
+      path: "/api/resource/User Permission/${up}"
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+      - { table: tabPermission Log, where: "reference_type = 'User Permission'", columns: [changed_by, for_doctype, for_document, reference_type, status, changes] }
+
+  - name: izin user_perm kembali seperti awal
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_current_user_permissions
+      headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "s18=1" }
+    expect_same: [status, body]

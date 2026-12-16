@@ -1,0 +1,119 @@
+# Jalur dialog My Settings (M5 S18, FR-DESK-9, K-G2-8; docs/m5/users.md 2.1 G, J20): user_limited mengubah User
+# dirinya (izin write lewat DocShare share_with_self): frappe.client.set_value field tunggal dan dict profil; REST PUT
+# yang mencoba roles System Manager, user_type, dan api_key (permlevel 1) dikembalikan (User.validate_roles /
+# permlevel; J20 eskalasi lewat simpan diri sendiri); switch_theme (user.py:switch_theme: hanya Dark/Light/Automatic);
+# set_session_default_values (session_default_settings.py: frappe.defaults.set_user_default per entri ->
+# "success"); change_password diri sendiri dengan logout_all_sessions 1 (clear_sessions keep_current: sesi lain
+# terhapus, sesi sekarang bertahan). reset: menulis User, DefaultValue, Version, __Auth, Sessions, Activity Log.
+name: write/user/self_settings
+as: user_limited@example.com
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: set_value nama depan
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: first_name, value: "S18 Limited" }
+    expect_same: [status, "body.message.name", "body.message.first_name", "body.message.full_name", "body.message.roles", "body.message.user_type", "body.message.api_key", "body.message.active_sessions.$len"]
+
+  - name: set_value dict profil
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: { first_name: "S18 Lim", last_name: "Dua", bio: "bio s18", mobile_no: "+620000000018", language: "en" } }
+    expect_same: [status, "body.message.first_name", "body.message.last_name", "body.message.full_name", "body.message.bio", "body.message.mobile_no", "body.message.language"]
+    db_check:
+      - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, first_name, last_name, full_name, bio, mobile_no, language, user_type, api_key] }
+
+  - name: PUT eskalasi role dan user_type dikembalikan
+    request:
+      method: PUT
+      path: /api/resource/User/user_limited@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: System Manager }, { role: KT User }], user_type: "System User", api_key: "s18-bukan-kunci", time_zone: "Asia/Jakarta" }
+    expect_same: [status, headers.content-type, "body.data.roles", "body.data.user_type", "body.data.api_key", "body.data.time_zone", body.exc_type, body._server_messages]
+    db_check:
+      - { table: tabHas Role, where: "parent = 'user_limited@example.com'", columns: [parent, role] }
+      - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, user_type, api_key, time_zone] }
+
+  - name: switch_theme Dark
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.switch_theme
+      headers: { Origin: "${origin}" }
+      form: { theme: Dark }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, desk_theme] }
+
+  - name: switch_theme nilai lain diabaikan
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.switch_theme
+      headers: { Origin: "${origin}" }
+      form: { theme: Neon }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, desk_theme] }
+
+  - name: get_session_default_values
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    expect_same: [status, body]
+
+  - name: set_session_default_values
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.set_session_default_values
+      headers: { Origin: "${origin}" }
+      form: { default_values: '{"kt_simple": "kt-simple-seed-1"}' }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDefaultValue, where: "parent = 'user_limited@example.com'", columns: [parent, parenttype, parentfield, defkey, defvalue] }
+
+  - name: get_session_default_values sesudah
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
+    expect_same: [status, body]
+
+  - name: login user_limited (sesi lain)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "s18=1" }
+      json: { usr: user_limited@example.com, pwd: "Karat#Test1" }
+    expect_same: [status, body]
+    capture:
+      osid: { path: cookies.sid, secret: OSID }
+
+  - name: change_password diri sendiri
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.change_password
+      headers: { Origin: "${origin}" }
+      form: { user: user_limited@example.com, new_password: "S18-Self#Kuat-51x", logout_all_sessions: 1 }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabSessions, where: "user = 'user_limited@example.com'", columns: [user, status] }
+
+  - name: sesi lain terhapus
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${osid}" }
+    expect_same: [status, body]
+
+  - name: sesi sekarang bertahan
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+    expect_same: [status, body]

@@ -1,0 +1,135 @@
+# Dialog User Permission (M5 S18, FR-DESK-9; docs/m5/users.md 2.6; frappe/core/doctype/user_permission/
+# user_permission.py): add_user_permissions (only_for System Manager; apply_to_all_doctypes 1 -> remove_applicable lalu
+# insert_user_perm apply_to_all; applicable_doctypes -> remove_apply_to_all lalu update_applicable + insert per
+# DocType; menimpa), check_applicable_doc_perm, get_applicable_for_doctype_list (get_linked_doctypes + DocType itu,
+# filter txt, urut, irisan [start:page_len]), get_user_permission_list (join User, urut modified desc), dan
+# clear_user_permissions (frappe.db.delete langsung tanpa controller + frappe.clear_cache penuh; hasil = jumlah
+# baris). Token user_limited (bukan System Manager) 403. reset: menulis User Permission, Permission Log, Version.
+name: write/user_permission/list_dialog
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: add_user_permissions apply_to_all
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions
+      headers: { Origin: "${origin}" }
+      form:
+        data: { user: user_perm2@example.com, doctype: KT Simple, docname: kt-simple-seed-2, apply_to_all_doctypes: 1, is_default: 0, hide_descendants: 0, applicable_doctypes: [] }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm2@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+
+  - name: check_applicable_doc_perm apply_to_all
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      query: { user: user_perm2@example.com, doctype: KT Simple, docname: kt-simple-seed-2 }
+    expect_same: [status, body]
+    unordered: [body.message]
+
+  - name: add_user_permissions applicable_doctypes menimpa apply_to_all
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions
+      headers: { Origin: "${origin}" }
+      form:
+        data: { user: user_perm2@example.com, doctype: KT Simple, docname: kt-simple-seed-2, apply_to_all_doctypes: 0, is_default: 0, hide_descendants: 0, applicable_doctypes: [KT Parent, KT Validate] }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm2@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+
+  - name: check_applicable_doc_perm per DocType
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.check_applicable_doc_perm
+      query: { user: user_perm2@example.com, doctype: KT Simple, docname: kt-simple-seed-2 }
+    expect_same: [status, body]
+    unordered: [body.message]
+
+  - name: add_user_permissions mengurangi applicable_doctypes
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions
+      headers: { Origin: "${origin}" }
+      json:
+        data: { user: user_perm2@example.com, doctype: KT Simple, docname: kt-simple-seed-2, apply_to_all_doctypes: 0, is_default: 0, hide_descendants: 0, applicable_doctypes: [KT Validate] }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm2@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+
+  - name: get_user_permission_list KT Simple
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple }
+    expect_same: [status, body]
+
+  - name: get_user_permission_list txt
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_user_permission_list
+      query: { allow: KT Simple, txt: perm2, start: 0, page_length: 5 }
+    expect_same: [status, body]
+
+  - name: get_applicable_for_doctype_list langsung filters teks 417
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+      query: { doctype: DocType, txt: "", searchfield: name, start: 0, page_len: 20, filters: '{"doctype": "KT Simple"}' }
+    expect_same: [status, body]
+
+  - name: get_applicable_for_doctype_list langsung JSON
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: DocType, txt: "", searchfield: name, start: 0, page_len: 20, filters: { doctype: KT Simple } }
+    expect_same: [status, body]
+
+  - name: get_applicable_for_doctype_list langsung txt dan irisan start:page_len
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list
+      headers: { Origin: "${origin}" }
+      json: { doctype: DocType, txt: "kt", searchfield: name, start: 1, page_len: 3, filters: { doctype: KT Simple } }
+    expect_same: [status, body]
+
+  - name: search_link query applicable_for (jalur Desk)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.search.search_link
+      headers: { Origin: "${origin}" }
+      form: { txt: "", doctype: DocType, reference_doctype: User Permission, page_length: "10", query: frappe.core.doctype.user_permission.user_permission.get_applicable_for_doctype_list, filters: '{"doctype":"KT Simple"}' }
+    expect_same: [status, body]
+
+  - name: token user_limited ditolak
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "s18=1" }
+      form: { user: user_perm2@example.com, for_doctype: KT Simple }
+    expect_same: [status, headers.content-type, body]
+
+  - name: clear_user_permissions
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions
+      headers: { Origin: "${origin}" }
+      form: { user: user_perm2@example.com, for_doctype: KT Simple }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser Permission, where: "user = 'user_perm2@example.com'", columns: [user, allow, for_value, applicable_for, apply_to_all_doctypes, is_default, hide_descendants] }
+
+  - name: clear_user_permissions kosong
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions
+      headers: { Origin: "${origin}" }
+      form: { user: user_perm2@example.com, for_doctype: KT Simple }
+    expect_same: [status, headers.content-type, body]
