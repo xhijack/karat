@@ -131,6 +131,7 @@ S19	crates/karat-doc/src/tags.rs
 S19	crates/karat-doc/src/like.rs
 S19	crates/karat-doc/src/collab/mentions.rs	baru; baris registrasi di crates/karat-doc/src/collab/mod.rs lewat baris *
 S19	crates/karat-doc/src/version.rs	hunk: onload (Version.onload no-op Internal(Load))
+S19	crates/karat-doc/src/dispatch.rs	hunk: uji tests::status_per_event_dari_manifest (Comment Ported penuh mengklaim on_trash, Version.onload controller sempit Internal(Load)); ditambah S19 dengan izin orchestrator (perubahan kecil tak terhindarkan, berkas tanpa pemilik)
 S19	crates/karat-core/src/markdown/*	subset markdown2 2.5.5 dan frappe.utils.markdown
 S19	crates/karat-core/src/html/soup.rs	port BeautifulSoup dipindah ke karat_core::html::soup
 S19	crates/karat-core/src/html/*	gel. 3 (plan bagian 9: html/** S19)
