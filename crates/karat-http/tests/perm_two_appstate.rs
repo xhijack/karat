@@ -1408,3 +1408,277 @@ async fn s17_role_cabut_serentak_di_bawah_beban() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// S18 (M5 gelombang 3, plan bagian 3.2 S18 syarat selesai, M5-D2 butir 2c, K-M5-31/K-M5-35): User Permission lewat
+// jalur controller nyata di A (System Manager uji, HTTP): `frappe.client.insert` dan `frappe.client.delete` User
+// Permission (`user_permission.py:UserPermission.on_update`/`on_trash`: `frappe.cache.hdel("user_permissions",
+// user)` + realtime `update_user_permissions` after-commit; pengulangan `clear_user_cache` sesudah commit M5-D11 a),
+// `add_user_permissions` (insert per DocType lewat controller), dan `clear_user_permissions` (`frappe.db.delete`
+// langsung + `frappe.clear_cache()` penuh). Request pertama B (dan A) lewat sesi user target sesudah respons A sudah
+// memakai User Permission baru (hash Redis `user_permissions` dibagi proses). Kasus kedua: pola beban G2D-1 (D6 review
+// G2) untuk cache User Permission (bacaan ulang sesudah HSET `karat_perm::user_perm::recheck_rows`, S17). Memakai
+// [`S17Env`] (System Manager uji, target KT User + KT Custom Role, sesi target di B) dan [`G2D1_LOCK`]. Jejak tambahan
+// di luar `s17_cleanup`: Version dan Deleted Document User Permission milik System Manager uji. Kunci Redis bersama
+// yang disentuh (A9): field user target di `user_permissions`/`roles`/`defaults::*`, dan `clear_user_permissions`
+// membuang seluruh cache site DB uji (`frappe.clear_cache()`; sesi tetap dari DB).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// List KT Simple (nama saja, urut nama) yang dibatasi User Permission user target.
+const S18_LIST: &str =
+    "/api/resource/KT%20Simple?limit_page_length=0&order_by=name%20asc&fields=%5B%22name%22%5D";
+
+/// Nama KT Simple yang terlihat sesi `sid` di proses `p`.
+async fn s18_visible(p: &Proc, sid: &str) -> (u16, Vec<String>) {
+    let (status, body) = get_sid(p, S18_LIST, sid).await;
+    (status, names(&body))
+}
+
+/// `frappe.client.insert` User Permission `KT Simple` = `value` (apply_to_all) untuk `user` di A: nama dokumen.
+async fn s18_insert(a: &Proc, sys_token: &str, user: &str, value: &str) -> String {
+    let doc = serde_json::json!({
+        "doctype": "User Permission",
+        "user": user,
+        "allow": "KT Simple",
+        "for_value": value,
+        "apply_to_all_doctypes": 1,
+    });
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.client.insert",
+        sys_token,
+        &[("doc", doc.to_string().as_str())],
+    )
+    .await;
+    assert_eq!(status, 200, "insert User Permission {value}: {body}");
+    body["message"]["name"].as_str().unwrap().to_owned()
+}
+
+/// `frappe.client.delete` User Permission `name` di A.
+async fn s18_delete(a: &Proc, sys_token: &str, name: &str) {
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.client.delete",
+        sys_token,
+        &[("doctype", "User Permission"), ("name", name)],
+    )
+    .await;
+    assert_eq!(status, 200, "delete User Permission {name}: {body}");
+}
+
+/// Jejak S18 milik System Manager uji yang tidak dibuang `s17_cleanup` (Version dan Deleted Document User
+/// Permission); User Permission target dibuang `delete_user`. Nilai kosong dilewati.
+async fn s18_cleanup(ctx: &mut Ctx, sysmgr: &str) {
+    if sysmgr.is_empty() {
+        return;
+    }
+    ctx.db.rollback_and_chain().await.unwrap();
+    for sql in [
+        "DELETE FROM `tabVersion` WHERE `ref_doctype` = 'User Permission' AND `owner` = ?",
+        "DELETE FROM `tabDeleted Document` WHERE `deleted_doctype` = 'User Permission' AND `owner` = ?",
+    ] {
+        exec(ctx, sql, &[Value::from(sysmgr)]).await;
+    }
+    commit(ctx).await;
+}
+
+/// Seperti [`s17_run`], ditambah [`s18_cleanup`] sebelum teardown dan untuk sisa run gagal ber-awalan sama.
+async fn s18_run<F, Fut>(prefix: &str, body: F)
+where
+    F: FnOnce(Arc<S17Env>) -> Fut,
+    Fut: std::future::Future<Output = Vec<String>> + Send + 'static,
+{
+    let Some(sites) = std::env::var("KARAT_TEST_SITES").ok().map(PathBuf::from) else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let _serial = G2D1_LOCK.lock().await;
+    {
+        let probe = start(&sites);
+        let mut ctx = admin_ctx(&probe).await;
+        let left = karat_db::sql(
+            &mut ctx.db,
+            "SELECT DISTINCT `owner` FROM `tabVersion` WHERE `ref_doctype` = 'User Permission' AND `owner` LIKE ?",
+            &[Value::from(format!("{prefix}sm%@example.com"))],
+        )
+        .await
+        .unwrap();
+        for r in &left {
+            if let Some(Value::Str(owner)) = r.get("owner") {
+                s18_cleanup(&mut ctx, owner).await;
+            }
+        }
+    }
+    let env = Arc::new(S17Env::new(&sites, prefix).await);
+    let res = tokio::spawn(body(env.clone())).await;
+    {
+        let mut ctx = admin_ctx(&env.a).await;
+        s18_cleanup(&mut ctx, &env.sysmgr).await;
+    }
+    env.teardown().await;
+    match res {
+        Ok(stale) => assert!(stale.is_empty(), "User Permission basi: {stale:#?}"),
+        Err(e) => match e.try_into_panic() {
+            Ok(p) => std::panic::resume_unwind(p),
+            Err(e) => panic!("badan uji S18 batal: {e}"),
+        },
+    }
+}
+
+/// Request pertama B lalu A lewat sesi target: status 200 dan nama terlihat = `want`, selain itu dicatat basi.
+async fn s18_check(env: &S17Env, want: &[String], what: &str, stale: &mut Vec<String>) {
+    let (status_b, names_b) = s18_visible(&env.b, &env.sid).await;
+    let (status_a, names_a) = s18_visible(&env.a, &env.sid).await;
+    if status_b != 200 || status_a != 200 || names_b != want || names_a != want {
+        stale.push(format!(
+            "{what}: B {status_b} {names_b:?}, A {status_a} {names_a:?} pada request pertama (harus {want:?})"
+        ));
+    }
+}
+
+fn s18_names(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// User Permission lewat jalur controller nyata di A; B benar di request pertama (syarat selesai plan bagian 3.2
+/// S18, plan 2c "request pertama benar untuk ... User Permission").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn s18_user_permission_controller_lintas_proses() {
+    s18_run("s18up", |env| async move {
+        let mut stale = Vec::new();
+        // B menghangatkan hash `user_permissions` target (tanpa User Permission: semua KT Simple).
+        let (status, all) = s18_visible(&env.b, &env.sid).await;
+        assert_eq!(status, 200, "awal list KT Simple");
+        assert!(
+            all.len() > 2 && all.iter().any(|n| n == "kt-simple-seed-1"),
+            "seed KT Simple tidak lengkap: {all:?}"
+        );
+        s18_check(&env, &all, "awal tanpa User Permission", &mut stale).await;
+
+        let up2 = s18_insert(&env.a, &env.sys_token, &env.target, "kt-simple-seed-2").await;
+        s18_check(
+            &env,
+            &s18_names(&["kt-simple-seed-2"]),
+            "insert User Permission seed-2",
+            &mut stale,
+        )
+        .await;
+
+        let data = serde_json::json!({
+            "user": env.target,
+            "doctype": "KT Simple",
+            "docname": "kt-simple-seed-1",
+            "apply_to_all_doctypes": 1,
+            "is_default": 0,
+            "hide_descendants": 0,
+            "applicable_doctypes": [],
+        });
+        let (status, body) = post_form(
+            &env.a,
+            "/api/method/frappe.core.doctype.user_permission.user_permission.add_user_permissions",
+            &env.sys_token,
+            &[("data", data.to_string().as_str())],
+        )
+        .await;
+        assert_eq!(status, 200, "add_user_permissions: {body}");
+        s18_check(
+            &env,
+            &s18_names(&["kt-simple-seed-1", "kt-simple-seed-2"]),
+            "add_user_permissions seed-1",
+            &mut stale,
+        )
+        .await;
+
+        s18_delete(&env.a, &env.sys_token, &up2).await;
+        s18_check(
+            &env,
+            &s18_names(&["kt-simple-seed-1"]),
+            "delete User Permission seed-2",
+            &mut stale,
+        )
+        .await;
+
+        let (status, body) = post_form(
+            &env.a,
+            "/api/method/frappe.core.doctype.user_permission.user_permission.clear_user_permissions",
+            &env.sys_token,
+            &[("user", env.target.as_str()), ("for_doctype", "KT Simple")],
+        )
+        .await;
+        assert_eq!(status, 200, "clear_user_permissions: {body}");
+        assert_eq!(body["message"], 1, "clear_user_permissions jumlah: {body}");
+        s18_check(&env, &all, "clear_user_permissions", &mut stale).await;
+        stale
+    })
+    .await;
+}
+
+/// Pola beban G2D-1 (D6 review G2, K-M5-31) untuk cache User Permission: empat task sesi target terus GET list KT
+/// Simple di B selama A menyisipkan dan menghapus User Permission lewat controller. Sesudah setiap perubahan dan jeda
+/// 1 detik, B dan A wajib sesuai. Keadaan basi dipulihkan dengan `clear_user_cache` di A. Jumlah iterasi
+/// `S18_UP_ITER` (bawaan 6); laju basi dicetak.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn s18_user_permission_serentak_di_bawah_beban() {
+    let iterations: usize = std::env::var("S18_UP_ITER")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    s18_run("s18ub", move |env| async move {
+        let (status, all) = s18_visible(&env.b, &env.sid).await;
+        assert_eq!(status, 200, "awal list KT Simple");
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut loaders = Vec::new();
+        for _ in 0..4 {
+            let (env, stop) = (env.clone(), stop.clone());
+            loaders.push(tokio::spawn(async move {
+                let mut n = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = get_sid(&env.b, S18_LIST, &env.sid).await;
+                    n += 1;
+                }
+                n
+            }));
+        }
+        let mut ctx = admin_ctx(&env.a).await;
+        let mut stale = Vec::new();
+        let mut changes = 0;
+        let only2 = s18_names(&["kt-simple-seed-2"]);
+        for iter in 0..iterations {
+            let name = s18_insert(&env.a, &env.sys_token, &env.target, "kt-simple-seed-2").await;
+            for (step, want) in [("insert", &only2), ("delete", &all)] {
+                if step == "delete" {
+                    s18_delete(&env.a, &env.sys_token, &name).await;
+                }
+                changes += 1;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let (status_b, names_b) = s18_visible(&env.b, &env.sid).await;
+                let (status_a, names_a) = s18_visible(&env.a, &env.sid).await;
+                if status_b != 200 || status_a != 200 || &names_b != want || &names_a != want {
+                    stale.push(format!(
+                        "iterasi {iter} {step}: B {status_b} {} nama, A {status_a} {} nama 1 detik sesudahnya \
+                         (harus {} nama)",
+                        names_b.len(),
+                        names_a.len(),
+                        want.len()
+                    ));
+                    ctx.db.rollback_and_chain().await.unwrap();
+                    karat_auth::session::clear_user_cache(&mut ctx, &env.target)
+                        .await
+                        .unwrap();
+                    commit(&mut ctx).await;
+                }
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut requests = 0;
+        for l in loaders {
+            requests += l.await.unwrap();
+        }
+        eprintln!(
+            "S18 beban User Permission: {} dari {changes} perubahan basi, {requests} request beban di B",
+            stale.len()
+        );
+        stale
+    })
+    .await;
+}
