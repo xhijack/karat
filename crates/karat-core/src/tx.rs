@@ -15,6 +15,25 @@
 //!
 //! Sejak M3 (tahap S1) `Tx` juga memegang antrean after-commit ([`crate::after_commit`], M3-D4) dan perekam statement
 //! untuk uji ([`TxEvent`], M3-D5, gaps G2) yang tidak beralokasi selama mati.
+//!
+//! Sejak M5 (tahap S21, S-HTTP-05, FR-CLI-10) `Tx` punya mode baca-saja ([`Tx::set_read_only`]) untuk mode maintenance
+//! (`frappe/app.py:setup_read_only_mode` -> `frappe.db.begin(read_only=True)`): setiap transaksi yang dibuka sesudahnya
+//! memakai `START TRANSACTION READ ONLY`, juga sesudah commit/rollback di tengah request, karena
+//! `database/database.py:Database.begin` membaca `read_only or frappe.flags.read_only` setiap kali (`commit()` tanpa
+//! `chain` memanggil `begin()` lagi; `commit and chain` mewarisi mode akses transaksi). Tulisan apa pun di transaksi itu
+//! dijawab MariaDB 1792 yang dipetakan [`crate::FrappeError::from_db_error`] ke `InReadOnlyMode` 503.
+//!
+//! Koneksi dan state sesi (catatan B5 review G2 bagian 4.4): upstream memegang satu koneksi mysqlclient untuk seluruh
+//! request, jadi variabel sesi (`SET SESSION ...`) bertahan melewati `commit()`. Di sini [`Tx::commit_and_chain`] dan
+//! [`Tx::rollback_and_chain`] mengembalikan koneksi ke pool (RF2-1: request memegang paling banyak satu koneksi
+//! transaksi, dan hanya selama transaksinya terbuka), dan transaksi berikutnya boleh mendapat koneksi pool lain. Akibatnya:
+//! (a) mode baca-saja disimpan di `Tx` dan diterapkan per transaksi (`START TRANSACTION READ ONLY`), bukan sebagai
+//! `SET SESSION TRANSACTION READ ONLY`, supaya tidak hilang saat koneksi berganti dan tidak bocor ke request lain lewat
+//! pool; (b) pemanggil yang mengubah variabel sesi (mis. `execution_timeout` di `karat-desk` `get_open_count`) wajib
+//! memulihkannya di dalam transaksi yang sama sebelum commit/rollback, karena koneksi itu dipakai ulang request lain;
+//! (c) DDL sesudah `commit_and_chain` (`karat_db::schema::ddl`, padanan `sql_ddl`) berjalan di koneksi yang diberikan
+//! pool untuk transaksi berikutnya, tanpa state sesi transaksi sebelumnya. Tidak ada pemanggil yang bergantung pada state
+//! sesi lintas commit; perbedaan ini tidak terlihat dari HTTP maupun DB.
 
 use crate::after_commit::{AfterCommit, AfterCommitQueue, AfterRollback};
 use sqlx::{Executor, MySql, MySqlConnection, MySqlPool, Transaction};
@@ -26,6 +45,9 @@ use std::time::{Duration, Instant};
 
 /// Ambang query lambat NFR-4.
 pub const SLOW_QUERY: Duration = Duration::from_millis(200);
+
+/// `database.py:Database.begin(read_only=True)`: `START TRANSACTION READ ONLY` (mode maintenance, [`Tx::set_read_only`]).
+pub const BEGIN_READ_ONLY: &str = "START TRANSACTION READ ONLY";
 
 /// `Database.value_cache` (`recursive_defaultdict`): nilai hasil `get_values(cache=True)`,
 /// `get_single_value`, dan `count(cache=True)` selama satu transaksi. Kunci dibentuk pemanggil (karat-db
@@ -103,6 +125,7 @@ pub struct Tx {
     value_cache: ValueCache,
     after_commit: AfterCommitQueue,
     recording: Option<Vec<TxEvent>>,
+    read_only: bool,
 }
 
 impl Tx {
@@ -115,7 +138,22 @@ impl Tx {
             value_cache: ValueCache::default(),
             after_commit: AfterCommitQueue::default(),
             recording: None,
+            read_only: false,
         }
+    }
+
+    /// Mode baca-saja (`frappe.flags.read_only`, mode maintenance `app.py:setup_read_only_mode`): transaksi yang dibuka
+    /// sesudahnya memakai [`BEGIN_READ_ONLY`], termasuk sesudah commit/rollback di tengah request
+    /// (`database.py:Database.begin` membaca `frappe.flags.read_only` setiap kali). Transaksi yang sudah terbuka tidak
+    /// diubah: upstream memanggil `begin(read_only=True)` di `init_request` sebelum query pertama request, dan pemanggil
+    /// Karat (`karat_http::pipeline::setup_read_only_mode`) juga memasangnya sebelum query pertama.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    /// Transaksi berikutnya dibuka baca-saja ([`Tx::set_read_only`]).
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// `frappe.db.after_commit.add(..)` / `enqueue_after_commit`: dijalankan runner setelah commit berikutnya,
@@ -213,12 +251,17 @@ impl Tx {
         self.control(format!("release savepoint {name}")).await
     }
 
-    /// Koneksi di dalam transaksi request; transaksi dibuka bila belum ada.
+    /// Koneksi di dalam transaksi request; transaksi dibuka bila belum ada (`BEGIN`, atau [`BEGIN_READ_ONLY`] dalam
+    /// mode baca-saja [`Tx::set_read_only`]).
     pub async fn conn(&mut self) -> Result<&mut MySqlConnection, sqlx::Error> {
         let tx = match self.tx.take() {
             Some(tx) => tx,
             None => {
-                let tx = self.pool.begin().await?;
+                let tx = if self.read_only {
+                    self.pool.begin_with(BEGIN_READ_ONLY).await?
+                } else {
+                    self.pool.begin().await?
+                };
                 self.record(|| TxEvent::Begin);
                 tx
             }
@@ -255,7 +298,9 @@ impl Tx {
 
     /// `frappe.db.commit(chain=True)` (termasuk `value_cache.clear()`). Tanpa transaksi terbuka: no-op di DB,
     /// tetapi antrean after-commit tetap disiapkan (upstream menjalankan `after_commit` walau tanpa statement).
-    /// Commit yang gagal diperlakukan sebagai rollback untuk antrean.
+    /// Commit yang gagal diperlakukan sebagai rollback untuk antrean. Koneksi kembali ke pool; transaksi berikutnya
+    /// boleh mendapat koneksi lain tanpa state sesi koneksi ini (catatan B5 di dokumen modul). Mode baca-saja tetap
+    /// berlaku untuk transaksi berikutnya.
     pub async fn commit_and_chain(&mut self) -> Result<(), sqlx::Error> {
         self.writes = false;
         let res = match self.tx.take() {
