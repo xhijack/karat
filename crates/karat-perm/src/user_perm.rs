@@ -174,6 +174,28 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
         });
         return Ok(up);
     }
+    let rows = load_rows(ctx, user).await?;
+    let mut up = build(ctx, &rows).await?;
+    cache::shared_hset(ctx, "user_permissions", user, &up.to_json()).await;
+    // K-M5-31/K-M5-35 (race cache user/role, pola G2D-1; [`cache::needs_recheck`]): baris User Permission dibaca ulang
+    // sesudah HSET; bila berubah, field dibuang dan request ini memakai hasil dari bacaan ulang.
+    if cache::needs_recheck(ctx)
+        && let Some(again) = recheck_rows(ctx, user, &rows).await?
+    {
+        up = build(ctx, &again).await?;
+    }
+    let up = Arc::new(up);
+    let key = user.to_owned();
+    let value = up.clone();
+    cache::write(ctx, |c| {
+        c.user_perms.insert(key, value);
+    });
+    Ok(up)
+}
+
+/// Baris `User Permission` user (`frappe.get_all("User Permission", fields=[...], filters=dict(user=user))`, urutan
+/// bawaan), lewat koneksi lepas kecuali [`cache::bypass`].
+async fn load_rows(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<karat_db::Row>> {
     let order = sql::default_order(ctx, "User Permission").await?;
     let mut stmt = Query::select()
         .columns([
@@ -187,7 +209,26 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
         .and_where(Expr::col("user").eq(user))
         .to_owned();
     sql::order_by(&mut stmt, order);
-    let rows = sql::config_select(ctx, &stmt).await?;
+    sql::config_select(ctx, &stmt).await
+}
+
+/// Pemeriksaan ulang sesudah HSET ([`cache::needs_recheck`]): baca ulang baris; bila berbeda dari `rows`, field
+/// `user_permissions` user dibuang dan baris baru dikembalikan.
+async fn recheck_rows(
+    ctx: &mut Ctx,
+    user: &str,
+    rows: &[karat_db::Row],
+) -> FrappeResult<Option<Vec<karat_db::Row>>> {
+    let again = load_rows(ctx, user).await?;
+    if again.as_slice() == rows {
+        return Ok(None);
+    }
+    cache::shared_hdel(ctx, "user_permissions", user).await;
+    Ok(Some(again))
+}
+
+/// Badan loop `get_user_permissions` atas baris [`load_rows`]: entri per `allow`, ditambah turunan nested set.
+async fn build(ctx: &mut Ctx, rows: &[karat_db::Row]) -> FrappeResult<UserPerms> {
     let mut out: IndexMap<String, Vec<UpEntry>> = IndexMap::new();
     for r in rows {
         let Some(allow) = text(r.get("allow")) else {
@@ -222,15 +263,7 @@ pub async fn get_user_permissions(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc
             }
         }
     }
-    let up = UserPerms(out);
-    cache::shared_hset(ctx, "user_permissions", user, &up.to_json()).await;
-    let up = Arc::new(up);
-    let key = user.to_owned();
-    let value = up.clone();
-    cache::write(ctx, |c| {
-        c.user_perms.insert(key, value);
-    });
-    Ok(up)
+    Ok(UserPerms(out))
 }
 
 /// `database.py:get_descendants` -> `nestedset.py:get_descendants_of(doctype, name, order_by="lft desc",
@@ -698,5 +731,97 @@ mod tests {
         assert!(is_a_user_permission_key("Company"));
         assert!(!is_a_user_permission_key("company"));
         assert!(!is_a_user_permission_key("x:KT Simple"));
+    }
+
+    /// K-M5-31/K-M5-35 atas DB pribadi (`KARAT_TEST_SITES`): pengisi B memuat User Permission sebelum commit A (baris
+    /// baru), lalu HSET sesudah pembuangan sesudah-commit A; [`recheck_rows`] membuang field dan memberi baris baru.
+    /// Kontrol: tanpa perubahan field tetap. User uji acak; field-nya dibuang di akhir (aturan A9, K-M5-9).
+    #[tokio::test]
+    async fn isi_redis_user_permissions_diperiksa_ulang_db() {
+        use karat_core::{RequestHead, SystemClock};
+        let Some(sites) = std::env::var("KARAT_TEST_SITES").ok() else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            RequestHead::for_test("GET", "/api/method/x", &[]),
+            Arc::new(SystemClock),
+            ss,
+        );
+        ctx.set_user(ADMINISTRATOR, Some("System User".into()));
+        let tag = karat_core::random::generate_hash(8).unwrap();
+        let user = format!("s17up{tag}@example.com");
+        let p = [Value::from(user.as_str())];
+        let cached = |ctx: &Ctx, user: String| {
+            let cache = ctx.site.cache.clone();
+            async move { cache.hget::<Json>("user_permissions", &user).await.unwrap() }
+        };
+
+        // B: muat sebelum commit A (tanpa baris).
+        cache::clear(&mut ctx);
+        let first = load_rows(&mut ctx, &user).await.unwrap();
+        assert!(first.is_empty());
+        let up = build(&mut ctx, &first).await.unwrap();
+        // A: User Permission baru, commit, pembuangan sesudah commit.
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabUser Permission` (`name`, `user`, `allow`, `for_value`, `apply_to_all_doctypes`, \
+             `creation`, `modified`) VALUES (?, ?, 'KT Simple', 'kt-simple-seed-1', 1, NOW(6), NOW(6))",
+            &[Value::from(format!("s17up{tag}")), p[0].clone()],
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        ctx.site
+            .cache
+            .hdel("user_permissions", &[user.as_str()])
+            .await
+            .unwrap();
+        // B: HSET nilai lama (tanpa batasan) lalu pemeriksaan ulang.
+        cache::shared_hset(&ctx, "user_permissions", &user, &up.to_json()).await;
+        assert_eq!(cached(&ctx, user.clone()).await, Some(up.to_json()));
+        let again = recheck_rows(&mut ctx, &user, &first)
+            .await
+            .unwrap()
+            .expect("baris berubah tidak terdeteksi");
+        assert_eq!(again.len(), 1);
+        assert_eq!(
+            cached(&ctx, user.clone()).await,
+            None,
+            "nilai basi tertinggal di Redis"
+        );
+        let fresh = build(&mut ctx, &again).await.unwrap();
+        assert_eq!(fresh.0.keys().collect::<Vec<_>>(), ["KT Simple"]);
+
+        // Kontrol dan jalur utuh: miss -> isi -> field sama dengan hasil.
+        assert!(
+            recheck_rows(&mut ctx, &user, &again)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        cache::clear(&mut ctx);
+        let up = get_user_permissions(&mut ctx, &user).await.unwrap();
+        assert_eq!(cached(&ctx, user.clone()).await, Some(up.to_json()));
+
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabUser Permission` WHERE `user` = ?",
+            &p,
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        ctx.site
+            .cache
+            .hdel("user_permissions", &[user.as_str()])
+            .await
+            .unwrap();
     }
 }

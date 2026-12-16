@@ -98,6 +98,44 @@ pub(crate) async fn shared_hset(ctx: &Ctx, name: &str, field: &str, value: &Json
     let _ = ctx.site.cache.hset(name, field, value).await;
 }
 
+/// Buang field hash Redis yang baru diisi request ini karena pemeriksaan ulang menemukan data sumber berubah
+/// ([`refill_checked`]; gagal diabaikan seperti [`shared_hset`]).
+pub(crate) async fn shared_hdel(ctx: &Ctx, name: &str, field: &str) {
+    let _ = ctx.site.cache.hdel(name, &[field]).await;
+}
+
+/// Pemeriksaan ulang isi hash Redis bersama (K-M5-31, K-M5-35; pola G2D-1 `crates/karat-meta/src/cache.rs` "Pemuatan
+/// segar untuk L1" untuk cache tanpa L1 per proses). Hash `roles` dan `user_permissions` dibagi semua proses dan
+/// dibuang penulis sebelum commit lalu diulang sesudah commit (`karat_auth::session::clear_user_cache`, M5-D11 a).
+/// Miss dibaca lewat koneksi lepas autocommit ([`crate::sql::config_rows`]), jadi read view transaksi request yang
+/// lama (mekanisme G2D-1) tidak berlaku. Sisa jendelanya klasik: pengisi yang membaca sebelum commit proses lain lalu
+/// tertahan (CPU, swap, Redis lambat) sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL, dan
+/// izin yang dicabut bertahan sampai invalidasi berikutnya (upstream punya race yang sama dengan jendela lebih lebar:
+/// generator `frappe.cache.hget` membaca lewat transaksi request). Penanda di sini adalah data sumbernya sendiri:
+/// sesudah HSET data dibaca ulang (statement baru, read view sesudah HSET); bila berbeda, field dibuang dan hasil baca
+/// ulang dipakai request ini. Bila commit proses lain jatuh sesudah baca ulang, pembuangan sesudah-commit-nya pasti
+/// sesudah HSET ini, jadi nilai lama ikut terbuang. Tanpa efek bila [`bypassed`] (tidak ada HSET).
+pub(crate) fn needs_recheck(ctx: &Ctx) -> bool {
+    !bypassed(ctx)
+}
+
+/// Hasil pemeriksaan ulang: `first` dipakai bila sama dengan `again`, selain itu field `name`/`field` dibuang dan
+/// `again` dipakai (lihat [`needs_recheck`]).
+pub(crate) async fn refill_checked<T: PartialEq>(
+    ctx: &Ctx,
+    name: &str,
+    field: &str,
+    first: T,
+    again: T,
+) -> T {
+    if first == again {
+        first
+    } else {
+        shared_hdel(ctx, name, field).await;
+        again
+    }
+}
+
 /// `frappe.cache.get_value(key)` lintas request (aturan sama dengan [`shared_hget`]).
 pub(crate) async fn shared_get(ctx: &Ctx, key: &str) -> Option<Json> {
     if bypassed(ctx) {

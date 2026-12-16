@@ -45,29 +45,7 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
         });
         return Ok(roles);
     }
-    let roles = if user == ADMINISTRATOR {
-        let order = sql::default_order(ctx, "Role").await?;
-        let mut stmt = Query::select()
-            .column("name")
-            .from(Alias::new("tabRole"))
-            .to_owned();
-        sql::order_by(&mut stmt, order);
-        sql::config_pluck_stmt(ctx, &stmt).await?
-    } else {
-        let mut roles = sql::config_pluck(
-            ctx,
-            "SELECT `role` FROM `tabHas Role` WHERE `parenttype` = 'User' AND `parent` = ? \
-             AND `role` NOT IN ('Guest', 'All', 'Desk User', 'Administrator')",
-            &[Value::from(user)],
-        )
-        .await?;
-        roles.push(ALL_USER_ROLE.to_owned());
-        roles.push(GUEST_ROLE.to_owned());
-        if is_system_user(ctx, user).await? {
-            roles.push(SYSTEM_USER_ROLE.to_owned());
-        }
-        roles
-    };
+    let roles = load_roles(ctx, user).await?;
     cache::shared_hset(
         ctx,
         "roles",
@@ -75,12 +53,46 @@ pub async fn get_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Arc<Vec<String
         &Json::Array(roles.iter().cloned().map(Json::String).collect()),
     )
     .await;
+    // K-M5-31/K-M5-35 (race cache user/role, pola G2D-1): baca ulang sesudah HSET ([`cache::needs_recheck`]).
+    let roles = if cache::needs_recheck(ctx) {
+        let again = load_roles(ctx, user).await?;
+        cache::refill_checked(ctx, "roles", user, roles, again).await
+    } else {
+        roles
+    };
     let roles = Arc::new(roles);
     let key = user.to_owned();
     let value = roles.clone();
     cache::write(ctx, |c| {
         c.roles.insert(key, value);
     });
+    Ok(roles)
+}
+
+/// Fungsi `get` di dalam `permissions.py:get_roles`: Administrator semua `tabRole.name`, user lain Has Role (tanpa role
+/// otomatis) lalu `All`, `Guest`, dan `Desk User` untuk System User. Lewat koneksi lepas kecuali [`cache::bypass`].
+async fn load_roles(ctx: &mut Ctx, user: &str) -> FrappeResult<Vec<String>> {
+    if user == ADMINISTRATOR {
+        let order = sql::default_order(ctx, "Role").await?;
+        let mut stmt = Query::select()
+            .column("name")
+            .from(Alias::new("tabRole"))
+            .to_owned();
+        sql::order_by(&mut stmt, order);
+        return sql::config_pluck_stmt(ctx, &stmt).await;
+    }
+    let mut roles = sql::config_pluck(
+        ctx,
+        "SELECT `role` FROM `tabHas Role` WHERE `parenttype` = 'User' AND `parent` = ? \
+         AND `role` NOT IN ('Guest', 'All', 'Desk User', 'Administrator')",
+        &[Value::from(user)],
+    )
+    .await?;
+    roles.push(ALL_USER_ROLE.to_owned());
+    roles.push(GUEST_ROLE.to_owned());
+    if is_system_user(ctx, user).await? {
+        roles.push(SYSTEM_USER_ROLE.to_owned());
+    }
     Ok(roles)
 }
 
@@ -197,6 +209,127 @@ mod tests {
         assert_eq!(roles_from_json(&serde_json::json!([])), Some(vec![]));
         assert_eq!(roles_from_json(&serde_json::json!(["a", 1])), None);
         assert_eq!(roles_from_json(&serde_json::json!({"a": 1})), None);
+    }
+
+    /// K-M5-31/K-M5-35 (race cache user/role, pola G2D-1) atas DB pribadi (`KARAT_TEST_SITES`): pengisi B membaca role
+    /// sebelum commit A (Has Role dicabut) lalu baru menulis HSET sesudah pembuangan sesudah-commit A. Langkah yang
+    /// sama dengan [`get_roles`] (muat, HSET, [`cache::needs_recheck`], muat ulang, [`cache::refill_checked`]) dijalankan
+    /// dengan urutan itu: field Redis dibuang dan request B memakai role baru. Kontrol tanpa perubahan: field tetap.
+    /// User uji acak; field-nya di hash `roles` dibuang di akhir (aturan A9, K-M5-9).
+    #[tokio::test]
+    async fn isi_redis_roles_diperiksa_ulang_db() {
+        use karat_core::{RequestHead, SystemClock};
+        let Some(sites) = std::env::var("KARAT_TEST_SITES").ok() else {
+            eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+            return;
+        };
+        let sites = karat_db::Sites::new(std::path::PathBuf::from(sites));
+        let site = sites.get("karat.localhost").await.unwrap();
+        let ss = karat_db::singles::get_detached(&site, "System Settings")
+            .await
+            .unwrap();
+        let mut ctx = Ctx::new(
+            site,
+            RequestHead::for_test("GET", "/api/method/x", &[]),
+            Arc::new(SystemClock),
+            ss,
+        );
+        ctx.set_user(ADMINISTRATOR, Some("System User".into()));
+        let tag = karat_core::random::generate_hash(8).unwrap();
+        let user = format!("s17rc{tag}@example.com");
+        let p = [Value::from(user.as_str())];
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabUser` (`name`, `email`, `first_name`, `enabled`, `user_type`, `creation`, `modified`) \
+             VALUES (?, ?, 'S17 RC', 1, 'Website User', NOW(6), NOW(6))",
+            &[p[0].clone(), p[0].clone()],
+        )
+        .await
+        .unwrap();
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabHas Role` (`name`, `parent`, `parenttype`, `parentfield`, `role`, `idx`, `creation`, \
+             `modified`) VALUES (?, ?, 'User', 'roles', 'KT User', 1, NOW(6), NOW(6))",
+            &[Value::from(format!("{user}-r")), p[0].clone()],
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        let cached = |ctx: &Ctx, user: String| {
+            let cache = ctx.site.cache.clone();
+            async move { cache.hget::<Json>("roles", &user).await.unwrap() }
+        };
+        let to_json = |r: &[String]| Json::Array(r.iter().cloned().map(Json::String).collect());
+
+        // B: muat sebelum commit A.
+        cache::clear(&mut ctx);
+        let first = load_roles(&mut ctx, &user).await.unwrap();
+        assert_eq!(first, ["KT User", "All", "Guest"]);
+        // A: cabut Has Role, commit, lalu pembuangan sesudah commit (field belum ada).
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabHas Role` WHERE `parent` = ?",
+            &p,
+        )
+        .await
+        .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        ctx.site
+            .cache
+            .hdel("roles", &[user.as_str()])
+            .await
+            .unwrap();
+        // B: HSET nilai lama sesudah pembuangan A, lalu pemeriksaan ulang.
+        cache::shared_hset(&ctx, "roles", &user, &to_json(&first)).await;
+        // Tanpa pemeriksaan ulang nilai ini bertahan tanpa TTL.
+        assert_eq!(cached(&ctx, user.clone()).await, Some(to_json(&first)));
+        assert!(cache::needs_recheck(&ctx));
+        let again = load_roles(&mut ctx, &user).await.unwrap();
+        let used = cache::refill_checked(&ctx, "roles", &user, first, again).await;
+        assert_eq!(used, ["All", "Guest"]);
+        assert_eq!(
+            cached(&ctx, user.clone()).await,
+            None,
+            "nilai basi tertinggal di Redis"
+        );
+
+        // Kontrol: tanpa perubahan di antara muat dan muat ulang, field tetap.
+        let first = load_roles(&mut ctx, &user).await.unwrap();
+        cache::shared_hset(&ctx, "roles", &user, &to_json(&first)).await;
+        let again = load_roles(&mut ctx, &user).await.unwrap();
+        let used = cache::refill_checked(&ctx, "roles", &user, first.clone(), again).await;
+        assert_eq!(used, first);
+        assert_eq!(cached(&ctx, user.clone()).await, Some(to_json(&first)));
+
+        // `get_roles` utuh: miss -> isi -> hit.
+        ctx.site
+            .cache
+            .hdel("roles", &[user.as_str()])
+            .await
+            .unwrap();
+        cache::clear(&mut ctx);
+        assert_eq!(*get_roles(&mut ctx, &user).await.unwrap(), ["All", "Guest"]);
+        assert_eq!(
+            cached(&ctx, user.clone()).await,
+            Some(serde_json::json!(["All", "Guest"]))
+        );
+
+        karat_db::execute(
+            &mut ctx.db,
+            "DELETE FROM `tabHas Role` WHERE `parent` = ?",
+            &p,
+        )
+        .await
+        .unwrap();
+        karat_db::execute(&mut ctx.db, "DELETE FROM `tabUser` WHERE `name` = ?", &p)
+            .await
+            .unwrap();
+        ctx.db.commit_and_chain().await.unwrap();
+        ctx.site
+            .cache
+            .hdel("roles", &[user.as_str()])
+            .await
+            .unwrap();
     }
 
     #[test]
