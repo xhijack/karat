@@ -5,10 +5,9 @@ zxcvbn-python 4.5.0 dan CPython di image oracle oleh `scripts/gen-zxcvbn-data.sh
 `SHA256SUMS`), dan sebagian isinya berasal dari karya pihak ketiga yang lisensinya bukan MIT. Atribusi lengkap dan teks
 lisensi ada di `THIRD_PARTY_NOTICES.md` bagian "zxcvbn-python 4.5.0", "zxcvbn Dropbox", dan CPython.
 
-Status: folder ini diusulkan berlisensi terpisah dari kode, dengan atribusi, mengikuti praktik dropbox/zxcvbn dan
-zxcvbn-python. Usulan itu milik orchestrator dan keputusan akhirnya ada pada user di Gerbang 2 M5 (K-M5-18,
-`docs/m5/decisions.md`). Berkas ini hanya mencatat asal dan klasifikasi lisensi yang dipakai usulan tersebut. Berkas ini
-tidak memutuskan apa pun. Bila keputusan user berbeda, berkas ini dan `THIRD_PARTY_NOTICES.md` mengikuti keputusan itu.
+Status: folder ini berlisensi terpisah dari kode, dengan atribusi, mengikuti praktik dropbox/zxcvbn dan
+zxcvbn-python. Keputusan user 16 Desember 2026 (K-M5-41, final untuk K-M5-18, `docs/m5/decisions.md`). Kode crate
+tetap MIT.
 
 | Berkas | Isi | Asal | Lisensi (klasifikasi K-M5-18 dan `THIRD_PARTY_NOTICES.md`) |
 | --- | --- | --- | --- |

@@ -1,7 +1,8 @@
 # ADR 0009: Oracle kedua untuk self-check (O6)
 
-- Status: **draft** (ditulis agen gerbang G2 M5 untuk ORCH, 15 Desember 2026; keputusan user lewat ORCH, M5-D4
-  "Cadangan"). Agen gerbang tidak memutuskan apa pun di sini.
+- Status: **opsi A diterima user 16 Desember 2026** (K-M5-40, `docs/m5/decisions.md`); keputusan atas opsi B atau C
+  ditunda ke G3: bila proyeksi G3 sesudah opsi A masih > 45 menit, ORCH bertanya lagi ke user. Draf awal ditulis agen
+  gerbang G2 M5 untuk ORCH, 15 Desember 2026 (M5-D4 "Cadangan").
 - Konteks keputusan: M5-D4 (anggaran CI 45 menit, dinilai terhadap run terlama dari tiga run penutupan), `docs/m5/ci.md`
   bagian 7.1 (O6) dan 6.1, `docs/m5/handoff-wave2.md` bagian 6 (angka G2).
 
