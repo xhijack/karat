@@ -13,6 +13,7 @@ pub mod restore;
 pub mod schedule;
 pub mod scheduler_cmd;
 pub mod serve;
+pub mod signals;
 pub mod sites;
 pub mod worker;
 

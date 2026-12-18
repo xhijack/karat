@@ -7,19 +7,24 @@
 //!   bila keduanya terisi, `--password`, lalu `--single-transaction --quick --lock-tables=false` untuk dump atau
 //!   `--pager=less -SFX --safe-updates --no-auto-rehash` untuk client, nama DB, `extra`).
 //! - DEV-51: password tidak pernah masuk argv (upstream `--password=<p>` terlihat di `ps`). [`DefaultsFile`] menulis
-//!   berkas opsi sementara mode 0600 (dihapus saat drop) dan argv nyata ([`ClientCommand::argv`]) =
+//!   berkas opsi sementara mode 0600 di direktori pribadi baru 0700 di bawah direktori sementara sistem (G3E-3; dihapus
+//!   saat drop dan saat SIGINT/SIGTERM/SIGHUP lewat [`crate::signals`]) dan argv nyata ([`ClientCommand::argv`]) =
 //!   `--defaults-file=<berkas>` (wajib opsi pertama) + argumen upstream tanpa `--password=`. Berkas itu meng-`!include`
 //!   berkas opsi bawaan client (`/etc/my.cnf`, `/etc/mysql/my.cnf`, `$MYSQL_HOME/my.cnf`, `~/.my.cnf`, yang ada) lalu
 //!   menaruh password di akhir untuk semua grup client, jadi password menang atas `password=` di `~/.my.cnf` seperti
 //!   `--password=` argv upstream (`--defaults-extra-file` dibaca sebelum `~/.my.cnf`, sehingga password di sana akan
-//!   menimpanya) dan opsi client global lain tetap berlaku. Keluaran `--verbose` tetap bentuk upstream dengan password diganti `**********`
-//!   ([`ClientCommand::display`], `backups.py:take_dump` 501-502).
+//!   menimpanya) dan opsi client global lain tetap berlaku. Nilai password dikutip ganda dengan escape `\`, `"`, dan
+//!   baris baru ([`defaults_content`], G3E-1), jadi `#`, `'`, dan `"` sampai ke client utuh seperti argv upstream.
+//!   Keluaran `--verbose` tetap bentuk upstream dengan password diganti `**********` ([`ClientCommand::display`],
+//!   `backups.py:take_dump` 501-502).
+//! - Semua child (client, dump) dijalankan lewat [`crate::signals`] supaya sinyal mematikannya sebelum berkas opsi
+//!   dihapus.
 //! - SQL root dan SQL site (`setup_database`, cek tabel, tabel bantu) dijalankan lewat biner client yang sama dengan
 //!   SQL di stdin ([`run_sql`]), jadi `CREATE USER ... IDENTIFIED BY` juga tidak terlihat di argv.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// Galat pemanggilan biner client.
 #[derive(Debug)]
@@ -193,10 +198,12 @@ pub fn shlex_join(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Berkas opsi sementara untuk `--defaults-file` (DEV-51): mode 0600, dibuat eksklusif, dihapus saat drop.
+/// Berkas opsi sementara untuk `--defaults-file` (DEV-51): `<TMPDIR>/karat-my-<acak>/my.cnf`, direktori 0700 dan
+/// berkas 0600, keduanya dibuat eksklusif; dihapus saat drop atau saat sinyal ([`crate::signals::guarded`], G3E-3).
 #[derive(Debug)]
 pub struct DefaultsFile {
     path: PathBuf,
+    _guard: crate::signals::Guard,
 }
 
 /// Grup berkas opsi yang dibaca `mariadb`/`mysql` dan `mariadb-dump`/`mysqldump`.
@@ -225,11 +232,14 @@ fn default_option_files() -> Vec<PathBuf> {
     files.into_iter().filter(|p| p.is_file()).collect()
 }
 
-/// Isi berkas opsi: `!include` berkas bawaan, lalu `password="<p>"` (escape `\` dan baris baru seperti format berkas
-/// opsi MariaDB) di setiap grup client.
+/// Isi berkas opsi: `!include` berkas bawaan, lalu `password="<p>"` di setiap grup client. Escape mengikuti parser
+/// berkas opsi MariaDB (`mysys/my_default.c`: `remove_end_comment` menganggap `"` tanpa `\` sebagai penutup kutip,
+/// sehingga `#` sesudahnya menjadi komentar; nilai berkutip dibuka dengan `\\`, `\"`, `\n`, `\r`, `\t`): `\` lebih
+/// dulu, lalu `"` (G3E-1) dan baris baru. `'` di dalam kutip ganda tidak perlu di-escape.
 pub fn defaults_content(includes: &[PathBuf], password: &str) -> String {
     let escaped = password
         .replace('\\', "\\\\")
+        .replace('"', "\\\"")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
         .replace('\t', "\\t");
@@ -243,33 +253,51 @@ pub fn defaults_content(includes: &[PathBuf], password: &str) -> String {
     out
 }
 
+/// Buat `dir` (0700, gagal bila sudah ada) lalu `path` (0600, `create_new`) berisi `content`; pada galat sisa dihapus.
+fn write_private(dir: &Path, path: &Path, content: &str) -> Result<(), MariaDbError> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| MariaDbError::io(dir.display().to_string(), e))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut f| f.write_all(content.as_bytes()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(dir);
+        return Err(MariaDbError::io(path.display().to_string(), e));
+    }
+    Ok(())
+}
+
 impl DefaultsFile {
-    /// Tulis berkas opsi ([`defaults_content`]) di `dir`.
-    pub fn create(dir: &Path, password: &str) -> Result<DefaultsFile, MariaDbError> {
-        use std::os::unix::fs::OpenOptionsExt;
+    /// Tulis berkas opsi ([`defaults_content`]) di direktori pribadi baru di bawah `std::env::temp_dir()`.
+    pub fn create(password: &str) -> Result<DefaultsFile, MariaDbError> {
         let name = karat_core::random::generate_hash(16)
             .map_err(|e| MariaDbError::io("defaults-file", std::io::Error::other(e)))?;
-        let path = dir.join(format!(".karat-my-{name}.cnf"));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| MariaDbError::io(path.display().to_string(), e))?;
-        let guard = DefaultsFile { path };
-        file.write_all(defaults_content(&default_option_files(), password).as_bytes())
-            .map_err(|e| MariaDbError::io(guard.path.display().to_string(), e))?;
-        Ok(guard)
+        let dir = std::env::temp_dir().join(format!("karat-my-{name}"));
+        let path = dir.join("my.cnf");
+        let content = defaults_content(&default_option_files(), password);
+        let (d, p) = (dir.clone(), path.clone());
+        let ((), guard) = crate::signals::guarded(
+            || write_private(&dir, &path, &content),
+            move || {
+                let _ = std::fs::remove_file(&p);
+                let _ = std::fs::remove_dir(&d);
+            },
+        )?;
+        Ok(DefaultsFile {
+            path,
+            _guard: guard,
+        })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-}
-
-impl Drop for DefaultsFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -284,14 +312,13 @@ pub struct ClientCommand {
 }
 
 impl ClientCommand {
-    /// Resolusi biner dan berkas kredensial di `tmp_dir`. Biner tidak ada -> [`MariaDbError::NotFound`] dengan
+    /// Resolusi biner dan berkas kredensial ([`DefaultsFile`]). Biner tidak ada -> [`MariaDbError::NotFound`] dengan
     /// pesan `ExecutableNotFound` upstream (`purpose` = `take a backup`/`restore the database`).
     pub fn new(
         tool: Tool,
         p: &DbParams,
         db_name: &str,
         extra: &[String],
-        tmp_dir: &Path,
         purpose: &str,
     ) -> Result<ClientCommand, MariaDbError> {
         let bin = tool.resolve().ok_or_else(|| {
@@ -302,7 +329,7 @@ impl ClientCommand {
         })?;
         let password = p.password.clone().filter(|s| !s.is_empty());
         let defaults = match &password {
-            Some(pw) => Some(DefaultsFile::create(tmp_dir, pw)?),
+            Some(pw) => Some(DefaultsFile::create(pw)?),
             None => None,
         };
         Ok(ClientCommand {
@@ -334,8 +361,8 @@ impl ClientCommand {
         mask(&text, self.password.as_deref())
     }
 
-    /// `std::process::Command` siap spawn (stdin/stdout/stderr diatur pemanggil). `low_priority` = `nice 10`
-    /// (`execute_in_shell(low_priority=True)` -> `os.nice(10)`), lewat biner `nice` bila ada.
+    /// `std::process::Command` siap spawn lewat [`crate::signals::spawn`] (stdin/stdout/stderr diatur pemanggil).
+    /// `low_priority` = `nice 10` (`execute_in_shell(low_priority=True)` -> `os.nice(10)`), lewat biner `nice` bila ada.
     pub fn command(&self, low_priority: bool) -> Command {
         let mut cmd = match which("nice").filter(|_| low_priority) {
             Some(nice) => {
@@ -364,13 +391,8 @@ pub fn mask(text: &str, password: Option<&str>) -> String {
 
 /// Jalankan `sql` lewat stdin biner client (`--batch --skip-column-names`, tanpa `--safe-updates`), kembalikan
 /// stdout. Dipakai untuk SQL root (`DbManager`: `select user()`, `CREATE USER`, `DROP/CREATE DATABASE`, `GRANT`) dan
-/// SQL site kecil sesudah impor.
-pub fn run_sql(
-    p: &DbParams,
-    db_name: Option<&str>,
-    sql: &str,
-    tmp_dir: &Path,
-) -> Result<String, MariaDbError> {
+/// SQL site kecil sesudah impor. Child terdaftar di [`crate::signals`].
+pub fn run_sql(p: &DbParams, db_name: Option<&str>, sql: &str) -> Result<String, MariaDbError> {
     let bin = Tool::Client.resolve().ok_or_else(|| {
         MariaDbError::NotFound(
             "mariadb not found in PATH! This is required to restore the database.".to_owned(),
@@ -378,7 +400,7 @@ pub fn run_sql(
     })?;
     let password = p.password.clone().filter(|s| !s.is_empty());
     let defaults = match &password {
-        Some(pw) => Some(DefaultsFile::create(tmp_dir, pw)?),
+        Some(pw) => Some(DefaultsFile::create(pw)?),
         None => None,
     };
     let mut cmd = Command::new(&bin);
@@ -400,19 +422,7 @@ pub fn run_sql(
     if let Some(db) = db_name {
         cmd.arg(db);
     }
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| MariaDbError::io(bin.display().to_string(), e))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(sql.as_bytes())
-            .map_err(|e| MariaDbError::io("stdin mariadb", e))?;
-    }
-    let out = child
-        .wait_with_output()
+    let out = crate::signals::output(&mut cmd, Some(sql.as_bytes()))
         .map_err(|e| MariaDbError::io(bin.display().to_string(), e))?;
     drop(defaults);
     if !out.status.success() {
@@ -499,30 +509,36 @@ mod tests {
         );
     }
 
-    /// DEV-51: argv tanpa password, `--defaults-file` pertama, berkas 0600 berisi password dan terhapus saat
-    /// drop; tampilan verbose bentuk upstream bertopeng.
+    /// DEV-51: argv tanpa password, `--defaults-file` pertama, berkas 0600 di direktori pribadi 0700 di bawah
+    /// direktori sementara (G3E-3) berisi password ter-escape (G3E-1); berkas dan direktori terhapus saat drop;
+    /// tampilan verbose bentuk upstream bertopeng.
     #[test]
     fn kredensial_tidak_di_argv() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("karat-s21-my-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
         let mut p = params();
         p.password = Some("pw\"a\\b".into());
-        let Ok(cmd) = ClientCommand::new(Tool::Dump, &p, "_3e18", &[], &dir, "take a backup")
-        else {
+        let Ok(cmd) = ClientCommand::new(Tool::Dump, &p, "_3e18", &[], "take a backup") else {
             // Biner client tidak ada di mesin uji: hanya bagian murni yang diuji.
-            let _ = std::fs::remove_dir_all(&dir);
             return;
         };
         let argv = cmd.argv();
         assert!(argv[0].starts_with("--defaults-file="), "{argv:?}");
         assert!(!argv.iter().any(|a| a.contains("pw\"a")), "{argv:?}");
         let path = PathBuf::from(argv[0].trim_start_matches("--defaults-file="));
-        let meta = std::fs::metadata(&path).unwrap();
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let dir = path.parent().unwrap().to_owned();
+        assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()), "{path:?}");
+        assert!(
+            dir.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("karat-my-")
+        );
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&path), 0o600);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.ends_with("[mariadb-dump]\npassword=\"pw\"a\\\\b\"\n"),
+            text.ends_with("[mariadb-dump]\npassword=\"pw\\\"a\\\\b\"\n"),
             "{text}"
         );
         let shown = cmd.display();
@@ -530,7 +546,63 @@ mod tests {
         assert!(!shown.contains("pw\"a"), "{shown}");
         drop(cmd);
         assert!(!path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!dir.exists());
+    }
+
+    /// Password yang dibaca client dari berkas opsi = password asli (G3E-1), termasuk `"` diikuti `#` (sebelumnya
+    /// terpotong menjadi komentar), `'#`, backslash, dan spasi di tepi. Dibandingkan dengan `my_print_defaults` (parser
+    /// berkas opsi client yang sama) bila biner ada.
+    #[test]
+    fn password_kutip_dan_pagar_utuh() {
+        let cases = [
+            "kt\"#pw85",
+            "kt'#pw85",
+            "a\"b#c",
+            "ab \"#",
+            "\"#'#\\\"",
+            "x\\\"#\\",
+            "#awal",
+            " tepi ",
+            "'\"'",
+            "\\#",
+        ];
+        for pw in cases {
+            let text = defaults_content(&[], pw);
+            let line = text.lines().nth(1).unwrap();
+            let inner = &line["password=\"".len()..line.len() - 1];
+            // Kutip ganda di dalam nilai selalu didahului backslash ganjil.
+            let mut prev_bs = 0;
+            for c in inner.chars() {
+                if c == '"' {
+                    assert_eq!(prev_bs % 2, 1, "{pw:?} -> {line}");
+                }
+                prev_bs = if c == '\\' { prev_bs + 1 } else { 0 };
+            }
+        }
+        let Some(mpd) = which("my_print_defaults") else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("karat-g3fixj-mpd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("t.cnf");
+        for pw in cases {
+            std::fs::write(&file, defaults_content(&[], pw)).unwrap();
+            let read = |extra: &[&str]| {
+                let out = Command::new(&mpd)
+                    .args(extra)
+                    .arg(format!("--defaults-file={}", file.display()))
+                    .arg("client")
+                    .output()
+                    .unwrap();
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            let mut got = read(&[]);
+            if got.contains("--password=*****") {
+                got = read(&["--show"]);
+            }
+            assert_eq!(got, format!("--password={pw}\n"), "{pw:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Password di akhir sesudah `!include`, untuk setiap grup client.

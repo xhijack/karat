@@ -230,12 +230,11 @@ struct DbEnv {
     root: DbParams,
     src_db: String,
     dst_db: String,
-    tmp: PathBuf,
 }
 
 impl DbEnv {
     fn sql(&self, db: Option<&str>, sql: &str) -> String {
-        run_sql(&self.root, db, sql, &self.tmp).unwrap()
+        run_sql(&self.root, db, sql).unwrap()
     }
 
     /// `CHECKSUM TABLE` semua tabel dasar (nama -> checksum).
@@ -429,7 +428,6 @@ async fn bolak_balik_db() {
         site: site.clone(),
         src_db: src_db.clone(),
         dst_db: dst_db.clone(),
-        tmp: w.0.clone(),
     };
     env.drop_dst();
 

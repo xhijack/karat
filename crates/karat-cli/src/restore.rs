@@ -18,6 +18,10 @@
 //!
 //! `--db-name` dan `--admin-password` diterima dan tidak berpengaruh, seperti upstream (cli.md 6 butir 7). Galat
 //! `_new_site` dicetak lalu exit 1 (`print(err); sys.exit(1)`).
+//!
+//! SIGINT/SIGTERM/SIGHUP ([`crate::signals`], G3E-3): child client/`gpg`/`tar` dimatikan, berkas opsi DEV-51 dihapus,
+//! dan dekripsi yang aktif dibersihkan seperti `finally` `decrypt_backup` (plaintext dihapus, `<f>.gpg` kembali ke
+//! `<f>`), lalu exit seperti click (`Aborted!`, 1) atau 128 + nomor sinyal.
 
 use crate::backup::header::{Version, backup_version, is_partial, read_dump_header};
 use crate::backup::{BackupError, exit_now, frappe_version, gpg_run};
@@ -247,12 +251,12 @@ fn rstrip_chars<'a>(s: &'a str, chars: &str) -> &'a str {
     s.trim_end_matches(|c| chars.contains(c))
 }
 
-/// `decrypt_backup(file_path, passphrase)`: `<f>` -> `<f>.gpg`, `gpg -o <f> -d <f>.gpg`; saat drop berkas terdekripsi
-/// (dan `<f>` tanpa akhiran `.gz`) dihapus lalu `<f>.gpg` dikembalikan ke `<f>`.
+/// `decrypt_backup(file_path, passphrase)`: `<f>` -> `<f>.gpg`, `gpg -o <f> -d <f>.gpg`; saat drop atau saat sinyal
+/// ([`crate::signals::guarded`], G3E-3) [`restore_encrypted`] dijalankan. Penggantian nama dan pendaftaran pembersih
+/// terjadi di bawah kunci yang sama, jadi sinyal tidak bisa meninggalkan `<f>.gpg` tanpa pembersih.
 #[derive(Debug)]
 struct Decrypted {
-    path: PathBuf,
-    gpg_path: PathBuf,
+    _guard: crate::signals::Guard,
 }
 
 impl Decrypted {
@@ -262,33 +266,34 @@ impl Decrypted {
             return Err(Stop::Exit(1));
         };
         let gpg_path = PathBuf::from(format!("{}.gpg", path.display()));
-        std::fs::rename(path, &gpg_path).map_err(io_stop(path))?;
-        let guard = Decrypted {
-            path: path.to_owned(),
-            gpg_path,
-        };
+        let (p, g) = (path.to_owned(), gpg_path.clone());
+        let ((), guard) = crate::signals::guarded(
+            || std::fs::rename(path, &gpg_path).map_err(io_stop(path)),
+            move || restore_encrypted(&p, &g),
+        )?;
+        let dec = Decrypted { _guard: guard };
         gpg_run(
             &gpg,
             passphrase,
             &[
                 "-o".as_ref(),
-                guard.path.as_os_str(),
+                path.as_os_str(),
                 "-d".as_ref(),
-                guard.gpg_path.as_os_str(),
+                gpg_path.as_os_str(),
             ],
         )?;
-        Ok(guard)
+        Ok(dec)
     }
 }
 
-impl Drop for Decrypted {
-    fn drop(&mut self) {
-        if self.gpg_path.exists() {
-            let _ = std::fs::remove_file(&self.path);
-            let stripped = PathBuf::from(rstrip_chars(&self.path.to_string_lossy(), ".gz"));
-            let _ = std::fs::remove_file(stripped);
-            let _ = std::fs::rename(&self.gpg_path, &self.path);
-        }
+/// Blok `finally` `decrypt_backup`: bila `<f>.gpg` ada, berkas terdekripsi (dan `<f>` tanpa akhiran `.gz`) dihapus lalu
+/// `<f>.gpg` dikembalikan ke `<f>`.
+fn restore_encrypted(path: &Path, gpg_path: &Path) {
+    if gpg_path.exists() {
+        let _ = std::fs::remove_file(path);
+        let stripped = PathBuf::from(rstrip_chars(&path.to_string_lossy(), ".gz"));
+        let _ = std::fs::remove_file(stripped);
+        let _ = std::fs::rename(gpg_path, path);
     }
 }
 
@@ -332,7 +337,6 @@ struct SiteCtx<'a> {
     site: String,
     site_dir: PathBuf,
     conf: karat_core::config::SiteConfig,
-    tmp: PathBuf,
 }
 
 impl<'a> SiteCtx<'a> {
@@ -349,7 +353,6 @@ impl<'a> SiteCtx<'a> {
         Ok(SiteCtx {
             opts,
             site: site.to_owned(),
-            tmp: site_dir.clone(),
             site_dir,
             conf,
         })
@@ -460,7 +463,7 @@ fn validate(sql: &Path, force: bool, current: &str) -> Result<(), Stop> {
 /// `_is_scheduler_enabled(site)`: `System Settings.enable_scheduler` DB site sebelum restore; galat apa pun -> False.
 fn scheduler_enabled_before(sc: &SiteCtx<'_>) -> bool {
     let sql = "select value from tabSingles where doctype = 'System Settings' and field = 'enable_scheduler';\n";
-    run_sql(&sc.params(), Some(sc.db_name()), sql, &sc.tmp)
+    run_sql(&sc.params(), Some(sc.db_name()), sql)
         .ok()
         .and_then(|out| out.lines().next().map(|v| v.trim().to_owned()))
         .is_some_and(|v| karat_core::cast::cint_sbool(Some(&v)) != 0)
@@ -515,7 +518,7 @@ fn ident(s: &str) -> String {
 fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<(), Stop> {
     let db_user = sc.params().user;
     let db_name = sc.db_name().to_owned();
-    let who = run_sql(root, None, "select user();\n", &sc.tmp)?;
+    let who = run_sql(root, None, "select user();\n")?;
     let host = who
         .lines()
         .next()
@@ -529,7 +532,6 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
         root,
         None,
         &format!("CREATE USER IF NOT EXISTS {account}{predicate};\n"),
-        &sc.tmp,
     )?;
     if verbose {
         println!("Created or updated user {db_user}");
@@ -541,7 +543,6 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
             "DROP DATABASE IF EXISTS {db};\nCREATE DATABASE {db} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n",
             db = ident(&db_name)
         ),
-        &sc.tmp,
     )?;
     if verbose {
         println!("Created database {db_name}");
@@ -559,7 +560,6 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
             "GRANT {perms} ON {}.* TO {account};\nFLUSH PRIVILEGES;\n",
             ident(&db_name)
         ),
-        &sc.tmp,
     )?;
     if verbose {
         println!("Granted privileges to user {db_user} and database {db_name}");
@@ -573,7 +573,6 @@ fn check_compatible_versions(sc: &SiteCtx<'_>) {
         &sc.params(),
         Some(sc.db_name()),
         "select version();\n",
-        &sc.tmp,
     )
     .ok()
     .and_then(|o| o.lines().next().map(str::to_owned));
@@ -608,15 +607,14 @@ fn import_sql(sc: &SiteCtx<'_>, sql: &Path, verbose: bool) -> Result<(), Stop> {
         &sc.params(),
         sc.db_name(),
         &[],
-        &sc.tmp,
         "restore the database",
     )?;
-    let mut child = cmd
-        .command(false)
+    let mut command = cmd.command(false);
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = crate::signals::spawn(&mut command)
         .map_err(|e| Stop::Err(format!("{}: {e}", cmd.bin.display())))?;
     let readers: Vec<_> = [
         child
@@ -825,13 +823,53 @@ async fn post_import(
         .await
 }
 
+/// `os.path.normpath` untuk jalur absolut (leksikal: `.` dibuang, `..` memotong satu komponen, tidak melewati akar).
+fn normpath(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out.parent().is_some() {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `shutil._samefile(src, dst)`: `os.path.samefile` (stat mengikuti symlink, `st_dev` dan `st_ino` sama); galat stat
+/// -> bukan berkas yang sama.
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    }
+}
+
 /// `extract_files(site, tar)`: salin tar ke direktori site, `tar xvf <tar> --strip 2` (`.tgz`: `zxvf`) dengan cwd
-/// direktori site, lalu salinan dihapus (pada galat salinan tertinggal seperti upstream).
+/// direktori site, lalu salinan dihapus (pada galat salinan tertinggal seperti upstream). Salinan lewat
+/// `shutil.copy2(abspath(tar), abs_site_path)`: bila tar sudah berkas yang sama dengan `<site>/<nama>`, `copyfile`
+/// melempar `SameFileError` (`'<src>' and '<dst>' are the same file`, `repr`) sebelum menyentuh berkas (G3E-2;
+/// `std::fs::copy` akan memotong tar menjadi 0 byte). Child `tar` terdaftar di [`crate::signals`].
 fn extract_files(site_dir: &Path, tar: &Path) -> Result<(), Stop> {
     let name = tar
         .file_name()
         .ok_or_else(|| Stop::Err(format!("{}: bukan berkas", tar.display())))?;
     let copy = site_dir.join(name);
+    if same_file(tar, &copy) {
+        let src = normpath(&std::path::absolute(tar).unwrap_or_else(|_| tar.to_owned()));
+        let dst = normpath(site_dir).join(name);
+        return Err(Stop::Err(format!(
+            "{} and {} are the same file",
+            karat_core::pyrepr::py_repr_str(&src.to_string_lossy()),
+            karat_core::pyrepr::py_repr_str(&dst.to_string_lossy())
+        )));
+    }
     std::fs::copy(tar, &copy).map_err(io_stop(&copy))?;
     let flags = match copy.to_string_lossy() {
         s if s.ends_with(".tar") => Some("xvf"),
@@ -839,13 +877,15 @@ fn extract_files(site_dir: &Path, tar: &Path) -> Result<(), Stop> {
         _ => None,
     };
     if let Some(flags) = flags {
-        let out = std::process::Command::new("tar")
-            .arg(flags)
-            .arg(&copy)
-            .args(["--strip", "2"])
-            .current_dir(site_dir)
-            .output()
-            .map_err(|e| Stop::Err(format!("tar: {e}")))?;
+        let out = crate::signals::output(
+            std::process::Command::new("tar")
+                .arg(flags)
+                .arg(&copy)
+                .args(["--strip", "2"])
+                .current_dir(site_dir),
+            None,
+        )
+        .map_err(|e| Stop::Err(format!("tar: {e}")))?;
         if !out.status.success() {
             return Err(Stop::Err(format!(
                 "Command '['tar', '{flags}', '{}', '--strip', '2']' returned non-zero exit status {}.\n{}",
@@ -901,7 +941,6 @@ async fn new_site(
         &sc.params(),
         Some(sc.db_name()),
         "select table_name from information_schema.tables where table_schema = database() and table_name = 'tabDefaultValue';\n",
-        &sc.tmp,
     )?;
     if tables.trim().is_empty() {
         println!(
@@ -911,7 +950,7 @@ async fn new_site(
         );
         return Err(Stop::Exit(1));
     }
-    run_sql(&sc.params(), Some(sc.db_name()), AUX_TABLES_SQL, &sc.tmp)?;
+    run_sql(&sc.params(), Some(sc.db_name()), AUX_TABLES_SQL)?;
     let mut apps = vec!["frappe".to_owned()];
     if let Some(list) = sc.conf.get("install_apps").and_then(|v| v.as_array()) {
         apps.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)));
@@ -939,6 +978,7 @@ async fn new_site(
 
 /// `karat restore`.
 pub async fn restore(opts: &GlobalOpts, args: RestoreArgs) -> anyhow::Result<()> {
+    crate::signals::install()?;
     match restore_inner(opts, &args).await {
         Ok(()) => Ok(()),
         Err(Stop::Exit(code)) => exit_now(code),
@@ -989,6 +1029,7 @@ async fn restore_inner(opts: &GlobalOpts, args: &RestoreArgs) -> Result<(), Stop
 
 /// `karat partial-restore`.
 pub async fn partial_restore(opts: &GlobalOpts, args: PartialRestoreArgs) -> anyhow::Result<()> {
+    crate::signals::install()?;
     match partial_inner(opts, &args).await {
         Ok(()) => Ok(()),
         Err(Stop::Exit(code)) => exit_now(code),
@@ -1098,6 +1139,55 @@ mod tests {
         assert!(is_encrypted(&q).unwrap());
         std::fs::write(&q, [0xc3, 0x2e]).unwrap();
         assert!(is_encrypted(&q).unwrap());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// G3E-2: tar yang sudah berada di `<site>/<nama>` (juga lewat jalur ber-`..`) -> `SameFileError` dengan `repr`
+    /// `shutil.copyfile`, berkas tidak tersentuh; tar di tempat lain disalin, salinan dihapus, aslinya utuh.
+    #[test]
+    fn extract_files_berkas_sama() {
+        let d = tmp("same");
+        let site = d.join("site");
+        std::fs::create_dir_all(&site).unwrap();
+        let tar = site.join("kept-files.tar");
+        std::fs::write(&tar, vec![7u8; 10240]).unwrap();
+        let via = d.join("site").join("..").join("site").join("kept-files.tar");
+        for given in [&tar, &via] {
+            let Err(Stop::Err(msg)) = extract_files(&site, given) else {
+                panic!("harus SameFileError");
+            };
+            assert_eq!(
+                msg,
+                format!(
+                    "'{}' and '{}' are the same file",
+                    tar.display(),
+                    tar.display()
+                )
+            );
+            assert_eq!(std::fs::metadata(&tar).unwrap().len(), 10240);
+        }
+        let quoted = site.join("it's.tar");
+        std::fs::write(&quoted, b"x").unwrap();
+        let Err(Stop::Err(msg)) = extract_files(&site, &quoted) else {
+            panic!("harus SameFileError");
+        };
+        assert_eq!(
+            msg,
+            format!(
+                "\"{}\" and \"{}\" are the same file",
+                quoted.display(),
+                quoted.display()
+            )
+        );
+        let other = d.join("other.bin");
+        std::fs::write(&other, b"isi").unwrap();
+        extract_files(&site, &other).map_err(|e| format!("{e:?}")).unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"isi");
+        assert!(!site.join("other.bin").exists());
+        assert_eq!(
+            normpath(Path::new("/a/./b/../../../c/")),
+            PathBuf::from("/c")
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

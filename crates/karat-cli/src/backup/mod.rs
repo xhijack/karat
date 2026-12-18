@@ -133,10 +133,10 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> BackupError + '_ {
 }
 
 /// `sys.exit(code)` sesudah semua sumber daya milik pemanggil dilepas; stdout di-flush dulu. Dipakai perintah S21
-/// yang meniru `sys.exit(1)` bench sesudah mencetak pesannya sendiri (tanpa baris `Error:` dari `main.rs`).
+/// yang meniru `sys.exit(1)` bench sesudah mencetak pesannya sendiri (tanpa baris `Error:` dari `main.rs`). Menunggu
+/// penanganan sinyal yang sedang berjalan ([`crate::signals::exit`], G3E-3).
 pub fn exit_now(code: i32) -> ! {
-    let _ = std::io::stdout().flush();
-    std::process::exit(code)
+    crate::signals::exit(code)
 }
 
 /// `frappe.utils.get_table_name(doctype)`: `tab<doctype>` kecuali berawalan `__` (B-4 review G2: tanpa
@@ -532,8 +532,7 @@ impl<'a> BackupGenerator<'a> {
                 .collect()
         };
         let params = DbParams::for_site(self.conf);
-        let tmp = path.parent().unwrap_or(Path::new("."));
-        let cmd = ClientCommand::new(Tool::Dump, &params, db_name, &extra, tmp, "take a backup")?;
+        let cmd = ClientCommand::new(Tool::Dump, &params, db_name, &extra, "take a backup")?;
         if self.verbose {
             let gzip = which("gzip").map_or_else(|| "gzip".to_owned(), |p| p.display().to_string());
             println!(
@@ -680,29 +679,21 @@ pub fn urlsafe_b64(bytes: &[u8]) -> String {
 
 /// `gpg --yes --pinentry-mode loopback <args>` dengan passphrase di stdin (`--batch --passphrase-fd 0`, DEV-51;
 /// upstream `--passphrase <key>` di argv). Status keluar tidak diperiksa (`execute_in_shell(command)` tanpa
-/// `check_exit_code`): pemanggil menilai hasil lewat keberadaan berkas keluaran.
+/// `check_exit_code`): pemanggil menilai hasil lewat keberadaan berkas keluaran. Child terdaftar di
+/// [`crate::signals`] (G3E-3).
 pub fn gpg_run(gpg: &Path, passphrase: &str, args: &[&std::ffi::OsStr]) -> Result<(), BackupError> {
-    let mut child = Command::new(gpg)
-        .args([
-            "--batch",
-            "--yes",
-            "--passphrase-fd",
-            "0",
-            "--pinentry-mode",
-            "loopback",
-        ])
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut cmd = Command::new(gpg);
+    cmd.args([
+        "--batch",
+        "--yes",
+        "--passphrase-fd",
+        "0",
+        "--pinentry-mode",
+        "loopback",
+    ])
+    .args(args);
+    crate::signals::output(&mut cmd, Some(format!("{passphrase}\n").as_bytes()))
         .map_err(io_err(gpg))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(format!("{passphrase}\n").as_bytes())
-            .map_err(io_err(gpg))?;
-    }
-    child.wait_with_output().map_err(io_err(gpg))?;
     Ok(())
 }
 
@@ -718,10 +709,9 @@ fn low_priority(bin: &str) -> Command {
     }
 }
 
-/// Jalankan `cmd`, kembalikan stderr; status bukan nol -> `CommandFailedError`.
+/// Jalankan `cmd` (child terdaftar di [`crate::signals`]), kembalikan stderr; status bukan nol -> `CommandFailedError`.
 fn run_capture(mut cmd: Command, display: &str) -> Result<String, BackupError> {
-    let out = cmd
-        .output()
+    let out = crate::signals::output(&mut cmd, None)
         .map_err(|e| MariaDbError::io(display.to_owned(), e))?;
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     if !out.status.success() {
@@ -735,17 +725,16 @@ fn run_capture(mut cmd: Command, display: &str) -> Result<String, BackupError> {
 }
 
 /// Alirkan stdout `cmd` ke `sink` (gzip), stderr dibaca di thread terpisah; status bukan nol -> galat (`set -o
-/// pipefail`). Kembalikan stderr.
+/// pipefail`). Kembalikan stderr. Child terdaftar di [`crate::signals`] (G3E-3).
 fn pipe_to<W: Write>(
     mut cmd: Command,
     mut sink: flate2::write::GzEncoder<W>,
     display: &str,
 ) -> Result<String, BackupError> {
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = crate::signals::spawn(&mut cmd)
         .map_err(|e| MariaDbError::io(display.to_owned(), e))?;
     let stderr_thread = child.stderr.take().map(|mut err| {
         std::thread::spawn(move || {
@@ -849,8 +838,10 @@ impl Stamp {
     }
 }
 
-/// `karat backup`.
+/// `karat backup`. SIGINT/SIGTERM/SIGHUP ([`crate::signals`], G3E-3): child dump/`tar`/`gpg` dimatikan dan berkas
+/// opsi DEV-51 dihapus; berkas backup parsial tetap seperti upstream.
 pub async fn backup(opts: &GlobalOpts, args: BackupArgs) -> anyhow::Result<()> {
+    crate::signals::install()?;
     let code = backup_sites(opts, &args).await?;
     if code != 0 {
         exit_now(code);
