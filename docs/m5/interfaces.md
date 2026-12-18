@@ -483,7 +483,7 @@ di handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 2 
   `DocState::from_loaded` memanggil `run_init`; `load::{LoadOpts { for_update, defer_virtual_stub }, get_doc_by_opts,
   Loaded::virtual_stub}`; `virtuals::{install, registry}` (penyedia `User.active_sessions` di
   `VirtualRegistry::builtin`); `karat_desk::form::load::run_onload_dispatch(ctx, &mut DocState)` (`run_onload` lama
-  tetap untuk `savedocs` sampai S17, K-M5-8); `doc_events::{DOCTYPE_HANDLERS, notification_filters_for}`
+  dibuang ORCH pra-G3 `1ca9353`, K-M5-43: `savedocs` kini juga memakai `run_onload_dispatch`); `doc_events::{DOCTYPE_HANDLERS, notification_filters_for}`
   (`NOTIFICATION_COUNT_PORTED` privat di HEAD, review G1 G1A-3 a; tahap yang memperluasnya meminta lewat ORCH); `perm_log::{make_perm_log(ctx, &DocState, Event) -> FrappeResult<bool>,
   insert_perm_log, as_json_indent0, PermLogOptions}` (dipindah dari `report.rs`); `karat_core::cache::{
   PERSISTENT_CACHE_KEYS, KARAT_RESERVED_KEYS, USER_CACHE_KEYS, L1Limits, CLIENT_CACHE_LIMITS, EpochMap::{bounded,
@@ -559,3 +559,72 @@ boleh dipakai gelombang 3 tanpa menebak.
   `notification_count:<grup>`), dipakai `karat_auth::session::clear_user_cache_now` (padanan
   `desk/notifications.py:clear_notifications`, `f66dcc9`) dan diuji sama dengan daftar langganan
   `karat_desk::misc::notifications`.
+
+## 13. Tambahan aditif gelombang 3 di HEAD (dicocokkan G3, 18 Des 2026)
+
+Dicocokkan agen gerbang G3 dengan HEAD `ae62422` (grep `pub fn`/`pub async fn`/`pub struct`/`enum`/`const`, bukan
+ingatan; dicek ulang agen lanjutan G3 20.55): ke-97 nama `fn`/`struct`/`enum`/`trait`/`type`/`const` di blok kode bagian
+1-10 ada di `crates/` (tiga di antaranya method trait `DocController::{init, perm_log_options}` dan fungsi privat
+`get_open_count` yang didaftarkan lewat registri method, sesuai teksnya), dan signature bagian 10 (`log_error_with`,
+`update_global_search`, `add_docshare`, `enqueue_create_notification`, `follow_document`, `get_definition`, `sql_ddl`,
+`updatedb`, `validate_fields_for_doctype`) sama dengan teksnya (nama, urutan argumen, tipe kembali). Satu-satunya
+signature lintas tahap yang berubah di gelombang 3 adalah `karat_jobs::queue::SiteQueue::truncate_failed(&self, limit:
+u64, now_ms: u64) -> Result<u64, JobsError>` (dulu `(limit)`, G2-fix-b; `truncate.lua` kini memangkas entri
+kedaluwarsa seperti RQ `get_job_ids(cleanup=True)`). Rincian per baris dan padanan upstream ada di bagian "Antarmuka
+nyata" handoff penyedia; daftar di bawah adalah nama yang boleh dipakai gelombang 4 tanpa menebak (semua `pub` di
+HEAD, diperiksa satu per satu).
+
+- G2-fix (`handoff-g2fix.md` "Antarmuka nyata"): signature `karat_meta::{get_meta_uncached, get_meta, get_form_meta,
+  is_table}` tetap; perilaku L1 miss memuat meta di transaksi segar pool lepas dengan pemeriksaan epoch ganda (DEV-55,
+  K-M5-31). `FreshRead`/`Fill` di `karat_meta::cache` `pub(crate)`, bukan kontrak.
+- G2-fix-b (`handoff-g2fixb.md` "Antarmuka nyata"): `karat_http::after_commit::{bridged_job_ctx(parent: &Ctx, user:
+  &str) -> Ctx, CALLBACK_ERROR_TITLE, CallbackErrorLogFn, register_callback_error_log(CallbackErrorLogFn),
+  callback_failed(&mut Ctx, &FrappeError)}`; `karat_doc::error_log::log_callback_error(&mut Ctx, &FrappeError) ->
+  BoxFuture<'_, ()>` (didaftarkan `karat_doc::error_log::register`); `SiteQueue::truncate_failed(limit, now_ms)` di
+  atas; semantik `karat_jobs::execute::execute` (cabang ulang menjalankan `after_rollback` lalu antrean after-commit)
+  dan `worker` (after-commit sebelum ack di bawah heartbeat, DEV-47).
+- G2-fix-c (`handoff-g2fixc.md` "Antarmuka nyata"): `karat_difftest::http::Target { socketio_addr }`,
+  `Target::socketio_target()`; `runner::{RedisSource, Options::redis, compare_redis}`; langkah skenario `redis_check`;
+  env `KARAT_CI_PROFILE`, `KARAT_CIOPT_JOBS`, `DIFFTEST_ORACLE_SOCKETIO`, `scripts/karat-env.sh FORCE_ASSETS=1`.
+- S16 (`handoff-s16.md` bagian 1): `karat_doc::custom::register`; `custom::custom_field::{create_custom_field(ctx,
+  doctype, df, ignore_validate, is_system_generated) -> FrappeResult<Option<DocState>>, rename_fieldname(ctx,
+  custom_field, fieldname), set_fieldname, allow_fieldtype_change, CustomFieldController}`;
+  `custom::property_setter::{MakePs, make_property_setter(ctx, MakePs), PsFilters, delete_property_setter(ctx,
+  &PsFilters), validate_fieldtype_change, ps_name, PropertySetterController}`; `custom::customize_form::{
+  fetch_to_customize(ctx, &mut DocState), save_customization(ctx, &mut DocState), CustomizeFormController,
+  DOCTYPE_PROPERTIES, DOCFIELD_PROPERTIES, ALLOWED_FIELDTYPE_CHANGE, py_json_dumps}`; `karat_desk::customize::register`.
+  Pemanggil pertama `karat_meta::cache::clear_doctype_cache` di jalur tulis (K-M5-24).
+- S17 (`handoff-s17.md` bagian 1): `karat_doc::user::{UserController, register, UserSaveFlags, with_save_flags,
+  validate::{append_roles, populate_role_profile_roles}, roles::{add_roles, remove_roles, bulk_roles, run_bulk,
+  validate_bulk_role_args, job_args}, update::{reset_password, outgoing_email_account_exists, CREATE_CONTACT}}`;
+  `karat_doc::defaults::{set_default, add_default, clear_default, ClearDefault, clear_defaults_cache,
+  COMMON_DEFAULT_KEYS}`; `karat_auth::login::{logout_user, login_as, impersonate}`; `karat_auth::session::{start_with,
+  set_impersonated}`; `karat_doc::role::{RoleController, register, STANDARD_ROLES, remove_roles, get_users,
+  replicate_role}`; `karat_doc::has_role::{HasRoleController, register}`; `karat_doc::contact::create_contact`; hook
+  `karat_perm::hooks::users` (User Invitation).
+- S18 (`handoff-s18.md` bagian 1): `karat_doc::user_permission::{UserPermissionController, register, REALTIME_EVENT}`;
+  `karat_desk::user_admin::account::{MAX_PASSWORD_SIZE, RESET_PASSWORD_MSG, login_manager_check_password}`;
+  `karat_desk::www::update_password::get_context`.
+- S19 (`handoff-s19.md` bagian 1): `karat_core::markdown::{markdown, md_to_html, is_html, MARKDOWN_MARKER,
+  MarkdownError}`; `karat_core::html::soup::{find_all_class, extract_script_and_style_tags}` (dipindah dari
+  `karat-desk/src/www/env.rs`, re-export tetap); `karat_doc::collab::mentions::{extract_mentions, notify_mentions,
+  MentionSource}`; `karat_doc::comment::{add_comment, add_attachment_comment, update_comment_in_doc,
+  get_comments_from_parent, update_comments_in_parent, trim_comments, notify_change_key}`; `karat_doc::tags::{DocTags,
+  update_tags, unique_nonempty, new_tag_set}`; `karat_doc::like::{toggle_like, LikeAdd}`;
+  `karat_desk::form::docinfo::{get_docinfo, get_communications_rows, get_document_comments, add_comments, log_key}`.
+- S20 (`handoff-s20.md` bagian 1): `karat_jobs::scheduler::{get_scheduler_tick, sleep_duration, lease_ms, leader_key,
+  slot_key, SchedRedis, decide, Decision, inactive_reason}`; `karat_jobs::manifest::{Status, MANIFEST, status_of,
+  warn_skipped_once, register, register_unported}`; `karat_cli::scheduler_cmd::toggle_scheduler`, perintah `karat
+  schedule`/`dev`/`scheduler`; `karat_desk::deferred_insert::{deferred_insert, push, insert_record, save_to_db,
+  register, RawCache, install_raw_cache, sismember}`; `karat_meta::user_settings::register`;
+  `karat_doc::submission_queue::{register, register_http, queue_submission, check_if_locked, lock, unlock,
+  LockedDocuments, get_signature, lock_path}`.
+- S21 (`handoff-s21.md` bagian 1): `karat_cli::mariadb::{Tool, DbParams, get_command_args, ClientCommand, run_sql,
+  DefaultsFile, MariaDbError}`; `karat_cli::backup::{BackupArgs, backup_sites, BackupGenerator, BackupDone,
+  file_names, backup_tables, get_tables, get_table_name, backup_dir, delete_temp_backups, fernet_key}`;
+  `backup::header::{dump_header, read_dump_header, is_partial, backup_version, Version, format_file_size}`;
+  `karat_cli::restore::{RestoreArgs, PartialRestoreArgs, restore, partial_restore, is_encrypted, drop_line,
+  contains_auth}` (`root_params` privat; S22 meminta lewat ORCH bila perlu); `karat_core::Tx::set_read_only` dan
+  `karat_http::pipeline::{setup_maintenance, setup_read_only_mode}` (mode baca-saja, `4482af0`, `3c7fb8a`).
+- ORCH pra-G3: `karat_desk::form::load::run_onload` dibuang (K-M5-43); `make_new_doc` privat di `karat_doc::defaults` kini
+  selalu memasang `__unsaved` (K-M5-44; bukan kontrak, pengaruhnya lewat `DocState::new_doc`/`ops::new_doc_with`).

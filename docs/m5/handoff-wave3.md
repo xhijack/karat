@@ -10,6 +10,12 @@ Dokumen ini merangkum gelombang 3 (S16-S21, G2-fix, G2-fix-b, G2-fix-c, ORCH pra
 G3. Review adversarial G3 dan regenerasi `owners.tsv` dijalankan orchestrator sesudah dokumen ini (tidak dikerjakan
 agen gerbang).
 
+Agen pertama terbunuh systemd-oomd pukul 17.39 WIB di butir (1) (kompilasi uji `make check`, bersama seluruh sesi VS
+Code). Agen lanjutan G3 mulai 20.48 WIB: HEAD `ae62422`, satu perubahan belum di-commit milik G3 (`interfaces.md`, butir
+5), DB `karat_m5g30` dan `var/sites-karat_m5g30` pendahulu masih ada (dipakai ulang lewat `karat-env.sh`), tanpa proses,
+container, penanda `.dirty`/`.window`, atau penahan res-lock. Sejak catatan ORCH 20.50 setiap perintah berat dijalankan
+lewat pembungkus scope systemd `heavy.sh` (MemoryHigh 7G, MemoryMax 9G, `CARGO_BUILD_JOBS=2`).
+
 Memori host (catatan ORCH 18 Des): `CARGO_BUILD_JOBS=2`, satu build besar atau satu `cargo test --workspace` pada satu
 waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` diperiksa sebelum build besar.
 
@@ -22,7 +28,7 @@ waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` di
 | (2) Di luar kunci: uji acceptance 3 x3, spec 1/2/4 `TARGET=karat --repeat-each=3` dua proses, self-check Karat-vs-Karat, penutup S18 | belum | |
 | (3) Jendela `G3-wave3` | belum | |
 | (4) Notice, registri multi-tahap (termasuk AREA CLI), Upstream map | selesai 17.55 (bagian 5): `THIRD_PARTY_NOTICES.md` (BeautifulSoup pindah ke `karat-core/src/html/soup.rs`, bagian markdown2 2.5.5 diperiksa ulang dari image oracle), `docs/stubs.md` (AREA CLI; S-AUTH-13, S-DOC-08, S-DOC-12, S-DOC-15, S-HTTP-02, S-HTTP-21, S-HTTP-24, S-PERM-01), `docs/deviations.md` (DEV-37 S17, DEV-14 disegarkan), `docs/upstream-map.md` (enam baris S16-S21) | commit ini |
-| (5) `interfaces.md` dicocokkan dengan HEAD | belum | |
+| (5) `interfaces.md` dicocokkan dengan HEAD | selesai 20.58 (bagian 13 baru `interfaces.md`): 165 nama aditif gelombang 3 (G2-fix, G2-fix-b, G2-fix-c, S16-S21, ORCH pra-G3) ada di `crates/` (skrip grep `pub`), 97 nama blok kode bagian 1-10 ada; satu-satunya signature lintas tahap yang berubah `SiteQueue::truncate_failed(limit, now_ms)` (G2-fix-b); `run_onload` dibuang (K-M5-43); `root_params`, `make_new_doc`, `FreshRead`/`Fill` privat sesuai teks | commit ini |
 | (6) Butir unchecked review G2 (review-g2.md 4.3) | belum | |
 | (7) Pemantauan ambang 3x dan proyeksi milestone | belum | |
 | (8) Handoff gelombang 3 lengkap | belum | |
