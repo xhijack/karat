@@ -21,6 +21,12 @@ steps:
       json:
         doc: { doctype: User, email: s18-role@example.com, first_name: "S18 Role", send_welcome_email: 0, new_password: "S18-Role#Kuat-91x" }
     expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type", "body.message.enabled", "body.message.new_password"]
+    # Job create_contact (`user.py:User.on_update`, `frappe.enqueue(..., enqueue_after_commit=True)`) ditunggu di sini:
+    # `settle` menunggu antrean RQ oracle dan antrean Karat idle sesudah request langkah ini
+    # (`runner.rs:wait_oracle_jobs`), sedangkan request langkah berikut tidak menunggu sendiri; tanpa ini GET Contact
+    # berlomba dengan worker (gerbang flake G3, run `full` 20261218T160317Z: oracle 0 baris, Karat 1).
+    db_check:
+      - { table: tabContact, where: "user = 's18-role@example.com'", settle: 5000 }
 
   - name: Contact dari job create_contact (antrean job ditunggu, dbdiff stabil)
     request:
