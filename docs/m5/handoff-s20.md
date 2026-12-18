@@ -24,6 +24,16 @@ uji hitam acceptance 3 `crates/karat-cli/tests/scheduler_two_procs.rs`, `dev_smo
 | `karat scheduler enable/disable` (`toggle_scheduler`) menerbitkan invalidasi bus L1 Singles `System Settings` sesudah commit dan rollback (D-13): `karat serve`/`karat worker` yang sedang hidup kini membaca `enable_scheduler` baru tanpa restart (temuan saat uji Submission Queue: `savedocs` Submit langsung, bukan diantre, karena L1 serve basi). Diperiksa manual di `karat_m5s20`: `get_scheduler_status` serve 19320 berubah `active` -> `inactive` -> `active` mengikuti `disable`/`enable` dari proses CLI | selesai | 5cd0a37 |
 | Submission Queue (S-DOC-18 dihapus; FR-JOB-1 `queue_in_background`, `SPEC.md:367`): `crates/karat-doc/src/submission_queue.rs` (controller `Ported`: override `insert(to_be_queued_doc, action)` lewat `lifecycle::insert_with`, `after_insert` = `queue_action("background_submission")`, properti virtual `created_at`/`enqueued_by`, method `unlock_doc`; `Document.check_if_locked` di `save`/`discard`, `lock`/`unlock` berkas `sites/<site>/locks/<sha224>.lock`; job `frappe.model.document.execute_action`; `background_submission` dengan `Failed` + `exception`, `notify` realtime <= 60 dtk atau Notification Log; `queue_submission`, `get_latest_submissions`, `unlock_document` POST; `release_document_locks` hook `after_job` lewat `LockedDocuments` yang dibuang bersama `Ctx` job). Jalur: `savedocs` Submit dan `form.save.cancel` (`karat-desk/src/form/save.rs`) serta aksi massal `submit` (`bulk.rs`, pesan "Queuing {doctype} for Submission") meng-antre bila DocType ber-`queue_in_background` dan scheduler aktif. Skenario `read/jobs/submission_queue_latest` 8/8 oracle vs Karat. Uji unit SHA-224 (vektor NIST dan hashlib), signature, `format_tb`, payload, umur lock, pelepasan lock job. Manual di `karat_m5s20`: antre cancel `Finished`, submit gagal `Failed` + `exc` `MandatoryError`, aksi massal 20 dokumen: lock dilepas di akhir job `short` sebelum job `execute_action` jalan, lalu 20 `Finished` | selesai | (commit ini) |
 
+### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
+
+Agen lanjutan sebelumnya terhenti 16 Des ±10.30 WIB karena batas pemakaian mingguan, bukan karena galat kode. Catatan
+lanjutan 16 Des di prompt sudah basi untuk butir "commit terakhir" dan "perubahan belum di-commit"; pakai catatan ini.
+Orchestrator sudah mematikan proses Karat dan worker yatim, loop heartbeat, serta OE s16 dan s18 (lewat
+`oracle-sandbox.sh down`). Tidak ada penahan res-lock, dan oracle hidup tidak tersentuh (`verify-v5` 0). Keputusan
+user K-M5-39..42 ada di `d920828`. S20: commit terakhirmu `1f991d5` (Submission Queue). Tidak ada perubahan S20 yang
+belum di-commit. Lingkungan: worktree `target/wt-s20`, DB `karat_m5s20` dan `karat_m5s20_sched`; proses `karat
+serve`/`worker` port 19320 sudah dimatikan orchestrator.
+
 ## 1. Antarmuka nyata
 
 Diisi selama tahap.

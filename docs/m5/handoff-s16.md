@@ -31,6 +31,17 @@ OE 19716/19816/19916 (DB `karat_m5s16_oe`).
 | Spec `e2e/tests/desk-customize.spec.ts` (acceptance 1 a-e, `@M5`; a-d `requireRestoredRun`, e selalu) dan `e2e/tests/desk-custom-field.spec.ts` (form Custom Field, Rename Fieldname W9, `@M5`). Karat dua proses (A 19316, B 19416, worker redis, DB `karat_m5s16` dipulihkan): 3/3 lulus dua kali, log A/B/worker tanpa `Karat M1:`. Negatif e dibandingkan dengan oracle hidup (probe baca, kunci bersama): `getpage customize-form` 403 + dialog "Not permitted", `run_doc_method fetch_to_customize` 403 sama. Bug upstream `custom_field.js` `frm.reload()` (tidak ada di Form v16) diizinkan sebagai satu pageerror. Bukti OE menyusul (slot `oe` penuh) | Karat lulus; OE menyusul | e2022e1 |
 | schema-noop atas DB E2E Karat sesudah spec (syarat selesai): `ROUNDTRIP_STAGE=S16 scripts/roundtrip.sh karat_m5s16 --copy` (log `target/roundtrip/s16-noop/`): `schema-noop.json` = `noop_checked` 335, `ddl` [], `errors` [] (**lulus**, termasuk enam kolom Custom Field buatan spec dan satu kolom hasil `rename_column`); migrate tanpa perubahan skema (7.463 baris), `get_doc` 99 tanpa galat. Status skrip GAGAL hanya di langkah 1 (skema dibanding oracle hidup yang tidak memuat kolom spec: tepat enam kolom `custom_e2e_*`), sama dengan S12. Hunk `CONTROLLER_ATTRS` `rest/mod.rs` dirapikan rustfmt (`cargo fmt --all --check` gagal di hunk S16 6847edc) | selesai | (commit ini) |
 
+### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
+
+Agen lanjutan sebelumnya terhenti 16 Des ±10.30 WIB karena batas pemakaian mingguan, bukan karena galat kode. Catatan
+lanjutan 16 Des di prompt sudah basi untuk butir "commit terakhir" dan "perubahan belum di-commit"; pakai catatan ini.
+Orchestrator sudah mematikan proses Karat dan worker yatim, loop heartbeat, serta OE s16 dan s18 (lewat
+`oracle-sandbox.sh down`). Tidak ada penahan res-lock, dan oracle hidup tidak tersentuh (`verify-v5` 0). Keputusan
+user K-M5-39..42 ada di `d920828`. S16: commit terakhirmu `8c80816`. Perubahan belum di-commit milik pendahulumu di
+tree utama: `e2e/tests/desk-customize.spec.ts`, `e2e/tests/desk-custom-field.spec.ts` (diubah), dan berkas baru
+`crates/karat-http/tests/customize_two_appstate_perm.rs`. Periksa, uji, lalu commit. Lingkungan: worktree
+`target/wt-s16`, DB `karat_m5s16`, `karat_m5s16_oe`, `karat_m5s16_pristine`, direktori OE `target/oe/s16` (OE sudah berhenti).
+
 ## Permintaan ke tahap lain dan ORCH
 
 - **P1 (S17, pemilik `crates/karat-doc/src/defaults.rs`)**: `make_new_doc` memasang `__unsaved: 1` hanya bila bukan

@@ -23,6 +23,17 @@ Port 19321 (proses kedua 19421), DB `karat_m5s21` dan `karat_m5s21_a5*`, OE 1972
 | S-HTTP-05 bagian M5 (baris diperbarui, Lokasi `pipeline.rs:setup_maintenance`) | selesai | (commit ini) |
 | DEV-51, S-CLI-01 | belum | |
 
+### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
+
+Agen lanjutan sebelumnya terhenti 16 Des ±10.30 WIB karena batas pemakaian mingguan, bukan karena galat kode. Catatan
+lanjutan 16 Des di prompt sudah basi untuk butir "commit terakhir" dan "perubahan belum di-commit"; pakai catatan ini.
+Orchestrator sudah mematikan proses Karat dan worker yatim, loop heartbeat, serta OE s16 dan s18 (lewat
+`oracle-sandbox.sh down`). Tidak ada penahan res-lock, dan oracle hidup tidak tersentuh (`verify-v5` 0). Keputusan
+user K-M5-39..42 ada di `d920828`. S21: commit terakhirmu `3c7fb8a` (mode maintenance di pipeline). Tidak ada
+perubahan S21 yang belum di-commit. Sisa butir menurut Progres: `mariadb.rs`, `karat backup`, `karat
+restore`/`partial-restore`, `backup_restore.rs`, bukti OE dua arah, DEV-51, S-CLI-01. Lingkungan: DB `karat_m5s21`,
+target `target/wt-s21-target`.
+
 ## 1. Antarmuka nyata
 
 Diisi selama tahap.

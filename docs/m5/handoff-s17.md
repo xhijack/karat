@@ -27,6 +27,18 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Race cache user/role (K-M5-31, K-M5-35, review G2 D6; pola G2D-1). Pemeriksaan: cache role dan User Permission Karat adalah hash Redis bersama `roles`/`user_permissions` tanpa L1 per proses; miss dibaca lewat koneksi lepas autocommit (`karat_perm::sql::config_rows`, read view per statement), jadi mekanisme G2D-1 (read view transaksi request yang lama + stamp epoch baru) tidak berlaku, dan uji beban `s17_role_cabut_serentak_di_bawah_beban` 0/40 basi. Sisa jendela klasik isi-sesudah-buang: pengisi yang membaca sebelum commit proses lain lalu tertahan sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL (upstream: race yang sama dengan jendela lebih lebar, generator `frappe.cache.hget` membaca lewat transaksi request). Perbaikan fail-safe: sesudah HSET data sumber dibaca ulang; bila berubah, field dibuang dan request memakai bacaan ulang (`karat_perm::cache::{needs_recheck, refill_checked, shared_hdel}`, `roles.rs:get_roles`/`load_roles`, `user_perm.rs:get_user_permissions`/`load_rows`/`build`/`recheck_rows`; baris owners hunk dari ORCH `2ecc1f2`). Biaya: satu SELECT lepas tambahan per miss (miss hanya sesudah invalidasi). Uji DB deterministik `roles::tests::isi_redis_roles_diperiksa_ulang_db` dan `user_perm::tests::isi_redis_user_permissions_diperiksa_ulang_db` (interleaving muat sebelum commit A, HSET sesudah pembuangan A: field dibuang). Bukan perilaku teramati di luar (tanpa DEV baru; DEV-55 tetap milik meta) | selesai | `2c18e0e` |
 | Urutan hook insert/simpan User dibanding rekaman OE (syarat selesai S17): perekam OE `oracle/scripts/record_hook_order_user.{sh,py}` (bungkus `Document.run_method` semua DocType kecuali Version, insert User ber-role KT User, simpan dengan tambahan KT Custom Role, simpan `enabled` 0; rollback di `bench console` OE) -> `crates/karat-doc/src/user/hook_order_user.oracle.txt`; uji DB `user::db_tests::hook_order_user_db` (tracer `dispatch::set_tracer`, operasi sama, rollback) membandingkan baris per baris. Perbaikan yang ditemukan: baris child yang sudah ada saat `autoname` User/Contact kini dinamai tepat sesudah induk (`user::validate::name_children_after_autoname`, `document.py` 970-994; sebelumnya bergeser ke `db_insert` karena `flags.name_set`, permintaan 1) | perbaikan penamaan selesai; perekam, data OE, dan uji menyusul (menunggu slot `oe`) | (commit ini) |
 
+### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
+
+Agen lanjutan sebelumnya terhenti 16 Des ±10.30 WIB karena batas pemakaian mingguan, bukan karena galat kode. Catatan
+lanjutan 16 Des di prompt sudah basi untuk butir "commit terakhir" dan "perubahan belum di-commit"; pakai catatan ini.
+Orchestrator sudah mematikan proses Karat dan worker yatim, loop heartbeat, serta OE s16 dan s18 (lewat
+`oracle-sandbox.sh down`). Tidak ada penahan res-lock, dan oracle hidup tidak tersentuh (`verify-v5` 0). Keputusan
+user K-M5-39..42 ada di `d920828`. S17: commit terakhirmu `24f5988`. Perubahan belum di-commit milik pendahulumu:
+`crates/karat-doc/src/user/db_tests.rs` (diubah) dan berkas baru
+`crates/karat-doc/src/user/hook_order_user.oracle.txt`, `oracle/scripts/record_hook_order_user.py`,
+`oracle/scripts/record_hook_order_user.sh` (perekam urutan hook User di OE, butir terakhir Progres). Periksa, uji,
+lalu commit. Lingkungan: worktree `target/wt-s17`, DB `karat_m5s17`, `karat_m5s17_oe`, `karat_m5s17_pristine`.
+
 ## Permintaan ke tahap lain dan ORCH
 
 1. **ORCH (lifecycle.rs, tanpa pemilik bagian ini):** `run_method("autoname")` Karat dipanggil di

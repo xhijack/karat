@@ -27,6 +27,17 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
 | Skenario S18 (14 file, semua milestone M5): `read/auth/{update_password_guest,verify_password}`, `write/auth/{change_password,update_password_old,rate_limit_reset_password}`, `write/user/{add_role_then_login,password_weak,self_settings,generate_keys,clear_session_own}`, `write/user_permission/{insert_validate,list_dialog}`, `www/update_password_{guest,user}`. Self-check OE `s18` lulus semua; OE vs Karat 19318 lulus semua kecuali `www/update_password_guest` langkah 4 (`/update-password.html`: OE tanpa nginx 200, Karat dan oracle hidup 301, artefak OE); `www/update_password_*` dan `read/auth/verify_password` juga lulus terhadap oracle hidup (penjaga counter/seed 95 entri tetap). `get_applicable_for_doctype_list` kini juga method langsung (`misc/user_permission.rs`, badan query kustom S15 `search::queries::QUERIES`; dulu 501 lewat `/api/method`). S-WWW-12 bagian (a) dihapus dari registri | selesai | `d4aba10` |
 | Kasus User Permission `crates/karat-http/tests/perm_two_appstate.rs` (syarat selesai S18, plan 2c, K-M5-31/K-M5-35): `s18_user_permission_controller_lintas_proses` (System Manager uji di A: `frappe.client.insert` User Permission, `add_user_permissions`, `frappe.client.delete`, `clear_user_permissions`; request pertama B dan A lewat sesi target sudah memakai daftar KT Simple yang benar) dan `s18_user_permission_serentak_di_bawah_beban` (pola beban G2D-1: empat task GET sesi target di B selama A menyisipkan/menghapus User Permission; `S18_UP_ITER`, bawaan 6). Memakai `S17Env`/`G2D1_LOCK`; jejak Version dan Deleted Document User Permission dibuang `s18_cleanup`. DB `karat_m5s18`: 0 dari 12 dan 0 dari 40 (`S18_UP_ITER=20`, 29.763 request beban) perubahan basi; biner penuh 8/8 lulus (55,7 detik) | selesai | (commit ini) |
 
+### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
+
+Agen lanjutan sebelumnya terhenti 16 Des ±10.30 WIB karena batas pemakaian mingguan, bukan karena galat kode. Catatan
+lanjutan 16 Des di prompt sudah basi untuk butir "commit terakhir" dan "perubahan belum di-commit"; pakai catatan ini.
+Orchestrator sudah mematikan proses Karat dan worker yatim, loop heartbeat, serta OE s16 dan s18 (lewat
+`oracle-sandbox.sh down`). Tidak ada penahan res-lock, dan oracle hidup tidak tersentuh (`verify-v5` 0). Keputusan
+user K-M5-39..42 ada di `d920828`. S18: commit terakhirmu `9b2a5f6`. Perubahan belum di-commit milik pendahulumu: spec
+baru `e2e/tests/desk-user-role.spec.ts` dan `e2e/tests/desk-my-settings.spec.ts`. Periksa, uji, lalu commit.
+Lingkungan: worktree `target/wt-s18`, DB `karat_m5s18`, `karat_m5s18_oe`, `karat_m5s18_pristine`, direktori OE
+`target/oe/s18` (OE sudah berhenti).
+
 ## Permintaan ke tahap lain dan ORCH
 
 1. **S17 (`crates/karat-auth/src/login.rs`, hunk S17/S20):** `frappe.local.login_manager.login_as(user)`
