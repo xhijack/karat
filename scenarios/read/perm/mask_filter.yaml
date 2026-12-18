@@ -184,6 +184,10 @@ steps:
       path: /api/method/frappe.client.get_list
       query: { doctype: KT Types, filters: '[${seed}]', fields: '[{"LOCATE": ["''0812''", "masked_note"], "as": "p"}, {"COUNT": "*", "as": "c"}]', group_by: p, order_by: c desc }
     expect_same: [status, body]
+    # `order_by: c desc` atas grup ber-COUNT sama: MariaDB tidak menentukan urutan seri (frappe/model/db_query.py
+    # hanya menambah ORDER BY yang diminta), jadi grup p=1 dan p=null bertukar tempat antar-run di oracle (self-check
+    # G3 putaran 1/3, 18 Des 2026). Isi tiap grup tetap dibandingkan (multiset, pola 5090466).
+    unordered: ["body.message"]
     deviation: DEV-45
 
   - name: select LOCATE atas masked_note (posisi 0 tidak dimasker mask_field_value)
