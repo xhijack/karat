@@ -595,9 +595,10 @@ async fn relink_mismatched_files(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
 /// `run_method("before_naming")` dijalankan di awal `naming.set_new_name` (tidak untuk cabang Prompt `__newname`).
 /// `run_method("autoname")` upstream jalan setelah aturan penamaan dokumen bila nama masih kosong; Karat
 /// memanggilnya sebelum [`naming::document_set_new_name`] kecuali untuk autoincrement, UUID, dan amendment (cabang
-/// yang selalu `return` lebih dulu). Satu-satunya efek panggilan ini hari ini adalah D-4 fail-closed (tidak ada
-/// controller Ported yang mengklaim `autoname`), jadi D-4 bisa muncul pada DocType inti ber-`autoname` yang
-/// namanya diisi Document Naming Rule; lebih ketat, tidak pernah lebih longgar. Baris child: `set_new_name(d)`
+/// yang selalu `return` lebih dulu) serta Prompt yang sudah bernama (nama tidak dikosongkan). Satu-satunya efek
+/// panggilan ini hari ini adalah D-4 fail-closed (tidak ada controller Ported yang mengklaim `autoname`), jadi D-4
+/// bisa muncul pada DocType inti ber-`autoname` yang namanya diisi Document Naming Rule; lebih ketat, tidak pernah
+/// lebih longgar. Baris child: `set_new_name(d)`
 /// menjalankan `before_naming`/`autoname` milik baris, dicek fail-closed lewat [`dispatch::check_child_method`].
 async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.flags.name_set {
@@ -612,8 +613,14 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         // untuk Prompt + `__newname` dan nama yang sudah diset (temuan review L1a-42).
         shadow::call(st, "before_naming")?;
         run_method(ctx, st, Event::BeforeNaming).await?;
+        // `autoname.lower() not in ("prompt", "uuid")`: nama Prompt tidak dikosongkan, jadi `if not doc.name:
+        // doc.run_method("autoname")` tidak jalan untuk Prompt yang sudah bernama (mis. `create_notification_settings`
+        // mengisi `name = user` lalu `insert`; rekaman OE urutan hook User, M5 S17).
+        let named_prompt = autoname.eq_ignore_ascii_case("prompt")
+            && st.doc.get("name").is_some_and(pyval::truthy);
         let skips_autoname = naming::is_autoincremented(&meta)
             || autoname == "UUID"
+            || named_prompt
             || st.doc.get("amended_from").is_some_and(pyval::truthy);
         if !skips_autoname {
             shadow::call(st, "autoname")?;

@@ -1,0 +1,96 @@
+# Urutan Document.run_method insert/simpan User OE (frappe v16.63.1, image oracle terpatok),
+# direkam oracle/scripts/record_hook_order_user.sh. Transaksi bench console di-rollback; semua DocType
+# kecuali Version. Dibandingkan baris per baris oleh crates/karat-doc/src/user/db_tests.rs.
+== user_insert
+User.before_insert
+User.before_naming
+User.autoname
+Has Role.before_naming
+Has Role.autoname
+User.before_validate
+User.validate
+User.before_save
+User Social Login.before_naming
+User Social Login.autoname
+User.after_insert
+Notification Settings.before_insert
+Notification Settings.before_naming
+Notification Type Preference.before_naming
+Notification Type Preference.autoname
+Notification Type Preference.before_naming
+Notification Type Preference.autoname
+Notification Type Preference.before_naming
+Notification Type Preference.autoname
+Notification Type Preference.before_naming
+Notification Type Preference.autoname
+Notification Settings.before_validate
+Notification Settings.validate
+Notification Settings.before_save
+Notification Settings.after_insert
+Notification Settings.on_update
+Notification Settings.on_change
+User.on_update
+DocShare.before_insert
+DocShare.before_naming
+DocShare.autoname
+DocShare.before_validate
+DocShare.validate
+User.validate_share
+DocShare.before_save
+DocShare.after_insert
+Comment.before_insert
+Comment.before_naming
+Comment.autoname
+Comment.before_validate
+Comment.validate
+Comment.before_save
+Comment.after_insert
+Comment.on_update
+Comment.on_change
+DocShare.on_update
+DocShare.on_change
+DefaultValue.before_insert
+DefaultValue.before_naming
+DefaultValue.autoname
+DefaultValue.before_validate
+DefaultValue.validate
+DefaultValue.before_save
+DefaultValue.after_insert
+DefaultValue.on_update
+DefaultValue.on_change
+Permission Log.before_naming
+Permission Log.autoname
+User.on_change
+== user_update_add_role
+Has Role.before_naming
+Has Role.autoname
+User.before_validate
+User.validate
+User.before_save
+User.on_update
+DocShare.before_validate
+DocShare.validate
+User.validate_share
+DocShare.before_save
+DocShare.on_update
+DocShare.on_change
+Permission Log.before_naming
+Permission Log.autoname
+User.on_change
+== user_update_disable
+User.before_validate
+User.validate
+Notification Settings.before_validate
+Notification Settings.validate
+Notification Settings.before_save
+Notification Settings.on_update
+Notification Settings.on_change
+User.before_save
+User.on_update
+DocShare.before_validate
+DocShare.validate
+User.validate_share
+DocShare.before_save
+DocShare.on_update
+DocShare.on_change
+User.on_change

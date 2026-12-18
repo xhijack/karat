@@ -577,3 +577,85 @@ async fn replicate_role_db() {
     );
     ctx.db.rollback_and_chain().await.unwrap();
 }
+
+tokio::task_local! {
+    /// Rekaman urutan hook milik task uji [`hook_order_user_db`] (tracer global dipanggil juga oleh uji lain yang
+    /// berjalan paralel di biner ini; hanya event dari task ini yang dicatat).
+    static HOOKS: std::cell::RefCell<Vec<String>>;
+}
+
+fn hook_tracer(doctype: &str, ev: crate::controller::Event) {
+    if doctype != "Version" {
+        let _ = HOOKS.try_with(|h| h.borrow_mut().push(format!("{doctype}.{}", ev.as_str())));
+    }
+}
+
+fn hook_section(name: &str) {
+    let _ = HOOKS.try_with(|h| h.borrow_mut().push(format!("== {name}")));
+}
+
+/// Syarat selesai plan bagian 3.2 S17: urutan `run_method` insert dan simpan User (semua DocType kecuali Version)
+/// sama dengan rekaman OE `hook_order_user.oracle.txt` (`oracle/scripts/record_hook_order_user.sh`, operasi yang sama
+/// di `bench console`, di-rollback). Transaksi di-rollback.
+#[tokio::test]
+async fn hook_order_user_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    crate::dispatch::set_tracer(hook_tracer);
+    let got = HOOKS
+        .scope(std::cell::RefCell::new(Vec::new()), async move {
+            hook_section("user_insert");
+            let doc = json!({"doctype": "User", "email": "research-m5-s17-hook@example.com",
+                "first_name": "Research S17 Hook", "send_welcome_email": 0,
+                "roles": [{"role": "KT User"}]});
+            let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+            lifecycle::insert(&mut ctx, &mut st).await.unwrap();
+
+            hook_section("user_update_add_role");
+            validate::append_roles(&mut st, &["KT Custom Role".to_owned()]).unwrap();
+            lifecycle::save(&mut ctx, &mut st).await.unwrap();
+
+            hook_section("user_update_disable");
+            st.doc.set("enabled", Value::Int(0));
+            lifecycle::save(&mut ctx, &mut st).await.unwrap();
+            ctx.db.rollback_and_chain().await.unwrap();
+            HOOKS.with(|h| h.borrow().clone())
+        })
+        .await;
+    let (want, outside) = oracle_hook_lines(include_str!("hook_order_user.oracle.txt"));
+    assert_eq!(
+        outside,
+        vec!["User.validate_share"; 3],
+        "method di luar Event muncul di rekaman OE"
+    );
+    assert_eq!(got, want, "urutan hook User berbeda dari rekaman OE");
+}
+
+/// Baris rekaman OE dipisah menjadi (baris yang bisa diamati tracer, baris method di luar [`Event`]). Tracer
+/// `dispatch::set_tracer` hanya melihat event lifecycle; `DocShare.validate` upstream memanggil
+/// `get_doc().run_method("validate_share", self)` (`share/doctype/docshare/docshare.py:validate`), yang di Karat
+/// dievaluasi langsung oleh `docshare.rs:run_validate_share` (User tanpa method `validate_share` dan tanpa
+/// `doc_events`, jadi tanpa efek) di luar dispatch. Uji memastikan hanya baris itu yang dibuang.
+fn oracle_hook_lines(raw: &str) -> (Vec<&str>, Vec<&str>) {
+    raw.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .partition(|l| {
+            l.starts_with("== ")
+                || l.rsplit_once('.').is_some_and(|(_, m)| {
+                    crate::controller::Event::ALL
+                        .iter()
+                        .any(|e| e.as_str() == m)
+                })
+        })
+}
+
+#[test]
+fn oracle_hook_lines_memisah_method_di_luar_event() {
+    let (obs, outside) =
+        oracle_hook_lines("# k\n== a\nDocShare.validate\nUser.validate_share\nUser.on_change\n");
+    assert_eq!(obs, vec!["== a", "DocShare.validate", "User.on_change"]);
+    assert_eq!(outside, vec!["User.validate_share"]);
+}
