@@ -251,6 +251,9 @@ ci_db_test_env() {
   if [ -z "$why" ]; then
     restore_karat_db "$ci_db" "$ci_sites"
     export KARAT_TEST_SITES="$PWD/$ci_sites"
+    # Uji bolak-balik backup/restore (S21, karat-cli tests/backup_restore.rs:bolak_balik_db) butuh login root MariaDB
+    # untuk membuat DB tujuan seperti bench `_new_site`/`setup_database`; tanpa ini uji itu dilewati diam-diam (G3).
+    export KARAT_TEST_DB_ROOT_PASSWORD="$ORACLE_DB_ROOT_PASSWORD"
   else
     echo "PERINGATAN: uji integrasi DB dilewati ($why)"
     # Review G4 C-2: lewatnya uji DB (termasuk two_process.rs, acceptance 2) tidak lagi hanya peringatan di log.
