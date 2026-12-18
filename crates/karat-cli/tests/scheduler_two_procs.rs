@@ -1417,6 +1417,17 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         .find(|r| text(r.get("method")).as_deref() == Some(SAVE_TO_DB))
         .expect("SJT save_to_db");
     let sjt = text(target.get("name")).expect("nama SJT");
+    // Baris `tabSingles` System Settings apa adanya (urutan baca tanpa ORDER BY, `modified`): `karat scheduler
+    // enable/disable` menulis ulang `enable_scheduler` dan `modified` (`utils/scheduler.py:toggle_scheduler` ->
+    // `frappe.db.set_single_value`), sehingga uji DB lain di DB yang sama (`karat-meta --test dbutil_db`
+    // `get_singles_dict`, sesudahnya bila tahap rust-db tidak ikut run `ci.sh`) melihat `modified` berbeda dari oracle
+    // bila baris tidak dikembalikan (G3 M5, sama dengan `tests/dev_smoke.rs`).
+    let ss_rows = rows(
+        &site,
+        "select `field`, `value` from `tabSingles` where `doctype` = 'System Settings'",
+        &[],
+    )
+    .await;
     let started_db = local_now(&site).await;
     exec_sql(
         &site,
@@ -1480,6 +1491,26 @@ async fn acceptance3_dua_scheduler_satu_worker() {
         &[sjt.clone().into(), started_db.into()],
     )
     .await;
+    // System Settings kembali ke baris semula dalam urutan semula (hapus lalu sisip ulang satu per satu), lalu L1
+    // Single proses lain dibuang lewat bus invalidasi.
+    exec_sql(
+        &site,
+        "delete from `tabSingles` where `doctype` = 'System Settings'",
+        &[],
+    )
+    .await;
+    for r in &ss_rows {
+        exec_sql(
+            &site,
+            "insert into `tabSingles` (`doctype`, `field`, `value`) values ('System Settings', ?, ?)",
+            &[
+                r.get("field").cloned().unwrap_or(karat_core::Value::Null),
+                r.get("value").cloned().unwrap_or(karat_core::Value::Null),
+            ],
+        )
+        .await;
+    }
+    let _ = karat_db::singles::clear_cache(&site, "System Settings").await;
     site.cache
         .delete_pattern("karat:sched:*")
         .await
