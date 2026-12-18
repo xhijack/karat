@@ -15,20 +15,23 @@ Code). Agen lanjutan G3 mulai 20.48 WIB: HEAD `ae62422`, satu perubahan belum di
 5), DB `karat_m5g30` dan `var/sites-karat_m5g30` pendahulu masih ada (dipakai ulang lewat `karat-env.sh`), tanpa proses,
 container, penanda `.dirty`/`.window`, atau penahan res-lock. Sejak catatan ORCH 20.50 setiap perintah berat dijalankan
 lewat pembungkus scope systemd `heavy.sh` (MemoryHigh 7G, MemoryMax 9G, `CARGO_BUILD_JOBS=2`). Agen lanjutan selesai
-19 Desember 2026 ±01.10 WIB; HEAD kode akhir `89a67b8`.
+19 Desember 2026 ±01.10 WIB; HEAD kode akhir saat itu `89a67b8`. Agen lanjutan ke-2 (19 Des 01.06-±02.40 WIB) menutup
+G3-fix-d dan menjalankan `ci.sh full`; HEAD kode akhir G3 kini `0862187`.
 
 Agen lanjutan ke-2 G3 mulai 19 Desember 2026 01.06 WIB: HEAD `11f4b9a` bersih, tanpa proses, container `karat-m5-*`,
 penahan res-lock, `.dirty`, atau `.window`; jurnal user tidak mencatat pembunuhan systemd-oomd sesudah 17.39 (18 Des).
-Sisa kerja: G3-fix-d (P1 oracle) lalu `ci.sh full` M4 untuk HEAD kode akhir (bagian "Lanjutan ke-2" di bawah tabel
-Progres).
+Sisa kerja saat mulai: G3-fix-d (P1 oracle) lalu `ci.sh full` M4 untuk HEAD kode akhir; keduanya selesai (tabel
+"Lanjutan ke-2" di bawah tabel Progres, W11-W13).
 
 Memori host (catatan ORCH 18 Des): `CARGO_BUILD_JOBS=2`, satu build besar atau satu `cargo test --workspace` pada satu
 waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` diperiksa sebelum build besar.
 
-**Status G3: sebagian.** Semua butir selesai kecuali satu syarat lanjut: `KARAT_MILESTONE=M4 scripts/ci.sh full` belum
-lulus untuk HEAD kode akhir (dua run `811124a` GAGAL oleh P1 sisi oracle `QueryDeadlockError` dan satu uji harness yang
-sudah diperbaiki; 0 gagal bergerbang di self-check dan oracle vs Karat; bagian 2 dan 6). Proyeksi CI ±48-51 menit > 45
-menit (ADR 0009 diperbarui, usulan O5; keputusan B/C ke ORCH dan user).
+**Status G3: selesai (semua syarat lanjut terpenuhi).** `KARAT_MILESTONE=M4 scripts/ci.sh full` **LULUS** untuk HEAD
+`6105dda` (kode akhir `0862187`, G3-fix-d): `20261218T182316Z total ok 3100s` (bagian 6). Dua run sebelumnya untuk
+`811124a` gagal oleh P1 sisi oracle; penyebabnya ditemukan dan diperbaiki di harness (`0862187`: satu insert pemanasan
+hanya menghangatkan satu dari dua worker gunicorn oracle; bagian 6 dan 9). Proyeksi CI ±48-51 menit > 45 menit (maks
+terukur 3.100 dtk termasuk kompilasi satu kali 126 dtk; ADR 0009 diperbarui, usulan O5; keputusan B/C ke ORCH dan
+user).
 
 ## Progres
 
@@ -49,8 +52,10 @@ menit (ADR 0009 diperbarui, usulan O5; keputusan B/C ke ORCH dan user).
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| L1 G3-fix-d diagnosis P1 oracle (OE `g3`, 19793/19893, DB `karat_m5g30_oe`, slot `oe`) | selesai 01.25: `karat-difftest parallel` kini mencetak `rincian gagal` (`exception` + tiga frame terdalam `exc`). OE segar: P1 46/50, 4x 500 1020 `Record has changed since last read in table 'tabSeries'` di `naming.py:421 getseries`; run kedua 50/50. OE hangat: P1 50/50, lalu `bench execute frappe.clear_cache --kwargs "{'doctype':'KT Series'}"` lalu P1 46/50 (4x 1020 yang sama). Penyebab: satu insert pemanasan hanya menghangatkan satu dari dua worker gunicorn; kelas controller per proses (`model/document.py: get_controller` -> `import_controller` -> `frappe.db.get_value("DocType", …)`) dikosongkan di semua worker oleh `clear_cache(doctype=…)` (`cache_manager.py: clear_doctype_cache` -> `erase_persistent_caches`), mis. `write/perm_manager/*` (Custom DocPerm KT Series, M5, di atas gerbang); request di worker dingin membuka read view sebelum `getseries … FOR UPDATE` (paling banyak 4 = jumlah thread, cocok dengan 3 dan 4 kegagalan run G3) | `0862187` |
-| L2 G3-fix-d perbaikan harness | selesai 01.31: P1 menambah ronde pemanasan serentak (16 insert dilepas bersamaan, minimal 2, maksimal 6 ronde, berhenti di ronde semuanya 2xx; tidak dinilai; P2-P4 tidak berubah; n = 50 dan invarian P1 tetap). Bukti OE: lima siklus `clear_cache(doctype="KT Series")` lalu P1: 50/50 kelima-limanya (ronde 1 12/16, 13/16, 12/16, 15/16, 12/16; ronde 2 16/16). Uji unit `parallel` 9/9, clippy bersih, `docs/difftest.md` "Uji paralel". OE di-`down --drop`, slot dilepas | `0862187` |
+| L1 G3-fix-d diagnosis P1 oracle (OE `g3`, 19793/19893, DB `karat_m5g30_oe`, slot `oe`) | selesai 01.16-01.18: `karat-difftest parallel` kini mencetak `rincian gagal` (`exception` + tiga frame terdalam `exc`). OE segar: P1 46/50, 4x 500 1020 `Record has changed since last read in table 'tabSeries'` di `naming.py:421 getseries`; run kedua 50/50. OE hangat: P1 50/50, lalu `bench execute frappe.clear_cache --kwargs "{'doctype':'KT Series'}"` lalu P1 46/50 (4x 1020 yang sama). Penyebab: satu insert pemanasan hanya menghangatkan satu dari dua worker gunicorn; kelas controller per proses (`model/document.py: get_controller` -> `import_controller` -> `frappe.db.get_value("DocType", …)`) dikosongkan di semua worker oleh `clear_cache(doctype=…)` (`cache_manager.py: clear_doctype_cache` -> `erase_persistent_caches`), mis. `write/perm_manager/*` (Custom DocPerm KT Series, M5, di atas gerbang); request di worker dingin membuka read view sebelum `getseries … FOR UPDATE` (paling banyak 4 = jumlah thread, cocok dengan 3 dan 4 kegagalan run G3) | `0862187` |
+| L2 G3-fix-d perbaikan harness | selesai 01.19-01.22: P1 menambah ronde pemanasan serentak (16 insert dilepas bersamaan, minimal 2, maksimal 6 ronde, berhenti di ronde semuanya 2xx; tidak dinilai; P2-P4 tidak berubah; n = 50 dan invarian P1 tetap). Bukti OE: lima siklus `clear_cache(doctype="KT Series")` lalu P1: 50/50 kelima-limanya (ronde 1 12/16, 13/16, 12/16, 15/16, 12/16; ronde 2 16/16). Uji unit `parallel` 9/9, clippy bersih, `docs/difftest.md` "Uji paralel". OE di-`down --drop`, slot dilepas | `0862187` |
+| L3 `ci.sh full` M4 untuk HEAD kode akhir (jendela `G3-wave3b`, W11-W13) | selesai 01.23-02.19: **LULUS** `20261218T182316Z` 3.100 dtk; P1 oracle 50/50 dengan ronde pemanasan 1 12/16, 2 16/16 (tanpa ronde serentak run ini akan gagal seperti dua run sebelumnya), P1 Karat 50/50; acceptance 1/2/4 oracle dan Karat ok, acceptance 3 ok I0 9,7 dtk; langkah akhir M5-D5 a dan `oracle_window_end` (bagian 6) | `6105dda` (baris W11-W13 sebelum langkah) |
+| L4 Handoff dan ADR 0009 (tabel "Pengukuran G3"), pembersihan | selesai ±02.40 (bagian 6, 9, 11) | commit dokumen ini |
 
 ## Progres jendela
 
@@ -75,9 +80,9 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
 | W8 Verifikasi `5d682f0` (empat skenario User, race job `create_contact`) | 00.49 | 00.52 | self-check `--repeat 3` **12/12** (105 PASS), oracle vs Karat `--repeat 3` **12/12** (105 PASS, Karat dev 19530) |
 | W9 `ci.sh rust e2e-oracle` untuk HEAD kode akhir `89a67b8` | 00.53 | 01.00 | `20261218T175336Z` **LULUS** 394 dtk: `rust` 390 dtk (`dbdiff_db` 7/7), acceptance 3 ok (I0 10,0 dtk), acceptance 1/2/4 oracle ok |
 | W10 Langkah akhir M5-D5 a, tutup jendela | 01.00 | 01.00 | `restore_oracle` 1,4 dtk, verify-v5 `JUMLAH BEDA 0`, counter 94 sama, berkas cocok, `karat_pristine` cocok manifest, `reset-db --verify-only` sama, `tabSessions` 0; `oracle_dirty_clear`; `oracle_window_end` (pid 1113783 selesai); tanpa `.dirty`/`.window` |
-| W11 (lanjutan ke-2) Buka jendela `G3-wave3b`, pemulihan dan verifikasi pembuka | 01.37 | | (berjalan) |
-| W12 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD kode akhir `0862187` (G3-fix-d) | | | (direncanakan) |
-| W13 Langkah akhir M5-D5 a, tutup jendela | | | (direncanakan) |
+| W11 (lanjutan ke-2) Buka jendela `G3-wave3b`, pemulihan dan verifikasi pembuka | 01.22 | 01.23 | `oracle_window_begin G3-wave3b`: pid penahan 1726699, token di scratch `m5-g3c/window.env`, `.dirty` ditulis (`prev=` kosong). Sebelum pemulihan oracle masih pristine dari W10. `restore_oracle` 1,5 dtk (0 DML), `verify-v5` `JUMLAH BEDA 0`, counter 94 entri sama dengan `karat_pristine` (`tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR 0; Dashboard Settings 0), berkas cocok `files-v4.sha256`, `karat_pristine` cocok `pristine-v5.sums`, `reset-db --verify-only` sama, `tabSessions` 0 |
+| W12 `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk HEAD `6105dda` (kode akhir `0862187`, G3-fix-d) | 01.23 | 02.19 | `20261218T182316Z` **LULUS** 3.100 dtk lewat `heavy.sh` (bagian 6): self-check 659/659, oracle vs Karat 0 gagal bergerbang (di atas gerbang 124/127: tiga D-4 yang sudah dirute), dbdiff penuh LULUS, **P1 oracle 50/50** (`pemanasan serentak` ronde 1 12/16, ronde 2 16/16), P1 Karat 50/50, P2-P4 ok, roundtrip ok, `oracle-final` ok (verify-v5 0, counter 94 sama, berkas, verify-only, `.dirty` dihapus) |
+| W13 Langkah akhir M5-D5 a, tutup jendela | 02.19 | 02.19 | `.dirty` ditulis ulang (`m5-g3c/mark_dirty.sh`) lalu `restore_oracle` 1,4 dtk, verify-v5 `JUMLAH BEDA 0`, counter 94 sama, berkas cocok, `karat_pristine` cocok manifest, `reset-db --verify-only` sama, `tabSessions` 0; `oracle_dirty_clear`; `oracle_window_end` (pid 1726699 selesai); tanpa `.dirty`/`.window`. Lama jendela 57 menit |
 
 ## 1. Pemeriksaan awal (langkah 0)
 
@@ -99,7 +104,7 @@ alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
 
 | Syarat | Hasil |
 | --- | --- |
-| `ci.sh full` M4 lulus | **Belum terpenuhi.** Dua run `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk `811124a` GAGAL: `20261218T160317Z` (`total GAGAL 2869s`) hanya oleh P1 sisi oracle 47/50 (`QueryDeadlockError` oracle; Karat 50/50) dan `20261218T165509Z` (`total GAGAL 2960s`) oleh P1 oracle 46/50 serta satu uji Rust harness yang berlomba dengan cache `INNODB_TRX` (diperbaiki `89a67b8`); 0 gagal bergerbang di self-check dan oracle vs Karat kedua run. Run untuk HEAD kode akhir `89a67b8` tidak dijalankan (bagian 6); usulan G3-fix-d di bagian 9 |
+| `ci.sh full` M4 lulus | **Lulus (lanjutan ke-2).** `KARAT_MILESTONE=M4 scripts/ci.sh full` `20261218T182316Z` untuk HEAD `6105dda` (kode akhir `0862187`): `total ok 3100s`. Dua run sebelumnya untuk `811124a` GAGAL: `20261218T160317Z` (`total GAGAL 2869s`) hanya oleh P1 sisi oracle 47/50 dan `20261218T165509Z` (`total GAGAL 2960s`) oleh P1 oracle 46/50 serta satu uji Rust harness yang berlomba dengan cache `INNODB_TRX` (diperbaiki `89a67b8`). Penyebab P1 oracle: worker gunicorn oracle yang dingin (G3-fix-d, `0862187`, bagian 6) |
 | Spec acceptance 1/2/4 lulus di oracle (run berpemulihan) | **Lulus.** Tahap `e2e-oracle` `ci.sh` di jendela `G3-wave3` (oracle dipulihkan sebelum tahap, `requireRestoredRun()` aktif) lulus lima kali berturut-turut di jendela: W5a-W5d, kedua run `full`, dan W9 untuk `89a67b8` (bagian 3), tiap run `acceptance:1 ok oracle 2 test`, `acceptance:2 ok oracle 3 test`, `acceptance:4 ok oracle 3 test`, 0 dilewati (contoh `20261218T155514Z`: p50 17/25/108 ms, maks 17/75/552 ms) |
 | Spec acceptance 1/2/4 lulus di Karat dua proses | **Lulus.** `TARGET=karat` A 19530 + B 19535 + worker, `--repeat-each=3`: 27/27 (di bawah); juga tahap `e2e-karat` run `full` di kedua run `full` (`acceptance:1/2/4 ok karat`, mode laporan M4, `e2e-karat:h9 tegas 0 isu`) |
 | Spec acceptance 1/2/4 di OE bila mode `worker`/`socketio` OE tersedia | **Bukti tahap tetap berlaku, tidak diulang G3**: berkas spec tidak berubah sejak bukti OE tahapnya: `desk-customize.spec.ts` dan `desk-custom-field.spec.ts` OE 2/2 dan 1/1 dua kali (S16, `1dd339d`), `desk-user-role.spec.ts` + `desk-my-settings.spec.ts` OE 9/9 (S18, `2655311`). Acceptance 4 (`desk-timeline*.spec.ts`) **tidak terverifikasi OE**: OE satu origin tanpa nginx, handshake socket.io 404 (handoff-s19 bagian 2); diganti oracle hidup di jendela (5 run) |
@@ -216,15 +221,47 @@ Rincian langkah di tabel "Progres jendela". Ringkasan:
 
 ## 6. `ci.sh full` M4, waktu CI dengan O2b, dan proyeksi M5-D4
 
-**Status: belum lulus.** Dua run `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk `811124a` di jendela `G3-wave3` (`ciopt`
-bawaan O2b), keduanya GAGAL oleh hal yang bukan regresi Karat; run ketiga untuk HEAD kode akhir `89a67b8` tidak muat di
-sisa jendela (±50 menit, batas 4 jam jendela 01.32) dan tidak dijalankan karena penyebab kegagalan P1 oracle belum
-ditemukan (bagian 9 butir 3, G3-fix-d). Baris `target/ci/history.tsv`:
+**Status: lulus (lanjutan ke-2).** Dua run `KARAT_MILESTONE=M4 scripts/ci.sh full` untuk `811124a` di jendela
+`G3-wave3` (`ciopt` bawaan O2b) GAGAL oleh hal yang bukan regresi Karat; agen lanjutan ke-2 menemukan penyebab P1 oracle
+(G3-fix-d, di bawah), memperbaikinya di harness (`0862187`), lalu run ketiga di jendela `G3-wave3b` LULUS. Baris
+`target/ci/history.tsv`:
 
 ```text
 20261218T160317Z	811124a	total	GAGAL	2869s
 20261218T165509Z	811124a	total	GAGAL	2960s
+20261218T182316Z	6105dda	total	ok	3100s
 ```
+
+**Run `20261218T182316Z`** (HEAD `6105dda`; satu-satunya commit sesudah kode akhir `0862187` hanya
+`docs/m5/handoff-wave3.md`): `oracle` ok 8, `rust` ok 367 (termasuk kompilasi uji `karat-difftest` 2 menit 6 dtk
+karena kode G3-fix-d; uji berat ditunda ke `rust-db`; `check-m4-docs` final LULUS) ‖ `e2e-oracle` ok 367 (latar 241;
+acceptance 1/2/4 oracle ok, p50 16/33/119 ms, maks 16/85/643 ms), `audit` ok 3, `difftest` ok 2.721 ‖ `e2e-karat` ok
+(latar 249; acceptance 1/2/4 Karat ok laporan, `e2e-karat:h9 tegas 0 isu`) ‖ `rust-db` ok (latar 145; acceptance 3 ok I0
+pengalihan 9,7 dtk, 12 slot grid 12 dieksekusi 0 digabung, enqueue 16 = SJL 16, percobaan 1). `difftest`: self-check ok
+1.538 dtk (659/659), oracle vs Karat ok 1.156 dtk (0 gagal bergerbang; di atas gerbang 124/127: `between_non_ascii`,
+`review_dnr_sanitize_column_upper`, `replicate_role`, semuanya D-4 501 yang sudah dirute), dbdiff penuh LULUS, P1-P4
+oracle dan Karat ok, roundtrip ok 23 dtk, `d4-log` tegas 7 baris, 5xx 501=7 khusus Karat 0 tiruan 584, MyISAM gate 0,
+`oracle-final` ok 4 dtk.
+
+**G3-fix-d (penyebab P1 oracle, `0862187`)**: di OE `g3` (gunicorn 2 worker x 4 thread seperti oracle hidup) P1 dengan
+satu insert pemanasan 46/50 pada OE segar dan 46/50 sesudah `bench execute frappe.clear_cache --kwargs
+"{'doctype':'KT Series'}"`, semua 500 1020 `Record has changed since last read in table 'tabSeries'` di
+`frappe/model/naming.py:421 getseries` (rincian dari `exception`/`exc` respons, laporan baru `rincian gagal`). Satu
+insert hanya menghangatkan satu worker; kelas controller per proses (`frappe/model/document.py: get_controller` ->
+`import_controller` -> `frappe.db.get_value("DocType", …)`) dikosongkan di semua worker oleh `clear_cache(doctype=…)`
+(`frappe/cache_manager.py: clear_doctype_cache` -> `ClientCache.erase_persistent_caches`, pesan
+`clear_persistent_cache`), mis. oleh skenario M5 `write/perm_manager/*` (Custom DocPerm KT Series) yang berjalan di
+kelompok di atas gerbang sebelum P1. Request di worker dingin membuka read view sebelum `getseries … FOR UPDATE`;
+paling banyak 4 (jumlah thread) gagal, cocok dengan 3 dan 4 kegagalan dua run G3. Kenapa 39 run sebelumnya lulus
+tidak dibuktikan (bergantung pada worker mana yang kebetulan melayani request KT Series sesudah pembersihan terakhir).
+Perbaikan: P1 menambah ronde pemanasan serentak (16 insert dilepas bersamaan, minimal 2, maksimal 6 ronde, berhenti
+di ronde semuanya 2xx; tidak dinilai). n = 50, gerbang N/N 2xx, dan invarian tidak berubah; P2-P4 tetap satu insert
+pemanasan. Bukti: OE lima siklus `clear_cache` lalu P1 50/50 (ronde 1 12-15/16, ronde 2 16/16); run `full`
+`20261218T182316Z` P1 oracle 50/50 dengan ronde 1 12/16 (tanpa ronde serentak run ini akan gagal seperti dua run
+sebelumnya). Ini perbaikan harness, bukan pelonggaran: tujuan "keadaan tunak, oracle bercache hangat" sudah tertulis
+di `docs/difftest.md` sejak Gerbang 2 dan kini juga berlaku per worker; ORCH/review G3 diminta menilai.
+
+Dua run gagal `811124a` (untuk catatan):
 
 | Tahap / bagian | `20261218T160317Z` | `20261218T165509Z` |
 | --- | --- | --- |
@@ -248,9 +285,11 @@ ditemukan (bagian 9 butir 3, G3-fix-d). Baris `target/ci/history.tsv`:
 `sessions.py:update_user_metadata` yang ditelan `savepoint`, di bagian oracle vs Karat). Jadi kegagalan bergantung pada
 keadaan atau beban sesudah suite penuh, bukan perilaku Karat; G3 tidak melonggarkan atau melewati P1.
 
-**`ci-stats.py`** (`python3 -I scripts/report/ci-stats.py --full-only --since 20261218T160000Z`; `--last 1` tidak
-memilih run gagal): 2.869 dan 2.960 dtk, median 2.914, **proyeksi = maks 2.960 dtk (49,3 menit): MELEBIHI anggaran 2.700
-dtk, sisa -260 dtk**, di atas ambang 42 menit M5-D4. Median per tahap/bagian: self-check 1.495,5 dtk, oracle vs Karat
+**`ci-stats.py`** (`python3 -I scripts/report/ci-stats.py --full-only --since 20261218T160000Z`): tiga run 2.869,
+2.960, dan 3.100 dtk, median 2.960, **proyeksi = maks 3.100 dtk (51,7 menit): MELEBIHI anggaran 2.700 dtk, sisa -400
+dtk**, di atas ambang 42 menit M5-D4. Run ketiga memuat kompilasi satu kali 126 dtk di tahap `rust` (perubahan kode
+`karat-difftest`); tanpa itu ±2.975 dtk. Angka median per bagian di bawah dari dua run pertama (run ketiga ada di
+tabel ADR 0009). Median per tahap/bagian: self-check 1.495,5 dtk, oracle vs Karat
 1.149,5, tunggu job (self + ovk) 251,8 per bagian, `rust` ‖ `e2e-oracle` 229,5, `e2e-karat` latar 268,5, `rust-db` latar
 132,5. Direktori terberat self/ovk (median dtk): `desk/realtime` 191,7/102,8, `write/customize` 112,0/69,6,
 `write/delete` 76,8/82,6, `write/timeline` 87,2/58,4, `write/file` 69,0/63,8, `write/user` 85,4/46,2, `write/naming`
@@ -334,9 +373,9 @@ tabel tercetak `... ok` di log itu.
 ## 9. Isu terbuka
 
 1. **Keputusan ORCH/user (bukan wewenang agen gerbang)**:
-   - Syarat lanjut G3 yang belum terpenuhi: `ci.sh full` M4 lulus untuk HEAD kode akhir (bagian 6). ORCH menentukan
-     apakah G3-fix-d (butir 3) dikerjakan sebelum run ulang, atau run ulang `full` untuk `89a67b8` dicoba dulu di
-     jendela baru (±50 menit; dua run G3 gagal di P1 oracle).
+   - Syarat lanjut G3 `ci.sh full` M4 kini terpenuhi (lanjutan ke-2, `20261218T182316Z`). ORCH/review G3 diminta
+     menilai perbaikan harness G3-fix-d (`0862187`, bagian 6): ronde pemanasan serentak P1 sebagai penegasan tujuan
+     "keadaan tunak" yang sudah ada, bukan pelonggaran gerbang.
    - U3 (jadwal ulang S23): proyeksi milestone ±10,4-11,3 H > 9 H (bagian 7); ORCH membawa ke user.
    - O2b/O5/ADR 0009: bagian 6 (agen gerbang tidak memutuskan).
    - Putusan final user sebelum penutupan M5 atas U4 b dan U8 a-d (status acceptance 2/3/5 "lulus menurut tafsir U8 b-d,
@@ -358,13 +397,11 @@ tabel tercetak `... ok` di log itu.
    - **G3-fix-c (kosmetik manifest)**: `crates/karat-desk/Cargo.toml` `fancy-regex.workspace` tidak dipakai lagi
      (peringatan `cargo::unused_dependencies` di setiap `cargo clippy`; pemakaian pindah ke `karat-core` bersama subset
      markdown2/`soup.rs` S19); hapus baris manifest dan sesuaikan `docs/deps.md` bila perlu.
-   - **G3-fix-d (P1 oracle sesudah suite penuh, menghalangi `ci.sh full`)**: bagian 6. Langkah usulan: (1) laporan
-     `karat-difftest parallel` mencatat `exc_type` dan pesan MariaDB tiap 500 oracle (kini hanya hitungan), dan log
-     backend oracle disimpan di direktori run; (2) reproduksi dengan oracle vs Karat `--milestone M4` penuh lalu P1
-     oracle berulang, lalu bisect ekor suite (bagian di atas gerbang, urutan path) bila keadaan yang menentukan; (3)
-     bila terbukti bergantung keadaan sisa skenario, ORCH memutuskan antara memperbaiki skenario yang meninggalkan
-     keadaan atau memulihkan oracle (O1, ±2 dtk) sebelum fase paralel; n = 50 dan invarian P1 tidak diubah. Sampai itu
-     `ci.sh full` M4/M5 berisiko merah di P1 oracle.
+   - **G3-fix-d (P1 oracle sesudah suite penuh)**: **selesai di lanjutan ke-2** (`0862187`, bagian 6): laporan
+     `parallel` mencetak `rincian gagal` (`exception` + tiga frame terdalam `exc`); penyebab = worker gunicorn oracle
+     yang dingin (kelas controller per proses dikosongkan `clear_cache(doctype=…)`), perbaikan = ronde pemanasan serentak
+     P1. Sisa untuk ORCH (tidak dikerjakan): bila ingin bukti lebih kuat, run `full` tambahan berturut-turut di gerbang
+     M5 (K31) akan menunjukkan ronde 1 < 16/16 bila keadaan dingin muncul lagi.
    - **Ketergantungan urutan uji DB** (diperbaiki `811124a`, dicatat untuk pemilik uji baru): uji berat
      `CI_HEAVY_DB_TESTS` berjalan di tahap `rust` (urutan crate: `karat-cli` sebelum `karat-meta`) bila `rust-db` tidak
      ikut run, dan di tahap `rust-db` sesudah `rust` pada `full`; setiap uji yang menulis Single atau tabel bersama di
@@ -418,6 +455,11 @@ tabel tercetak `... ok` di log itu.
 8. **Acceptance 3 berjalan juga di tahap `rust`** bila `rust-db` tidak ikut (mis. `ci.sh rust` untuk commit stempel
    S26b, M5-D23 c); barisnya tetap `acceptance:3` di `history.tsv`.
 
+9. **Uji paralel dan cache per proses oracle** (G3-fix-d, `0862187`): oracle hidup punya dua worker gunicorn; cache yang
+   hidup per proses (kelas controller, `@site_cache`) tidak dihangatkan lewat Redis. Langkah harness yang mengukur
+   "keadaan tunak" oracle harus menghangatkan semua worker (ronde serentak), bukan satu request. Skenario yang
+   menyimpan Custom DocPerm/Property Setter/Customize Form memicu `clear_cache(doctype=…)` di semua worker.
+
 ## 11. Lingkungan dan pembersihan
 
 - **Kenapa VS Code mati (17.39)**: `systemd-oomd` host ini memantau `user@1001.service`
@@ -457,3 +499,12 @@ tabel tercetak `... ok` di log itu.
   scratch dihapus. `df -h /` 11 GB bebas (90% terpakai), `/home` 61 GB bebas; `target/` 19 GB (termasuk `target/ciopt`
   dari run `full`). DB dan berkas yang tersisa milik CI bersama: `karat_citest`, `karat_dev`, `karat_difftest`,
   `karat_pristine`, `var/sites-citest`, `var/sites-difftest`.
+- **Lanjutan ke-2 (19 Des 01.06-±02.40 WIB)**: tidak ada pembunuhan systemd-oomd sejak 17.39 (18 Des) menurut jurnal
+  user; semua perintah berat lewat `heavy.sh` (build/uji `karat-difftest`, `ci.sh full` 3.100 dtk) tanpa exit 137;
+  `MemAvailable` selama `ci.sh full` 6,2-6,6 GB, swap 6,2/24 GB. OE `g3` (19793/19893, DB `karat_m5g30_oe`, slot `oe`
+  token `oe-20261218T181558Z-…`) 01.16-01.22 lalu `down --drop` (DB dan user OE dihapus, slot dilepas, `target/oe/g3`
+  dihapus). Jendela `G3-wave3b` 01.22-02.19 (pid penahan 1726699), ditutup dengan langkah akhir M5-D5 a; token di
+  scratch dihapus. Tidak ada proses Karat/`karat-difftest`/Playwright, container `karat-m5-*`, DB/user `karat_m5*`,
+  `var/sites-karat_m5*`, worktree `target/wt-*`, atau kunci Redis `karat_m5*`/`karat_test_*` yang tersisa; semua slot
+  `res-lock` bebas. Scratch `m5-g3c` (±48 KB: log, pesan commit, skrip kecil; tanpa rahasia dan tanpa biner). `df -h /`
+  11 GB bebas (90%), `/home` 61 GB bebas. Tidak ada perintah yang ditolak izin.

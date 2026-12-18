@@ -35,13 +35,17 @@ Opsi A sudah dikerjakan: O2b (`G2-fix-c` `9d3391c`, profil `ciopt` bawaan `ci.sh
 GAGAL hanya karena uji paralel P1 sisi oracle dan, di run kedua, satu uji Rust; durasi tetap sah,
 `docs/m5/handoff-wave3.md` bagian 6):
 
-| Bagian | `20261218T160317Z` | `20261218T165509Z` | G2 `20261215T130939Z` |
-| --- | --- | --- | --- |
-| total | 2.869 dtk (47,8 menit) | **2.960 dtk (49,3 menit)** | 2.138 dtk |
-| `rust` ‖ `e2e-oracle` | 242 | 217 (rust merah 118) | 196 |
-| self-check | 1.445 (build `ciopt` dingin 752 dtk di latar) | 1.546 (`ciopt` segar, 1 dtk) | 1.045 |
-| oracle vs Karat (`ciopt`) | 1.142 (badan 1.097: `END_PAUSE` 131,8, tunggu job 200,6, reset 81,1, dbdiff penuh 25,4) | 1.157 (badan 1.113) | 857 (`dev`) |
-| paralel, roundtrip, `oracle-final` | ±26 | ±28 | ±26 |
+| Bagian | `20261218T160317Z` | `20261218T165509Z` | `20261218T182316Z` (LULUS) | G2 `20261215T130939Z` |
+| --- | --- | --- | --- | --- |
+| total | 2.869 dtk (47,8 menit) | 2.960 dtk (49,3 menit) | **3.100 dtk (51,7 menit)** | 2.138 dtk |
+| `rust` ‖ `e2e-oracle` | 242 | 217 (rust merah 118) | 367 (termasuk kompilasi uji `karat-difftest` 126 dtk sesudah perubahan kode G3-fix-d) | 196 |
+| self-check | 1.445 (build `ciopt` dingin 752 dtk di latar) | 1.546 (`ciopt` segar, 1 dtk) | 1.538 (`ciopt` segar) | 1.045 |
+| oracle vs Karat (`ciopt`) | 1.142 (badan 1.097: `END_PAUSE` 131,8, tunggu job 200,6, reset 81,1, dbdiff penuh 25,4) | 1.157 (badan 1.113) | 1.156 (`END_PAUSE` 131,8, tunggu job 203,5, reset 80,9, dbdiff penuh 24,9) | 857 (`dev`) |
+| paralel, roundtrip, `oracle-final` | ±26 | ±28 | ±27 (P1 dengan ronde pemanasan serentak, G3-fix-d) | ±26 |
+
+Run ketiga (`20261218T182316Z`, HEAD `6105dda`, kode akhir `0862187`, lanjutan ke-2 G3) LULUS. `ci-stats.py --full-only
+--since 20261218T160000Z`: median 2.960, maks 3.100 dtk; tanpa kompilasi satu kali 126 dtk di tahap `rust` run itu
+±2.975 dtk. Proyeksi di bawah tidak berubah arah (tetap > 45 menit).
 
 - **O2b resmi**: oracle vs Karat penuh profil `dev` di jendela G3 (W4, kode Karat sama, tanpa dbdiff penuh) badan 1.162
   dtk vs `ciopt` badan 1.071-1.088 dtk tanpa dbdiff penuh: **-74..-90 dtk (-6..-8%)**, di rentang proyeksi `ci.md` 7.1
