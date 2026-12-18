@@ -9,6 +9,7 @@
 pub mod backup;
 pub mod dev;
 pub mod mariadb;
+pub mod restore;
 pub mod schedule;
 pub mod scheduler_cmd;
 pub mod serve;
@@ -73,6 +74,10 @@ pub enum Command {
     DisableScheduler,
     /// Backup database site, config, dan berkas (`bench backup`).
     Backup(backup::BackupArgs),
+    /// Pulihkan database site dari berkas SQL (`bench restore`).
+    Restore(restore::RestoreArgs),
+    /// Pulihkan backup partial ke site yang ada (`bench partial-restore`).
+    PartialRestore(restore::PartialRestoreArgs),
 }
 
 /// Galat CLI bertipe. Galat pemakaian (`SiteNotSpecifiedError`, `IncorrectSitePath`, `CommandFailedError` yang
@@ -210,6 +215,8 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::EnableScheduler => scheduler_cmd::toggle_all(&cli.global, true).await,
         Command::DisableScheduler => scheduler_cmd::toggle_all(&cli.global, false).await,
         Command::Backup(args) => backup::backup(&cli.global, args).await,
+        Command::Restore(args) => restore::restore(&cli.global, args).await,
+        Command::PartialRestore(args) => restore::partial_restore(&cli.global, args).await,
     }
 }
 
