@@ -93,6 +93,7 @@ S17	scenarios/write/user/disable_user.yaml	reset
 S17	scenarios/write/user/user_type_change.yaml	reset
 S17	scenarios/write/user/username_collision.yaml	reset
 S17	scenarios/write/user/errors.yaml	reset
+S17	scenarios/write/user/savedocs_onload.yaml	reset; savedocs User memuat __onload.all_modules (K-M5-8, permintaan 2 handoff-s17); ditambah S17 dengan izin orchestrator
 S17	scenarios/write/role/insert_and_disable.yaml	reset
 S17	scenarios/write/role/desk_access_change.yaml	reset
 S17	scenarios/write/role/replicate_role.yaml	reset
