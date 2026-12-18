@@ -263,6 +263,12 @@ async fn reset_kills_idle_transaction_holding_locks() {
         "START TRANSACTION; UPDATE `tabQuiet` SET name = 'q-terkunci' WHERE name = 'q';",
     )
     .await;
+    // `information_schema.INNODB_TRX` dibaca dari cache InnoDB yang tidak diperbarui bila pembacaan sebelumnya baru
+    // ±100 ms lalu (terukur G3 di MariaDB 11.8 oracle: transaksi berumur 48-79 ms belum terlihat, 200 ms terlihat).
+    // Uji lain di berkas ini memanggil `reset_db` -> `kill_idle_trx` serentak, jadi cache bisa diisi tepat sebelum
+    // transaksi di atas dimulai dan `kill_idle_trx` tidak melihatnya (run `ci.sh full` G3 20261218T165509Z: DELETE
+    // menunggu 1205). Transaksi bocor yang sungguhan berumur paling tidak satu langkah skenario.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let t0 = std::time::Instant::now();
     let st = reset_db(&mut conn, &target, &p).await.unwrap();
     assert_eq!(st.tables, ["tabQuiet"], "{st:?}");
