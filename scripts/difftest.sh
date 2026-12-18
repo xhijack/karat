@@ -9,6 +9,8 @@
 #   scripts/difftest.sh --self-check [ARG...]  oracle vs oracle: bukti skenario dan normalisasi lulus
 #                                              terhadap oracle dan deterministik (tanpa pemulihan)
 #   scripts/difftest.sh --check                validasi skema skenario saja
+#   scripts/difftest.sh --ciopt-build          O2b: bangun binary Karat profil ciopt lalu tulis stamp (rev HEAD,
+#                                              sha256 binary, detik build); dipanggil scripts/ci.sh di latar
 #   scripts/difftest.sh --self-check --self-check-target karat [ARG...]
 #                                              Karat vs Karat (uji harness tanpa oracle, mis. isolation: reset
 #                                              dengan DIFFTEST_RESTORE=karat)
@@ -18,7 +20,15 @@
 #   DIFFTEST_RESTORE       all: pulihkan DB oracle dan DB Karat (default oracle vs Karat), karat: hanya DB
 #                          Karat, 0: tidak ada (default self-check). Tanpa pemulihan oracle, db_check dan
 #                          list tanpa filter berbeda karena oracle hidup berisi data lain.
-#   KARAT_NO_BUILD=1       pakai target/debug/karat yang ada (lihat scripts/harness.sh)
+#   KARAT_NO_BUILD=1       pakai target/debug/karat yang ada (lihat scripts/harness.sh); dengan KARAT_CI_PROFILE=ciopt
+#                          binary ciopt yang ada dipakai hanya bila segar menurut stamp (ciopt_stale_reason)
+#   KARAT_CI_PROFILE       O2b (M5-D4, docs/m5/ci.md 7.3; G2-fix-c): profil Cargo binary `karat` sisi Karat. `dev`
+#                          (bawaan): target/debug/karat. `ciopt`: ${CARGO_TARGET_DIR:-target}/ciopt/karat ([profile.ciopt]
+#                          Cargo.toml: opt-level 2, debug-assertions dan overflow-checks tetap aktif), dibangun lewat
+#                          `scripts/difftest.sh --ciopt-build` (scripts/ci.sh full menjalankannya di latar selama
+#                          self-check). Binary basi ditolak exit 2: stamp karat.stamp tidak ada, rev stamp bukan HEAD,
+#                          isi binary beda dengan stamp, atau berkas dep-info karat.d / manifest Cargo lebih baru dari stamp
+#   KARAT_CIOPT_JOBS       jumlah job cargo `--ciopt-build` (bawaan CARGO_BUILD_JOBS, lalu 2; dijalankan nice -n 19)
 #   DIFFTEST_PORT          port Karat (default 8022)
 #   DIFFTEST_DB            DB Karat (default karat_difftest)
 #   DIFFTEST_SITES_DIR     direktori sites Karat (default var/sites-difftest)
@@ -96,7 +106,7 @@ start_karat_appending() {
     [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
     exec env KARAT_BIND="$bind" KARAT_SITES="$sites" \
       KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
-      target/debug/karat serve
+      "$KARAT_BIN" serve
   ) >>"$log" 2>&1 &
   KARAT_PID=$!
   echo "karat serve pid $KARAT_PID bind $bind sites $sites (log $log)"
@@ -108,7 +118,7 @@ start_worker() {
   (
     [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
     exec env KARAT_SITES="$sites" KARAT_APPS="${KARAT_APPS:-var/apps}" ALLOW_KARAT_DEV=1 \
-      target/debug/karat worker
+      "$KARAT_BIN" worker
   ) >>"$log" 2>&1 &
   WORKER_PID=$!
   echo "karat worker pid $WORKER_PID sites $sites (log $log)"
@@ -119,6 +129,81 @@ stop_worker() {
   wait "$WORKER_PID" 2>/dev/null || true
   WORKER_PID=
 }
+
+# --- O2b: binary Karat profil ciopt (M5-D4, K-M5-38/K-M5-40, docs/m5/ci.md 7.3; G2-fix-c) -------------------------
+# Stamp ${CARGO_TARGET_DIR:-target}/ciopt/karat.stamp ditulis sesudah build ciopt berhasil: `rev=<HEAD saat build
+# mulai>`, `sha256=<isi binary>`, `secs=<detik build>`. Pemakai binary (KARAT_NO_BUILD=1) menolak binary yang tidak
+# terbukti dibangun dari tree sekarang.
+ciopt_dir() { printf '%s/ciopt\n' "${CARGO_TARGET_DIR:-target}"; }
+# ciopt_stale_reason DIR REV [ROOT]: kosong (status 0) bila DIR/karat segar untuk rev REV, selain itu satu baris alasan
+# (status 1). Segar = binary dan stamp ada, rev stamp = REV, sha256 binary = stamp, dan tidak ada berkas dep-info Cargo
+# (DIR/karat.d baris pertama, sumber crate yang benar-benar dikompilasi) maupun manifest ROOT/Cargo.toml, Cargo.lock,
+# crates/*/Cargo.toml yang lebih baru dari stamp atau hilang. Diuji scripts/ci-parallel-test.sh kasus 10.
+ciopt_stale_reason() {
+  local dir="$1" rev="$2" root="${3:-.}" stamp srev ssha f deps=()
+  stamp="$dir/karat.stamp"
+  if [ ! -x "$dir/karat" ]; then echo "binary $dir/karat tidak ada"; return 1; fi
+  if [ ! -f "$stamp" ]; then echo "stamp $stamp tidak ada (bangun lewat scripts/difftest.sh --ciopt-build)"; return 1; fi
+  srev="$(sed -n 's/^rev=//p' "$stamp")"
+  if [ -z "$rev" ] || [ "$srev" != "$rev" ]; then echo "stamp untuk rev ${srev:-?}, tree sekarang ${rev:-?}"; return 1; fi
+  ssha="$(sed -n 's/^sha256=//p' "$stamp")"
+  if [ "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" != "$ssha" ]; then
+    echo "isi binary $dir/karat berubah sesudah stamp"
+    return 1
+  fi
+  if [ ! -f "$dir/karat.d" ]; then echo "dep-info $dir/karat.d tidak ada"; return 1; fi
+  read -r -a deps < <(head -n 1 "$dir/karat.d" | sed 's/^[^:]*: *//')
+  deps+=("$root/Cargo.toml" "$root/Cargo.lock")
+  for f in "$root"/crates/*/Cargo.toml; do [ -e "$f" ] && deps+=("$f"); done
+  for f in "${deps[@]}"; do
+    if [ ! -e "$f" ]; then echo "berkas sumber $f hilang sesudah build"; return 1; fi
+    if [ "$f" -nt "$stamp" ]; then echo "berkas sumber $f lebih baru dari stamp"; return 1; fi
+  done
+  return 0
+}
+# ciopt_build: `cargo build --profile ciopt -p karat-cli` (nice -n 19, KARAT_CIOPT_JOBS) lalu stamp. Rev dicatat
+# sebelum build supaya HEAD yang berganti selama build membuat stamp basi, bukan sebaliknya.
+ciopt_build() {
+  local dir rev t0 secs
+  dir="$(ciopt_dir)"
+  rev="$(git rev-parse HEAD)"
+  t0=$SECONDS
+  rm -f "$dir/karat.stamp"
+  nice -n 19 cargo build -q --profile ciopt -j "${KARAT_CIOPT_JOBS:-${CARGO_BUILD_JOBS:-2}}" -p karat-cli || return 1
+  secs=$((SECONDS - t0))
+  printf 'rev=%s\nsha256=%s\nsecs=%s\n' "$rev" "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" "$secs" >"$dir/karat.stamp.tmp"
+  mv "$dir/karat.stamp.tmp" "$dir/karat.stamp"
+  echo "ciopt: $dir/karat dibangun untuk $rev dalam ${secs}s"
+}
+# resolve_karat_bin: KARAT_BIN untuk serve dan worker run ini menurut KARAT_CI_PROFILE. dev: target/debug/karat
+# (dibangun build_karat seperti sebelumnya). ciopt: dibangun di sini kecuali KARAT_NO_BUILD=1, lalu wajib segar.
+KARAT_BIN=target/debug/karat
+resolve_karat_bin() {
+  local prof="${KARAT_CI_PROFILE:-dev}" dir why
+  case "$prof" in
+    dev) KARAT_BIN=target/debug/karat ;;
+    ciopt)
+      dir="$(ciopt_dir)"
+      if [ "${KARAT_NO_BUILD:-0}" != 1 ]; then
+        ciopt_build || { echo "difftest: build profil ciopt gagal" >&2; return 2; }
+      fi
+      if ! why="$(ciopt_stale_reason "$dir" "$(git rev-parse HEAD)")"; then
+        echo "difftest: binary ciopt basi ditolak (O2b): $why" >&2
+        return 2
+      fi
+      KARAT_BIN="$dir/karat"
+      ;;
+    *)
+      echo "KARAT_CI_PROFILE tidak dikenal: '$prof' (dev, ciopt)" >&2
+      return 2
+      ;;
+  esac
+  echo "difftest: binary Karat $KARAT_BIN (profil $prof)"
+}
+if [ "${1:-}" = --ciopt-build ]; then
+  ciopt_build
+  exit
+fi
 
 mode=karat
 self_target=oracle
@@ -147,6 +232,10 @@ bin="${DIFFTEST_BIN:-target/debug/karat-difftest}"
 # (KARAT_ORACLE_WINDOW); read/ dan www/ boleh. karat-difftest menilai pilihan yang sama dengan run sebenarnya
 # (`--fence-check`: tanpa kunci, tanpa request); OE (DIFFTEST_ORACLE_KIND=oe) dan Karat vs Karat tidak terkena.
 "$bin" --fence-check "$@" || exit 2
+# O2b: binary Karat dipilih (dan binary ciopt basi ditolak) sebelum kunci, pemulihan, dan Karat.
+if [ "$need_karat" = 1 ]; then
+  resolve_karat_bin || exit 2
+fi
 
 oe=0
 [ "${DIFFTEST_ORACLE_KIND:-live}" = oe ] && oe=1
@@ -252,7 +341,7 @@ if port_in_use "$port"; then
   echo "port $port sudah dipakai proses lain; hentikan dulu (difftest tidak boleh memakai server lain)" >&2
   exit 2
 fi
-build_karat
+[ "${KARAT_CI_PROFILE:-dev}" = ciopt ] || build_karat
 # K18: pool DB Karat = jumlah request serentak oracle, kecuali di-set pemanggil (OE: instans pribadi 4, M5-D6).
 if [ "$oe" = 1 ]; then
   KARAT_DB_MAX_CONNECTIONS="${KARAT_DB_MAX_CONNECTIONS:-4}"

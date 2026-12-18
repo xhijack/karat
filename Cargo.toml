@@ -158,3 +158,16 @@ opt-level = 3
 
 [profile.dev.package.karat-auth]
 opt-level = 2
+
+# O2b (M5-D4, K-M5-38, K-M5-40; docs/m5/ci.md 7.3, handoff-wave2 bagian 6): binary Karat untuk oracle vs Karat di
+# `ci.sh full` (KARAT_CI_PROFILE=ciopt), dibangun di latar selama self-check oleh `scripts/difftest.sh --ciopt-build`.
+# Turunan dev (override paket dev ikut terwaris): hanya opt-level yang naik; debug-assertions dan overflow-checks tetap
+# aktif seperti binary uji, jadi perilaku panik dan cek overflow sama. Nama bukan `ci`/`difftest` karena keluaran
+# profil di target/<nama>/ bertabrakan dengan log target/ci/ dan target/difftest/. Tanpa incremental (build sekali per
+# run, artefak incremental hanya memakan disk).
+[profile.ciopt]
+inherits = "dev"
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+incremental = false

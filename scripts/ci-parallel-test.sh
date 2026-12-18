@@ -29,6 +29,12 @@
 #     sides_history mencatat mode sisi O4 dari ringkasan; heavy_test_plan, rust_cargo_test, dan stage_rust-db dengan
 #     `cargo` tiruan (uji berat ditunda hanya bila rust-db ikut run, tanpa uji yang terlewat; rencana yang tidak setara
 #     ditolak).
+# 10. M5 tahap G2-fix-c (O2b, M5-D4, K-M5-38/K-M5-40): ci_profile_init (bawaan ciopt untuk `full`, dev selain itu,
+#     nilai lain ditolak, KARAT_CI_PROFILE dihapus dari env); ciopt_stale_reason dari scripts/difftest.sh menolak
+#     binary basi (stamp hilang, rev lain, isi binary berubah, sumber atau manifest lebih baru dari stamp, dep-info atau
+#     sumber hilang) dan menerima binary segar; stage_difftest (dengan difftest.sh tiruan) membangun ciopt serentak
+#     dengan self-check, menjalankan oracle vs Karat dengan KARAT_CI_PROFILE=ciopt sesudah build selesai, mencatat
+#     `difftest:profil`, gagal bila build gagal, dan tanpa build untuk profil dev.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -590,6 +596,162 @@ check "7e tanpa d4_mode, tanpa log Karat, M3: dicatat mati" "$(dh M3 "$sum" "$lo
 check "7f gerbang ringkasan bukan M4" "$(dh M5 "$sum" "$log_on" | cut -d' ' -f1)" 1
 check "7g ringkasan hilang M4" "$(dh M4 "$tmp/7-tidak-ada.tsv" "$log_on")" "1 difftest:ringkasan:tidak ada|"
 check "7g ringkasan hilang M3" "$(dh M3 "$tmp/7-tidak-ada.tsv" "$log_on")" "0 difftest:ringkasan:tidak ada|"
+
+# --- 10. M5 G2-fix-c: O2b profil ciopt ------------------------------------------------------------------------------
+pfn="$(sed -n '/^ci_profile_init() {/,/^}/p' scripts/ci.sh)"
+grep -q '^ci_profile_init() {' <<<"$pfn" || { echo "ci_profile_init tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+# prof ENV ARGS: "<status> <CI_PROFILE> <KARAT_CI_PROFILE sesudahnya>" (ENV `-` = tidak di-set).
+prof() {
+  (
+    eval "$pfn"
+    if [ "$1" = - ]; then unset KARAT_CI_PROFILE; else export KARAT_CI_PROFILE="$1"; fi
+    st=0
+    ci_profile_init "$2" 2>/dev/null || st=$?
+    echo "$st ${CI_PROFILE:-} ${KARAT_CI_PROFILE-terhapus}"
+  )
+}
+check "10a full bawaan ciopt" "$(prof - full)" "0 ciopt terhapus"
+check "10a tahap cepat bawaan dev" "$(prof - 'rust audit')" "0 dev terhapus"
+check "10a difftest saja bawaan dev" "$(prof - difftest)" "0 dev terhapus"
+check "10a env dev menang atas full" "$(prof dev full)" "0 dev terhapus"
+check "10a env ciopt untuk difftest" "$(prof ciopt difftest)" "0 ciopt terhapus"
+check "10a nilai lain ditolak" "$(prof release full | cut -d' ' -f1)" 2
+sfn="$(sed -n '/^ciopt_stale_reason() {/,/^}/p' scripts/difftest.sh)"
+grep -q '^ciopt_stale_reason() {' <<<"$sfn" || { echo "ciopt_stale_reason tidak ditemukan di scripts/difftest.sh" >&2; exit 1; }
+# stale DIR REV ROOT: "<status>:<alasan>".
+stale() {
+  (
+    eval "$sfn"
+    r=0
+    why="$(ciopt_stale_reason "$1" "$2" "$3")" || r=$?
+    echo "$r:$why"
+  )
+}
+# fx_ciopt ROOT: tree tiruan (manifest, dua sumber crate) dan target ROOT/t/ciopt berisi binary, dep-info, dan stamp
+# segar untuk rev R1. Waktu berkas diatur eksplisit (sumber lebih tua dari stamp).
+fx_ciopt() {
+  local root="$1" dir="$1/t/ciopt"
+  rm -rf "$root"
+  mkdir -p "$root/crates/a/src" "$root/crates/b/src" "$dir"
+  echo '[workspace]' >"$root/Cargo.toml"
+  echo '# lock' >"$root/Cargo.lock"
+  echo '[package]' >"$root/crates/a/Cargo.toml"
+  echo '[package]' >"$root/crates/b/Cargo.toml"
+  echo 'fn main() {}' >"$root/crates/a/src/main.rs"
+  echo 'pub fn f() {}' >"$root/crates/b/src/lib.rs"
+  printf '#!/bin/sh\necho karat\n' >"$dir/karat"
+  chmod +x "$dir/karat"
+  printf '%s: %s %s\n' "$dir/karat" "$root/crates/a/src/main.rs" "$root/crates/b/src/lib.rs" >"$dir/karat.d"
+  printf 'rev=R1\nsha256=%s\nsecs=5\n' "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" >"$dir/karat.stamp"
+  touch -d '2026-12-01 10:00' "$root/Cargo.toml" "$root/Cargo.lock" "$root"/crates/*/Cargo.toml \
+    "$root/crates/a/src/main.rs" "$root/crates/b/src/lib.rs" "$dir/karat" "$dir/karat.d"
+  touch -d '2026-12-01 10:05' "$dir/karat.stamp"
+}
+r10="$tmp/10b"
+fx_ciopt "$r10"
+check "10b binary segar diterima" "$(stale "$r10/t/ciopt" R1 "$r10")" "0:"
+check "10b rev lain ditolak" "$(stale "$r10/t/ciopt" R2 "$r10")" "1:stamp untuk rev R1, tree sekarang R2"
+check "10b rev kosong ditolak" "$(stale "$r10/t/ciopt" '' "$r10" | cut -d: -f1)" 1
+touch -d '2026-12-01 10:06' "$r10/crates/b/src/lib.rs"
+check "10b sumber lebih baru dari stamp ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:berkas sumber $r10/crates/b/src/lib.rs lebih baru dari stamp"
+fx_ciopt "$r10"
+touch -d '2026-12-01 10:06' "$r10/Cargo.lock"
+check "10b Cargo.lock lebih baru ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:berkas sumber $r10/Cargo.lock lebih baru dari stamp"
+fx_ciopt "$r10"
+touch -d '2026-12-01 10:06' "$r10/crates/a/Cargo.toml"
+check "10b Cargo.toml crate lebih baru ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:berkas sumber $r10/crates/a/Cargo.toml lebih baru dari stamp"
+fx_ciopt "$r10"
+rm "$r10/crates/b/src/lib.rs"
+check "10b sumber hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:berkas sumber $r10/crates/b/src/lib.rs hilang sesudah build"
+fx_ciopt "$r10"
+printf '#!/bin/sh\necho lama\n' >"$r10/t/ciopt/karat"
+touch -d '2026-12-01 09:00' "$r10/t/ciopt/karat"
+check "10b binary lama (isi beda, mtime lebih tua) ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:isi binary $r10/t/ciopt/karat berubah sesudah stamp"
+fx_ciopt "$r10"
+rm "$r10/t/ciopt/karat.stamp"
+check "10b stamp hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10" | cut -d' ' -f1-3)" "1:stamp $r10/t/ciopt/karat.stamp tidak"
+fx_ciopt "$r10"
+rm "$r10/t/ciopt/karat.d"
+check "10b dep-info hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" "1:dep-info $r10/t/ciopt/karat.d tidak ada"
+fx_ciopt "$r10"
+rm "$r10/t/ciopt/karat"
+check "10b binary hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" "1:binary $r10/t/ciopt/karat tidak ada"
+# stage_difftest dengan difftest.sh tiruan: urutan build latar, self-check, dan oracle vs Karat.
+dfn="$(sed -n '/^history_line() {/p; /^ciopt_history() {/,/^}/p; /^stage_difftest() {/,/^}/p' scripts/ci.sh)"
+for f in history_line ciopt_history stage_difftest; do
+  grep -q "^$f() {" <<<"$dfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+# sd DIR PROFIL: jalankan stage_difftest di DIR; cetak status. Log tiruan di DIR/fake.log, history di DIR/target/ci.
+sd() {
+  local dir="$1"
+  rm -rf "$dir"
+  mkdir -p "$dir/scripts" "$dir/target/ci"
+  cat >"$dir/scripts/difftest.sh" <<'FAKE'
+#!/usr/bin/env bash
+now() { date +%s.%N; }
+case "${1:-}" in
+  --ciopt-build)
+    echo "build-mulai $(now)" >>"$FAKE_LOG"
+    sleep "${FAKE_BUILD_SLEEP:-1}"
+    echo "build-selesai $(now)" >>"$FAKE_LOG"
+    [ "${FAKE_BUILD_RC:-0}" = 0 ] || exit "$FAKE_BUILD_RC"
+    echo "ciopt: t/ciopt/karat dibangun untuk R dalam 7s"
+    ;;
+  --self-check)
+    echo "self-mulai $(now) profil=${KARAT_CI_PROFILE:-}" >>"$FAKE_LOG"
+    sleep "${FAKE_SELF_SLEEP:-1}"
+    echo "self-selesai $(now)" >>"$FAKE_LOG"
+    ;;
+  *) echo "ovk-mulai $(now) profil=${KARAT_CI_PROFILE:-} nobuild=${KARAT_NO_BUILD:-}" >>"$FAKE_LOG" ;;
+esac
+FAKE
+  printf '#!/bin/sh\nexit 0\n' >"$dir/scripts/roundtrip.sh"
+  chmod +x "$dir/scripts/difftest.sh" "$dir/scripts/roundtrip.sh"
+  (
+    cd "$dir"
+    eval "$dfn"
+    stamp=T rev=R logdir="$dir/target/ci" MILESTONE=M5 PROPERTY_SELF_CASES=1 PROPERTY_CASES=1 CI_PROFILE="$2"
+    export FAKE_LOG="$dir/fake.log" KARAT_NO_BUILD=1
+    : >target/ci/history.tsv
+    ensure_karat_redis() { :; }
+    milestone_num() { echo 5; }
+    timing_history() { :; }
+    jobs_history() { :; }
+    sides_history() { :; }
+    roundtrip_base_history() { :; }
+    difftest_history() { :; }
+    finalize_oracle() { :; }
+    st=0
+    ( set -euo pipefail; stage_difftest ) >"$dir/stage.log" 2>&1 || st=$?
+    echo "$st"
+  )
+}
+ts() { awk -v k="$2" '$1 == k { print $2 }' "$1/fake.log"; }
+lt() { awk -v a="$1" -v b="$2" 'BEGIN { print (a < b) ? 1 : 0 }'; }
+d="$tmp/10c"
+check "10c ciopt: status" "$(FAKE_BUILD_SLEEP=2 FAKE_SELF_SLEEP=1 sd "$d" ciopt)" 0
+check "10c build mulai sebelum self-check selesai (serentak)" "$(lt "$(ts "$d" build-mulai)" "$(ts "$d" self-selesai)")" 1
+check "10c oracle vs Karat sesudah build selesai" "$(lt "$(ts "$d" build-selesai)" "$(ts "$d" ovk-mulai)")" 1
+check "10c self-check tanpa KARAT_CI_PROFILE" "$(grep -c '^self-mulai .* profil=$' "$d/fake.log")" 1
+check "10c oracle vs Karat profil ciopt, KARAT_NO_BUILD=1" "$(grep -c '^ovk-mulai .* profil=ciopt nobuild=1$' "$d/fake.log")" 1
+check "10c baris difftest:profil" "$(cut -f3,4,5 "$d/target/ci/history.tsv" | grep '^difftest:profil' | sed 's/tunggu [0-9]*s/tunggu Ns/')" \
+  "difftest:profil	ciopt ok tunggu Ns	7s"
+check "10c tunggu >= 1 dtk (build lebih lama dari self-check)" \
+  "$(cut -f3,4 "$d/target/ci/history.tsv" | sed -n 's/^difftest:profil	ciopt ok tunggu \([0-9]*\)s$/\1/p' | awk '{ print ($1 >= 1) ? 1 : 0 }')" 1
+d="$tmp/10d"
+check "10d build gagal: tahap gagal" "$(FAKE_BUILD_RC=3 FAKE_BUILD_SLEEP=0 FAKE_SELF_SLEEP=0 sd "$d" ciopt)" 1
+check "10d baris difftest:profil GAGAL" "$(cut -f3,4,5 "$d/target/ci/history.tsv" | grep '^difftest:profil' | sed 's/tunggu [0-9]*s/tunggu Ns/')" \
+  "difftest:profil	ciopt GAGAL tunggu Ns	-"
+d="$tmp/10e"
+check "10e dev: status" "$(FAKE_SELF_SLEEP=0 sd "$d" dev)" 0
+check "10e dev: tanpa build" "$(grep -c '^build-' "$d/fake.log" || true)" 0
+check "10e dev: oracle vs Karat profil dev" "$(grep -c '^ovk-mulai .* profil=dev nobuild=1$' "$d/fake.log")" 1
+check "10e dev: baris difftest:profil" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^difftest:profil')" "difftest:profil	dev"
 
 echo "ci-parallel-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

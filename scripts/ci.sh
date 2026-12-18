@@ -88,6 +88,14 @@
 #   dicatat `difftest:roundtrip-base` (check_roundtrip_base).
 # - Tahap rust menjalankan self-test pagar target E2E e2e/scripts/target-kind-selftest.ts (K-M5-20).
 #
+# M5 tahap G2-fix-c (M5-D4 O2b, K-M5-38, K-M5-40; docs/m5/ci.md 7.3, handoff-wave2 bagian 6):
+# - O2b: bagian oracle vs Karat tahap difftest memakai binary Karat profil Cargo `ciopt` (KARAT_CI_PROFILE, bawaan
+#   `ciopt` untuk `full`, `dev` untuk lainnya; ci_profile_init). Binary dibangun di latar selama self-check
+#   (`scripts/difftest.sh --ciopt-build`, nice -n 19, log $logdir/ciopt-build.log) dan dicek segar oleh difftest.sh
+#   (stamp rev/sha256/dep-info; binary basi ditolak). Gagal build = gagal tahap. Baris `difftest:profil <profil> ...`
+#   mencatat lama build dan tunggu sesudah self-check (ciopt_history). e2e-karat tetap target/debug/karat (latar,
+#   mulai bersamaan dengan self-check sebelum build ciopt selesai, tidak di jalur kritis).
+#
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
 # var/sites) untuk smoke `karat serve`.
@@ -136,6 +144,21 @@ apply_milestone_env() {
   return 0
 }
 apply_milestone_env || exit 2
+# ci_profile_init ARGS: CI_PROFILE (O2b, G2-fix-c) dari KARAT_CI_PROFILE (`dev` atau `ciopt`), bawaan `ciopt` bila ARGS
+# = `full` dan `dev` selain itu. KARAT_CI_PROFILE dihapus dari env supaya hanya bagian oracle vs Karat stage_difftest
+# yang menerimanya (self-check, e2e-karat, dan tahap lain tetap seperti sebelumnya). Status 2 bila nilai tidak dikenal.
+# Diuji scripts/ci-parallel-test.sh kasus 10.
+ci_profile_init() {
+  CI_PROFILE="${KARAT_CI_PROFILE:-}"
+  unset KARAT_CI_PROFILE
+  if [ -z "$CI_PROFILE" ]; then
+    if [ "$1" = full ]; then CI_PROFILE=ciopt; else CI_PROFILE=dev; fi
+  fi
+  case "$CI_PROFILE" in dev | ciopt) return 0 ;; esac
+  echo "ci: KARAT_CI_PROFILE='$CI_PROFILE' tidak dikenal (dev, ciopt)" >&2
+  return 2
+}
+ci_profile_init "$*" || exit 2
 # check_roundtrip_base (G1B-5 review G1, K-M5-23; S3b): ROUNDTRIP_SCHEMA_BASE (scripts/roundtrip.sh: DB pembanding skema
 # `bench migrate`) tidak diteruskan diam-diam ke tahap difftest. Bawaan tanpa env = DB site oracle sesudah suite yang
 # sama (H-C5, keputusan G1 docs/m5/handoff-wave1.md bagian 6); `pristine` meloloskan DDL oracle yang tidak dibuat Karat
@@ -554,9 +577,28 @@ sides_history() {
   history_line difftest:sisi \
     "$mode $(summary_get "$sum" concurrent_steps) langkah serentak${DIFFTEST_SERIAL_SIDES:+ (DIFFTEST_SERIAL_SIDES=$DIFFTEST_SERIAL_SIDES)}"
 }
+# ciopt_history RC TUNGGU [LOG]: baris `difftest:profil` (O2b, G2-fix-c). ciopt: `ciopt <ok|GAGAL> tunggu <n>s` dengan
+# durasi = detik build dari baris `ciopt: ... dalam <n>s` log build (`-` bila gagal); tunggu = detik sesudah self-check
+# selesai sampai build selesai (biaya jalur kritis). dev: `dev` saja. Diuji scripts/ci-parallel-test.sh kasus 10.
+ciopt_history() {
+  local rc="$1" waited="$2" log="${3:-}" secs
+  if [ "$CI_PROFILE" != ciopt ]; then
+    history_line difftest:profil dev
+    return 0
+  fi
+  secs="$(sed -n 's/^ciopt: .* dalam \([0-9][0-9]*\)s$/\1/p' "$log" 2>/dev/null | tail -n 1)"
+  history_line difftest:profil "ciopt $([ "$rc" = 0 ] && echo ok || echo GAGAL) tunggu ${waited}s" "${secs:+${secs}s}"
+}
 stage_difftest() {
-  local rc=0 t0 sum="$logdir/difftest-summary.tsv" res
+  local rc=0 t0 sum="$logdir/difftest-summary.tsv" res prof_pid= prof_rc=0 wait_t0
   ensure_karat_redis
+  # O2b (G2-fix-c): binary ciopt dibangun di latar selama self-check (self-check tidak memakai Karat); process group
+  # tahap ini ikut menghentikannya bila ci.sh keluar (kill_groups).
+  if [ "$CI_PROFILE" = ciopt ]; then
+    scripts/difftest.sh --ciopt-build >"$logdir/ciopt-build.log" 2>&1 &
+    prof_pid=$!
+    echo "difftest: build profil ciopt di latar (pid $prof_pid, log $logdir/ciopt-build.log)"
+  fi
   t0=$SECONDS
   DIFFTEST_RESTORE=all DIFFTEST_SUMMARY_OUT="$logdir/difftest-self-summary.tsv" \
     DIFFTEST_TIMING_OUT="$logdir/difftest-self-timing.tsv" \
@@ -564,13 +606,23 @@ stage_difftest() {
   history_line difftest:self-check "$([ "$rc" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
   timing_history "$logdir/difftest-self-timing.tsv" self-check
   jobs_history "$logdir/difftest-self-summary.tsv" self-check
+  wait_t0=$SECONDS
+  if [ -n "$prof_pid" ]; then
+    wait "$prof_pid" || prof_rc=$?
+    if [ "$prof_rc" != 0 ]; then
+      echo "GAGAL: build profil ciopt (rc=$prof_rc); oracle vs Karat menolak binary basi" >&2
+      tail -n 30 "$logdir/ciopt-build.log" >&2 || true
+      rc=1
+    fi
+  fi
+  ciopt_history "$prof_rc" "$((SECONDS - wait_t0))" "$logdir/ciopt-build.log"
   t0=$SECONDS
   res=ok
   if [ "$(milestone_num)" -ge 3 ]; then
     local par="$logdir/parallel.tsv" r
     : >"$par"
-    DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 DIFFTEST_PARALLEL="p1 p2 p3 p4" DIFFTEST_PARALLEL_OUT="$par" \
-      DIFFTEST_SUMMARY_OUT="$sum" DIFFTEST_TIMING_OUT="$logdir/difftest-timing.tsv" \
+    KARAT_CI_PROFILE="$CI_PROFILE" DIFFTEST_RESTORE=all DIFFTEST_FULL_DBDIFF=1 DIFFTEST_PARALLEL="p1 p2 p3 p4" \
+      DIFFTEST_PARALLEL_OUT="$par" DIFFTEST_SUMMARY_OUT="$sum" DIFFTEST_TIMING_OUT="$logdir/difftest-timing.tsv" \
       scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
       { rc=1; res=GAGAL; }
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
@@ -589,8 +641,8 @@ stage_difftest() {
       rc=1
     fi
   else
-    DIFFTEST_SUMMARY_OUT="$sum" scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
-      { rc=1; res=GAGAL; }
+    KARAT_CI_PROFILE="$CI_PROFILE" DIFFTEST_SUMMARY_OUT="$sum" \
+      scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" || { rc=1; res=GAGAL; }
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
   fi
   difftest_history "$sum" "$logdir/difftest.log" || rc=1
