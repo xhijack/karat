@@ -100,9 +100,11 @@ Port perilaku kode pustaka pihak ketiga selain Frappe tercantum di bagian di baw
 itu ditulis ulang dalam Rust dengan nama dan struktur yang mengikuti aslinya; tidak ada berkas sumber pihak ketiga
 yang disalin ke repo ini.
 
-## BeautifulSoup4 (`crates/karat-desk/src/www/env.rs`)
+## BeautifulSoup4 (`crates/karat-core/src/html/soup.rs`)
 
-Pengurai dan serialisasi HTML `soup` di `crates/karat-desk/src/www/env.rs` meniru perilaku BeautifulSoup 4.13.5
+Pengurai dan serialisasi HTML `soup` di `crates/karat-core/src/html/soup.rs` (dipindah dari `crates/karat-desk/src/www/env.rs`
+oleh S19 M5, `b77768f`; dipakai renderer `www/env.rs` dan `soup.find_all(class_="mention")` di
+`crates/karat-doc/src/collab/mentions.rs`) meniru perilaku BeautifulSoup 4.13.5
 dengan builder `html.parser` (`bs4/builder/_htmlparser.py:BeautifulSoupHTMLParser`, `bs4/__init__.py:BeautifulSoup`
 `endData`/`handle_endtag`, `bs4/element.py:Tag.decode` dan `Tag._event_stream` dengan formatter `minimal`), versi yang
 terpasang di interpreter oracle. Teks lisensi BeautifulSoup 4.13.5, disalin dari
@@ -148,7 +150,7 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
 3.14.8):
 
 - `html/parser.py:HTMLParser` (`convert_charrefs=False`, `goahead`, `CDATA_CONTENT_ELEMENTS`,
-  `RCDATA_CONTENT_ELEMENTS`) di `crates/karat-desk/src/www/env.rs`, di bawah port BeautifulSoup;
+  `RCDATA_CONTENT_ELEMENTS`) di `crates/karat-core/src/html/soup.rs`, di bawah port BeautifulSoup;
 - `csv.writer` (`Modules/_csv.c`: `csv_writerow`, `join_append_data`, nilai `quoting`) di
   `crates/karat-desk/src/export.rs`;
 - `mimetypes` (`MimeTypes.guess_type` dan tabel `suffix_map`, `encodings_map`, `types_map`, `common_types`) di
@@ -602,7 +604,8 @@ Tidak butuh bagian tersendiri:
   diterjemahkan. Versi dan lisensi dikoreksi G1-fix-b dari catatan lama "3.x (Unlicense)" (review G1 G1C-2, K-M5-26).
 - RQ 2.6.1 (BSD-2-Clause), croniter 6.0.0 (MIT), markdown2 2.5.5 (MIT), python-dateutil 2.9.0 dan sqlparse: bagian
   ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat bagian "Notice" handoff masing-masing. RQ dan croniter
-  diterapkan G2 (bagian di akhir berkas), bersama pytz 2025.2 (daftar nama zona S15).
+  diterapkan G2 (bagian di akhir berkas), bersama pytz 2025.2 (daftar nama zona S15); markdown2 diterapkan G3 (S19,
+  bagian di akhir berkas). python-dateutil dan sqlparse masih menunggu S23.
 - Kode feedback `frappe/utils/password_strength.py` yang diturunkan Frappe dari sans-serif/python-zxcvbn sudah tercakup
   notice Frappe di atas (Karat mem-port berkas Frappe itu, bukan repo sans-serif); lisensi repo sans-serif adalah MIT
   dengan pemegang hak cipta Dropbox, Inc., sama dengan zxcvbn Dropbox di bawah.
@@ -1604,3 +1607,44 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## markdown2 2.5.5 (`crates/karat-core/src/markdown/`)
+
+Subset konversi Markdown di `crates/karat-core/src/markdown/` (paragraf, hard break, judul ATX dengan `header-ids`,
+daftar rapat, code span, escape `&`, dan emphasis `GFMItalicAndBoldProcessor`) diterjemahkan dari `markdown2.py`
+2.5.5 dengan extras yang dipakai `frappe/utils/data.py:md_to_html`, versi yang terpasang di interpreter oracle;
+korpus emas `crates/karat-core/tests/data/markdown2_corpus.jsonl` adalah keluaran markdown2 itu atas masukan uji
+(`oracle/scripts/gen_markdown2_corpus.py`). Tidak ada berkas sumber markdown2 yang disalin. Teks lisensi, disalin
+dari `markdown2-2.5.5.dist-info/LICENSE.txt` di interpreter oracle (bagian yang berlaku untuk paket sumber; diperiksa
+ulang G3 M5 di image `karat-oracle:v16.63.1`):
+
+```text
+This implementation of Markdown is licensed under the MIT License:
+
+    The MIT License
+
+    Copyright (c) 2012 Trent Mick
+    Copyright (c) 2010 ActiveState Software Inc.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to permit
+    persons to whom the Software is furnished to do so, subject to the
+    following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+    NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+    USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Sisa berkas `LICENSE.txt` hanya menyebut berkas repositori subversion markdown2 (perf/test) yang tidak ada di paket
+sumber dan tidak dipakai Karat. Tidak ada dependency Cargo baru.

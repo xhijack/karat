@@ -21,7 +21,7 @@ waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` di
 | (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, self-test harness `--repeat 2`, permintaan handoff ke G3 | berjalan | |
 | (2) Di luar kunci: uji acceptance 3 x3, spec 1/2/4 `TARGET=karat --repeat-each=3` dua proses, self-check Karat-vs-Karat, penutup S18 | belum | |
 | (3) Jendela `G3-wave3` | belum | |
-| (4) Notice, registri multi-tahap (termasuk AREA CLI), Upstream map | belum | |
+| (4) Notice, registri multi-tahap (termasuk AREA CLI), Upstream map | selesai 17.55 (bagian 5): `THIRD_PARTY_NOTICES.md` (BeautifulSoup pindah ke `karat-core/src/html/soup.rs`, bagian markdown2 2.5.5 diperiksa ulang dari image oracle), `docs/stubs.md` (AREA CLI; S-AUTH-13, S-DOC-08, S-DOC-12, S-DOC-15, S-HTTP-02, S-HTTP-21, S-HTTP-24, S-PERM-01), `docs/deviations.md` (DEV-37 S17, DEV-14 disegarkan), `docs/upstream-map.md` (enam baris S16-S21) | commit ini |
 | (5) `interfaces.md` dicocokkan dengan HEAD | belum | |
 | (6) Butir unchecked review G2 (review-g2.md 4.3) | belum | |
 | (7) Pemantauan ambang 3x dan proyeksi milestone | belum | |
