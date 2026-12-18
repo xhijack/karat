@@ -160,10 +160,12 @@ fn get_password_reset_limit<'a>(ctx: &'a mut Ctx) -> BoxFuture<'a, FrappeResult<
     })
 }
 
-/// `User.password_reset_mail(link)` (550-563) sampai `frappe.sendmail(..., now=True)`: `reset_password_template`
-/// (Email Template, M6) atau Email Account keluar -> D-4 (STUB S-AUTH-13); tanpa Email Account keluar
-/// `OutgoingEmailError` (`EmailAccount.find_outgoing(_raise_error=True)`).
-async fn password_reset_mail(ctx: &mut Ctx) -> FrappeResult<()> {
+/// Syarat D-4 email reset password (STUB S-AUTH-13): `reset_password_template` (Email Template, M6) atau Email
+/// Account keluar (`frappe.sendmail` now, Email Queue M6). G3B-1 (K-M5-52): diperiksa di awal `reset_password`
+/// sesudah rate limit dan sebelum `get_user_doc`, untuk setiap nilai `user` (ada, tidak ada, nonaktif,
+/// Administrator), sehingga jawaban 501 tidak membedakan user aktif dari yang lain (upstream selalu generik,
+/// CWE-204, `user.py:reset_password` 1415-1442).
+async fn password_reset_mail_d4(ctx: &mut Ctx) -> FrappeResult<()> {
     if ctx
         .system_settings
         .get_str("reset_password_template")
@@ -180,6 +182,14 @@ async fn password_reset_mail(ctx: &mut Ctx) -> FrappeResult<()> {
             "email reset password (Email Account keluar)",
         ));
     }
+    Ok(())
+}
+
+/// `User.password_reset_mail(link)` (550-563) sampai `frappe.sendmail(..., now=True)`: syarat D-4
+/// [`password_reset_mail_d4`] sudah ditolak di awal `reset_password`; tanpa Email Account keluar
+/// `OutgoingEmailError` (`EmailAccount.find_outgoing(_raise_error=True)`).
+async fn password_reset_mail(ctx: &mut Ctx) -> FrappeResult<()> {
+    password_reset_mail_d4(ctx).await?;
     Err(FrappeError::new(
         ExcType::OutgoingEmailError,
         karat_doc::user::update::NO_OUTGOING_MSG,
@@ -202,10 +212,12 @@ async fn reset_password_try(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
 /// seconds=3600) reset_password(user: str)`: jawaban selalu sama (msgprint generik berjudul "Password Reset").
 /// `DoesNotExistError` -> `clear_messages()`; `OutgoingEmailError` -> `clear_messages()` dan Error Log "Password
 /// reset email could not be sent"; galat lain -> `clear_messages()` dan Error Log "Password reset failed
-/// unexpectedly". D-4 Karat (`NotImplementedError`) tidak ditelan supaya tetap terlihat 501.
+/// unexpectedly". D-4 Karat (`NotImplementedError`) tidak ditelan supaya tetap terlihat 501; syaratnya diperiksa
+/// sebelum `get_user_doc` (G3B-1, K-M5-52: tanpa enumerasi user).
 fn reset_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = args.str("user").unwrap_or_default().to_owned();
+        password_reset_mail_d4(ctx).await?;
         match reset_password_try(ctx, &user).await {
             Ok(()) => {}
             Err(e) if e.exc == ExcType::NotImplementedError || e.uncaught => return Err(e),
@@ -401,6 +413,9 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         } else {
             ctx.system_settings.get_int("logout_on_password_reset")
         };
+        // K-M5-52 (sapuan G3-fix-u): `reset_user_data` di bawah menyimpan User; D-4 S-DOC-08 (User Type non-standar)
+        // di `set_system_user` diperiksa sebelum commit tengah `clear_sessions` `_update_password`.
+        karat_doc::user::validate::user_type_d4_precheck(ctx, &user).await?;
         karat_auth::password::update_password(ctx, &user, &new_password, logout != 0).await?;
         let (user_type, redirect_url) = reset_user_data(ctx, &user).await?;
         // `user_doc.validate_reset_password()`: `pass` di kelas User.

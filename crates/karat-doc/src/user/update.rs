@@ -256,13 +256,19 @@ async fn send_password_notification_inner(
     if is_standard_user(&name) {
         return Ok(());
     }
+    let flags = save_flags(ctx);
+    let send = st.doc.get("send_welcome_email").map_or(0, crate::num::cint) != 0;
+    let welcome = !flags.no_welcome_mail && send && !crate::dispatch::doc_flag(st, EMAIL_SENT_KEY);
     if let Some(pwd) = new_password {
+        // K-M5-52: D-4 email selamat datang diperiksa sebelum `_update_password` (commit tengah `clear_sessions` bila
+        // tabSessions masih memuat sesi bernama user ini).
+        if welcome {
+            welcome_mail_d4(ctx, st).await?;
+        }
         let logout_all = st.doc.get("logout_all_sessions").is_some_and(pyval::truthy);
         karat_auth::password::update_password(ctx, &name, pwd, logout_all).await?;
     }
-    let flags = save_flags(ctx);
-    let send = st.doc.get("send_welcome_email").map_or(0, crate::num::cint) != 0;
-    if !flags.no_welcome_mail && send && !crate::dispatch::doc_flag(st, EMAIL_SENT_KEY) {
+    if welcome {
         send_welcome_mail_to_user(ctx, st).await?;
         st.doc.set(EMAIL_SENT_KEY, Value::Int(1));
         if ctx.user != "Guest" {
@@ -287,6 +293,10 @@ async fn set_new_password(
         return Ok(());
     }
     let name = doc_name(st);
+    // G3B-2 (K-M5-52): syarat D-4 Security Alert sudah ditolak di `User.validate` sebelum commit tengah pertama;
+    // diulang di sini sebelum `_update_password` (commit tengah `clear_sessions`) untuk jalur yang tidak lewat
+    // `validate`.
+    security_alert_d4(ctx, st, pwd).await?;
     let logout_all = st.doc.get("logout_all_sessions").is_some_and(pyval::truthy);
     karat_auth::password::update_password(ctx, &name, pwd, logout_all).await?;
     if ctx.user != name {
@@ -305,6 +315,23 @@ async fn set_new_password(
             &doc,
         )
         .await?;
+    }
+    Ok(())
+}
+
+/// Syarat D-4 email "Security Alert: Your password has been changed." `set_new_password` (407-443): password baru
+/// pada update (bukan `in_insert`) dan Email Account keluar (`default_outgoing=1, awaiting_password=0`) ada.
+/// G3B-2 (K-M5-52, aturan umum ADR 0003: D-4 di jalur bercommit tengah diperiksa sebelum commit pertama): dipanggil
+/// `User.validate` sebelum `check_enable_disable` (commit tengah `logout_user`) dan `set_new_password` sebelum
+/// `_update_password` (commit tengah `clear_sessions`), sehingga 501 tidak pernah menyusul sandi yang sudah berganti
+/// atau sesi yang sudah terhapus.
+pub async fn security_alert_d4(
+    ctx: &mut Ctx,
+    st: &DocState,
+    new_password: &str,
+) -> FrappeResult<()> {
+    if new_password.is_empty() || st.flags.in_insert {
+        return Ok(());
     }
     if outgoing_email_account_exists(ctx).await? {
         // STUB S-AUTH-13: email "Security Alert: Your password has been changed." bila Email Account keluar
@@ -363,6 +390,19 @@ async fn send_welcome_mail_to_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeRe
     if !st.doc.get("enabled").is_some_and(pyval::truthy) {
         return Ok(());
     }
+    welcome_mail_d4(ctx, st).await?;
+    Err(FrappeError::new(
+        ExcType::OutgoingEmailError,
+        NO_OUTGOING_MSG,
+    ))
+}
+
+/// Syarat D-4 `send_login_mail` email selamat datang (User aktif): `welcome_email_template` (Email Template, M6) atau
+/// Email Account keluar (Email Queue M6).
+async fn welcome_mail_d4(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
+    if !st.doc.get("enabled").is_some_and(pyval::truthy) {
+        return Ok(());
+    }
     if ctx
         .system_settings
         .get_str("welcome_email_template")
@@ -380,10 +420,7 @@ async fn send_welcome_mail_to_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeRe
             "email selamat datang (Email Account keluar)",
         ));
     }
-    Err(FrappeError::new(
-        ExcType::OutgoingEmailError,
-        NO_OUTGOING_MSG,
-    ))
+    Ok(())
 }
 
 #[cfg(test)]

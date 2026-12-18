@@ -23,14 +23,36 @@ Butir (urut prioritas, prompt tahap):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. G3B-1/G3B-2 | mulai | – |
+| 0. Kerangka handoff | selesai | `d9c11d9` |
+| 1a. G3B-1/G3B-2 kode dan uji DB (K-M5-52) | selesai. `account.rs:reset_password` memanggil `password_reset_mail_d4` (syarat D-4 S-AUTH-13: `reset_password_template` atau `has_outgoing_email_account`) di awal, sesudah rate limit (`MethodSpec::rate_limit`, dicek pipeline sebelum handler) dan sebelum `get_user_doc` (`user.py:reset_password` 1415-1442, CWE-204): user aktif, tidak ada, nonaktif, dan Administrator mendapat 501 yang sama. `user/update.rs:security_alert_d4` (syarat D-4 Security Alert `set_new_password` 407-443: password baru, bukan `in_insert`, Email Account `default_outgoing=1, awaiting_password=0`) dipanggil `User.validate` sebelum `check_enable_disable` (commit tengah `logout_user`) dan `set_new_password` sebelum `_update_password` (commit tengah `clear_sessions`). Insert: `welcome_mail_d4` (email selamat datang, `welcome_email_template` atau Email Account keluar, User aktif) diperiksa sebelum `_update_password`. Sapuan: `update_password` endpoint (`user.py` 1128-1182) memanggil `user::validate::user_type_d4_precheck` (D-4 S-DOC-08 User Type non-standar yang dijawab `reset_user_data` -> simpan User) sebelum `_update_password`. Uji: `karat-doc` `user::db_tests::g3fixu_security_alert_d4_sebelum_commit_tengah_db` (tiga jalur: Administrator `logout_all_sessions=1`, simpan gabungan `enabled=0` + `new_password` dengan login manager, simpan diri sendiri; sesudah 501 dan rollback `__Auth`, tiga sesi, dan baris Email Account penanda yang tidak pernah di-commit uji tidak berubah; kontrol tanpa Email Account lulus) dan `g3fixu_welcome_d4_sebelum_commit_tengah_db`; `karat-desk --test g3fixu_account_db` `g3fixu_reset_password_tanpa_enumerasi` (empat nilai user, status dan pesan sama; kontrol tanpa Email Account 200 generik) dan `g3fixu_update_password_user_type_d4_sebelum_commit`. Keempatnya GAGAL dengan kode lama (hunk sumber dibalik lewat `git apply -R`, dijalankan, lalu dipasang lagi) dan LULUS sesudahnya. Baris S-AUTH-13 ditambah "tanpa enumerasi" dan urutan D-4 sebelum commit tengah | (commit ini) |
+| 1b. Skenario OE G3B-1/G3B-2 | belum | – |
+| 1c. Sapuan D-4 sesudah commit tengah | selesai (daftar di bagian "Sapuan D-4 sesudah commit tengah") | (commit ini) |
 | 2. G3C-2 | belum | – |
 | 3. K-M5-45 (a), (c) | belum | – |
 | 4. G3C-1 | belum | – |
 | 5. G3-fix-a | belum | – |
 | 6. G3C-3 | belum | – |
 | 7. K-M5-45 (b) | belum | – |
+
+## Sapuan D-4 sesudah commit tengah (K-M5-52)
+
+Titik commit tengah kode produksi (`grep commit_and_chain`, `sql_ddl`, `updatedb`, `custom::commit`, 19 Des 2026) dan D-4
+yang bisa menyusulnya di request yang sama:
+
+| Titik commit tengah | D-4 yang bisa menyusul | Status |
+| --- | --- | --- |
+| `karat-auth/src/session.rs:delete_session_hash` lewat `clear_sessions`/`logout_user` di simpan User (`check_enable_disable`, `_update_password`, `user_type` berubah di `on_update`) | S-AUTH-13 Security Alert (`set_new_password`), email selamat datang (insert) | diperbaiki (butir 1a); `user_type` berubah di `on_update` jatuh sesudah `send_password_notification`, jadi D-4 Security Alert sudah ditolak di `validate` |
+| sama, di `update_password` endpoint (`_update_password` lalu `reset_user_data` -> simpan User) | S-DOC-08 User Type non-standar (`set_system_user`) | diperbaiki (`user_type_d4_precheck`, butir 1a) |
+| sama, di `update_password` endpoint sesudah `login_as` (`start_session` commit) | S-AUTH-14 `get_default_path` (`apps.rs:app_permission`, `has_permission` add_to_apps_screen app lain) dan `get_home_page` (`home.rs:get_home_page_via_hooks`, hook `get_website_user_home_page`) | **tersisa, permintaan** (bagian "Permintaan ke tahap lain" butir 1): kondisinya hook app terpasang selain frappe (site-wide), bukan data user; `apps.rs`/`home.rs` bukan path G3-fix-u |
+| `karat-doc/src/error_log.rs:onload` (`db_set seen` + commit, `getdoc` Error Log) | S-DESK-09 markdown Comment di `get_docinfo` (sesudah butir 2 hanya sintaks eksotis tersisa) | **tersisa, permintaan** butir 2: `seen=1` ter-commit lalu 501; dampak kecil (flag dibaca), `error_log.rs`/`form/load.rs` bukan path G3-fix-u |
+| `karat-desk/src/user_admin/impersonate.rs` (`login_as`) | S-AUTH-13 email impersonate | sudah benar sejak S17 (D-4 sebelum `login_as`, review G3 B4) |
+| `karat-desk/src/user_admin/account.rs:login_manager_check_password` (Activity Log `Failed` commit) | – (langsung `AuthenticationError`) | aman |
+| `karat-desk/src/user_admin/account.rs:set_first_password` (`_update_password` tanpa `clear_sessions`) | – | aman (tanpa commit) |
+| `karat-meta/src/schema.rs:updatedb` (DDL commit; Custom Field `on_update`, `save_customization`) | S-META-10 tabel baru (diperiksa sebelum DDL pertama), S-DESK-08 Translation (diperiksa `save_customization` sebelum tulisan pertama; `fetch_to_customize` sesudah DDL mengulang syarat yang sama di transaksi yang sama, jadi tidak bisa berubah) | aman |
+| `karat-doc/src/custom/mod.rs:commit` (rename Custom Field) | – (sesudahnya hanya `clear_site_cache`) | aman |
+| `karat-desk/src/misc/error_log.rs` (`truncate` = `sql_ddl`) | – | aman |
+| `karat-desk/src/bulk.rs`, `karat-doc/src/delete.rs` (commit per item bulk, M3/M4) | D-4 item berikutnya | paritas upstream per item (item sebelumnya ter-commit juga di upstream); bukan controller M5, dicatat saja |
+| job: `scheduled_job_type.rs`, `submission_queue.rs`, `deferred_insert.rs`, `desk_widgets.rs` | – | lajur G3-fix-j/M4; tidak diperiksa lebih jauh |
 
 ## Antarmuka nyata
 
@@ -46,7 +68,15 @@ Butir (urut prioritas, prompt tahap):
 
 ## Permintaan ke tahap lain
 
-(diisi)
+1. **Pemilik `crates/karat-auth/src/{apps.rs,home.rs}` (S24/ORCH)**: `update_password` endpoint memanggil
+   `get_default_path`/`get_home_page` sesudah `login_as` (commit `start_session`) dan sesudah `_update_password`; D-4
+   S-AUTH-14 (hook `has_permission` add_to_apps_screen/`get_website_user_home_page` app selain frappe) di sana menyusul
+   commit. Usulan: fungsi syarat murni di `karat-auth` (mis. `apps::hooks_d4_precheck`) yang dipanggil
+   `account.rs:update_password` sebelum `_update_password`.
+2. **Pemilik `crates/karat-doc/src/error_log.rs`/`crates/karat-desk/src/form/load.rs`**: `getdoc` Error Log menulis
+   `seen=1` dan commit di `onload`, lalu `get_docinfo` bisa D-4 S-DESK-09 (sintaks markdown2 eksotis yang tersisa
+   sesudah butir 2). Usulan: syarat D-4 markdown Comment dokumen diperiksa sebelum `onload` (atau terima dan catat di
+   baris S-DESK-09).
 
 ## Lingkungan
 

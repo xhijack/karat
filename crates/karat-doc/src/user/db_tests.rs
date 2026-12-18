@@ -659,3 +659,220 @@ fn oracle_hook_lines_memisah_method_di_luar_event() {
     assert_eq!(obs, vec!["== a", "DocShare.validate", "User.on_change"]);
     assert_eq!(outside, vec!["User.validate_share"]);
 }
+
+/// Baris Email Account keluar penanda (`default_outgoing=1`, `enable_outgoing=1`, `awaiting_password=0`) yang
+/// disisipkan di transaksi uji TANPA commit: bila jalur simpan meng-commit di tengah, baris ini ikut ter-commit dan
+/// tetap ada sesudah rollback. Jadi "tidak ada baris sesudah rollback" = tidak ada commit tengah sebelum D-4.
+const G3FIXU_EMAIL_ACCOUNT: &str = "g3fixu-outgoing-db";
+
+async fn insert_outgoing_email_account(ctx: &mut Ctx) {
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabEmail Account` (`name`, `email_id`, `default_outgoing`, `enable_outgoing`, \
+         `awaiting_password`) VALUES (?, 'g3fixu-out@example.com', 1, 1, 0)",
+        &[Value::from(G3FIXU_EMAIL_ACCOUNT)],
+    )
+    .await
+    .unwrap();
+}
+
+async fn purge_email_account(ctx: &mut Ctx) {
+    karat_db::execute(
+        &mut ctx.db,
+        "DELETE FROM `tabEmail Account` WHERE `name` = ?",
+        &[Value::from(G3FIXU_EMAIL_ACCOUNT)],
+    )
+    .await
+    .unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+/// User buangan ber-password dengan tiga sesi ter-commit (pola `disable_user_with_sessions_db`).
+async fn g3fixu_user_with_sessions(ctx: &mut Ctx, name: &str) {
+    purge_user(ctx, name).await;
+    let doc = json!({"doctype": "User", "email": name, "first_name": "G3fixu Pwd",
+        "send_welcome_email": 0, "simultaneous_sessions": 3, "new_password": "Karat#Lama-Sandi-9"});
+    let mut st = DocState::from_dict(ctx, obj(doc)).await.unwrap();
+    lifecycle::insert(ctx, &mut st).await.unwrap();
+    for (i, sid) in ["g3usid1", "g3usid2", "g3usid3"].iter().enumerate() {
+        karat_db::execute(
+            &mut ctx.db,
+            "INSERT INTO `tabSessions` (`user`, `sid`, `sessiondata`, `lastupdate`, `status`) \
+             VALUES (?, ?, '{}', DATE_SUB(NOW(6), INTERVAL ? MINUTE), 'Active')",
+            &[Value::from(name), Value::from(*sid), Value::Int(i as i64)],
+        )
+        .await
+        .unwrap();
+    }
+    ctx.db.commit_and_chain().await.unwrap();
+}
+
+async fn auth_hash(ctx: &mut Ctx, name: &str) -> Value {
+    value(
+        ctx,
+        "SELECT `password` FROM `__Auth` WHERE `doctype` = 'User' AND `name` = ? AND `fieldname` = 'password'",
+        &[Value::from(name)],
+    )
+    .await
+}
+
+/// G3B-2 (review G3, K-M5-52): simpan User dengan `new_password` saat Email Account keluar ada menjawab D-4 Security
+/// Alert SEBELUM commit tengah apa pun. Tiga jalur: (a) Administrator mengganti sandi User lain dengan
+/// `logout_all_sessions=1` (`_update_password` -> `clear_sessions` commit per sesi); (b) simpan gabungan `enabled=0` +
+/// `new_password` dengan login manager (`check_enable_disable` -> `logout_user` commit); (c) User mengganti sandinya
+/// sendiri (`frappe.client.set_value` -> simpan) dengan `logout_all_sessions=1`. Sesudah 501 dan rollback: `__Auth`
+/// tetap, tiga sesi tetap, dan baris Email Account penanda (tidak pernah di-commit uji) tidak ada. Dengan kode lama
+/// (D-4 di akhir `set_new_password`) sesi terhapus dan penanda ter-commit.
+#[tokio::test]
+async fn g3fixu_security_alert_d4_sebelum_commit_tengah_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "g3fixu-pwd-db@example.com";
+    purge_email_account(&mut ctx).await;
+    g3fixu_user_with_sessions(&mut ctx, name).await;
+    let p = [Value::from(name)];
+    let sessions = "SELECT COUNT(*) FROM `tabSessions` WHERE `user` = ?";
+    let marker = "SELECT COUNT(*) FROM `tabEmail Account` WHERE `name` = ?";
+    let mp = [Value::from(G3FIXU_EMAIL_ACCOUNT)];
+    let hash_before = auth_hash(&mut ctx, name).await;
+    assert_ne!(hash_before, Value::Null);
+    assert_eq!(count(&mut ctx, sessions, &p).await, 3);
+
+    for case in [
+        "admin_logout_all",
+        "disable_plus_password",
+        "self_logout_all",
+    ] {
+        if case == "self_logout_all" {
+            ctx.set_user(name, Some("Website User".into()));
+        } else {
+            ctx.set_user("Administrator", Some("System User".into()));
+        }
+        if case == "disable_plus_password" {
+            ctx.ext.insert(LoginManager {
+                user: Some("Administrator".into()),
+                ..LoginManager::default()
+            });
+        }
+        insert_outgoing_email_account(&mut ctx).await;
+        let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+        st.doc
+            .set("new_password", Value::from("Karat#Baru-Sandi-27"));
+        st.doc.set("logout_all_sessions", Value::Int(1));
+        if case == "disable_plus_password" {
+            st.doc.set("enabled", Value::Int(0));
+        }
+        st.flags.ignore_permissions = true;
+        let err = lifecycle::save(&mut ctx, &mut st).await.unwrap_err();
+        assert_eq!(err.exc, ExcType::NotImplementedError, "{case}: {err:?}");
+        assert!(
+            err.message.contains("Security Alert"),
+            "{case}: {}",
+            err.message
+        );
+        ctx.db.rollback_and_chain().await.unwrap();
+        ctx.ext.remove::<LoginManager>();
+        assert_eq!(
+            count(&mut ctx, marker, &mp).await,
+            0,
+            "{case}: commit tengah sebelum D-4"
+        );
+        assert_eq!(
+            count(&mut ctx, sessions, &p).await,
+            3,
+            "{case}: sesi terhapus"
+        );
+        assert_eq!(
+            auth_hash(&mut ctx, name).await,
+            hash_before,
+            "{case}: sandi berganti"
+        );
+        purge_email_account(&mut ctx).await;
+    }
+
+    // Kontrol: tanpa Email Account keluar simpan yang sama lulus (sandi berganti, sesi dibuang).
+    ctx.set_user("Administrator", Some("System User".into()));
+    let loaded = crate::load::get_doc(&mut ctx, "User", name, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut st = DocState::from_loaded(loaded.doc, loaded.metas);
+    st.doc
+        .set("new_password", Value::from("Karat#Baru-Sandi-27"));
+    st.doc.set("logout_all_sessions", Value::Int(1));
+    lifecycle::save(&mut ctx, &mut st).await.unwrap();
+    assert_ne!(auth_hash(&mut ctx, name).await, hash_before);
+    assert_eq!(count(&mut ctx, sessions, &p).await, 0);
+    ctx.db.rollback_and_chain().await.unwrap();
+    purge_user(&mut ctx, name).await;
+}
+
+/// K-M5-52 (sapuan G3-fix-u): insert User ber-`new_password` dan `send_welcome_email` saat Email Account keluar ada
+/// menjawab D-4 email selamat datang sebelum `_update_password` (yang meng-commit bila tabSessions masih memuat
+/// sesi bernama user itu). Sesi yatim disisipkan dan di-commit lebih dulu; sesudah 501 dan rollback sesi tetap dan
+/// penanda tidak ter-commit.
+#[tokio::test]
+async fn g3fixu_welcome_d4_sebelum_commit_tengah_db() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = db_ctx("Administrator", "System User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let name = "g3fixu-welcome-db@example.com";
+    purge_email_account(&mut ctx).await;
+    purge_user(&mut ctx, name).await;
+    karat_db::execute(
+        &mut ctx.db,
+        "INSERT INTO `tabSessions` (`user`, `sid`, `sessiondata`, `lastupdate`, `status`) \
+         VALUES (?, 'g3uwsid1', '{}', NOW(6), 'Active')",
+        &[Value::from(name)],
+    )
+    .await
+    .unwrap();
+    ctx.db.commit_and_chain().await.unwrap();
+    insert_outgoing_email_account(&mut ctx).await;
+    let doc = json!({"doctype": "User", "email": name, "first_name": "G3fixu Welcome",
+        "send_welcome_email": 1, "new_password": "Karat#Baru-Sandi-27", "logout_all_sessions": 1});
+    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
+    let err = lifecycle::insert(&mut ctx, &mut st).await.unwrap_err();
+    assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
+    assert!(err.message.contains("selamat datang"), "{}", err.message);
+    ctx.db.rollback_and_chain().await.unwrap();
+    let p = [Value::from(name)];
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabEmail Account` WHERE `name` = ?",
+            &[Value::from(G3FIXU_EMAIL_ACCOUNT)]
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabSessions` WHERE `user` = ?",
+            &p
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &mut ctx,
+            "SELECT COUNT(*) FROM `tabUser` WHERE `name` = ?",
+            &p
+        )
+        .await,
+        0
+    );
+    purge_email_account(&mut ctx).await;
+    purge_user(&mut ctx, name).await;
+}

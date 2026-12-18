@@ -210,6 +210,13 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     set_system_user(ctx, st).await?;
     clean_name(st)?;
     set_full_name(st);
+    // G3B-2 (K-M5-52): D-4 Security Alert (`set_new_password` di `on_update`) diperiksa sebelum commit tengah pertama
+    // simpan User, yaitu `logout_user` di `check_enable_disable` (simpan gabungan `enabled=0` + `new_password`) dan
+    // `clear_sessions` di `_update_password`. Karat-saja: upstream mengirim email (antre) dan tidak gagal.
+    if let Some(pwd) = st.doc.get(NEW_PASSWORD_KEY).filter(|v| pyval::truthy(v)) {
+        let pwd = pyval::cstr(pwd);
+        super::update::security_alert_d4(ctx, st, &pwd).await?;
+    }
     check_enable_disable(ctx, st).await?;
     ensure_unique_roles(st);
     ensure_unique_role_profiles(st);
@@ -443,33 +450,14 @@ fn check_roles_added(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
 /// ber-`desk_access` (`has_desk_access`), selain itu "Website User".
 pub(crate) async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let user_type = st.doc.get("user_type").cloned().unwrap_or(Value::Null);
-    if pyval::truthy(&user_type) {
-        let rows = karat_db::sql(
-            &mut ctx.db,
-            "SELECT `is_standard` FROM `tabUser Type` WHERE `name` = ?",
-            &[Value::Str(pyval::cstr(&user_type))],
-        )
-        .await?;
-        let is_standard = rows
-            .first()
-            .and_then(|r| r.get("is_standard"))
-            .is_some_and(pyval::truthy);
-        if !is_standard {
-            let name = doc_name(st);
-            match name.as_str() {
-                "Administrator" => st.doc.set("user_type", Value::from("System User")),
-                "Guest" => st.doc.set("user_type", Value::from("Website User")),
-                _ => {
-                    // STUB S-DOC-08: User Type non-standar (`set_roles_and_modules_based_on_user_type`,
-                    // `user_type.py:update_modules_in_user`).
-                    return Err(FrappeError::not_implemented(format!(
-                        "User Type non-standar {}",
-                        pyval::cstr(&user_type)
-                    )));
-                }
-            }
-            return Ok(());
+    if pyval::truthy(&user_type) && !user_type_is_standard(ctx, &user_type).await? {
+        let name = doc_name(st);
+        match name.as_str() {
+            "Administrator" => st.doc.set("user_type", Value::from("System User")),
+            "Guest" => st.doc.set("user_type", Value::from("Website User")),
+            _ => return Err(non_standard_user_type(&user_type)),
         }
+        return Ok(());
     }
     let desk = has_desk_access(ctx, st).await?;
     st.doc.set(
@@ -477,6 +465,53 @@ pub(crate) async fn set_system_user(ctx: &mut Ctx, st: &mut DocState) -> FrappeR
         Value::from(if desk { "System User" } else { "Website User" }),
     );
     Ok(())
+}
+
+/// `frappe.get_cached_value("User Type", user_type, "is_standard")` (tidak ada -> None, falsy).
+async fn user_type_is_standard(ctx: &mut Ctx, user_type: &Value) -> FrappeResult<bool> {
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `is_standard` FROM `tabUser Type` WHERE `name` = ?",
+        &[Value::Str(pyval::cstr(user_type))],
+    )
+    .await?;
+    Ok(rows
+        .first()
+        .and_then(|r| r.get("is_standard"))
+        .is_some_and(pyval::truthy))
+}
+
+fn non_standard_user_type(user_type: &Value) -> FrappeError {
+    // STUB S-DOC-08: User Type non-standar (`set_roles_and_modules_based_on_user_type`,
+    // `user_type.py:update_modules_in_user`).
+    FrappeError::not_implemented(format!("User Type non-standar {}", pyval::cstr(user_type)))
+}
+
+/// Syarat D-4 S-DOC-08 `set_system_user` untuk User tersimpan `user` (bukan `STANDARD_USERS`, `user_type` tersimpan
+/// non-standar). Dipakai jalur yang menyimpan User sesudah commit tengah (`update_password` endpoint:
+/// `_update_password` -> `clear_sessions` lalu `reset_user_data` -> `save`) supaya D-4 jatuh sebelum commit pertama
+/// (K-M5-52, sapuan G3-fix-u).
+pub async fn user_type_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    if is_standard_user(user) {
+        return Ok(());
+    }
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `user_type` FROM `tabUser` WHERE `name` = ?",
+        &[Value::from(user)],
+    )
+    .await?;
+    let Some(user_type) = rows
+        .first()
+        .and_then(|r| r.get("user_type").cloned())
+        .filter(pyval::truthy)
+    else {
+        return Ok(());
+    };
+    if user_type_is_standard(ctx, &user_type).await? {
+        return Ok(());
+    }
+    Err(non_standard_user_type(&user_type))
 }
 
 /// `has_desk_access` (473-482): `frappe.db.count(Role, desk_access == 1 & name in roles)`.
