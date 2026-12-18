@@ -155,7 +155,8 @@ pub fn now_str(ctx: &Ctx) -> FrappeResult<String> {
 }
 
 /// `frappe.new_doc(doctype, as_dict=True)` tanpa parent: `get_new_doc` (`make_new_doc` +
-/// `set_dynamic_default_values`). Urutan key: valid field, `doctype`, `__islocal`, `__unsaved` (bukan Single).
+/// `set_dynamic_default_values`). Urutan key: valid field, `doctype`, `__islocal`, `__unsaved` (juga Single, lihat
+/// [`make_new_doc`]).
 pub async fn new_doc_template(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -192,7 +193,8 @@ pub async fn new_doc_template_for(
 }
 
 /// `create_new.py:make_new_doc(doctype)`: `__islocal`, `owner`, `docstatus`, default user dan statis,
-/// `_fix_numeric_types`, `get_valid_dict(sanitize=False)` (nilai list -> "Value for X cannot be a list").
+/// `_fix_numeric_types`, `get_valid_dict(sanitize=False)` (nilai list -> "Value for X cannot be a list"), lalu
+/// `__unsaved: 1` untuk semua DocType termasuk Single (K-M5-44).
 async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<String, Value>> {
     let user = ctx.user.clone();
     let mut doc = Document::new(meta.name.clone());
@@ -245,9 +247,12 @@ async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<St
     )?;
     out.insert("doctype".into(), Value::from(meta.name.as_str()));
     out.insert("__islocal".into(), Value::Int(1));
-    if !meta.issingle() {
-        out.insert("__unsaved".into(), Value::Int(1));
-    }
+    // `if not getattr(doc.meta, "issingle", False): doc["__unsaved"] = 1` (create_new.py 44-45) diperiksa atas
+    // `frappe._dict` hasil `get_valid_dict`: `_dict.__getattr__` = `dict.get`, jadi `doc.meta` None, `getattr(None,
+    // "issingle", False)` False, dan `__unsaved` selalu dipasang, juga untuk Single (K-M5-44, P1 handoff-s16). Terlihat
+    // di `getdoc`/`frappe.client.get`/REST Single tanpa baris `tabSingles` (`model/document.py:load_from_db` ->
+    // `frappe.new_doc(as_dict=True)`, mis. Customize Form) dan insert Single (`_set_defaults` -> `update_if_missing`).
+    out.insert("__unsaved".into(), Value::Int(1));
     Ok(out)
 }
 
@@ -910,6 +915,38 @@ mod tests {
         let row = new_doc_template(&mut ctx, &row_meta).await.unwrap();
         assert_eq!(row.get("qty"), Some(&Value::Int(2)));
         assert!(row.get("parenttype").is_none_or(Value::is_null));
+    }
+
+    /// K-M5-44 (P1 handoff-s16): `create_new.py:make_new_doc` 44-45 memeriksa `doc.meta` atas `frappe._dict` hasil
+    /// `get_valid_dict` (selalu None), jadi `__unsaved: 1` dipasang untuk semua DocType, juga Single. Single tanpa baris
+    /// `tabSingles` (Customize Form di snapshot) dimuat lewat `load_from_db` -> `frappe.new_doc(as_dict=True)`:
+    /// `__unsaved` ikut, `__islocal` dibuang, nama = DocType. Single yang punya baris (KT Single) tidak memakai template.
+    #[tokio::test]
+    async fn template_single_ber_unsaved() {
+        let Some(mut ctx) = db_ctx("Administrator").await else {
+            return;
+        };
+        for dt in ["KT Single", "KT Simple", "Customize Form"] {
+            let meta = karat_meta::get_meta(&mut ctx, dt).await.unwrap();
+            let t = new_doc_template(&mut ctx, &meta).await.unwrap();
+            assert_eq!(t.get("__unsaved"), Some(&Value::Int(1)), "{dt}");
+            assert_eq!(t.get("__islocal"), Some(&Value::Int(1)), "{dt}");
+        }
+        let cf = crate::load::get_doc(&mut ctx, "Customize Form", "Customize Form", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cf.doc.get("__unsaved"), Some(&Value::Int(1)));
+        assert!(cf.doc.get("__islocal").is_none());
+        assert_eq!(
+            text(&cf.doc.fields, "name").as_deref(),
+            Some("Customize Form")
+        );
+        let single = crate::load::get_doc(&mut ctx, "KT Single", "KT Single", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(single.doc.get("__unsaved").is_none());
     }
 
     /// `validate_value_via_user_permissions`: tanpa User Permission atau `allowed_records` kosong selalu sah; nilai
