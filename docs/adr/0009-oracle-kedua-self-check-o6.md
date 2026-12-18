@@ -2,7 +2,9 @@
 
 - Status: **opsi A diterima user 16 Desember 2026** (K-M5-40, `docs/m5/decisions.md`); keputusan atas opsi B atau C
   ditunda ke G3: bila proyeksi G3 sesudah opsi A masih > 45 menit, ORCH bertanya lagi ke user. Draf awal ditulis agen
-  gerbang G2 M5 untuk ORCH, 15 Desember 2026 (M5-D4 "Cadangan").
+  gerbang G2 M5 untuk ORCH, 15 Desember 2026 (M5-D4 "Cadangan"). **G3 (19 Desember 2026): proyeksi sesudah opsi A
+  tetap > 45 menit** (±48-51 menit, bagian "Pengukuran G3"); usulan O5 ditulis, keputusan B atau C kembali ke ORCH dan
+  user (agen gerbang tidak memutuskan).
 - Konteks keputusan: M5-D4 (anggaran CI 45 menit, dinilai terhadap run terlama dari tiga run penutupan), `docs/m5/ci.md`
   bagian 7.1 (O6) dan 6.1, `docs/m5/handoff-wave2.md` bagian 6 (angka G2).
 
@@ -24,6 +26,47 @@ O2b (profil Cargo `ciopt`) dan ORCH menulis draft ADR O6. G2 mengukur:
 Self-check (oracle sisi A dan B = oracle yang sama) dan oracle vs Karat kini berurutan di satu oracle karena keduanya
 memulihkan dan menulis oracle hidup. Dengan oracle kedua, self-check bisa berjalan serentak dengan oracle vs Karat,
 sehingga jalur kritis `difftest` menjadi kira-kira `max(self-check, oracle vs Karat)` alih-alih jumlahnya.
+
+## Pengukuran G3 (19 Desember 2026)
+
+Opsi A sudah dikerjakan: O2b (`G2-fix-c` `9d3391c`, profil `ciopt` bawaan `ci.sh full`) dan perbaikan
+`write/jobs/scheduled_job_type_stop` (`G2-fix-c`, DEV-56; dua tunggu kunci 50 dtk hilang). Dua run
+`KARAT_MILESTONE=M4 scripts/ci.sh full` gerbang G3 untuk `811124a` (suite 659 skenario, gelombang 3 masuk; keduanya
+GAGAL hanya karena uji paralel P1 sisi oracle dan, di run kedua, satu uji Rust; durasi tetap sah,
+`docs/m5/handoff-wave3.md` bagian 6):
+
+| Bagian | `20261218T160317Z` | `20261218T165509Z` | G2 `20261215T130939Z` |
+| --- | --- | --- | --- |
+| total | 2.869 dtk (47,8 menit) | **2.960 dtk (49,3 menit)** | 2.138 dtk |
+| `rust` ‖ `e2e-oracle` | 242 | 217 (rust merah 118) | 196 |
+| self-check | 1.445 (build `ciopt` dingin 752 dtk di latar) | 1.546 (`ciopt` segar, 1 dtk) | 1.045 |
+| oracle vs Karat (`ciopt`) | 1.142 (badan 1.097: `END_PAUSE` 131,8, tunggu job 200,6, reset 81,1, dbdiff penuh 25,4) | 1.157 (badan 1.113) | 857 (`dev`) |
+| paralel, roundtrip, `oracle-final` | ±26 | ±28 | ±26 |
+
+- **O2b resmi**: oracle vs Karat penuh profil `dev` di jendela G3 (W4, kode Karat sama, tanpa dbdiff penuh) badan 1.162
+  dtk vs `ciopt` badan 1.071-1.088 dtk tanpa dbdiff penuh: **-74..-90 dtk (-6..-8%)**, di rentang proyeksi `ci.md` 7.1
+  (-70..-110). Build `ciopt` dingin 752 dtk berjalan di latar selama self-check tanpa perlambatan self-check yang
+  terukur (selisih antar-run ±100 dtk adalah derau host; run dengan build lebih cepat).
+- Pertumbuhan sejak G2: self-check +400-500 dtk (70 skenario gelombang 3, sebagian besar `isolation: reset`:
+  `write/customize` 112, `write/timeline` 87, `write/user` 85 dtk; `desk/realtime` 151 -> 192 dtk) dan oracle vs Karat
+  +285-300 dtk.
+- **Proyeksi gerbang M5** (sisa gelombang 4: S22 `backup-rt` di latar, skenario S23 ±10-20 shared, proyek spec S24,
+  gerbang `@M5`/H5/H9 tanpa tambahan waktu): ±2.890-3.040 dtk (**±48-51 menit**), di atas anggaran 45 menit dan ambang
+  42 menit M5-D4.
+- Dengan **O5** (penghalang log pengganti `END_PAUSE`, terukur 131,8 dtk per run): ±-100..-120 dtk -> ±2.770-2.940 dtk
+  (±46-49 menit), **masih di atas 45 menit**. Dengan **O6** (opsi B): jalur kritis `difftest` menjadi kira-kira
+  max(self-check, oracle vs Karat) = ±1.550 dtk, hemat ±1.100-1.160 dtk -> ±1.750-1.900 dtk (±29-32 menit). Opsi C:
+  anggaran gerbang M5 minimal ±52 menit (maks terukur + pertumbuhan + derau ±3%).
+
+**Usulan O5 (G3, untuk ORCH)**: ganti jeda tetap `END_PAUSE` 200 ms per skenario oracle vs Karat
+(`crates/karat-difftest/src/logattr.rs`) dengan penghalang log: harness mengirim request penanda (mis. `GET
+/api/method/ping` ber-header `X-Karat-Barrier: <id>`) ke Karat di akhir skenario dan menunggu baris log JSON request itu
+(NFR-4, `SPEC.md:463`) muncul di `karat-serve.log`, sehingga semua baris H5 milik skenario sebelumnya pasti sudah
+tertulis (log satu aliran berurutan per proses); worker Karat memakai penanda yang sama lewat antrean. Uji negatif
+wajib: baris D-4 yang ditulis terlambat (sesudah respons, misalnya after-commit) tetap teratribusi ke skenario yang
+benar, dan skenario tanpa penghalang tetap gagal tegas. Perkiraan ±180-250 baris Karat + harness (`ci.md` bagian 8),
+hemat ±100-120 dtk; pemilik `logattr.rs`/`runner.rs` + `karat-http` (penanda log), gelombang 4 atau tahap G3-fix. O5
+saja tidak cukup untuk 45 menit; nilainya bergantung pada pilihan B atau C.
 
 ## Opsi
 
