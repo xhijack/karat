@@ -690,7 +690,9 @@ fn feed(r: Box<dyn Read>, w: impl Write) -> std::io::Result<()> {
 
 /// `frappe.cache.delete_keys("")` sesudah impor: semua kunci `<db>|*` kecuali kunci Karat di luar keyspace site
 /// upstream (`karat:jobs:*`, `karat:sched:*`), lalu L1 semua jenis di semua proses dibuang (padanan invalidasi
-/// `client_cache` lewat `CLIENT TRACKING`).
+/// `client_cache` lewat `CLIENT TRACKING`). Kunci slot scheduler `<db>|karat:sched:slot:*` di Redis antrean ikut
+/// dibuang (G3D-1, K-M5-53): `last_execution` pulihan membuat slot tersimpan basi, dan upstream tidak punya memori
+/// slot (`ScheduledJobType.enqueue` hanya `is_event_due()` dan `is_job_in_queue()`). Lease dan antrean tetap.
 async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
     let s = runner
         .state()
@@ -702,6 +704,19 @@ async fn purge_site_cache(runner: &SiteRunner, site: &str) -> Result<(), Stop> {
         .delete_pattern_keep("*", karat_core::cache::KARAT_RESERVED_KEYS)
         .await
         .map_err(|e| Stop::Err(e.to_string()))?;
+    let sched = karat_jobs::scheduler::SchedRedis::new(
+        karat_jobs::queue::RedisClients::default().get(karat_jobs::queue::redis_queue_url(&s)),
+        s.cache.db_name(),
+    );
+    // Pagar slot sudah mengabaikan slot yang job-nya berakhir sebelum keadaan DB dibaca, jadi Redis antrean yang tidak
+    // terjangkau di sini hanya dicatat ke stderr (restore DB sudah selesai; upstream tidak menyentuh `redis_queue`, jadi
+    // stdout tetap sama dengan `bench restore`).
+    if let Err(e) = sched.purge_slots().await {
+        eprintln!(
+            "Warning: scheduler slot keys {} not purged: {e}",
+            karat_jobs::scheduler::slot_pattern(s.cache.db_name())
+        );
+    }
     s.epochs.bump(karat_core::CacheKind::All);
     s.cache
         .publish_invalidate(&karat_core::cache::Invalidation::new(

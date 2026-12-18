@@ -23,10 +23,13 @@
 //! 4. **Slot atomik** (skrip `enqueue_scheduled`): dalam satu skrip Lua token lease diperiksa ulang (pemimpin lama
 //!    yang bangun sesudah lease diambil tidak meng-enqueue), lalu dedup `is_job_in_queue` (`scheduled_job||<name>`
 //!    berstatus queued/started: log upstream "Skipped queueing ..."), lalu pagar slot `<db>|karat:sched:slot:<sjt>`
-//!    (slot = `next_execution`; slot yang sama tidak pernah di-enqueue dua kali, pagar kedua), lalu push seperti
-//!    `enqueue.lua` (isi skrip itu dipakai apa adanya). Slot yang terlambat digabung seperti upstream
-//!    (`last_execution` diisi saat job mulai). Envelope sama dengan `frappe.enqueue(run_scheduled_job,
-//!    queue=get_queue_name(), job_type=method, job_id=rq_job_id, scheduled_job_type=name)` sebagai Administrator.
+//!    (slot = `next_execution`), lalu push seperti `enqueue.lua` (isi skrip itu dipakai apa adanya). Pagar slot hanya
+//!    menolak slot yang job-nya berakhir sesudah keadaan DB tick dibaca (pandangan `last_execution` basi; penghitung
+//!    `<db>|karat:sched:ended`, G3D-1/K-M5-53). Selain itu semantik upstream: job yang gagal atau ditinggalkan
+//!    sebelum Start, dihapus dari antrean, atau `last_execution` yang mundur sesudah restore di-enqueue ulang pada
+//!    tick berikutnya. Slot yang terlambat digabung seperti upstream (`last_execution` diisi saat job mulai).
+//!    Envelope sama dengan `frappe.enqueue(run_scheduled_job, queue=get_queue_name(), job_type=method,
+//!    job_id=rq_job_id, scheduled_job_type=name)` sebagai Administrator.
 //!
 //! Baris log (target `scheduler`, JSON di `karat schedule`) dipakai uji hitam acceptance 3
 //! (`crates/karat-cli/tests/scheduler_two_procs.rs`): "lease pemimpin diambil", "lease pemimpin hilang",
@@ -55,8 +58,8 @@ use time::{OffsetDateTime, PrimitiveDateTime};
 pub const DEFAULT_SCHEDULER_TICK: u64 = 4 * 60;
 /// Batas bawah L (M5-D9 d).
 pub const MIN_LEASE_MS: u64 = 10_000;
-/// Umur kunci slot (detik). Duplikat slot hanya mungkin selama pandangan `last_execution` basi (beberapa tick);
-/// sehari cukup lebar dan kunci tetap dibersihkan sendiri.
+/// Umur kunci slot (detik). Pagar slot hanya memagari pandangan `last_execution` basi (job slot itu berakhir sesudah
+/// keadaan DB dibaca, [`ENQUEUE_SCHEDULED`]); umur kunci hanya pembersih, bukan bagian semantik.
 pub const SLOT_TTL_SECS: u64 = 86_400;
 /// User `frappe.connect()` proses scheduler.
 const SCHEDULER_USER: &str = "Administrator";
@@ -102,10 +105,22 @@ return 0
 /// Skrip slot atomik: `enqueue.lua` dibungkus fungsi (ARGV-nya parameter), didahului pemeriksaan lease, dedup, dan
 /// pagar slot.
 ///
-/// ARGV: 1 kunci lease, 2 token, 3 sekarang (ms), 4 kunci slot, 5 slot (ms), 6 TTL slot (detik), 7.. ARGV
-/// `enqueue.lua` (7 prefix antrean, 8 id job, ...).
-/// Hasil: -1 lease bukan milik token, -2 job masih queued/started, -3 slot sudah di-enqueue, selain itu panjang
-/// antrean sesudah push.
+/// Pagar slot (G3D-1, K-M5-53) hanya berlaku untuk jendela pandangan `last_execution` basi: kunci slot berisi
+/// `<slot>` selama job slot itu belum berakhir, lalu `<slot>:<n>` begitu job itu berakhir (`finish.lua`, atau `reap.lua`
+/// saat ditinggalkan), dengan `n` = `INCR <db>|karat:sched:ended`. Scheduler membaca penghitung itu sebelum keadaan DB
+/// ([`SiteSnapshot::ended_seq`]). Bila `n` lebih besar dari nilai yang dibaca, job slot itu berakhir sesudah keadaan
+/// DB dibaca. `last_execution` yang ditulis job saat Start (commit sebelum job berakhir) mungkin belum terlihat, jadi
+/// slot yang sama tidak di-enqueue lagi. Selain itu skrip mengikuti upstream
+/// (`ScheduledJobType.enqueue`: hanya `is_event_due()` dan `is_job_in_queue()`). Job yang gagal atau ditinggalkan
+/// sebelum Start, dihapus dari antrean, atau slot yang dihitung dari `last_execution` pulihan (restore) di-enqueue
+/// ulang pada tick berikutnya. `n` di atas penghitung sekarang (penghitung hilang) tidak memagari.
+///
+/// ARGV: 1 kunci lease, 2 token, 3 sekarang (ms), 4 kunci slot, 5 slot (ms), 6 TTL slot (detik), 7 kunci penghitung
+/// akhir, 8 nilai penghitung yang dibaca sebelum keadaan DB, 9.. ARGV `enqueue.lua` (9 prefix antrean, 10 id job,
+/// ...). Sesudah push, hash job diberi `sched_slot_key`, `sched_slot`, `sched_ended_key` (dibaca `finish.lua` dan
+/// `reap.lua`; `enqueue.lua` biasa membuangnya).
+/// Hasil: -1 lease bukan milik token, -2 job masih queued/started, -3 slot sudah di-enqueue dan pandangan basi,
+/// selain itu panjang antrean sesudah push.
 pub const ENQUEUE_SCHEDULED: Script = Script {
     name: "enqueue_scheduled",
     src: concat!(
@@ -118,20 +133,30 @@ local exp = tonumber(redis.call('HGET', ARGV[1], 'exp') or '0')
 if cur ~= ARGV[2] or exp < tonumber(ARGV[3]) then
   return -1
 end
-local st = redis.call('HGET', ARGV[7] .. 'job:' .. ARGV[8], 'status')
+local jk = ARGV[9] .. 'job:' .. ARGV[10]
+local st = redis.call('HGET', jk, 'status')
 if st == 'queued' or st == 'started' then
   return -2
 end
-local stored = tonumber(redis.call('GET', ARGV[4]) or '-1')
-if stored >= tonumber(ARGV[5]) then
-  return -3
+local stored = redis.call('GET', ARGV[4])
+if stored then
+  local s, n = string.match(stored, '^(%-?%d+):(%d+)$')
+  if s and tonumber(s) >= tonumber(ARGV[5]) then
+    n = tonumber(n)
+    local now_n = tonumber(redis.call('GET', ARGV[7]) or '0') or 0
+    if n > tonumber(ARGV[8]) and n <= now_n then
+      return -3
+    end
+  end
 end
 redis.call('SET', ARGV[4], ARGV[5], 'EX', ARGV[6])
 local args = {}
-for i = 7, #ARGV do
+for i = 9, #ARGV do
   args[#args + 1] = ARGV[i]
 end
-return enqueue_job(args)
+local len = enqueue_job(args)
+redis.call('HSET', jk, 'sched_slot_key', ARGV[4], 'sched_slot', ARGV[5], 'sched_ended_key', ARGV[7])
+return len
 "
     ),
 };
@@ -197,6 +222,16 @@ pub fn slot_key(db: &str, name: &str) -> String {
     format!("{}slot:{name}", sched_prefix(db))
 }
 
+/// Pola semua kunci slot DB `db` (dibuang `karat restore`/`partial-restore`, G3D-1).
+pub fn slot_pattern(db: &str) -> String {
+    format!("{}slot:*", sched_prefix(db))
+}
+
+/// Penghitung akhir job terjadwal DB `db` (`INCR` di `finish.lua`/`reap.lua`, dibaca sebelum keadaan DB; G3D-1).
+pub fn ended_key(db: &str) -> String {
+    format!("{}ended", sched_prefix(db))
+}
+
 /// Nilai slot untuk pagar: ms epoch jam dinding naive (monoton dalam satu zona).
 pub fn slot_ms(slot: PrimitiveDateTime) -> i64 {
     let ns = slot.assume_utc().unix_timestamp_nanos() / 1_000_000;
@@ -229,7 +264,8 @@ pub enum SlotOutcome {
     LeaseLost,
     /// `is_job_in_queue`: job SJT masih queued/started.
     InQueue,
-    /// Slot ini (atau yang lebih baru) sudah di-enqueue.
+    /// Slot ini (atau yang lebih baru) sudah di-enqueue dan job-nya berakhir sesudah keadaan DB dibaca (pandangan
+    /// `last_execution` basi).
     SlotTaken,
 }
 
@@ -318,6 +354,41 @@ impl SchedRedis {
         self.redis.query(&c).await
     }
 
+    /// Nilai penghitung akhir job terjadwal ([`ended_key`]); dibaca sebelum keadaan DB tick (0 bila belum ada).
+    pub async fn ended_seq(&self) -> Result<u64, JobsError> {
+        let mut c = redis::cmd("GET");
+        c.arg(ended_key(&self.db));
+        let v: Option<u64> = self.redis.query(&c).await?;
+        Ok(v.unwrap_or(0))
+    }
+
+    /// Buang semua kunci slot DB ini (`karat restore`/`partial-restore`: `last_execution` pulihan membuat slot
+    /// tersimpan basi; G3D-1, K-M5-53). Hasil: jumlah kunci yang dibuang.
+    pub async fn purge_slots(&self) -> Result<u64, JobsError> {
+        let mut cursor = 0u64;
+        let mut n = 0u64;
+        loop {
+            let mut c = redis::cmd("SCAN");
+            c.arg(cursor)
+                .arg("MATCH")
+                .arg(slot_pattern(&self.db))
+                .arg("COUNT")
+                .arg(1000);
+            let (next, keys): (u64, Vec<String>) = self.redis.query(&c).await?;
+            if !keys.is_empty() {
+                let mut d = redis::cmd("DEL");
+                for k in &keys {
+                    d.arg(k);
+                }
+                n += self.redis.query::<u64>(&d).await?;
+            }
+            if next == 0 {
+                return Ok(n);
+            }
+            cursor = next;
+        }
+    }
+
     /// Panjang antrean `queue` (`_check_queue_size`).
     pub async fn queue_len(&self, queue: QueueName) -> Result<u64, JobsError> {
         let mut c = redis::cmd("LLEN");
@@ -329,7 +400,7 @@ impl SchedRedis {
         self.redis.query(&c).await
     }
 
-    /// Skrip slot atomik untuk `env` (lihat [`ENQUEUE_SCHEDULED`]).
+    /// Skrip slot atomik untuk `env` (lihat [`ENQUEUE_SCHEDULED`]); `seen` = [`SiteSnapshot::ended_seq`].
     #[allow(clippy::too_many_arguments)]
     pub async fn enqueue_slot(
         &self,
@@ -337,6 +408,7 @@ impl SchedRedis {
         now_ms: u64,
         sjt: &str,
         slot: i64,
+        seen: u64,
         env: &JobEnvelope,
         result_ttl: i64,
         failure_ttl: i64,
@@ -350,6 +422,8 @@ impl SchedRedis {
             slot_key(&self.db, sjt),
             slot.to_string(),
             SLOT_TTL_SECS.to_string(),
+            ended_key(&self.db),
+            seen.to_string(),
             crate::queue::prefix(&self.db),
             env.id.0.clone(),
             env.queue.as_str().to_owned(),
@@ -392,6 +466,9 @@ pub struct SiteSnapshot {
     pub jobs: Vec<SjtRow>,
     /// Masukan `schedule_jobs_based_on_activity` (hanya dibaca bila `dormant_days` > 0).
     pub activity: Activity,
+    /// Nilai [`SchedRedis::ended_seq`] yang dibaca SEBELUM baris DB di atas (pagar pandangan basi, G3D-1). Penyedia
+    /// keadaan tidak mengisinya; [`Scheduler`] mengisinya sendiri.
+    pub ended_seq: u64,
 }
 
 /// Domain Frappe Cloud (`utils/frappecloud.py:FRAPPE_CLOUD_DOMAINS`).
@@ -695,8 +772,9 @@ impl Engine {
                     return out;
                 }
                 Decision::Due { slot } => {
+                    let seen = snap.ended_seq;
                     match self
-                        .enqueue_due(sr, site, conf, row, slot, site_count, tz_offset_s)
+                        .enqueue_due(sr, site, conf, row, (slot, seen), site_count, tz_offset_s)
                         .await
                     {
                         Ok(SlotOutcome::Enqueued(_)) => out.enqueued.push((row.name.clone(), slot)),
@@ -720,7 +798,7 @@ impl Engine {
         site: &str,
         conf: &SiteConfig,
         row: &SjtRow,
-        slot: PrimitiveDateTime,
+        (slot, seen): (PrimitiveDateTime, u64),
         site_count: usize,
         tz_offset_s: i64,
     ) -> Result<SlotOutcome, String> {
@@ -758,6 +836,7 @@ impl Engine {
                 self.now_ms(),
                 &row.name,
                 slot_value,
+                seen,
                 &env,
                 conf_ttl(conf, "rq_results_ttl", RQ_RESULTS_TTL),
                 conf_ttl(conf, "rq_job_failure_ttl", RQ_JOB_FAILURE_TTL),
@@ -899,6 +978,7 @@ pub async fn load_snapshot(
         time_zone: tz,
         jobs,
         activity,
+        ended_seq: 0,
     })
 }
 
@@ -1025,13 +1105,22 @@ impl Scheduler {
                 return out;
             }
         };
-        let snap = match self.source.load(&site).await {
+        // Penghitung akhir job terjadwal dibaca SEBELUM keadaan DB (pagar pandangan basi, G3D-1).
+        let seen = match sr.ended_seq().await {
+            Ok(n) => n,
+            Err(e) => {
+                abort(&mut out, name, format!("penghitung akhir: {e}"));
+                return out;
+            }
+        };
+        let mut snap = match self.source.load(&site).await {
             Ok(s) => s,
             Err(e) => {
                 abort(&mut out, name, e);
                 return out;
             }
         };
+        snap.ended_seq = seen;
         let count = self.sites.len();
         self.engine.run_site(&sr, name, &conf, snap, count).await
     }
@@ -1398,12 +1487,15 @@ mod tests {
                 }
             }
 
-            fn snapshot(&self) -> SiteSnapshot {
+            /// Keadaan site seperti [`Scheduler`]: penghitung akhir dibaca sebelum baris SJT.
+            async fn snapshot(&self) -> SiteSnapshot {
+                let ended_seq = self.sr.ended_seq().await.unwrap();
                 SiteSnapshot {
                     enable_scheduler: true,
                     time_zone: Some("UTC".into()),
                     jobs: self.rows.clone(),
                     activity: Activity::default(),
+                    ended_seq,
                 }
             }
 
@@ -1420,7 +1512,7 @@ mod tests {
                 if !e.lease(&self.sr, SITE).await.unwrap() {
                     return SiteTick::default();
                 }
-                let snap = self.snapshot();
+                let snap = self.snapshot().await;
                 self.run_with(e, snap).await
             }
 
@@ -1456,6 +1548,34 @@ mod tests {
                 assert!(
                     self.sq
                         .finish(&job.env.id, job.queue, "tok-w", &Outcome::Finished, now)
+                        .await
+                        .unwrap()
+                );
+                true
+            }
+
+            /// Worker tiruan: ambil satu job lalu gagal sebelum Start (`run_scheduled_job` dengan
+            /// `maintenance_mode`: InReadOnlyMode di luar `try`, `last_execution` tidak diisi).
+            async fn fail_before_start(&mut self) -> bool {
+                let now = now_ms(self.clock.as_ref());
+                let Some(job) = self
+                    .sq
+                    .dequeue(&QueueName::ALL, now, 60_000, "tok-f", "w")
+                    .await
+                    .unwrap()
+                else {
+                    return false;
+                };
+                let exc = "InReadOnlyMode: Scheduled jobs can't run in maintenance mode.";
+                assert!(
+                    self.sq
+                        .finish(
+                            &job.env.id,
+                            job.queue,
+                            "tok-f",
+                            &Outcome::Failed(exc.to_owned()),
+                            now
+                        )
                         .await
                         .unwrap()
                 );
@@ -1575,7 +1695,7 @@ mod tests {
             let t = sim.tick(&mut a).await;
             assert_eq!(t.refused, [("kt-sched-a".to_owned(), SlotOutcome::InQueue)]);
             // Worker menjalankan; tick dengan pandangan basi (last_execution lama) -> pagar slot.
-            let stale = sim.snapshot();
+            let stale = sim.snapshot().await;
             assert!(sim.work().await);
             let t = sim.run_with(&mut a, stale).await;
             assert_eq!(
@@ -1610,6 +1730,112 @@ mod tests {
             sim.cleanup().await;
         }
 
+        /// G3D-1 (K-M5-53): job slot yang tidak pernah mencapai Start di-enqueue ulang pada tick berikutnya, seperti
+        /// upstream (`core/doctype/scheduled_job_type/scheduled_job_type.py:ScheduledJobType.enqueue` hanya memeriksa
+        /// `is_event_due()` dan `is_job_in_queue()`; `run_scheduled_job` melempar InReadOnlyMode sebelum `execute`,
+        /// jadi `last_execution` tidak diisi). Tiga jalan: gagal sebelum Start (maintenance), ditinggalkan sesudah
+        /// `job_max_attempts` (`reap.lua`, DEV-47), dan dihapus dari antrean. Pandangan basi (keadaan DB dibaca sebelum
+        /// job slot itu berakhir) tetap ditolak pagar slot.
+        #[tokio::test]
+        async fn slot_gagal_sebelum_start_dienqueue_ulang_tick_berikutnya() {
+            let Some(url) = redis_url() else { return };
+            let clock = Arc::new(FixedClock::new(datetime!(2026-12-15 10:00:00.300 UTC)));
+            let mut sim = Sim::new(&url, clock.clone(), vec![cron_row("kt-sched-f")]);
+            let mut a = sim.engine("A", 4);
+            let name = || "kt-sched-f".to_owned();
+            let slot0 = datetime!(2026-12-15 10:00:00);
+            assert_eq!(sim.tick(&mut a).await.enqueued, [(name(), slot0)]);
+            // Keadaan DB dibaca sebelum job slot0 berakhir: pandangan basi ditolak pagar slot.
+            let stale = sim.snapshot().await;
+            assert!(sim.fail_before_start().await);
+            // Job yang berakhir menandai kunci slotnya `<slot>:<n>` (finish.lua).
+            let key = slot_key(&sim.sr.db, "kt-sched-f");
+            let mut get = redis::cmd("GET");
+            get.arg(&key);
+            let marked: Option<String> = sim.sr.redis.query(&get).await.unwrap();
+            assert_eq!(marked, Some(format!("{}:1", slot_ms(slot0))));
+            let t = sim.run_with(&mut a, stale).await;
+            assert_eq!(t.refused, [(name(), SlotOutcome::SlotTaken)]);
+            // Tick berikutnya: slot0 masih jatuh tempo (last_execution kosong) dan tidak di antrean -> enqueue ulang.
+            clock.advance(time::Duration::seconds(1));
+            let t = sim.tick(&mut a).await;
+            assert_eq!(t.enqueued, [(name(), slot0)], "{t:?}");
+            // Ditinggalkan sebelum Start: lease kedaluwarsa dan batas percobaan 1 -> failed AbandonedJobError.
+            let now = now_ms(clock.as_ref());
+            let job = sim
+                .sq
+                .dequeue(&QueueName::ALL, now, 1_000, "tok-x", "w")
+                .await
+                .unwrap()
+                .unwrap();
+            clock.advance(time::Duration::seconds(2));
+            let reaped = sim.sq.reap(now_ms(clock.as_ref()), 1).await.unwrap();
+            assert_eq!(reaped.abandoned.len(), 1, "{reaped:?}");
+            assert_eq!(reaped.abandoned[0].0, job.env.id);
+            let t = sim.tick(&mut a).await;
+            assert_eq!(t.enqueued, [(name(), slot0)], "sesudah reap: {t:?}");
+            // Dihapus dari antrean (`job.delete()`): tidak ada lagi di antrean -> enqueue ulang.
+            sim.sq.delete(&job.env.id).await.unwrap();
+            clock.advance(time::Duration::seconds(1));
+            let t = sim.tick(&mut a).await;
+            assert_eq!(t.enqueued, [(name(), slot0)], "sesudah delete: {t:?}");
+            // Job berjalan normal: slot berikutnya mengikuti last_execution (Start 10:00:04.3 -> 10:00:06).
+            assert!(sim.work().await);
+            let t = sim.tick(&mut a).await;
+            assert!(t.enqueued.is_empty() && t.refused.is_empty(), "{t:?}");
+            clock.advance(time::Duration::seconds(2));
+            let t = sim.tick(&mut a).await;
+            assert_eq!(t.enqueued, [(name(), datetime!(2026-12-15 10:00:06))]);
+            sim.cleanup().await;
+        }
+
+        /// G3D-1 (K-M5-53): `last_execution` mundur (DB dipulihkan dari backup lama) tanpa kunci slot dibuang: slot
+        /// yang dihitung dari nilai pulihan di-enqueue pada tick berikutnya (upstream tidak punya memori slot;
+        /// `get_next_execution` dari `last_execution or creation`). `karat restore` juga membuang kunci slot.
+        #[tokio::test]
+        async fn last_execution_mundur_sesudah_restore() {
+            let Some(url) = redis_url() else { return };
+            let clock = Arc::new(FixedClock::new(datetime!(2026-12-15 10:00:00.300 UTC)));
+            let mut sim = Sim::new(&url, clock.clone(), vec![cron_row("kt-sched-r")]);
+            let mut a = sim.engine("A", 5);
+            for s in [0, 2, 4] {
+                let t = sim.tick(&mut a).await;
+                let slot = datetime!(2026-12-15 10:00:00) + time::Duration::seconds(s);
+                assert_eq!(t.enqueued, [("kt-sched-r".to_owned(), slot)], "{t:?}");
+                assert!(sim.work().await);
+                clock.advance(time::Duration::seconds(2));
+            }
+            // Restore: baris SJT kembali ke keadaan backup (last_execution kosong, dasar creation 09:59:59).
+            sim.rows[0].last_execution = None;
+            let t = sim.tick(&mut a).await;
+            assert_eq!(
+                t.enqueued,
+                [("kt-sched-r".to_owned(), datetime!(2026-12-15 10:00:00))],
+                "{t:?}"
+            );
+            assert!(sim.work().await);
+            clock.advance(time::Duration::seconds(2));
+            let t = sim.tick(&mut a).await;
+            assert_eq!(
+                t.enqueued,
+                [("kt-sched-r".to_owned(), datetime!(2026-12-15 10:00:08))],
+                "{t:?}"
+            );
+            // `karat restore` membuang kunci slot DB ini saja (`SchedRedis::purge_slots`).
+            let other = SchedRedis::new(sim.sr.redis.clone(), format!("{}x", sim.sr.db));
+            let mut set = redis::cmd("SET");
+            set.arg(slot_key(&other.db, "kt-sched-r")).arg("1");
+            sim.sr.redis.query::<()>(&set).await.unwrap();
+            assert_eq!(sim.sr.purge_slots().await.unwrap(), 1);
+            let mut exists = redis::cmd("EXISTS");
+            exists
+                .arg(slot_key(&sim.sr.db, "kt-sched-r"))
+                .arg(slot_key(&other.db, "kt-sched-r"));
+            assert_eq!(sim.sr.redis.query::<u64>(&exists).await.unwrap(), 1);
+            assert_eq!(other.purge_slots().await.unwrap(), 1);
+            sim.cleanup().await;
+        }
+
         /// Pemimpin lama (A) berhenti di tengah tick sesudah lease, B mengambil alih sesudah L, lalu A bangun dan
         /// melanjutkan tick dengan pandangan basi: skrip slot menolak (lease bukan miliknya), A mencatat lease hilang
         /// pada tick berikutnya, dan tidak ada slot ganda.
@@ -1630,7 +1856,7 @@ mod tests {
             }
             // A: lease diperpanjang di 10:00:04.2, lalu berhenti sebelum run_site (SIGSTOP).
             assert!(a.lease(&sim.sr, SITE).await.unwrap());
-            let stale = sim.snapshot();
+            let stale = sim.snapshot().await;
             let mut takeover = None;
             for s in 1..=14 {
                 clock.advance(time::Duration::seconds(1));
@@ -1716,7 +1942,7 @@ mod tests {
                             if rng.next_u64().is_multiple_of(2)
                                 && a.lease(&sim.sr, SITE).await.unwrap()
                             {
-                                a_mid_tick = Some(sim.snapshot());
+                                a_mid_tick = Some(sim.snapshot().await);
                             }
                         }
                         6 if a_stopped => {

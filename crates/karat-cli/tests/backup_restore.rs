@@ -9,8 +9,9 @@
 //!   `<db sumber>_a5rt` -> `CHECKSUM TABLE` semua tabel sama kecuali `tabSingles` (cli.md 2.2 butir 5.7), berkas tar
 //!   terurai `--strip 2`; `encrypt_backup` di DB hasil -> backup `--compress` terenkripsi `gpg` (`-enc`, paket
 //!   OpenPGP, `backup_encryption_key` ditulis ke config) -> restore terenkripsi memakai kunci config -> isi sama;
-//!   backup `--include` -> `partial-restore` lulus dan `restore` menolaknya. DB, user (`@'%'` dan `@<host>`), kunci Redis
-//!   prefix DB uji, dan direktori kerja dihapus di awal dan akhir (aturan A9).
+//!   backup `--include` -> `partial-restore` lulus dan `restore` menolaknya; restore terenkripsi dan `partial-restore`
+//!   membuang `<db>|karat:sched:slot:*` tanpa menyentuh kunci `karat:sched:*` lain (G3D-1, K-M5-53). DB, user (`@'%'`
+//!   dan `@<host>`), kunci Redis prefix DB uji, dan direktori kerja dihapus di awal dan akhir (aturan A9).
 //!
 //! ```text
 //! KARAT_TEST_SITES=$PWD/var/sites-karat_m5s21 KARAT_TEST_DB_ROOT_PASSWORD=... \
@@ -306,6 +307,43 @@ async fn flush_dst_redis(sites: &Path, site: &str) {
     }
 }
 
+/// G3D-1 (K-M5-53): tanam kunci slot scheduler dan kunci Karat lain di prefix DB tujuan (lewat cache; config uji
+/// memakai Redis Karat yang sama untuk `redis_cache` dan `redis_queue`, dicek di [`slot_queue_sama`]).
+async fn tanam_slot(sites: &Path, site: &str) {
+    let s = karat_db::Sites::new(sites.to_owned());
+    let site = s.get(site).await.unwrap();
+    site.cache
+        .set("karat:sched:slot:kt-g3fixj", "0", None)
+        .await
+        .unwrap();
+    site.cache
+        .set("karat:sched:kt-g3fixj-tetap", "0", None)
+        .await
+        .unwrap();
+}
+
+/// (slot masih ada, kunci Karat lain masih ada).
+async fn slot_tersisa(sites: &Path, site: &str) -> (bool, bool) {
+    let s = karat_db::Sites::new(sites.to_owned());
+    let site = s.get(site).await.unwrap();
+    (
+        site.cache
+            .exists("karat:sched:slot:kt-g3fixj")
+            .await
+            .unwrap(),
+        site.cache
+            .exists("karat:sched:kt-g3fixj-tetap")
+            .await
+            .unwrap(),
+    )
+}
+
+/// `redis_queue` (tempat `purge_slots`) sama dengan `redis_cache` (tempat [`tanam_slot`] menulis).
+fn slot_queue_sama(sites: &Path, site: &str) -> bool {
+    let c = karat_core::config::site_config(sites, Some(site)).unwrap();
+    c.str("redis_queue").is_some() && c.str("redis_queue") == c.str("redis_cache")
+}
+
 fn names_in(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -510,6 +548,12 @@ async fn bolak_balik_db() {
         "backup_encryption_key ditulis ke site_config.json"
     );
     let enc_before = env.checksums(&dst_db);
+    let cek_slot = slot_queue_sama(&dst_sites, &site);
+    if cek_slot {
+        tanam_slot(&dst_sites, &site).await;
+    } else {
+        eprintln!("cek slot G3D-1 dilewati: redis_queue beda dengan redis_cache");
+    }
     let o = karat(
         &dst_sites,
         &site,
@@ -535,6 +579,13 @@ async fn bolak_balik_db() {
         "berkas asli dikembalikan"
     );
     assert!(!Path::new(&format!("{edb}.gpg")).exists());
+    if cek_slot {
+        assert_eq!(
+            slot_tersisa(&dst_sites, &site).await,
+            (false, true),
+            "restore membuang <db>|karat:sched:slot:* saja (G3D-1)"
+        );
+    }
 
     // 4. Partial: `--include` -> partial-restore; restore menolak berkas partial, partial-restore menolak penuh.
     env.sql(
@@ -569,8 +620,18 @@ async fn bolak_balik_db() {
         "{ph}"
     );
     let todo_before = env.checksums(&dst_db);
+    if cek_slot {
+        tanam_slot(&dst_sites, &site).await;
+    }
     let o = karat(&dst_sites, &site, &["partial-restore", &pdb]);
     assert_eq!((o.code, o.stdout.as_str()), (0, ""), "{}", o.stderr);
+    if cek_slot {
+        assert_eq!(
+            slot_tersisa(&dst_sites, &site).await,
+            (false, true),
+            "partial-restore membuang <db>|karat:sched:slot:* saja (G3D-1)"
+        );
+    }
     assert_same_except_singles(&todo_before, &env.checksums(&dst_db));
     let o = karat(&dst_sites, &site, &["restore", &pdb]);
     assert_eq!(o.code, 1);
