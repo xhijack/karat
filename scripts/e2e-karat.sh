@@ -2,8 +2,8 @@
 # Playwright Desk terhadap Karat (acceptance M1; docs/m1/gaps.md G5, G6; M4: docs/m4/plan.md S4 H9, M4-D2, M4-D3).
 # Dipakai `make e2e-karat` dan tahap CI `e2e-karat`:
 #
-#   1. Pulihkan site: `FORCE=1 scripts/karat-env.sh` (DB karat_dev dari snapshot, aset, source app; kunci
-#      `karat_dev|*` di Redis Karat dikosongkan setelah DB dipulihkan, M2-D2).
+#   1. Pulihkan site: `FORCE=1 scripts/karat-env.sh` (DB karat_dev dari snapshot; aset dan source app hanya bila
+#      penanda tag berubah, G2-fix-c; kunci `karat_dev|*` di Redis Karat dikosongkan setelah DB dipulihkan, M2-D2).
 #   2. Build karat-cli, jalankan DUA proses `target/debug/karat serve` dengan DB, sites, dan Redis yang sama:
 #      A di KARAT_BIND=127.0.0.1:8021,[::1]:8021 (karat.localhost resolve ke ::1 di server ini, D-10) untuk
 #      KARAT_URL, dan B di port E2E_KARAT_PORT_B (bawaan 8023) untuk KARAT_URL_B (spec realtime dua proses
@@ -26,7 +26,8 @@
 #
 # Env (default untuk CI):
 #   E2E_KARAT_PORT=8021  E2E_KARAT_PORT_B=8023  E2E_KARAT_DB=karat_dev  E2E_KARAT_SITES_DIR=var/sites
-#   E2E_KARAT_FORCE=1    1: FORCE=1 karat-env.sh (salin ulang aset dan source app juga);
+#   E2E_KARAT_FORCE=1    1: FORCE=1 karat-env.sh (aset dan source app ikut disalin hanya bila tag berubah; salin
+#                        paksa lewat FORCE_ASSETS=1);
 #                        0: hanya DB dipulihkan (untuk uji harness dengan DB pribadi, bukan karat_dev)
 #   KARAT_MILESTONE      bawaan M4 (sama dengan scripts/ci.sh sejak penutupan M4, S18)
 #   E2E_KARAT_LOG_DIR    bawaan target/e2e-karat (log kedua proses dan m4-report.txt); agen paralel dengan DB

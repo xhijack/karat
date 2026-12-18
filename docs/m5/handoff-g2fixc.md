@@ -26,6 +26,8 @@ Butir (urut prioritas, prompt tahap):
 | Kerangka handoff | selesai | commit butir 5a |
 | 5a teks `difftest:myisam` menyebut mode (handoff-wave2 bagian 9 butir 6) | selesai: `dbdiff::MyisamMode::key`, kunci ringkasan `myisam_mode`, baris runner `difftest:myisam <mode> (W4, S2): ...`, baris `history.tsv` `difftest:myisam <mode> <bagian> N skenario, M baris laporan` (ringkasan lama tanpa kunci = `?`); uji `baris_myisam_menyebut_mode`, `mode_myisam_dari_env`, `ci-parallel-test.sh` 8g/8m (126 lulus) | commit butir 5a |
 | 5b rentang port OE Rust 19700-19999 (teks K-M5-20) dan kelas DB OE `v` di runner | selesai sisi Rust (`main.rs:OE_HTTP_PORTS`, `is_oe_db_name`); TS `e2e/tests/target-kind.ts` sudah 19700-19999 sejak ORCH pra-gelombang 2; uji `target_oe_eksplisit_dan_oracle_hidup_ditolak` (batas 19700/19999 diterima, 19699/20000 ditolak, `karat_m5v31_oe` diterima) | commit butir 5a |
+| 5c `oracle-sandbox.sh` kelas `v` dan tahap `G<n>-fix[-<x>]` (review-g2 bagian 4.4, K-M5-37) | selesai: `sandbox_check_db` menerima `karat_m5(s\|g\|r\|v)NN_*`, `sandbox_check_stage` menerima `g<n>-fix`, `g<n>-fix-<huruf>`, `vNN` (mis. `SANDBOX_STAGE=g2-fix-c`, `v31`); DB tahap `G<n>-fix-<x>` tetap kelas `g` dua digit (`karat_m5g23_oe`). Self-test 79 lulus, 0 gagal; dengan regex lama 6 kasus baru gagal (`karat_m5v31_oe`, `g2-fix`, `g2-fix-c`, `g5-fix-a`, `v31`, `v01`); kasus prefix: `sandbox_alive_names karat-m5-g2-oe` tidak memungut `karat-m5-g2-fix-c-oe-7` | commit butir 5c/5d |
+| 5d `karat-env.sh FORCE=1` tidak mengganti `var/assets` bila tag sama (handoff-wave2 bagian 9 butir 4) | selesai: `copy_needed` (FORCE_ASSETS=1, direktori tidak ada, atau penanda beda tag); FORCE=1 kini hanya memulihkan DB dan berkas site; salin paksa lewat `FORCE_ASSETS=1` (OE hidup harus `down` dulu). `scripts/karat-env.sh --self-test` 7 lulus (dipanggil tahap `rust` `ci.sh`); dengan logika lama (`FORCE=1 \|\| tag beda`) 2 kasus gagal ("FORCE=1 dan tag sama", "FORCE_ASSETS=1") | commit butir 5c/5d |
 
 ## Antarmuka nyata
 
@@ -37,6 +39,12 @@ Butir (urut prioritas, prompt tahap):
 
 ## Lingkungan
 
+- Lanjutan ketiga (18 Des 2026 ±15.07 WIB): agen lanjutan kedua meng-commit `f06ef77` pukul 10.01 lalu terputus
+  karena systemd-oomd membunuh seluruh sesi VS Code pukul 10.04.15 (journal: `app-com.microsoft.VSCode-*.scope:
+  systemd-oomd killed 175 process(es)`; Chrome ikut 10.04.30). Tidak ada proses, container OE, atau penahan res-lock
+  G2-fix-c yang tersisa; worktree `target/wt-g2fixc` masih membawa salinan perubahan `f06ef77` belum di-commit
+  (identik, diperiksa `cmp`) dan dipindah ke HEAD `b1694f6`. Build memakai `CARGO_BUILD_JOBS=2` (catatan memori host
+  ORCH 18 Des).
 - Lanjutan kedua (18 Des 2026): agen sebelumnya terhenti tanpa commit; perubahan belum di-commit (dbdiff.rs, main.rs,
   ci.sh, ci-parallel-test.sh, handoff ini) diperiksa, diuji ulang, dan di-commit sebagai butir 5a/5b. Worktree
   dipindah ke HEAD `a80f104` dengan perubahan dibawa.

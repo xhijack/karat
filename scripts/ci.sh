@@ -43,8 +43,9 @@
 #   dengan difftest (run_pair). e2e-karat tidak menyentuh oracle (DB karat_dev, port 8021/8023, prefix Redis karat_dev)
 #   dan difftest memakai oracle, karat_difftest, dan port 8022, jadi sumber bersamanya hanya CPU dan MariaDB. Sumber
 #   bersama lain disiapkan serial lebih dulu: biner karat-cli dan karat-difftest dibangun sekali (lalu
-#   KARAT_NO_BUILD=1), dan `FORCE=1 karat-env.sh` untuk karat_dev (menulis ulang var/assets dan var/apps yang juga
-#   dibaca Karat difftest) dijalankan sebelum difftest mulai, sehingga e2e-karat cukup memulihkan DB-nya
+#   KARAT_NO_BUILD=1), dan `karat-env.sh` untuk karat_dev (menyalin ulang var/assets dan var/apps yang juga dibaca
+#   Karat difftest hanya bila penanda tag berubah, juga dengan FORCE=1 sejak G2-fix-c) dijalankan sebelum difftest
+#   mulai, sehingga e2e-karat cukup memulihkan DB-nya
 #   (E2E_KARAT_FORCE=0). Log dan status kedua tahap tetap terpisah ($logdir/<tahap>.log, baris history.tsv masing-masing),
 #   dan kegagalan salah satunya menggagalkan CI. CI_SERIAL=1 kembali serial (mis. bila jitter membuat langkah realtime
 #   flake).
@@ -334,6 +335,8 @@ stage_rust() {
   # G1 B-7); tanpa oracle, Karat, atau Playwright.
   scripts/ci-parallel-test.sh
   scripts/ci-e2e-report-test.sh
+  # Keputusan salin aset/source app karat-env.sh (FORCE=1 tidak mengganti var/assets bila tag sama; G2-fix-c).
+  scripts/karat-env.sh --self-test
   # Pagar target E2E (review G1 G1B-2/G1B-4, K-M5-20; permintaan ORCH pra-gelombang 2): tanpa jaringan dan DB.
   node e2e/scripts/target-kind-selftest.ts
   # Dokumen penutupan M4 (M4-D23 b): uji negatif pemeriksa (dokumen palsu ditolak), lalu dokumen repo dengan mode yang

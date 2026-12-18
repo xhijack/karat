@@ -20,13 +20,61 @@
 # (127.0.0.1:6320, scripts/redis/compose.yaml, M2-D1), dinyalakan bila belum jalan.
 #
 #   scripts/karat-env.sh          buat yang belum ada
-#   FORCE=1 scripts/karat-env.sh  pulihkan ulang DB dan salin ulang aset serta source app
+#   FORCE=1 scripts/karat-env.sh  pulihkan ulang DB (dan berkas site); aset dan source app hanya disalin ulang bila
+#                                 penandanya beda dengan tag oracle atau direktorinya tidak ada (handoff-wave2 bagian
+#                                 9 butir 4, K-M5-30 G2-fix-c: dulu FORCE=1 selalu `rm -rf var/assets` + `mv`, sehingga
+#                                 bind mount `var/assets` OE agen lain, scripts/oracle-sandbox.sh, menunjuk direktori
+#                                 yang sudah dihapus; insiden S3b 15 Des 13.25)
+#   FORCE_ASSETS=1 scripts/karat-env.sh
+#                                 paksa salin ulang aset dan source app walau penanda sama (perbaikan salinan rusak).
+#                                 Mengganti direktori var/assets: OE yang sedang hidup harus di-`down` dulu
+#   scripts/karat-env.sh --self-test
+#                                 uji keputusan salin (copy_needed) tanpa oracle, docker, atau DB
 #   KARAT_DB=karat_x KARAT_SITES_DIR=var/sites-x scripts/karat-env.sh
 #                                 site kedua dengan DB sendiri (mis. untuk difftest atau uji paralel)
 #   KARAT_REDIS_CACHE             `redis_cache` yang ditulis (default dan satu-satunya yang diterima:
 #                                 redis://127.0.0.1:6320; Redis lain di server ini ditolak)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# copy_needed MARKER TAG DIR: 0 bila salinan DIR (var/assets atau var/apps) perlu dibuat ulang: FORCE_ASSETS=1, DIR
+# tidak ada, atau isi MARKER beda dengan TAG. FORCE=1 tidak ikut menentukan (G2-fix-c, lihat kepala berkas).
+copy_needed() {
+  local marker="$1" want="$2" dir="$3"
+  [ "${FORCE_ASSETS:-0}" = 1 ] && return 0
+  [ -d "$dir" ] || return 0
+  [ "$(cat "$marker" 2>/dev/null)" != "$want" ]
+}
+
+# self_test: keputusan copy_needed di direktori sementara (dipanggil tahap rust scripts/ci.sh).
+self_test() {
+  local d pass=0 fail=0
+  d="$(mktemp -d "${TMPDIR:-/tmp}/karat-env-selftest.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$d'" EXIT
+  st() {
+    local what="$1" want="$2" got=1
+    shift 2
+    if "$@"; then got=0; fi
+    if [ "$got" = "$want" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "  GAGAL: $what" >&2; fi
+  }
+  mkdir -p "$d/assets"
+  echo v16.63.1 >"$d/tag"
+  st "FORCE=1 dan tag sama: tidak disalin ulang" 1 env FORCE=1 bash -c "$(declare -f copy_needed); copy_needed '$d/tag' v16.63.1 '$d/assets'"
+  st "tanpa FORCE dan tag sama: tidak disalin" 1 copy_needed "$d/tag" v16.63.1 "$d/assets"
+  st "tag beda: disalin" 0 copy_needed "$d/tag" v16.64.0 "$d/assets"
+  st "penanda tidak ada: disalin" 0 copy_needed "$d/tidak-ada" v16.63.1 "$d/assets"
+  st "direktori tidak ada: disalin" 0 copy_needed "$d/tag" v16.63.1 "$d/tidak-ada"
+  st "FORCE_ASSETS=1: disalin" 0 env FORCE_ASSETS=1 bash -c "$(declare -f copy_needed); copy_needed '$d/tag' v16.63.1 '$d/assets'"
+  st "FORCE_ASSETS=0: tidak disalin" 1 env FORCE_ASSETS=0 bash -c "$(declare -f copy_needed); copy_needed '$d/tag' v16.63.1 '$d/assets'"
+  echo "karat-env --self-test: $pass lulus, $fail gagal"
+  [ "$fail" = 0 ]
+}
+if [ "${1:-}" = --self-test ]; then
+  self_test
+  exit
+fi
+
 # shellcheck source=scripts/harness.sh
 source scripts/harness.sh
 
@@ -70,8 +118,9 @@ migrate_marker() {
 migrate_marker var/assets/.tag "$assets_marker"
 migrate_marker var/assets/.node_modules "$node_modules_marker"
 
-# 1. Aset Desk. Symlink assets/frappe -> apps/frappe/frappe/public diikuti (tar -h).
-if [ "$FORCE" = 1 ] || [ "$(cat "$assets_marker" 2>/dev/null)" != "$tag" ]; then
+# 1. Aset Desk. Symlink assets/frappe -> apps/frappe/frappe/public diikuti (tar -h). Tidak disalin ulang hanya karena
+#    FORCE=1 (copy_needed): direktori diganti `rm -rf` + `mv`, yang memutus bind mount OE yang sedang hidup.
+if copy_needed "$assets_marker" "$tag" var/assets; then
   echo "salin aset $tag -> var/assets"
   rm -rf var/assets.tmp && mkdir -p var/assets.tmp
   "${compose[@]}" exec -T backend tar -chf - -C /home/frappe/frappe-bench/sites/assets \
@@ -105,8 +154,9 @@ if [ "$(cat "$node_modules_marker" 2>/dev/null)" != "$node_modules_tag" ]; then
   echo "$node_modules_tag" >"$node_modules_marker"
 fi
 
-# 2. Source app (tanpa node_modules, .git, cache Python, dan dist yang sudah ada di var/assets).
-if [ "$FORCE" = 1 ] || [ "$(cat var/apps/.tag 2>/dev/null)" != "$apps_tag" ]; then
+# 2. Source app (tanpa node_modules, .git, cache Python, dan dist yang sudah ada di var/assets); FORCE=1 tidak
+#    menyalin ulang bila penanda sama (copy_needed).
+if copy_needed var/apps/.tag "$apps_tag" var/apps; then
   echo "salin source app $apps_tag -> var/apps"
   rm -rf var/apps.tmp && mkdir -p var/apps.tmp
   "${compose[@]}" exec -T backend tar -cf - -C /home/frappe/frappe-bench/apps \

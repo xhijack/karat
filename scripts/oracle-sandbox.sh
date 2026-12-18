@@ -44,8 +44,10 @@
 # Sebelum keluar backend membuka izin berkas buatannya (`chmod a+rwX`) supaya host bisa menghapus direktori kerja.
 #
 # Env (wajib kecuali disebut bawaan):
-#   SANDBOX_STAGE        tahap, mis. s02 (nama container karat-m5-<tahap>-oe-<pid>[-redis|-worker|-socketio])
-#   SANDBOX_DB           ^karat_m5(s|g|r)[0-9]{2}_(oe|fx|a5[a-z]+)$ (CI: ^karat_citest_a5[a-z]+$)
+#   SANDBOX_STAGE        tahap, mis. s02, g2, g2-fix, g2-fix-c, r01, v31 (nama container
+#                        karat-m5-<tahap>-oe-<pid>[-redis|-worker|-socketio])
+#   SANDBOX_DB           ^karat_m5(s|g|r|v)[0-9]{2}_(oe|fx|a5[a-z]+)$ (CI: ^karat_citest_a5[a-z]+$); kelas v = verifikator
+#                        gerbang (K-M5-37), tahap G<n>-fix[-<x>] memakai kelas g dua digit (mis. karat_m5g23_oe)
 #   SANDBOX_HTTP_PORT    197NN (gerbang 1979N, reviewer 1977L; CI 8025)
 #   SANDBOX_REDIS_PORT   198NN (CI 16398)
 #   SANDBOX_SOCKETIO_PORT 199NN (mode socketio)
@@ -86,14 +88,17 @@ heartbeat_env_ok() {
 heartbeat_env_ok "$HB_MAX" "$HB_POLL" ||
   die "SANDBOX_HEARTBEAT_MAX ('$HB_MAX') harus bilangan bulat 1-900 dan SANDBOX_HEARTBEAT_POLL ('$HB_POLL') 1-60 (M5-D18, review G1 G1B-3)"
 
-# sandbox_check_db DB: regex nama DB OE (M5-D18).
+# sandbox_check_db DB: regex nama DB OE (M5-D18). Kelas v = verifikator gerbang (K-M5-37, review G2 bagian 4.4: dulu
+# hanya s|g|r sehingga verifikator meminjam nomor reviewer r24/r25 yang bisa bentrok).
 sandbox_check_db() {
-  [[ "$1" =~ ^karat_m5(s|g|r)[0-9]{2}_(oe|fx|a5[a-z]+)$ ]] || [[ "$1" =~ ^karat_citest_a5[a-z]+$ ]]
+  [[ "$1" =~ ^karat_m5(s|g|r|v)[0-9]{2}_(oe|fx|a5[a-z]+)$ ]] || [[ "$1" =~ ^karat_citest_a5[a-z]+$ ]]
 }
 
-# sandbox_check_stage STAGE: s01..s99, s27 (S3b), g1..g5, r01..r99, ci.
+# sandbox_check_stage STAGE: s01..s99, s27 (S3b), g1..g5, g<n>-fix dan g<n>-fix-<huruf> (tahap G<n>-fix[-<x>], M5-D6;
+# dulu G2-fix dan G2-fix-b meminjam g1/g2), r01..r99, v01..v99 (verifikator gerbang, K-M5-37), ci. Nama container
+# karat-m5-<tahap>-oe-<pid> tetap unik per tahap karena pola sandbox_alive_names berjangkar di `-oe-`.
 sandbox_check_stage() {
-  [[ "$1" =~ ^(s[0-9]{2}|g[1-5]|r[0-9]{2}|ci)$ ]]
+  [[ "$1" =~ ^(s[0-9]{2}|g[1-5]|g[1-5]-fix(-[a-z])?|r[0-9]{2}|v[0-9]{2}|ci)$ ]]
 }
 
 # sandbox_check_port KIND PORT: port dari tabel M5-D6 (http 197xx, redis 198xx, socketio 199xx; CI 8025/16398).
@@ -131,7 +136,7 @@ sandbox_heartbeat_loop() {
 
 setup_env() {
   STAGE="$(printf '%s' "${SANDBOX_STAGE:-}" | tr '[:upper:]' '[:lower:]')"
-  sandbox_check_stage "$STAGE" || die "SANDBOX_STAGE tidak sah: '${SANDBOX_STAGE:-}' (s02, g1, r01, ci)"
+  sandbox_check_stage "$STAGE" || die "SANDBOX_STAGE tidak sah: '${SANDBOX_STAGE:-}' (s02, g1, g2-fix-c, r01, v31, ci)"
   PREFIX="karat-m5-$STAGE-oe"
   WORK="${SANDBOX_WORK:-$REPO/target/oe/$STAGE}"
   case "$WORK" in /home/*) ;; *) die "SANDBOX_WORK wajib di bawah /home (disk root dipakai layanan produksi): $WORK" ;; esac
@@ -275,7 +280,7 @@ wait_ping() {
 
 cmd_serve() {
   DB="${SANDBOX_DB:-}"
-  sandbox_check_db "$DB" || die "SANDBOX_DB tidak sah: '$DB' (^karat_m5(s|g|r)NN_(oe|fx|a5*)\$)"
+  sandbox_check_db "$DB" || die "SANDBOX_DB tidak sah: '$DB' (^karat_m5(s|g|r|v)NN_(oe|fx|a5*)\$)"
   need_port http SANDBOX_HTTP_PORT
   need_port redis SANDBOX_REDIS_PORT
   HPORT="$SANDBOX_HTTP_PORT"
@@ -543,17 +548,25 @@ self_test() {
   mkdir -p "$REPO/target"
   d="$(mktemp -d "$REPO/target/oe-selftest.XXXXXX")"
   # Regex DB dan tahap.
-  for db in karat_m5s02_oe karat_m5g1_oe karat_m5g10_oe karat_m5r01_fx karat_m5s22_a5x karat_citest_a5b; do
+  for db in karat_m5s02_oe karat_m5g1_oe karat_m5g10_oe karat_m5r01_fx karat_m5s22_a5x karat_citest_a5b karat_m5v31_oe \
+    karat_m5g23_oe; do
     case "$db" in karat_m5g1_oe) check "DB ditolak $db" not sandbox_check_db "$db" ;;
       *) check "DB diterima $db" sandbox_check_db "$db" ;; esac
   done
   for db in _3e181f3821d6dfc2 karat_dev karat_difftest karat_pristine karat_m5s02 karat_m5s02_oe2 "karat_m5s02_oe;x" \
-    karat_citest karat_m5s02_A5x; do
+    karat_citest karat_m5s02_A5x karat_m5v1_oe karat_m5x31_oe karat_m5v31_oe_x karat_m5g2-fix-c_oe; do
     check "DB ditolak $db" not sandbox_check_db "$db"
   done
   check "tahap s02" sandbox_check_stage s02
   check "tahap S02 ditolak (huruf kecil)" not sandbox_check_stage S02
   check "tahap x ditolak" not sandbox_check_stage x
+  # K-M5-37 dan tahap G<n>-fix[-<x>] (G2-fix-c, review G2 bagian 4.4).
+  for st in g2 g2-fix g2-fix-c g5-fix-a v31 v01 r24; do
+    check "tahap $st diterima" sandbox_check_stage "$st"
+  done
+  for st in g6-fix g2-fix-cc g2-fix- g2-fixc g2fix v1 v100 G2-fix-c "g2-fix-c;x" g2-fix-c/x; do
+    check "tahap $st ditolak" not sandbox_check_stage "$st"
+  done
   check "port http 19702" sandbox_check_port http 19702
   check "port http 8020 ditolak" not sandbox_check_port http 8020
   check "port redis 6379 ditolak" not sandbox_check_port redis 6379
@@ -580,7 +593,7 @@ s.listen(1); open(sys.argv[2], "w").close(); time.sleep(20)' "${ST_HTTP:-19702}"
   check "port bentrok kode 2" [ "$rc" = 2 ]
   check "port bentrok pesan" grep -q "port bentrok" <<<"$out"
   mkdir -p "$d/bin"
-  printf '#!/bin/sh\n[ "$1" = ps ] && echo karat-m5-s02-oe-4242-redis && echo karat-m5-s022-oe-1 && exit 0\nexit 9\n' \
+  printf '#!/bin/sh\n[ "$1" = ps ] && echo karat-m5-s02-oe-4242-redis && echo karat-m5-s022-oe-1 && echo karat-m5-g2-fix-c-oe-7 && exit 0\nexit 9\n' \
     >"$d/bin/docker"
   chmod +x "$d/bin/docker"
   out="$(PATH="$d/bin:$PATH" SANDBOX_STAGE=s02 SANDBOX_DB=karat_m5s02_oe SANDBOX_HTTP_PORT="${ST_HTTP:-19702}" \
@@ -590,6 +603,10 @@ s.listen(1); open(sys.argv[2], "w").close(); time.sleep(20)' "${ST_HTTP:-19702}"
   check "container ganda pesan" grep -q "masih hidup: karat-m5-s02-oe-4242-redis (down" <<<"$out"
   out="$(PATH="$d/bin:$PATH"; sandbox_alive_names karat-m5-s022-oe)"
   check "prefix tahap tidak tertukar" [ "$out" = karat-m5-s022-oe-1 ]
+  out="$(PATH="$d/bin:$PATH"; sandbox_alive_names karat-m5-g2-oe)"
+  check "tahap g2 tidak memungut container g2-fix-c" [ -z "$out" ]
+  out="$(PATH="$d/bin:$PATH"; sandbox_alive_names karat-m5-g2-fix-c-oe)"
+  check "tahap g2-fix-c" [ "$out" = karat-m5-g2-fix-c-oe-7 ]
   # Penjaga detak kebal env (review G1 G1B-3): batas atas dan bentuk angka; skrip menolak env salah dengan kode 2.
   check "detak 900/5 sah" heartbeat_env_ok 900 5
   check "detak 1/1 sah (uji)" heartbeat_env_ok 1 1
