@@ -553,34 +553,43 @@ async fn modul_di_luar_pipeline() {
     );
 }
 
-/// `comment.rs:post_insert` (STUB S-DOC-12): Comment `after_insert` yang bertindak (notify_mentions) lewat insert
-/// internal.
+/// `comment.rs:get_comments_from_parent` (STUB S-DOC-12): sejak Comment `Ported` penuh (S19 M5, `ca9e1a0`) sisa D-4
+/// controller Comment adalah `_comments` dokumen rujukan berisi JSON sah yang bukan list dict
+/// (`frappe/core/doctype/comment/comment.py:get_comments_from_parent`; upstream `AttributeError`/`TypeError` 500).
+/// Kolom diubah di transaksi uji yang di-rollback saat `Ctx` di-drop.
 #[tokio::test]
 async fn comment_bertindak() {
     let mut ctx = db_ctx!();
-    let doc = json!({"doctype": "Comment", "comment_type": "Comment", "reference_doctype": "KT Simple",
-        "reference_name": "kt-m2-001", "content": "d4-paths-comment"});
-    let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
-    st.flags.internal_use = Some(karat_doc::controller::Use::InternalInsert);
-    st.flags.ignore_permissions = true;
-    let err = lifecycle::insert(&mut ctx, &mut st).await.unwrap_err();
-    assert_d4(
-        &err,
-        "controller Comment.after_insert untuk comment_type Comment",
-    );
+    karat_db::execute(
+        &mut ctx.db,
+        "UPDATE `tabKT Simple` SET `_comments` = ? WHERE `name` = ?",
+        &[Value::from("{\"a\": 1}"), Value::from("kt-m2-001")],
+    )
+    .await
+    .unwrap();
+    let err = karat_doc::comment::get_comments_from_parent(
+        &mut ctx,
+        &Value::from("KT Simple"),
+        &Value::from("kt-m2-001"),
+    )
+    .await
+    .unwrap_err();
+    assert_d4(&err, "Comment: _comments KT Simple bukan list dict (dict)");
 }
 
-/// `dispatch.rs:controller_for` (STUB S-DOC-12): DocType `Internal` dengan hook controller yang tidak di-port
-/// (`Version.onload`).
+/// `version.rs:VersionOnload` (STUB S-DOC-12): sejak S19 M5 `Version.onload` nyata untuk `data` tanpa item diff
+/// HTML; item `changed` yang butuh `difflib.HtmlDiff.make_table` (teks bergaris baru atau > 80 karakter di kedua
+/// sisi, `frappe/core/doctype/version/version.py:Version.onload`) tetap D-4 lewat dispatcher.
 #[tokio::test]
 async fn controller_internal_onload() {
     let mut ctx = db_ctx!();
-    let doc = json!({"doctype": "Version", "ref_doctype": "KT Simple", "docname": "kt-m2-001", "data": "{}"});
+    let doc = json!({"doctype": "Version", "ref_doctype": "KT Simple", "docname": "kt-m2-001",
+        "data": "{\"changed\": [[\"title\", \"a\\nb\", \"c\"]]}"});
     let mut st = DocState::from_dict(&mut ctx, obj(doc)).await.unwrap();
     let err = karat_doc::dispatch::run_method(&mut ctx, &mut st, Event::Onload)
         .await
         .unwrap_err();
-    assert_d4(&err, "controller Version.onload");
+    assert_d4(&err, "Version.onload (html_diffs)");
 }
 
 /// `lifecycle.rs:py_format_kwargs` (STUB S-DOC-12, `set_title_field`): field bersarang dan repr non-ASCII.

@@ -67,6 +67,15 @@ mod tests {
     /// Penanda komentar di baris yang menyusun teks DDL untuk `sql_ddl`/`sql_ddl_raw` di baris lain.
     const MARKER: &str = "ddl: lewat sql_ddl";
 
+    /// Berkas yang DDL-nya dikirim ke biner klien `mariadb` (stdin, `karat_cli::mariadb::run_sql`) sebagai root, di
+    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3). Padanan upstream juga tidak lewat
+    /// `Database.sql_ddl`: `frappe/database/mariadb/setup_db.py:setup_database` (`DbManager.create_user`,
+    /// `drop_database`, `create_database`, `grant_all_privileges` di koneksi root) dan `install_db` ->
+    /// `frappe/database/mariadb/database.py:create_auth_table`, `create_global_search_table`,
+    /// `create_user_settings_table`. Berkas ini tidak dipindai, tetapi tidak boleh menjalankan SQL tulis atau DDL lewat
+    /// `Tx` Karat (dicek [`tidak_ada_ddl_di_luar_sql_ddl`]: tanpa `karat_db::sql`, `karat_db::execute`, `sql_ddl`).
+    const CLIENT_DDL_FILES: [&str; 1] = ["karat-cli/src/restore.rs"];
+
     /// Pemisah antarkata DDL: spasi/baris baru, escape `\n`/`\r`/`\t` di dalam string, sambungan `\` di akhir baris,
     /// dan batas potongan string `"..", ".."` (`concat!`).
     const SEP: &str = r#"(?:\s|\\[nrt]|\\|"\s*,\s*")+"#;
@@ -397,6 +406,17 @@ mod tests {
                 .to_string_lossy()
                 .into_owned();
             let src = std::fs::read_to_string(&f).unwrap();
+            if CLIENT_DDL_FILES.contains(&rel.as_str()) {
+                let text = production_text(&src).unwrap();
+                for bad in ["karat_db::sql(", "karat_db::execute(", "sql_ddl"] {
+                    if text.contains(bad) {
+                        hits.push(format!(
+                            "{rel}: berkas DDL klien mariadb memakai {bad} (Tx Karat)"
+                        ));
+                    }
+                }
+                continue;
+            }
             match scan(&rel, &src, &pat) {
                 Ok(h) => hits.extend(h),
                 Err(e) => errors.push(e),
