@@ -1141,6 +1141,20 @@ request pertama memuat meta di dalam transaksi sebelum `getseries … FOR UPDATE
 43/50; dengan insert pemanasan 50/50 dua kali). Gerbang P1 mengukur keadaan tunak. `DIFFTEST_PARALLEL_WARMUP=0`
 mematikan pemanasan untuk mengukur keadaan cache dingin.
 
+Sejak G3 M5 (G3-fix-d) P1 menambah ronde pemanasan serentak sesudah insert pemanasan: 16 insert body pemanasan
+dilepas bersamaan (dua kali `workers x threads` gunicorn oracle, K18), diulang sampai satu ronde semuanya 2xx, paling
+sedikit 2 dan paling banyak 6 ronde; hasilnya dicetak di baris `pemanasan serentak` dan tidak ikut dinilai (P2-P4 tetap
+satu insert pemanasan). Alasannya: satu insert hanya menghangatkan satu dari dua proses worker gunicorn oracle, padahal
+sebagian cache hidup per proses tanpa Redis. Kelas controller (`frappe/model/document.py: get_controller` ->
+`import_controller`, `frappe.db.get_value("DocType", …)`) dikosongkan di semua worker oleh `frappe.clear_cache(doctype=…)`
+(`cache_manager.py: clear_doctype_cache` -> `ClientCache.erase_persistent_caches`, pesan `clear_persistent_cache`),
+mis. sesudah skenario yang menyimpan Custom DocPerm KT Series. Request yang jatuh ke worker dingin membuka read view
+sebelum `getseries … FOR UPDATE` dan dijawab 500 1020 `Record has changed since last read in table 'tabSeries'`. Dua run
+`ci.sh full` G3 gagal karena ini (P1 oracle 47/50 dan 46/50, Karat 50/50); di OE G3 `clear_cache(doctype="KT Series")`
+lalu P1 dengan satu insert pemanasan 46/50, dengan ronde serentak 50/50 lima kali (ronde 1 12-15/16, ronde 2 16/16).
+Laporan juga mencetak `rincian gagal`: `exception` dan tiga frame terdalam `exc` respons gagal (oracle mengirimnya bila
+`allow_error_traceback` dan user System User, `frappe/utils/response.py: report_error`).
+
 Invarian semua varian (pelanggaran = exit 1): tidak ada nama ganda; nama sukses = awal+1 … awal+sukses tanpa celah;
 `tabSeries.current` = awal + sukses; baris DB berjudul `e2e-par-<uniq>-*` = nama sukses (satu baris per respons
 sukses). P1 juga mensyaratkan N/N 2xx. `scripts/difftest.sh` dengan `DIFFTEST_PARALLEL` hanya menjadikan P1 penentu

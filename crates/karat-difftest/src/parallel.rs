@@ -79,7 +79,25 @@ pub struct Plan {
     /// `getseries … FOR UPDATE`, sehingga oracle sendiri menjawab sebagian 500 `QueryDeadlockError` (1020,
     /// `innodb_snapshot_isolation`). Gerbang P1 mengukur keadaan tunak, sama dengan oracle bercache hangat.
     pub warmup: Option<Value>,
+    /// Ronde pemanasan serentak sesudah insert pemanasan (G3-fix-d; 0 = tidak): ronde [`WARMUP_WIDTH`] insert body
+    /// `warmup` dilepas bersamaan, diulang sampai satu ronde (paling sedikit ronde ke-[`WARMUP_MIN_ROUNDS`]) semuanya
+    /// 2xx, paling banyak sekian ronde. Alasannya: satu insert hanya menghangatkan satu proses worker gunicorn oracle
+    /// (2 worker x 4 thread). Cache per proses yang tidak lewat Redis, terutama kelas controller
+    /// (`frappe/model/document.py: get_controller` -> `import_controller` membaca `tabDocType` lewat
+    /// `frappe.db.get_value`), dikosongkan di semua worker oleh `frappe.clear_cache(doctype=…)`
+    /// (`cache_manager.py: clear_doctype_cache` -> `ClientCache.erase_persistent_caches`, pesan
+    /// `clear_persistent_cache`), mis. sesudah simpan Custom DocPerm KT Series. Request di worker yang dingin membuka
+    /// read view sebelum `getseries … FOR UPDATE` lalu dijawab 500 1020 (terbukti di OE G3: sesudah
+    /// `clear_cache(doctype="KT Series")` P1 46/50 dengan satu insert pemanasan). Hanya varian bergerbang (P1).
+    pub warmup_rounds: usize,
 }
+
+/// Jumlah insert per ronde pemanasan serentak: dua kali `workers x threads` gunicorn oracle (K18: 8), supaya setiap
+/// worker menerima request di ronde yang sama.
+pub const WARMUP_WIDTH: usize = 16;
+/// Ronde pemanasan serentak minimum sebelum boleh berhenti (ronde yang semuanya 2xx belum tentu mengenai setiap
+/// worker; dua ronde membuat peluang worker tanpa request dapat diabaikan).
+pub const WARMUP_MIN_ROUNDS: usize = 2;
 
 impl Variant {
     pub fn label(self) -> &'static str {
@@ -108,6 +126,7 @@ impl Variant {
                 title_prefix,
                 all_success: true,
                 warmup: Some(warmup_body(uniq, Some("KT-.####"))),
+                warmup_rounds: 6,
             },
             Variant::P2 => Plan {
                 variant: self,
@@ -119,6 +138,7 @@ impl Variant {
                 title_prefix,
                 all_success: false,
                 warmup: Some(warmup_body(uniq, Some(&format!("E2E-PARW-{uniq}-.####")))),
+                warmup_rounds: 0,
             },
             Variant::P3 => Plan {
                 variant: self,
@@ -136,6 +156,7 @@ impl Variant {
                 title_prefix,
                 all_success: false,
                 warmup: Some(warmup_body(uniq, None)),
+                warmup_rounds: 0,
             },
             Variant::P4 => Plan {
                 variant: self,
@@ -149,6 +170,7 @@ impl Variant {
                 title_prefix,
                 all_success: false,
                 warmup: Some(warmup_body(uniq, None)),
+                warmup_rounds: 0,
             },
         }
     }
@@ -186,6 +208,10 @@ pub struct Outcome {
     pub name: Option<String>,
     /// `exc_type` respons gagal, atau pesan kegagalan koneksi.
     pub error: Option<String>,
+    /// Rincian respons gagal (G3-fix-d): baris terakhir traceback (`exception`) dan frame terdalam `exc`, yang
+    /// dikirim oracle v1 bila traceback diizinkan (`frappe/utils/response.py: report_error`,
+    /// `is_traceback_allowed`: System Settings `allow_error_traceback` dan user System User). `None` bila tidak ada.
+    pub detail: Option<String>,
 }
 
 impl Outcome {
@@ -199,6 +225,8 @@ impl Outcome {
 pub struct Observed {
     /// Hasil insert pemanasan (`None`: tidak dijalankan). Tidak ikut dinilai.
     pub warmup: Option<Outcome>,
+    /// Ronde pemanasan serentak: (jumlah 2xx, jumlah request) per ronde. Tidak ikut dinilai.
+    pub warmup_rounds: Vec<(usize, usize)>,
     /// `tabSeries.current` sebelum (`None`: kunci belum ada = 0), dibaca sesudah pemanasan.
     pub start: Option<i64>,
     pub end: Option<i64>,
@@ -218,6 +246,8 @@ pub struct Verdict {
     pub success: usize,
     /// Kegagalan per kelas: `"<status> <exc_type>"` → jumlah.
     pub failures: BTreeMap<String, usize>,
+    /// Rincian kegagalan (`Outcome::detail`) → jumlah; hanya dicetak, tidak ikut penilaian.
+    pub details: BTreeMap<String, usize>,
 }
 
 impl Verdict {
@@ -244,6 +274,9 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
                 out.error.as_deref().unwrap_or("?")
             );
             *v.failures.entry(class).or_default() += 1;
+            if let Some(d) = &out.detail {
+                *v.details.entry(d.clone()).or_default() += 1;
+            }
         }
     }
     let unique: BTreeSet<&str> = names.iter().copied().collect();
@@ -351,6 +384,16 @@ impl Report {
             o.db_names.len(),
             o.elapsed.as_secs_f64()
         );
+        for (d, c) in v.details.iter().take(MAX_DETAILS) {
+            let _ = writeln!(s, "  rincian gagal: {c}x {d}");
+        }
+        if v.details.len() > MAX_DETAILS {
+            let _ = writeln!(
+                s,
+                "  rincian gagal: {} rincian lain tidak dicetak",
+                v.details.len() - MAX_DETAILS
+            );
+        }
         if let Some(w) = &o.warmup {
             let _ = writeln!(
                 s,
@@ -358,6 +401,16 @@ impl Report {
                 w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
                 w.name.as_deref().or(w.error.as_deref()).unwrap_or("?")
             );
+        }
+        if !o.warmup_rounds.is_empty() {
+            let rounds = o
+                .warmup_rounds
+                .iter()
+                .enumerate()
+                .map(|(i, (ok, all))| format!("ronde {} {ok}/{all}", i + 1))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(s, "  pemanasan serentak (tidak dihitung): {rounds} 2xx");
         }
         for l in v.violations.iter().chain(&v.gate) {
             let _ = writeln!(s, "  PELANGGARAN: {l}");
@@ -428,6 +481,23 @@ pub async fn run(
             Some(outcome(send(target, &req, timeout).await))
         }
     };
+    let mut warmup_rounds = Vec::new();
+    if let Some(body) = plan.warmup.as_ref().filter(|_| plan.warmup_rounds > 0) {
+        let req = HttpRequest {
+            method: "POST".into(),
+            target: path.clone(),
+            headers: headers.clone(),
+            body: body.to_string().into_bytes(),
+        };
+        for round in 1..=plan.warmup_rounds {
+            let outs = burst(target, &req, WARMUP_WIDTH, timeout).await;
+            let ok = outs.iter().filter(|o| o.ok()).count();
+            warmup_rounds.push((ok, outs.len()));
+            if warmup_round_done(round, ok, outs.len()) {
+                break;
+            }
+        }
+    }
     let start = series_current(conn, &plan.key).await?;
     let reqs: Arc<Vec<HttpRequest>> = Arc::new(
         (0..n)
@@ -488,6 +558,7 @@ pub async fn run(
                         .clone()
                         .unwrap_or_else(|| "task: tidak berjalan".into()),
                 ),
+                detail: None,
             })
         })
         .collect();
@@ -499,6 +570,7 @@ pub async fn run(
     let db_names = names_like(conn, &plan.table(), &plan.title_prefix).await?;
     let observed = Observed {
         warmup,
+        warmup_rounds,
         start,
         end,
         db_names,
@@ -516,12 +588,51 @@ pub async fn run(
     })
 }
 
+/// Ronde pemanasan serentak ke-`round` (mulai 1) dengan `ok` dari `all` request 2xx mengakhiri pemanasan.
+fn warmup_round_done(round: usize, ok: usize, all: usize) -> bool {
+    round >= WARMUP_MIN_ROUNDS && ok == all
+}
+
+/// `width` salinan `req` dilepas bersamaan (satu koneksi per request), untuk ronde pemanasan serentak.
+async fn burst(
+    target: &Target,
+    req: &HttpRequest,
+    width: usize,
+    timeout: Duration,
+) -> Vec<Outcome> {
+    let go = Arc::new(AtomicBool::new(false));
+    let tasks: Vec<_> = (0..width)
+        .map(|_| {
+            let (target, go, req) = (target.clone(), go.clone(), req.clone());
+            tokio::spawn(async move {
+                while !go.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                outcome(send(&target, &req, timeout).await)
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    go.store(true, Ordering::Release);
+    let mut outs = Vec::with_capacity(width);
+    for t in tasks {
+        outs.push(t.await.unwrap_or_else(|e| Outcome {
+            status: None,
+            name: None,
+            error: Some(format!("task: {e}")),
+            detail: None,
+        }));
+    }
+    outs
+}
+
 fn outcome(r: Result<crate::http::HttpResponse, crate::http::HttpError>) -> Outcome {
     match r {
         Err(e) => Outcome {
             status: None,
             name: None,
             error: Some(e.to_string()),
+            detail: None,
         },
         Ok(resp) => {
             let body: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
@@ -537,9 +648,61 @@ fn outcome(r: Result<crate::http::HttpResponse, crate::http::HttpError>) -> Outc
                         .and_then(Value::as_str)
                         .map_or_else(|| "?".to_owned(), str::to_owned)
                 }),
+                detail: if ok { None } else { failure_detail(&body) },
             }
         }
     }
+}
+
+/// Paling banyak sekian rincian kegagalan berbeda yang dicetak per varian.
+const MAX_DETAILS: usize = 5;
+
+/// Rincian respons gagal (G3-fix-d): `exception` (v1, baris terakhir traceback) ditambah tiga frame terdalam
+/// traceback pertama di `exc` (string JSON berisi daftar traceback, `frappe/utils/response.py: build_response` dari
+/// `frappe.local.error_log`), path dipotong sesudah `/apps/`. Respons tanpa keduanya: `None`.
+fn failure_detail(body: &Value) -> Option<String> {
+    let exception = body
+        .get("exception")
+        .and_then(Value::as_str)
+        .map(|e| e.chars().take(300).collect::<String>());
+    let frames = body
+        .get("exc")
+        .and_then(Value::as_str)
+        .and_then(|exc| serde_json::from_str::<Vec<String>>(exc).ok())
+        .and_then(|tbs| tbs.into_iter().next())
+        .map(|tb| traceback_frames(&tb, 3))
+        .filter(|f| !f.is_empty());
+    match (exception, frames) {
+        (None, None) => None,
+        (Some(e), None) => Some(e),
+        (None, Some(f)) => Some(format!("@ {f}")),
+        (Some(e), Some(f)) => Some(format!("{e} @ {f}")),
+    }
+}
+
+/// `n` frame terdalam traceback Python (`  File "<path>", line <n>, in <fungsi>`), terdalam dulu, dipisah ` < `.
+fn traceback_frames(tb: &str, n: usize) -> String {
+    let frames: Vec<String> = tb
+        .lines()
+        .filter_map(|l| {
+            let rest = l.trim_start().strip_prefix("File \"")?;
+            let (path, rest) = rest.split_once("\", line ")?;
+            let (line, func) = rest.split_once(", in ")?;
+            let short = path
+                .rsplit_once("/apps/")
+                .map(|(_, p)| p)
+                .or_else(|| path.strip_prefix("apps/"))
+                .unwrap_or(path);
+            Some(format!("{short}:{line} {func}"))
+        })
+        .collect();
+    frames
+        .iter()
+        .rev()
+        .take(n)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" < ")
 }
 
 async fn series_current(conn: &mut MySqlConnection, key: &str) -> Result<Option<i64>, String> {
@@ -630,6 +793,7 @@ mod tests {
             status: Some(200),
             name: Some(name.into()),
             error: None,
+            detail: None,
         }
     }
 
@@ -638,7 +802,77 @@ mod tests {
             status: Some(status),
             name: None,
             error: Some(exc.into()),
+            detail: None,
         }
+    }
+
+    /// G3-fix-d: ronde pemanasan serentak hanya untuk varian bergerbang (P1), minimal dua ronde, berhenti di ronde
+    /// pertama yang semuanya 2xx; ronde dicetak dan tidak ikut dinilai.
+    #[test]
+    fn concurrent_warmup_rounds_only_for_gated_variant() {
+        assert_eq!(Variant::P1.plan("9").warmup_rounds, 6);
+        for v in [Variant::P2, Variant::P3, Variant::P4] {
+            assert_eq!(v.plan("9").warmup_rounds, 0, "{v:?}");
+        }
+        assert!(!warmup_round_done(1, 16, 16));
+        assert!(!warmup_round_done(2, 15, 16));
+        assert!(warmup_round_done(2, 16, 16));
+        assert!(warmup_round_done(3, 16, 16));
+        let p = Variant::P1.plan("1");
+        let mut o = observed(Some(2), Some(3), &["KT-0003"], vec![ok("KT-0003")]);
+        o.warmup_rounds = vec![(12, 16), (16, 16)];
+        let v = judge(&p, 1, &o);
+        assert!(v.ok(), "{v:?}");
+        let r = Report {
+            plan: p,
+            target: "oracle".into(),
+            n: 1,
+            in_flight: None,
+            observed: o,
+            verdict: v,
+        };
+        assert!(
+            r.render().contains(
+                "  pemanasan serentak (tidak dihitung): ronde 1 12/16, ronde 2 16/16 2xx\n"
+            ),
+            "{}",
+            r.render()
+        );
+    }
+
+    /// G3-fix-d: rincian 500 oracle diambil dari `exception` dan frame terdalam `exc`; dicetak, tidak dinilai.
+    #[test]
+    fn failure_detail_from_oracle_traceback() {
+        let tb = "Traceback (most recent call last):\n  File \"apps/frappe/frappe/app.py\", line 120, in application\n    response = frappe.api.handle(request)\n  File \"/home/frappe/frappe-bench/apps/frappe/frappe/model/naming.py\", line 418, in getseries\n    .run()\n  File \"/home/frappe/frappe-bench/apps/frappe/frappe/database/database.py\", line 330, in sql\n    raise frappe.QueryDeadlockError(e) from e\nfrappe.exceptions.QueryDeadlockError: (1020, \"Record has changed since last read in table 'tabSeries'\")\n";
+        let body = json!({
+            "exc_type": "QueryDeadlockError",
+            "exception": "frappe.exceptions.QueryDeadlockError: (1020, \"Record has changed since last read in table 'tabSeries'\")",
+            "exc": serde_json::to_string(&vec![tb]).unwrap(),
+        });
+        assert_eq!(
+            failure_detail(&body).unwrap(),
+            "frappe.exceptions.QueryDeadlockError: (1020, \"Record has changed since last read in table 'tabSeries'\") @ frappe/frappe/database/database.py:330 sql < frappe/frappe/model/naming.py:418 getseries < frappe/frappe/app.py:120 application"
+        );
+        assert_eq!(failure_detail(&json!({"exc_type": "X"})), None);
+        let p = Variant::P1.plan("1");
+        let mut e = err(500, "QueryDeadlockError");
+        e.detail = Some("d".into());
+        let o = observed(Some(2), Some(3), &["KT-0003"], vec![ok("KT-0003"), e]);
+        let v = judge(&p, 2, &o);
+        assert_eq!(v.details.get("d"), Some(&1));
+        let r = Report {
+            plan: p,
+            target: "oracle".into(),
+            n: 2,
+            in_flight: None,
+            observed: o,
+            verdict: v,
+        };
+        assert!(
+            r.render().contains("  rincian gagal: 1x d\n"),
+            "{}",
+            r.render()
+        );
     }
 
     fn observed(
@@ -649,6 +883,7 @@ mod tests {
     ) -> Observed {
         Observed {
             warmup: None,
+            warmup_rounds: Vec::new(),
             start,
             end,
             db_names: names.iter().map(|s| (*s).to_owned()).collect(),
@@ -814,6 +1049,7 @@ mod tests {
                 status: Some(200),
                 name: None,
                 error: None,
+                detail: None,
             }],
         );
         assert!(

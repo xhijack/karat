@@ -17,6 +17,11 @@ container, penanda `.dirty`/`.window`, atau penahan res-lock. Sejak catatan ORCH
 lewat pembungkus scope systemd `heavy.sh` (MemoryHigh 7G, MemoryMax 9G, `CARGO_BUILD_JOBS=2`). Agen lanjutan selesai
 19 Desember 2026 ±01.10 WIB; HEAD kode akhir `89a67b8`.
 
+Agen lanjutan ke-2 G3 mulai 19 Desember 2026 01.06 WIB: HEAD `11f4b9a` bersih, tanpa proses, container `karat-m5-*`,
+penahan res-lock, `.dirty`, atau `.window`; jurnal user tidak mencatat pembunuhan systemd-oomd sesudah 17.39 (18 Des).
+Sisa kerja: G3-fix-d (P1 oracle) lalu `ci.sh full` M4 untuk HEAD kode akhir (bagian "Lanjutan ke-2" di bawah tabel
+Progres).
+
 Memori host (catatan ORCH 18 Des): `CARGO_BUILD_JOBS=2`, satu build besar atau satu `cargo test --workspace` pada satu
 waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` diperiksa sebelum build besar.
 
@@ -39,6 +44,13 @@ menit (ADR 0009 diperbarui, usulan O5; keputusan B/C ke ORCH dan user).
 | (7) Pemantauan ambang 3x dan proyeksi milestone | selesai (bagian 7): gelombang 3 1,39x, kumulatif 1,34x, tidak ada tahap > 2x; proyeksi milestone ±10,4-11,3 H > 9 H (U3 ke user lewat ORCH) | commit dokumen ini |
 | (8) Handoff gelombang 3 lengkap | selesai (dokumen ini, bagian 1-11; ADR 0009 bagian "Pengukuran G3" dan usulan O5) | commit dokumen ini |
 | (9) Pembersihan | selesai 01.05 (bagian 11): DB/user/sites/Redis `karat_m5g30*` dibuang, tanpa proses, container, atau worktree sisa; `/` 11 GB bebas, `/home` 61 GB bebas | commit dokumen ini |
+
+**Lanjutan ke-2 (19 Des 2026, dari 01.06 WIB)**
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| L1 G3-fix-d diagnosis P1 oracle (OE `g3`, 19793/19893, DB `karat_m5g30_oe`, slot `oe`) | selesai 01.25: `karat-difftest parallel` kini mencetak `rincian gagal` (`exception` + tiga frame terdalam `exc`). OE segar: P1 46/50, 4x 500 1020 `Record has changed since last read in table 'tabSeries'` di `naming.py:421 getseries`; run kedua 50/50. OE hangat: P1 50/50, lalu `bench execute frappe.clear_cache --kwargs "{'doctype':'KT Series'}"` lalu P1 46/50 (4x 1020 yang sama). Penyebab: satu insert pemanasan hanya menghangatkan satu dari dua worker gunicorn; kelas controller per proses (`model/document.py: get_controller` -> `import_controller` -> `frappe.db.get_value("DocType", …)`) dikosongkan di semua worker oleh `clear_cache(doctype=…)` (`cache_manager.py: clear_doctype_cache` -> `erase_persistent_caches`), mis. `write/perm_manager/*` (Custom DocPerm KT Series, M5, di atas gerbang); request di worker dingin membuka read view sebelum `getseries … FOR UPDATE` (paling banyak 4 = jumlah thread, cocok dengan 3 dan 4 kegagalan run G3) | (commit butir L2) |
+| L2 G3-fix-d perbaikan harness | selesai 01.31: P1 menambah ronde pemanasan serentak (16 insert dilepas bersamaan, minimal 2, maksimal 6 ronde, berhenti di ronde semuanya 2xx; tidak dinilai; P2-P4 tidak berubah; n = 50 dan invarian P1 tetap). Bukti OE: lima siklus `clear_cache(doctype="KT Series")` lalu P1: 50/50 kelima-limanya (ronde 1 12/16, 13/16, 12/16, 15/16, 12/16; ronde 2 16/16). Uji unit `parallel` 9/9, clippy bersih, `docs/difftest.md` "Uji paralel". OE di-`down --drop`, slot dilepas | commit ini |
 
 ## Progres jendela
 
