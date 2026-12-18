@@ -1,0 +1,47 @@
+# savedocs User menjalankan onload controller (M5 S17, FR-DESK-9, K-M5-8; docs/m5/plan.md 3.2 S17): Desk menyimpan
+# User lewat frappe.desk.form.save.savedocs, yang sesudah doc.save() memanggil desk/form/load.py:run_onload(doc)
+# (`__onload = _dict()` lalu `doc.run_method("onload")`) dan send_updated_docs(doc). User.onload
+# (core/doctype/user/user.py:User.onload) mengisi `__onload.all_modules` (get_modules_from_all_apps, urut), yang
+# dibaca user.js/module_editor.js (`frm.doc.__onload.all_modules`): respons simpan tanpa key itu membuat
+# ModuleEditor.show() melempar TypeError di refresh form User yang sudah memuat editor modul (acceptance 2).
+# Karat: savedocs (crates/karat-desk/src/form/save.rs) hanya memasang `__onload = {}` tanpa dispatch onload sampai
+# permintaan 2 handoff-s17 (run_onload_dispatch) dikerjakan; getdoc sudah benar (write/user/insert_minimal).
+# reset: menulis User, DocShare, Notification Settings, Contact (job create_contact), Version.
+name: write/user/savedocs_onload
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: savedocs User baru (respons memuat __onload.all_modules)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.save.savedocs
+      headers: { Origin: "${origin}" }
+      form:
+        doc:
+          docstatus: 0
+          doctype: User
+          name: new-user-s17onload1
+          __islocal: 1
+          __unsaved: 1
+          email: s17-onload@example.com
+          first_name: S17 Onload
+          send_welcome_email: 0
+          enabled: 1
+        action: Save
+    expect_same: ["status", "body.docs.$len", "body.docs[0].name", "body.docs[0].localname", "body.docs[0].email", "body.docs[0].user_type", "body.docs[0].__onload", "body._server_messages"]
+    db_check:
+      - { table: tabUser, where: "name = 's17-onload@example.com'", columns: [name, owner, enabled, email, first_name, full_name, username, user_type, send_welcome_email] }
+
+  - name: Contact dari job create_contact (dbdiff stabil)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: Contact, filters: '{"user": "s17-onload@example.com"}', fields: '["name", "full_name", "email_id", "user"]' }
+    expect_same: [status]
+    db_check:
+      - { table: tabContact, where: "user = 's17-onload@example.com'", settle: 5000 }

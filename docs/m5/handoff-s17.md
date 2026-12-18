@@ -27,7 +27,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Race cache user/role (K-M5-31, K-M5-35, review G2 D6; pola G2D-1). Pemeriksaan: cache role dan User Permission Karat adalah hash Redis bersama `roles`/`user_permissions` tanpa L1 per proses; miss dibaca lewat koneksi lepas autocommit (`karat_perm::sql::config_rows`, read view per statement), jadi mekanisme G2D-1 (read view transaksi request yang lama + stamp epoch baru) tidak berlaku, dan uji beban `s17_role_cabut_serentak_di_bawah_beban` 0/40 basi. Sisa jendela klasik isi-sesudah-buang: pengisi yang membaca sebelum commit proses lain lalu tertahan sampai sesudah pembuangan sesudah-commit itu menulis nilai lama tanpa TTL (upstream: race yang sama dengan jendela lebih lebar, generator `frappe.cache.hget` membaca lewat transaksi request). Perbaikan fail-safe: sesudah HSET data sumber dibaca ulang; bila berubah, field dibuang dan request memakai bacaan ulang (`karat_perm::cache::{needs_recheck, refill_checked, shared_hdel}`, `roles.rs:get_roles`/`load_roles`, `user_perm.rs:get_user_permissions`/`load_rows`/`build`/`recheck_rows`; baris owners hunk dari ORCH `2ecc1f2`). Biaya: satu SELECT lepas tambahan per miss (miss hanya sesudah invalidasi). Uji DB deterministik `roles::tests::isi_redis_roles_diperiksa_ulang_db` dan `user_perm::tests::isi_redis_user_permissions_diperiksa_ulang_db` (interleaving muat sebelum commit A, HSET sesudah pembuangan A: field dibuang). Bukan perilaku teramati di luar (tanpa DEV baru; DEV-55 tetap milik meta) | selesai | `2c18e0e` |
 | Urutan hook insert/simpan User dibanding rekaman OE (syarat selesai S17): perekam OE `oracle/scripts/record_hook_order_user.{sh,py}` (bungkus `Document.run_method` semua DocType kecuali Version, insert User ber-role KT User, simpan dengan tambahan KT Custom Role, simpan `enabled` 0; rollback di `bench console` OE) -> `crates/karat-doc/src/user/hook_order_user.oracle.txt`; uji DB `user::db_tests::hook_order_user_db` (tracer `dispatch::set_tracer`, operasi sama, rollback) membandingkan baris per baris. Perbaikan yang ditemukan: baris child yang sudah ada saat `autoname` User/Contact kini dinamai tepat sesudah induk (`user::validate::name_children_after_autoname`, `document.py` 970-994; sebelumnya bergeser ke `db_insert` karena `flags.name_set`, permintaan 1) | perbaikan penamaan selesai | `24f5988` |
 | Rekaman OE urutan hook User (`hook_order_user.oracle.txt`, 93 baris data + 3 komentar, direkam pendahulu 18 Des ±10.00 WIB di OE `karat_m5s17_oe` lewat `record_hook_order_user.sh`) dan uji `hook_order_user_db` lulus. Dua beda ditemukan dan ditangani: (a) Karat menjalankan `run_method("autoname")` untuk Notification Settings yang sudah bernama (`create_notification_settings` mengisi `name = user`, autoname Prompt), padahal `model/naming.py:set_new_name` tidak mengosongkan nama Prompt dan hanya memanggil `autoname` bila nama kosong: diperbaiki di `lifecycle.rs:set_new_name` (syarat `named_prompt`; baris owners hunk dari ORCH `5231483`); (b) `User.validate_share` (`DocShare.validate` -> `get_doc().run_method("validate_share", self)`) tidak terlihat tracer karena Karat mengevaluasinya langsung di `docshare.rs:run_validate_share` di luar dispatch (User tanpa method/`doc_events` `validate_share`, tanpa efek): uji membuang baris method di luar `Event::ALL` dan menegaskan yang dibuang tepat tiga `User.validate_share` (`oracle_hook_lines`, unit `oracle_hook_lines_memisah_method_di_luar_event`) | selesai | `fcba1f0` |
-| Bukti ulang skenario S17 di HEAD `1dd339d` + `fcba1f0` (self-check OE 10/10, OE vs Karat 9/10 dengan `replicate_role` 501 permintaan 4, baca 3/3, nol `Karat M1:` di worker), prosedur jendela G3 (bagian 3), label S-DOC-21 "disetujui user" di bagian Registri, catatan permintaan 1 dan beda kecil 7 | selesai | (commit ini) |
+| Bukti ulang skenario S17 di HEAD `1dd339d` + `fcba1f0` (self-check OE 10/10, OE vs Karat 9/10 dengan `replicate_role` 501 permintaan 4, baca 3/3, nol `Karat M1:` di worker), prosedur jendela G3 (bagian 3), label S-DOC-21 "disetujui user" di bagian Registri, catatan permintaan 1 dan beda kecil 7 | selesai | `b82affa` |
+| Skenario `write/user/savedocs_onload` (reset; K-M5-8): self-check OE lulus 3/3; OE vs Karat gagal di langkah 1 (`__onload.all_modules` tidak ada di respons `savedocs` Karat); patch `save.rs` (permintaan 2, milik S20 menurut `owners.tsv`) diuji di worktree: skenario lulus dan 76 skenario `savedocs` lain tidak berubah. Baris owners skenario dari ORCH `22b54a3` | skenario selesai; kode menunggu permintaan 2 | (commit ini) |
 
 ### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
 
@@ -53,8 +54,34 @@ lalu commit. Lingkungan: worktree `target/wt-s17`, DB `karat_m5s17`, `karat_m5s1
    Sebagian kecil sudah dikerjakan S17 (`fcba1f0`, baris owners hunk ORCH `5231483`): `autoname` dilewati untuk Prompt
    yang sudah bernama (`named_prompt`). Sisa: `autoname` sesudah Document Naming Rule dan Single (`doc.name =
    doc.doctype` membuat upstream melewati `autoname`).
-2. **S20 (`crates/karat-desk/src/form/save.rs`, K-M5-8):** `savedocs` memanggil `run_onload_dispatch` sesudah simpan
-   (`send_updated_docs` -> `doc.run_onload()` upstream) supaya `__onload.all_modules` User ikut di respons simpan.
+2. **S20 atau ORCH (`crates/karat-desk/src/form/save.rs`, K-M5-8):** `savedocs` memanggil `run_onload_dispatch`
+   sesudah simpan (`desk/form/save.py:savedocs` -> `desk/form/load.py:run_onload(doc)` -> `doc.run_method("onload")`)
+   supaya `__onload.all_modules` User ikut di respons simpan. K-M5-8 menyebut hunk ini milik S17, tetapi
+   `owners.tsv` memberi seluruh `save.rs` ke S20 (gel. 3) tanpa baris hunk S17, jadi S17 tidak meng-commit-nya.
+   **Penting untuk acceptance 2:** tanpa ini, simpan form User yang sudah memuat editor modul (dibuka lewat `getdoc`,
+   System User, user dengan akses edit User) membuat `refresh` user.js memanggil `frm.module_editor.show()`, yang
+   membaca `frm.doc.__onload.all_modules.filter` sesudah `frappe.model.sync` mengganti `__onload` dengan respons
+   simpan -> TypeError di console (M5-D2 menuntut nol galat console). Skenario `write/user/savedocs_onload` (S17,
+   `reset`) membuktikannya: self-check OE lulus; OE vs Karat gagal di langkah 1 (`body.docs[0].__onload` oracle
+   `{"all_modules": [...]}`, Karat tidak ada). Patch berikut sudah diuji di worktree S17 (18 Des 2026): skenario itu
+   lulus OE vs Karat, dan 76 skenario yang memanggil `savedocs` tidak berubah dibanding biner tanpa patch (72 lulus;
+   4 gagal yang sama di kedua biner karena OE: handshake socket.io `desk/limited/submit_cancel`, kedalaman rekursi
+   `write/validate/review_email_recursion*`, dan satu dbdiff `write/child/errors` yang lulus dua kali saat diulang).
+   `load::run_onload` lalu tidak dipakai lagi (boleh dibuang bersama komentarnya):
+
+   ```diff
+   @@ fn savedocs (crates/karat-desk/src/form/save.rs)
+            shadow::reach(&st, "onload")?;
+   -        load::run_onload(&mut st.doc);
+   +        // `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")`
+   +        // (mis. `User.onload` -> `__onload.all_modules`, dibaca `module_editor.js` sesudah simpan; K-M5-8).
+   +        load::run_onload_dispatch(ctx, &mut st).await?;
+            send_updated_docs(ctx, &mut st).await?;
+   ```
+
+   DocType lain dengan `onload` di manifest controller inti yang belum di-port (Communication, Dashboard, Email Group,
+   Email Queue, Module Profile, Notification, Permission Inspector, Print Format, Print Settings) akan menjawab D-4
+   S-DOC-12 di `savedocs` seperti di `getdoc` (fail-closed); Error Log dan Version mengikuti controller Karat-nya.
 3. **ORCH:** uji DB S17 ditulis di dalam modul sendiri (`crates/karat-doc/src/user/db_tests.rs`, pola
    `perm_admin.rs`), bukan di `crates/*/tests/`, jadi tidak perlu baris kepemilikan baru. Pembanding urutan hook yang
    di plan disebut `hook_order.rs` juga ada di modul itu (`hook_order_user_db`, data
@@ -169,6 +196,7 @@ karat_m5s17_pristine`) dan `flush_karat_redis karat_m5s17` sebelum run `read/`.
 | `write/role/desk_access_change` | reset | lulus |
 | `write/role/replicate_role` | reset | self-check OE lulus; Karat 501 S-HTTP-21 (a) sampai permintaan 4 |
 | `write/perm_manager/effect_immediate` | reset | lulus |
+| `write/user/savedocs_onload` | reset | self-check OE lulus; OE vs Karat gagal di langkah 1 (`__onload.all_modules`) sampai permintaan 2; lulus dengan patch permintaan 2 di worktree |
 | `read/user/getdoc_user_admin` | shared | self-check OE dan OE vs Karat lulus |
 | `read/user/getdoc_user_self` | shared | self-check OE dan OE vs Karat lulus |
 
@@ -189,7 +217,7 @@ Bukti ulang 18 Des 2026 ±14.00 WIB (biner debug HEAD `1dd339d` + `fcba1f0`, ses
 ### Untuk jendela G3 (skenario S17)
 
 Semua skenario tulis S17 ber-`isolation: reset`, jadi tidak pernah dijalankan ke oracle hidup di luar jendela. Daftar:
-sepuluh skenario `write/user/*`, `write/role/*`, `write/perm_manager/effect_immediate` di tabel atas (menulis User, Has
+sebelas skenario `write/user/*` (termasuk `savedocs_onload`), `write/role/*`, `write/perm_manager/effect_immediate` di tabel atas (menulis User, Has
 Role, Role, Custom DocPerm, Contact lewat job `create_contact`, Notification Settings, DocShare, DefaultValue, Permission
 Log, Error Log, Activity Log, sesi). Perkiraan: self-check ±1,5 menit dan oracle vs Karat ±1 menit di OE (O1 reset 20
 kali); di oracle hidup tambah waktu reset per skenario, total ±4 menit di luar pemulihan oracle gerbang.
@@ -202,7 +230,8 @@ S17="--only-exact write/user/insert_minimal --only-exact write/user/insert_with_
   --only-exact write/user/disable_user --only-exact write/user/user_type_change \
   --only-exact write/user/username_collision --only-exact write/user/errors \
   --only-exact write/role/insert_and_disable --only-exact write/role/desk_access_change \
-  --only-exact write/role/replicate_role --only-exact write/perm_manager/effect_immediate"
+  --only-exact write/role/replicate_role --only-exact write/perm_manager/effect_immediate \
+  --only-exact write/user/savedocs_onload"
 # 1. Self-check oracle (worker oracle wajib hidup untuk create_contact):
 DIFFTEST_RESET=all karat-difftest --self-check $S17
 # 2. Oracle vs Karat gerbang (+ `karat worker`, KARAT_JOBS_BACKEND=redis); replicate_role 501 sampai permintaan 4:
@@ -212,7 +241,8 @@ DIFFTEST_RESET=all karat-difftest $S17
 ```
 
 Yang diharapkan: semua langkah lulus kecuali `write/role/replicate_role` langkah 1-3 di sisi Karat (501 terdaftar
-S-HTTP-21 (a)) selama permintaan 4 belum dikerjakan. Bila self-check oracle hidup gagal karena selisih nyata (bukan
+S-HTTP-21 (a)) selama permintaan 4 belum dikerjakan, dan `write/user/savedocs_onload` langkah 1 selama permintaan 2
+belum dikerjakan. Bila self-check oracle hidup gagal karena selisih nyata (bukan
 pemulihan), skenario diperbaiki lewat `-s S17` atau G3, bukan dilonggarkan.
 
 ## Registri
@@ -304,8 +334,9 @@ di uji, skenario, dan perekam memakai domain `example.com`.
    Redis `masked_fields::<doctype>::<parenttype>::<user>` tanpa TTL, bukan berkas S17): nilai dihitung dari role/meta
    lama bisa ditulis sesudah pembuangan. Tidak diperbaiki di S17 (tanpa baris owners); kandidat G3 dengan pola
    `cache::refill_checked`.
-6. **`savedocs`** belum memanggil `run_onload_dispatch` (permintaan 2 ke S20), jadi respons simpan User dari form
-   belum memuat `__onload.all_modules`; `getdoc` sudah.
+6. **`savedocs`** belum memanggil `run_onload_dispatch` (permintaan 2 ke S20/ORCH), jadi respons simpan User dari form
+   belum memuat `__onload.all_modules` (`getdoc` sudah); akibatnya galat console di form User yang memuat editor modul
+   (lihat permintaan 2). Skenario `write/user/savedocs_onload` gagal di Karat sampai patch itu masuk.
 7. **Tracer urutan hook hanya melihat `Event` lifecycle**: `run_method("validate_share")` yang dipanggil
    `DocShare.validate` pada dokumen yang dibagikan dievaluasi langsung di `docshare.rs:run_validate_share` (D-4 bila
    controller/`doc_events` mengklaimnya), jadi `hook_order_user_db` membuang baris itu dari rekaman OE dan menegaskan
