@@ -611,3 +611,46 @@ akhir tahap ditolak izin sesi, jadi dibiarkan (bagian 7).
 Berkas kunci `target/locks/commit-own-test.sh.lock` dibiarkan sesuai pola. Selama tahap ini agen lain meng-commit
 `dbad63b` (`-s ORCH` "atas kebutuhan S16": baris hunk S16 `crates/karat-desk/src/rest/mod.rs` dan jumlah baris S16 21
 di `commit-own-test.sh`); tidak diubah tahap ini. `df -h /` 11 GB, `/home` ±69 GB bebas.
+
+## 13. Progres ORCH pra-G3 (18 Des 2026)
+
+Agen "ORCH pra-G3" (workflow `wf_a27a395f-ba5`, sesudah gelombang 3 dan sebelum Gerbang 3; satu-satunya agen yang
+berjalan; 16.29-±17.25 WIB). Lingkungan: Karat pribadi 19531 (DB `karat_m5g31`), OE `g3` 19791/19891/19991 (DB
+`karat_m5g31_oe`, pristine `karat_m5g31_pristine`); oracle hidup hanya baca (skenario `read/`, kunci bersama dipegang
+runner). Keputusan yang dicatat: K-M5-43..K-M5-46 ([decisions.md](decisions.md), tabel "Keputusan ORCH sesudah review
+G2").
+
+- [x] **1. K-M5-43** (`1ca9353`): `savedocs` memanggil `load::run_onload_dispatch` (permintaan 2 handoff-s17 =
+  permintaan 4 handoff-s18). OE vs Karat 78 skenario `savedocs`: HEAD awal `6a5d56b` 75/78, sesudah 76/78; satu-satunya
+  beda `write/user/savedocs_onload` langkah 1 FAIL -> PASS; self-check OE `savedocs_onload` `--repeat 2` 2/2. Dampak D-4
+  nihil (rincian di K-M5-43).
+- [x] **2. K-M5-44** (`849aa3e`): `make_new_doc` memasang `__unsaved` juga untuk Single (P1 handoff-s16).
+  `read/customize/meta_merged` langkah 3 dan `desk/customize_form_open` langkah 2 lulus OE vs Karat; 34 skenario `read/`
+  Single terhadap oracle hidup tidak memburuk (beda satu-satunya `meta_merged` langkah 3 FAIL -> PASS). Uji DB
+  `defaults::tests::template_single_ber_unsaved`.
+- [x] **3. K-M5-46**: baris owners `5231483` (hunk `set_new_name` S17) disahkan apa adanya; hanya dicatat.
+- [x] **4. Catatan** (commit yang sama dengan butir ini): baris K-M5-43..K-M5-46 di `decisions.md` (K-M5-45 rute
+  (a)-(e) persis teks ORCH); status permintaan di handoff-s16 (P1 masuk, P2/P3 K-M5-45 c/d), handoff-s17 (1: K-M5-45 b;
+  2: masuk `1ca9353`; 4: K-M5-45 a; 5: K-M5-46), handoff-s18 (permintaan 4 dan baris Progres), handoff-s19
+  (permintaan 2: K-M5-45 a), handoff-s20 (sha2: K-M5-45 e).
+- [x] **5. Kesehatan perubahan sendiri**: `rustfmt --check` berkas yang disentuh bersih; `cargo clippy -p karat-desk
+  --all-targets -- -D warnings` dan `-p karat-doc` bersih. `cargo test -p karat-desk` (DB `karat_m5g31`, Redis 6320):
+  302 lulus sebelum dan sesudah. `cargo test -p karat-doc`: sebelum lib 338 lulus dan `d4_paths` 27/29 (gagal
+  `comment_bertindak`, `controller_internal_onload`); sesudah lib 339 lulus (uji baru) dan `d4_paths` gagal yang sama.
+  Merah `make check` lain (stub_registry, oracle_methods, d4_paths, dbutil_db, fmt berkas tahap lain) tidak disentuh:
+  langkah (1) G3.
+
+**Isu terbuka untuk G3** (bukan regresi tahap ini): (a) oracle hidup tidak pristine di `__UserSettings` Administrator
+(KT Simple, ditulis 16 Des 09.55; RQ Job, 18 Des 13.56), sehingga `read/getdoctype`, `read/meta/getdoctype_all_2`
+langkah 81, dan `getdoctype_all_3` langkah 69 gagal `body.user_settings` terhadap oracle hidup di biner mana pun;
+pulih lewat pemulihan oracle di jendela G3. (b) `write/customize/validation_errors` langkah 18 dbdiff gagal OE vs Karat
+di biner sebelum dan sesudah: urutan baris `tabComment`/`tabDeleted Document` dua Custom Field yang dihapus mengikuti
+urutan `set` Python di `customize_form.py:delete_custom_fields` (hash per proses), Karat memakai urutan meta; perlu
+keputusan G3 (DEV baru pola DEV-14/DEV-18 dan pembanding tak berurut, atau data skenario satu field per penghapusan),
+bukan pelonggaran diam-diam. (c) Acceptance 2 Karat dua proses sesudah K-M5-43: G3 langkah (2). (d) K-M5-45 (a)-(e)
+sudah dirute.
+
+**Lingkungan (ORCH pra-G3).** Biner uji di `target/orch-preg3/{before,after1,after2}` (di `/home`, dihapus di akhir
+tahap); scratch `m5-orch-preg3` (log, pesan commit, skrip bantu). OE `g3` `down --drop` (slot dilepas), DB
+`karat_m5g31`, `karat_m5g31_pristine`, dan usernya di-DROP, `var/sites-karat_m5g31` dihapus, `flush_karat_redis
+karat_m5g31`; hasil pembersihan akhir di laporan tahap.

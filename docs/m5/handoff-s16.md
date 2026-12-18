@@ -72,6 +72,15 @@ dua langkah P1 tetap gagal di OE vs Karat. P2 dan P3 belum masuk (P3: `DdlSnapsh
 "sebelum" dari pristine untuk tabel yang kembali ke skema pristine; `unique_orphan` tetap memakai langkah akhir). ORCH
 (G3/S24): usulan baris `docs/upstream-map.md` di bagian "Upstream map", teks baris multi-tahap di bagian "Registri".
 
+Status 18 Des 2026 (ORCH pra-G3, [decisions.md](decisions.md) K-M5-44 dan K-M5-45): **P1 masuk `849aa3e` (K-M5-44)**:
+`make_new_doc` memasang `__unsaved: 1` juga untuk Single; `read/customize/meta_merged` langkah 3 dan
+`desk/customize_form_open` langkah 2 kini lulus OE vs Karat, dan `meta_merged` juga lulus terhadap oracle hidup. P2 dan
+P3 dirute K-M5-45 (c) dan (d) (G3-fix atau gelombang 4; G3 memperlakukannya sebagai isu terbuka yang sudah dirute).
+Temuan ORCH pra-G3 untuk G3: `write/customize/validation_errors` langkah 18 (dbdiff isi) gagal OE vs Karat di biner
+sebelum dan sesudah K-M5-44 karena urutan baris `tabComment`/`tabDeleted Document` dua Custom Field yang dihapus
+(`customize_form.py:delete_custom_fields` mengiterasi `set` Python, urutan hash per proses; Karat urutan meta), jadi
+hasil oracle tidak stabil antar-run.
+
 ## 1. Antarmuka nyata
 
 Semua di HEAD `1dd339d` (nama, urutan argumen, tipe kembali). Padanan upstream di komentar dok tiap item.
@@ -207,8 +216,9 @@ scripts/e2e-oracle-local.sh tests/desk-customize.spec.ts tests/desk-custom-field
 #    dan oracle_window_end.
 ```
 
-Yang diharapkan: semua lulus kecuali langkah P1 (`read/customize/meta_merged` langkah 3 dan `desk/customize_form_open`
-langkah 2) selama permintaan P1 ke S17 belum masuk; dua langkah DEV-49 `write/custom_field/rename_fieldname` bertanda
+Yang diharapkan: semua lulus (langkah P1 `read/customize/meta_merged` langkah 3 dan `desk/customize_form_open` langkah
+2 lulus sejak `849aa3e`, K-M5-44; `write/customize/validation_errors` langkah 18 bisa gagal karena urutan `set`
+upstream, lihat status 18 Des di bagian permintaan); dua langkah DEV-49 `write/custom_field/rename_fieldname` bertanda
 `deviation`. Bila self-check oracle gagal karena selisih nyata, skenario diperbaiki lewat `-s S16` atau G3, bukan
 dilonggarkan.
 

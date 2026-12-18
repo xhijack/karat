@@ -71,6 +71,8 @@ notifikasi (`mark_as_read`, `mark_all_as_read`, `trigger_indicator_hide`, `set_s
    `RunResult::Value(as_dict(no_nulls) Comment)`; handler `doc_events` dan Notification `Method` tetap seperti cabang
    lain. Desk tidak memanggil jalur ini (kotak komentar memakai `frappe.desk.form.utils.add_comment`), jadi
    acceptance 4 tidak bergantung padanya.
+   **Status 18 Des 2026 (ORCH pra-G3): dirute K-M5-45 (a)** ([decisions.md](decisions.md); G3-fix dengan review G4,
+   bersama kwargs `run_method_on` permintaan 4 handoff-s17); G3 memperlakukannya sebagai isu terbuka yang sudah dirute.
 3. **Selesai di HEAD (S16 `feb95fa`; tidak muncul lagi di cek akhir S19).** S16/ORCH (temuan, bukan kerja S19): di HEAD `custom::customize_form::tests::tabel_properti_sesuai_upstream`
    gagal (panjang `DOCFIELD_PROPERTIES`), dan `stub_registry` gagal karena
    `crates/karat-doc/src/custom/customize_form.rs` memuat STUB S-DESK-08 tanpa Lokasi di `docs/stubs.md`.

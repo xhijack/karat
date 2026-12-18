@@ -105,6 +105,19 @@ lalu commit. Lingkungan: worktree `target/wt-s17`, DB `karat_m5s17`, `karat_m5s1
    (perubahan satu syarat, `fcba1f0`) tanpa bentrok dengan hunk S20 (S20 tidak punya perubahan belum di-commit di berkas
    itu saat commit). Mohon ORCH mengesahkan atau memindahkan hunk itu ke S20.
 
+Status 18 Des 2026 (ORCH pra-G3, [decisions.md](decisions.md) K-M5-43..K-M5-46):
+
+- Permintaan 1 (sisa: `autoname` sesudah Document Naming Rule dan Single): dirute **K-M5-45 (b)**, gelombang 4, pemilik
+  `lifecycle.rs`; S16/S17 membuang `flags.name_set` sesudahnya.
+- Permintaan 2: **masuk `1ca9353` (K-M5-43)**, patch di atas apa adanya dan `load::run_onload` dibuang.
+  `write/user/savedocs_onload` lulus OE vs Karat; 78 skenario yang memanggil `savedocs` tidak berubah selain langkah 1
+  skenario itu (FAIL -> PASS); dampak D-4 nihil (kesembilan DocType ber-`onload` belum di-port sudah ditolak
+  `guard::check_save` sebelum lifecycle). Rincian di K-M5-43.
+- Permintaan 4: dirute **K-M5-45 (a)** (G3-fix dengan review G4); `write/role/replicate_role` tetap 501 S-HTTP-21 (a)
+  di Karat sampai itu masuk.
+- Permintaan 5: baris owners `5231483` **disahkan apa adanya (K-M5-46)**; pekerjaan `set_new_name` berikutnya mengikuti
+  K-M5-45 (b).
+
 ## 1. Antarmuka nyata
 
 - `karat_doc::user` (`crates/karat-doc/src/user/`): `UserController`, `register`, `UserSaveFlags` + `with_save_flags`

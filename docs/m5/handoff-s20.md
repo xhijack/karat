@@ -157,6 +157,8 @@ Tidak ada dependency baru. SHA-224 nama berkas lock Submission Queue ditulis sen
 `sha2` (sudah ada di workspace dan `docs/deps.md`). **Permintaan ke ORCH (manifest crate, M5-D22 e):** tambahkan
 `sha2.workspace = true` ke `crates/karat-doc/Cargo.toml`, lalu implementasi sendiri itu bisa diganti `sha2::Sha224`
 (opsional; perilaku sama).
+**Status 18 Des 2026 (ORCH pra-G3): dirute K-M5-45 (e)** ([decisions.md](decisions.md); G3-fix atau gelombang 4,
+tanpa dependency baru).
 
 ## Upstream map
 
