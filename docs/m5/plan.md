@@ -217,6 +217,32 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-40**: CI M5-D4 opsi A ADR 0009; bila proyeksi G3 masih > 45 menit, user ditanya lagi.
   - **K-M5-41**: data `crates/karat-zxcvbn/data/` berlisensi terpisah dengan atribusi, kode tetap MIT (K-M5-18 final).
   - **K-M5-42**: U4 a (S-DOC-21) dan U4 b (jangkar M6) disetujui.
+- **19 Des 2026, keputusan ORCH sesudah Gerbang 3 dan review G3** (dicatat agen "ORCH pasca-G3" di workflow
+  `wf_d6bd5f78-f07`; rincian dan rujukan temuan di `docs/m5/decisions.md` bagian "Keputusan ORCH sesudah Gerbang 3 dan
+  review G3 (19 Des 2026)", temuan di [review-g3.md](review-g3.md)). Isi dokumen di luar entri ini berubah hanya di
+  bagian 3.1 butir gelombang 4 (K-M5-47) dan bagian 6 baris DEV-45 dan DEV-51 (K-M5-49, K-M5-53).
+  - **K-M5-47**: keempat major review G3 tidak menahan gelombang 4 tetapi wajib mendarat sebelum G4; G3-fix dipecah
+    tiga lajur G3-fix-u (akun dan Desk), G3-fix-j (CLI, scheduler, core), G3-fix-h (harness dan CI); gelombang 4 =
+    S22..S25 ditambah ketiga lajur, paling banyak 2 agen serentak, urutan antrean G3-fix-u, G3-fix-j, S23, G3-fix-h,
+    S22 (sesudah G3-fix-j), S25, S24 (terakhir).
+  - **K-M5-48**: G3C-2 jalur M5; subset markdown2 dilebarkan dengan korpus emas sehingga teks polos tidak pernah memicu
+    D-4 S-DESK-09; detektor di jalur tulis ditolak.
+  - **K-M5-49**: `get_next` atas `sort_field` ber-mask atau permlevel tak terbaca diganti diam-diam ke `creation`
+    (perluasan DEV-45, bukan DEV baru).
+  - **K-M5-50**: cache `users_for_mentions`/`user_groups` ditiru, tanpa DEV.
+  - **K-M5-51**: G3A-2 opsi (a), langkah `write/customize/validation_errors` dipecah; tanpa aturan dbdiff baru, tanpa DEV.
+  - **K-M5-52**: D-4 S-AUTH-13 di awal `reset_password` (tanpa enumerasi) dan D-4 Security Alert sebelum commit tengah
+    apa pun; aturan umum "D-4 di jalur bercommit tengah diperiksa sebelum commit pertama" (ADR 0003 oleh S24, butir
+    review G4, perintah admin S22); tanpa fixture v6.
+  - **K-M5-53**: pagar slot scheduler diserahkan ke G3-fix-j dengan semantik upstream; G3E-1..3 di G3-fix-j; pengerasan
+    sinyal dan direktori 0700 tanpa DEV kecuali terlihat.
+  - **K-M5-54**: pemilik K-M5-45 (a)-(c) G3-fix-u, (d) G3-fix-h, (e) G3-fix-j (hunk `sha2`); `fancy-regex` karat-desk
+    ke S23.
+  - **K-M5-55**: ronde pemanasan P1 (`0862187`) diterima sebagai penegasan keadaan tunak.
+  - **K-M5-56**: butir unchecked dan catatan review G3 bagian 4.4-4.5 dirute ke G4, S25, M6/M7, atau laporan.
+  - **K-M5-57**: GHSA sisi upstream G3C-1 sebagai perluasan draf DEV-45 di luar repo.
+  - **K-M5-58**: O5 dikerjakan G3-fix-h; opsi B/C tetap menunggu user; U3 dibawa lagi hanya bila S23 > 1,5x perkiraan.
+  - **K-M5-59**: `scripts/heavy.sh` wajib untuk perintah berat (scope systemd dan kunci giliran bersama).
 
 ## 0. Ringkasan
 
@@ -411,7 +437,13 @@ melintasi gerbang; serah terima lewat `docs/m5/handoff-sNN.md`.
   `karat-env.sh`, rentang port OE). Maksimal 6 agen serentak di workflow (keputusan ORCH sesudah G2; batas 7 agen bagian 9
   tetap batas atas); agen yang menunggu slot mulai begitu satu agen selesai. Semula plan
   menulis 7 agen (S16–S21 dan G2-fix) dengan `G2-fix-c` sesudah G2-fix atau satu tahap selesai.
-- **Gelombang 4: 5 agen** (S22–S25 dan G3-fix).
+- **Gelombang 4: S22–S25 ditambah tiga lajur perbaikan G3** (K-M5-47): `G3-fix-u` (akun dan Desk: G3B-1, G3B-2,
+  G3C-2, G3C-1, G3C-3, usulan G3-fix-a `masked_fields`, K-M5-45 a-c), `G3-fix-j` (CLI, scheduler, core: G3D-1,
+  G3E-1..3, G3A-1, K-M5-45 e), dan `G3-fix-h` (harness dan CI: G3A-2, K-M5-45 d, O5, usulan G3-fix-b, E11). Keempat
+  major review G3 menjadi butir pertama lajurnya dan wajib mendarat sebelum G4. Paling banyak 2 agen serentak
+  (permintaan user 18 Des, systemd-oomd; perintah berat lewat `scripts/heavy.sh`, K-M5-59); urutan antrean G3-fix-u,
+  G3-fix-j, S23, G3-fix-h, S22 (sesudah G3-fix-j selesai, karena `restore.rs`/`mariadb.rs` dipakai `acceptance5.sh`),
+  S25, S24 (terakhir, sesudah semua). Semula plan menulis 5 agen (S22–S25 dan G3-fix).
 - **Gelombang 5**: S26a paralel dengan G4-fix, lalu S26b (perbaikan integrasi kecil bertag G5).
 - **Reviewer**: 2 di review pembuka, 4–5 per gerbang G1–G4.
 
@@ -1545,6 +1577,8 @@ users; gaps C8) diganti tabel ini.
 | DEV-55 | G2-fix | L1 meta tidak menyimpan meta dari read view transaksi lama (koneksi lepas autocommit, epoch ganda); revoke izin lintas proses berlaku di bawah beban. Upstream juga basi (meta Redis tanpa TTL sesudah revoke) | Fail-safe (K-M5-31, review G2 G2D-1; dialokasikan ORCH pra-gelombang 3) |
 | DEV-56 | G2-fix-c | Cadangan paritas `write/jobs/scheduled_job_type_stop` atau beda harness lain yang terlihat dari luar | Bila dipakai (K-M5-30) |
 | DEV-57 | G2-fix-b | Cadangan antrean/schema bila perbaikan G2A-*/G2B-* tidak bisa meniru upstream persis | Cadangan (K-M5-34 meniru semuanya) |
+| DEV-45 (diperluas) | G3-fix-u | `frappe.desk.form.utils.get_next` atas `sort_field` ber-mask (tanpa hak unmask) atau field permlevel yang tidak terbaca user diganti diam-diam ke `creation` dengan `sort_order` sama (lokasi `form_utils.rs:get_next`), konsisten dengan ORDER BY ber-mask K-M5-33 (G3C-1, tanpa DEV baru) | Fail-safe (K-M5-49) |
+| DEV-51 (teks) | G3-fix-j | Berkas opsi `--defaults-extra-file` meng-escape `"` (G3E-1); berkas opsi di direktori sementara pribadi 0700 dan dibersihkan saat sinyal (G3E-3, tanpa DEV baru kecuali terlihat) | Pasti (K-M5-53) |
 | DEV-29 (dipersempit) | S10 | Hanya callback `frappe.db.after_commit` in-process (`File._delete_file_on_disk`) yang sinkron sebelum respons; semua `frappe.enqueue` lewat antrean | Pasti |
 | DEV-37 (diperluas) | S9 (S10, S11, S17 lewat handoff) | Isi Error Log gaya Karat juga untuk metadata `background_job`, `details` Scheduled Job Log `Failed`, Error Log email selamat datang/reset, dan 5xx (C4: tanpa DEV baru) | Pasti |
 | DEV-21 (tetap) | — | `encryption_key` tidak dibangkitkan Karat sampai `karat new-site` M6 | — |

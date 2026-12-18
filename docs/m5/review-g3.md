@@ -660,24 +660,35 @@ ber-deviation tidak menegaskan sisi Karat, usulan harness M7). Menurut M5-D20, s
 
 1. Status blocking keempat major (G3B-1, G3B-2, G3C-2, G3D-1) terhadap gelombang 4. Verifikator: semuanya bukan blocker.
    G3B-1 kelas keamanan, G3C-2 ketersediaan, G3B-2 melanggar definisi D-4.
+   **Diputuskan K-M5-47 (keempat major tidak menahan gelombang 4, wajib mendarat sebelum G4 sebagai butir pertama
+   lajurnya).**
 2. G3C-2: pilah ulang S-DESK-09 (K32). Pilihan: (a) perlebar subset markdown2 di G3-fix (sedang) dengan korpus emas;
    (b) catatan pencatat, bukan usulan verifikator: sementara memindahkan detektor D-4 ke jalur tulis (`add_comment`
    dan insert Comment) supaya dokumen tidak terkunci. Opsi (b) tetap D-4 tanpa respons karangan, tetapi butuh baris
    registri baru dan tetap berbeda dari upstream yang menerima komentar itu.
+   **Diputuskan K-M5-48 (opsi a; opsi detektor jalur tulis ditolak).**
 3. G3C-1: PermissionError atau ganti diam-diam ke creation untuk `sort_field` ber-mask di `get_next`; cakupan draf GHSA
    (kebocoran urutan field permlevel dan ber-mask lewat `get_next` upstream, perluasan DEV-45, pola K-M5-36).
+   **Diputuskan K-M5-49 (ganti diam-diam ke `creation`, DEV-45 diperluas) dan K-M5-57 (draf GHSA).**
 4. G3C-3: tiru cache `users_for_mentions`/`user_groups` atau DEV baru.
+   **Diputuskan K-M5-50 (tiru cache, tanpa DEV).**
 5. G3A-2: opsi (a) pecah langkah, (b) aturan dbdiff berpasangan isi, atau DEV pola DEV-14/DEV-18 (isu (b) bagian 13
    handoff-keputusan).
+   **Diputuskan K-M5-51 (opsi a).**
 6. G3B-2: aturan umum "D-4 di jalur bercommit tengah diperiksa sebelum commit pertama" di ADR 0003 (S24 pemilik berkas
    di gel. 4) dan/atau sebagai butir daftar periksa review G4.
+   **Diputuskan K-M5-52 (aturan umum di ADR 0003 oleh S24 dan butir periksa review G4).**
 7. G3E-3: apakah pengerasan SIGTERM/SIGHUP dan berkas opsi di direktori pribadi 0700 ikut (di luar paritas upstream).
+   **Diputuskan K-M5-53 (ikut; tanpa DEV kecuali terlihat dari API).**
 8. G3D-1: pilihan desain pagar slot diserahkan ke G3-fix, kecuali ORCH ingin mempertahankan pagar sebagai DEV.
+   **Diputuskan K-M5-53 (diserahkan ke G3-fix-j dengan syarat semantik upstream).**
 9. Baris `G3-fix` di `owners.tsv` (path bagian 4.2 dan 4.3, hunk `docs/stubs.md` S-AUTH-13/S-DESK-09/S-DOC-20, hunk
    `docs/deviations.md` DEV-45/DEV-50/DEV-51/DEV baru), jumlah lajur dan nama agen dengan batas dua agen serentak, dan
    menghindari bentrok label dengan G3-fix-a..d handoff-wave3 (bagian 4.1).
+   **Diputuskan K-M5-47 dan K-M5-54 (tiga lajur G3-fix-u, G3-fix-j, G3-fix-h; baris `owners.tsv` commit `9917a61`).**
 10. K-M5-45 (b): penetapan pemilik `lifecycle.rs` di gelombang 4. K-M5-45 (e) dan G3-fix-c: hunk `Cargo.toml` (ORCH,
     M5-D22 e); G3-fix-c ditunda sampai S23.
+    **Diputuskan K-M5-54 ((b) ke G3-fix-u; (e) ke G3-fix-j dengan hunk `Cargo.toml`; G3-fix-c ke S23).**
 11. Permintaan lintas tahap (M5-D22 c):
     - S22: perubahan G3D-1 (restore) dan G3E-1..3 di `restore.rs`/`mariadb.rs` yang dijalankan `acceptance5.sh` dan
       `backup-rt`; pola G3B-2 (D-4 sebelum commit tengah) untuk perintah admin yang menyentuh User dan sesi.
@@ -686,8 +697,13 @@ ber-deviation tidak menegaskan sisi Karat, usulan harness M7). Menurut M5-D20, s
       (butir 6); sapuan A7 membuka form User (Change/Reset Password) di fixture tanpa Email Account keluar.
     - G4: lensa review untuk K-M5-45 (a); verifikasi butir unchecked bagian 4.4; pemulihan oracle hidup (jejak
       `last_active` di bagian 5).
+    **Diputuskan K-M5-47 (S22 sesudah G3-fix-j), K-M5-52, K-M5-53, K-M5-54, dan K-M5-56.**
 12. G3-fix-d: penilaian ronde pemanasan P1 (bagian 4.5).
+    **Diputuskan K-M5-55 (diterima sebagai penegasan keadaan tunak).**
 13. Sisa pembersihan verifikator D dan E (bagian 5): `rm -rf` ditolak izin.
+    **Diputuskan ORCH pasca-G3 tanpa nomor K: sisa dicatat di tabel tindakan manual
+    [handoff-keputusan.md](handoff-keputusan.md) bagian 7; `var/sites-karat_m5r84` dan `var/sites-karat_m5r85` sudah
+    dihapus orchestrator.**
 
 ## 5. Lingkungan, sentuhan oracle, dan sisa pembersihan (untuk ORCH)
 
