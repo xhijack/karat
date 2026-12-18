@@ -392,6 +392,8 @@ real_paths=(
     crates/karat-desk/src/nav/desktop_page.rs crates/karat-desk/src/nav/onboarding.rs crates/karat-doc/src/error_log.rs
     crates/karat-doc/src/global_search.rs crates/karat-doc/src/scheduled_job_type.rs crates/karat-http/src/rate_limit.rs
     docs/m5/ci.md docs/adr/0009-oracle-kedua-self-check-o6.md docs/m5/handoff-g3fixh.md
+    crates/karat-db/src/query/list.rs crates/karat-desk/src/reportview.rs crates/karat-desk/src/rest/v2.rs
+    scenarios/write/customize/unique_orphan.yaml crates/karat-desk/src/rest/v1.rs
 )
 for p in "${real_paths[@]}"; do
     mkdir -p "$(dirname "$p")"
@@ -512,6 +514,9 @@ for case in \
     "G3-fix-j crates/karat-db/tests/g3fixj_kolom.rs" "G3-fix-j crates/karat-doc/tests/g3fixj_int.rs" \
     "G3-fix-j crates/karat-doc/Cargo.toml" "G3-fix-j Cargo.lock" "G3-fix-j crates/karat-doc/src/submission_queue.rs" \
     "G3-fix-j docs/stubs.md" "G3-fix-j docs/deviations.md" "G3-fix-j docs/m5/handoff-g3fixj.md" \
+    "G3-fix-j crates/karat-db/src/query/list.rs" "G3-fix-j crates/karat-desk/src/reportview.rs" \
+    "G3-fix-j crates/karat-desk/src/rest/v2.rs" "G3-fix-h scenarios/write/customize/unique_orphan.yaml" \
+    "G3-fix-u crates/karat-desk/src/rest/v1.rs" "G3-fix-u crates/karat-desk/src/rest/v2.rs" \
     "G3-fix-h scenarios/write/customize/validation_errors.yaml" "G3-fix-h crates/karat-difftest/src/runner.rs" \
     "G3-fix-h crates/karat-difftest/src/logattr.rs" "G3-fix-h crates/karat-difftest/src/main.rs" \
     "G3-fix-h crates/karat-difftest/tests/runner_o4.rs" "G3-fix-h crates/karat-difftest/src/jobs_karat.rs" \
@@ -544,7 +549,9 @@ for case in \
     "G3-fix-h crates/karat-desk/src/search/mentions.rs" "G3-fix-h crates/karat-doc/src/lifecycle.rs" \
     "G3-fix-h crates/karat-cli/src/restore.rs" "G3-fix-h scripts/ci.sh" "G3-fix-h Cargo.lock" \
     "G3-fix-h crates/karat-doc/Cargo.toml" "G3-fix-h crates/karat-cli/src/main.rs" "G3-fix-h scripts/bench.sh" \
-    "G3-fix-h e2e/tests/helpers.ts" "G3-fix-h docs/m5/handoff-g3fixu.md" "G3-fix-h docs/m5/workflows.tsv"; do
+    "G3-fix-h e2e/tests/helpers.ts" "G3-fix-h docs/m5/handoff-g3fixu.md" "G3-fix-h docs/m5/workflows.tsv" \
+    "G3-fix-u scenarios/write/customize/unique_orphan.yaml" "G3-fix-h crates/karat-desk/src/reportview.rs" \
+    "G3-fix-u crates/karat-desk/src/reportview.rs" "G3-fix-h crates/karat-desk/src/rest/v1.rs"; do
     read -r st p <<<"$case"
     check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
 done
@@ -649,8 +656,8 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S22..S25 = 20 27 27 6, * = 7, G3-fix-u/j/h = 41 30 27" \
-    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 27 27 6 7 41 30 27 '
+check "tabel nyata: jumlah baris S22..S25 = 20 27 27 6, * = 7, G3-fix-u/j/h = 43 33 28" \
+    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 27 27 6 7 43 33 28 '
 check "tabel nyata: setiap lajur G3-fix punya handoff sendiri" \
     test "$(for x in u j h; do awk -F'\t' -v s="G3-fix-$x" -v h="docs/m5/handoff-g3fix$x.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 3
 check "tabel nyata: G4 dan ORCH hanya punya baris *" \
