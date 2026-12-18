@@ -22,6 +22,16 @@ steps:
         doc: { doctype: User, email: s18-role@example.com, first_name: "S18 Role", send_welcome_email: 0, new_password: "S18-Role#Kuat-91x" }
     expect_same: [status, "body.message.name", "body.message.roles", "body.message.user_type", "body.message.enabled", "body.message.new_password"]
 
+  - name: Contact dari job create_contact (antrean job ditunggu, dbdiff stabil)
+    request:
+      method: GET
+      path: /api/method/frappe.client.get_list
+      query: { doctype: Contact, filters: '{"user": "s18-role@example.com"}', fields: '["name", "full_name", "email_id", "user"]' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabContact, where: "user = 's18-role@example.com'", settle: 5000 }
+      - { table: tabContact Email, where: "email_id = 's18-role@example.com'", settle: 5000 }
+
   - name: login User tanpa role
     request:
       method: POST
