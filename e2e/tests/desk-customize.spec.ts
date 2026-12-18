@@ -52,6 +52,12 @@ const INT_LABEL = `E2E Acc Int ${stamp}`;
 const DATA_FN = `custom_e2e_acc_data_${stamp}`;
 const INT_FN = `custom_e2e_acc_int_${stamp}`;
 const TITLE = `e2e-s16-acc-${stamp}`;
+// OE: Desk mencoba socket.io satu origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console
+// (pola sama dengan desk-user-role.spec.ts).
+const ALLOW = [
+  ...allowSocketIo404(),
+  ...(process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io: xhr poll error/] : []),
+];
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;
 const isRunDocMethod = (r: Response, method: string) =>
@@ -125,9 +131,9 @@ test.describe("acceptance 1: Custom Field lewat Customize Form", () => {
   }) => {
     requireRestoredRun("DDL Customize Form (acceptance 1 a-d)");
     test.setTimeout(240_000);
-    const errorsA = watchErrors(page, { allow: allowSocketIo404() });
+    const errorsA = watchErrors(page, { allow: ALLOW });
     const b = await secondBrowser(browser, USER_LIMITED);
-    const errorsB = watchErrors(b.page, { allow: allowSocketIo404() });
+    const errorsB = watchErrors(b.page, { allow: ALLOW });
     try {
       await test.step("c0. B (user_limited) memuat meta KT Customize sebelum kustomisasi", async () => {
         // List view memuat meta lewat `getdoctype` (`frappe.model.with_doctype`). Rute bisa berawalan modul sidebar
@@ -253,7 +259,7 @@ test.describe("acceptance 1: Custom Field lewat Customize Form", () => {
 
   test("e. user_limited ditolak di Customize Form", { tag: "@M5" }, async ({ page }) => {
     // Desk memperlakukan rute tanpa DocType yang boleh dibaca sebagai Page: satu galat console 403 dari `getpage`.
-    const errors = watchErrors(page, { allow: [/getpage\?name=customize-form/, ...allowSocketIo404()] });
+    const errors = watchErrors(page, { allow: [/getpage\?name=customize-form/, ...ALLOW] });
     await login(page, USER_LIMITED);
     const page403 = page.waitForResponse((r) => isMethod(r, "frappe.desk.desk_page.getpage"));
     await page.goto("/desk/customize-form");
