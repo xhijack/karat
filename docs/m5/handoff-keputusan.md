@@ -654,3 +654,9 @@ sudah dirute.
 tahap); scratch `m5-orch-preg3` (log, pesan commit, skrip bantu). OE `g3` `down --drop` (slot dilepas), DB
 `karat_m5g31`, `karat_m5g31_pristine`, dan usernya di-DROP, `var/sites-karat_m5g31` dihapus, `flush_karat_redis
 karat_m5g31`; hasil pembersihan akhir di laporan tahap.
+Hasil pembersihan (±17.25): Karat dan worker mati; OE `g3` turun dengan `--drop` dan slot `oe` dilepas; DB
+`karat_m5g31` dan `karat_m5g31_pristine` serta user `karat_m5g31@'%'` di-DROP (`@'10.0.2.1'` tidak ada); 17 kunci Redis
+`karat_m5g31|*` dibuang; `var/sites-karat_m5g31` dan `target/orch-preg3` (salinan biner) dihapus; `target/debug`
+dibangun ulang pada HEAD `ba2f14f`. `rm -rf` scratch `m5-orch-preg3` (±2,9 MB log, skrip bantu, pesan commit; tanpa
+biner dan rahasia) ditolak izin sesi, jadi dibiarkan untuk user (bagian 7). Berkas kunci kosong
+`target/locks/pristine-karat_m5g31_pristine.lock` dibiarkan sesuai pola.
