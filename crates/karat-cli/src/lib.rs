@@ -6,7 +6,9 @@
 //! [`registry`] yang sama untuk `karat serve` dan perintah lain. Modul perintah tahap lain (S10 worker, S20
 //! scheduler, S21/S22 backup dan admin) mendaftarkan subperintah di [`Command`].
 
+pub mod backup;
 pub mod dev;
+pub mod mariadb;
 pub mod schedule;
 pub mod scheduler_cmd;
 pub mod serve;
@@ -69,6 +71,8 @@ pub enum Command {
     EnableScheduler,
     /// Matikan scheduler setiap site (`bench disable-scheduler`).
     DisableScheduler,
+    /// Backup database site, config, dan berkas (`bench backup`).
+    Backup(backup::BackupArgs),
 }
 
 /// Galat CLI bertipe. Galat pemakaian (`SiteNotSpecifiedError`, `IncorrectSitePath`, `CommandFailedError` yang
@@ -205,6 +209,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Scheduler(args) => scheduler_cmd::scheduler(&cli.global, args).await,
         Command::EnableScheduler => scheduler_cmd::toggle_all(&cli.global, true).await,
         Command::DisableScheduler => scheduler_cmd::toggle_all(&cli.global, false).await,
+        Command::Backup(args) => backup::backup(&cli.global, args).await,
     }
 }
 

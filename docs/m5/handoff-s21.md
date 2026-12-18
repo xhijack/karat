@@ -13,14 +13,14 @@ Port 19321 (proses kedua 19421), DB `karat_m5s21` dan `karat_m5s21_a5*`, OE 1972
 | Butir | Status | Commit |
 | --- | --- | --- |
 | Kerangka handoff; mode baca-saja `Tx` (`set_read_only`, `START TRANSACTION READ ONLY` di setiap transaksi berikutnya, juga sesudah commit/rollback tengah request; `database.py:Database.begin`) dan catatan B5 review G2 4.4 (`commit_and_chain` mengembalikan koneksi ke pool, K-M5-35) di dokumen modul `tx.rs` | selesai | 4482af0 |
-| Mode maintenance di pipeline (`app.py:init_request` 203-207, `setup_read_only_mode` 224-239): `allow_reads_during_maintenance` bawaan True, `flags.read_only` + `Tx` baca-saja, falsy -> `SessionStopped`; uji `maintenance.rs` (golden cli.md 3.8) | selesai | (commit ini) |
-| Jalur turunan request dalam mode baca-saja: `Ctx` after-commit/job Inline, lookup identitas Socket.IO (baris owners.tsv 9482bdd) | selesai | (commit ini) |
-| `mariadb.rs`: resolusi biner, `--defaults-extra-file` 0600 (DEV-51), argumen `get_command`, tampilan `--verbose` bertopeng | belum | |
-| `karat backup` (cli 2.1, C2) | belum | |
+| Mode maintenance di pipeline (`app.py:init_request` 203-207, `setup_read_only_mode` 224-239): `allow_reads_during_maintenance` bawaan True, `flags.read_only` + `Tx` baca-saja, falsy -> `SessionStopped`; uji `maintenance.rs` (golden cli.md 3.8) | selesai | 3c7fb8a |
+| Jalur turunan request dalam mode baca-saja: `Ctx` after-commit/job Inline, lookup identitas Socket.IO (baris owners.tsv 9482bdd) | selesai | 3c7fb8a |
+| `mariadb.rs`: resolusi biner, berkas opsi 0600 lewat `--defaults-file` yang meng-`!include` berkas opsi bawaan lalu menaruh password di akhir (DEV-51; `--defaults-extra-file` kalah oleh `password=` di `~/.my.cnf` host ini), argumen `get_command`, tampilan `--verbose` bertopeng, SQL lewat stdin client | selesai | (commit ini) |
+| `karat backup` (cli 2.1, C2): semua opsi bench, `delete_temp_backups`, nama berkas zona System Settings, header member pertama + dump `flate2` member kedua, salinan config, tar (`--compress` gzip `flate2`), enkripsi `gpg` (passphrase lewat stdin) + `backup_encryption_key`, rollback per langkah, ringkasan; unit test nama berkas, tabel, header, versi, `MultiGzDecoder`, ukuran, `delete_temp_backups`; asap di `karat_m5s21` | selesai (bukti OE belum) | (commit ini) |
 | `karat restore` dan `karat partial-restore` (cli 2.2, C3/C4) | belum | |
 | Uji integrasi `backup_restore.rs` | belum | |
 | Bukti manual dua arah di OE (`CHECKSUM TABLE` sama kecuali `tabSingles`) | belum | |
-| S-HTTP-05 bagian M5 (baris diperbarui, Lokasi `pipeline.rs:setup_maintenance`) | selesai | (commit ini) |
+| S-HTTP-05 bagian M5 (baris diperbarui, Lokasi `pipeline.rs:setup_maintenance`) | selesai | 3c7fb8a |
 | DEV-51, S-CLI-01 | belum | |
 
 ### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
