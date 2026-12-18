@@ -398,6 +398,15 @@ impl MyisamMode {
         Self::parse(std::env::var("DIFFTEST_MYISAM").ok().as_deref())
     }
 
+    /// Nama mode seperti nilai `DIFFTEST_MYISAM` (`gate`/`report`): kunci ringkasan `myisam_mode` dan teks baris
+    /// `difftest:myisam` (handoff-wave2 bagian 9 butir 6, G2-fix-c).
+    pub fn key(self) -> &'static str {
+        match self {
+            MyisamMode::Report => "report",
+            MyisamMode::Gate => "gate",
+        }
+    }
+
     pub fn parse(raw: Option<&str>) -> Result<MyisamMode, DbError> {
         match raw.map(str::trim).unwrap_or("") {
             "" | "gate" => Ok(MyisamMode::Gate),
@@ -1808,6 +1817,11 @@ mod tests {
         );
         assert_eq!(MyisamMode::parse(Some(" gate ")).unwrap(), MyisamMode::Gate);
         assert!(MyisamMode::parse(Some("off")).is_err());
+        assert_eq!(MyisamMode::Gate.key(), "gate");
+        assert_eq!(MyisamMode::Report.key(), "report");
+        for m in [MyisamMode::Gate, MyisamMode::Report] {
+            assert_eq!(MyisamMode::parse(Some(m.key())).unwrap(), m);
+        }
     }
 
     /// `plan_reset` (ci.md 7.2 O1): enam kasus (sama, isi beda, skema beda, tabel ekstra, tabel hilang, sequence)

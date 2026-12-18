@@ -526,10 +526,14 @@ jobs_history() {
   history_line difftest:jobs-wait \
     "$part $(summary_get "$sum" jobs_wait_count) tunggu, memo $(summary_get "$sum" jobs_memo_hits), probe lama $(summary_get "$sum" jobs_fallback_reads)" \
     "$(summary_get "$sum" jobs_wait_seconds)s"
-  # W4 mode laporan (S2 dbdiff::compare_report): selisih tabel non-transaksional yang hanya dilaporkan.
+  # W4 (S2): mode DIFFTEST_MYISAM run (`gate` bawaan sejak S9: selisih bergerbang di dbdiff skenario; `report`: jalan
+  # kembali dbdiff::compare_report) dan selisih tabel non-transaksional yang hanya dilaporkan (handoff-wave2 bagian 9
+  # butir 6, G2-fix-c: dulu selalu dicetak "laporan" walau mode gate). Ringkasan tanpa kunci myisam_mode = `?`.
   if [ -n "$(summary_get "$sum" myisam_report_lines)" ]; then
+    local myisam_mode
+    myisam_mode="$(summary_get "$sum" myisam_mode)"
     history_line difftest:myisam \
-      "laporan $part $(summary_get "$sum" myisam_report_scenarios) skenario, $(summary_get "$sum" myisam_report_lines) baris"
+      "${myisam_mode:-?} $part $(summary_get "$sum" myisam_report_scenarios) skenario, $(summary_get "$sum" myisam_report_lines) baris laporan"
   fi
   # Rincian waktu harness lain (W7): reset, END_PAUSE, dbdiff penuh, property (detik).
   [ -n "$(summary_get "$sum" reset_count)" ] || return 0

@@ -944,6 +944,9 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     }
     let harness = exec.runner.harness_stats();
     let times = RunTimes {
+        myisam_mode: dbdiff::MyisamMode::from_env()
+            .map(dbdiff::MyisamMode::key)
+            .unwrap_or("?"),
         myisam_report_lines: harness.myisam_report_lines,
         myisam_report_scenarios: harness.myisam_report_scenarios,
         reset_count: harness.reset_count,
@@ -962,10 +965,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         times.full_dbdiff_seconds,
         times.property_seconds
     );
-    println!(
-        "difftest:myisam laporan (W4, S2): {} skenario, {} baris selisih tabel non-transaksional (tidak bergerbang)",
-        times.myisam_report_scenarios, times.myisam_report_lines
-    );
+    println!("{}", myisam_line(&times));
     println!(
         "sisi A/B (O4): {}, {} langkah serentak",
         times.sides_mode, times.concurrent_steps
@@ -1027,10 +1027,27 @@ fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) ->
     }
 }
 
+/// Baris `difftest:myisam` (W4, S2) yang menyebut mode `DIFFTEST_MYISAM` run ini (handoff-wave2 bagian 9 butir 6,
+/// G2-fix-c): sejak S9 bawaan `gate` (selisih tabel non-transaksional ikut dbdiff bergerbang, jadi hitungan laporan
+/// selalu 0); `report` = jalan kembali yang hanya melaporkan.
+fn myisam_line(times: &RunTimes) -> String {
+    let how = match times.myisam_mode {
+        "gate" => "mode gate: selisih ikut dbdiff skenario (bergerbang), jadi tidak ada yang hanya dilaporkan",
+        "report" => "mode report: hanya dilaporkan, tidak bergerbang (jalan kembali DIFFTEST_MYISAM=report)",
+        _ => "mode tidak terbaca",
+    };
+    format!(
+        "difftest:myisam {} (W4, S2): {} skenario, {} baris selisih tabel non-transaksional yang hanya dilaporkan ({how})",
+        times.myisam_mode, times.myisam_report_scenarios, times.myisam_report_lines
+    )
+}
+
 /// Ringkasan mesin `DIFFTEST_SUMMARY_OUT` (dibaca `scripts/ci.sh`): `kunci<TAB>nilai`, lalu `dir<TAB>…`.
 /// Rincian waktu run untuk ringkasan TSV (W7, docs/m5/ci.md 7.7).
 #[derive(Debug, Clone, Default)]
 struct RunTimes {
+    /// `dbdiff::MyisamMode::key` run ini (`gate`/`report`).
+    myisam_mode: &'static str,
     myisam_report_lines: u64,
     myisam_report_scenarios: u64,
     reset_count: u64,
@@ -1085,7 +1102,9 @@ fn summary_tsv(
             format!("{:.1}", times.full_dbdiff_seconds),
         ),
         ("property_seconds", format!("{:.1}", times.property_seconds)),
-        // W4 mode laporan (S2): selisih tabel non-transaksional yang hanya dilaporkan.
+        // W4 (S2): mode `DIFFTEST_MYISAM` run ini dan selisih tabel non-transaksional yang hanya dilaporkan (mode
+        // `report`; selalu 0 di mode `gate`).
+        ("myisam_mode", times.myisam_mode.to_owned()),
         (
             "myisam_report_scenarios",
             times.myisam_report_scenarios.to_string(),
@@ -1432,17 +1451,21 @@ struct OeTarget {
     files: PathBuf,
 }
 
-/// Rentang port HTTP OE (M5-D6: tahap `197NN`, gerbang `1979N`, reviewer `1977L`).
-const OE_HTTP_PORTS: std::ops::RangeInclusive<u16> = 19700..=19799;
+/// Rentang port OE yang diterima untuk URL oracle `DIFFTEST_ORACLE_KIND=oe`: 19700-19999, sama dengan pagar TS
+/// `e2e/tests/target-kind.ts` (`OE_PORT_MIN`/`OE_PORT_MAX`) menurut teks K-M5-20 "197NN-199NN" (K-M5-30, G2-fix-c;
+/// dulu Rust 19700-19799, handoff-wave2 bagian 9 butir 4). HTTP OE M5-D6 tetap `197NN` (tahap), `1979N` (gerbang),
+/// `1977L` (reviewer); oracle hidup 8020 tetap ditolak.
+const OE_HTTP_PORTS: std::ops::RangeInclusive<u16> = 19700..=19999;
 
-/// Nama DB OE yang diterima (M5-D18: pola `oracle-sandbox.sh` dibatasi akhiran `_oe`). Nama DB oracle hidup
-/// (`_<hex>` buatan `bench new-site`) tidak pernah cocok.
+/// Nama DB OE yang diterima (M5-D18: pola `oracle-sandbox.sh` dibatasi akhiran `_oe`; kelas `s` tahap, `g` gerbang
+/// dan `G<n>-fix*`, `r` reviewer, `v` verifikator gerbang sejak G2-fix-c, K-M5-37). Nama DB oracle hidup (`_<hex>`
+/// buatan `bench new-site`) tidak pernah cocok.
 fn is_oe_db_name(db: &str) -> bool {
     let Some(rest) = db.strip_prefix("karat_m5") else {
         return false;
     };
     let mut it = rest.chars();
-    let class_ok = matches!(it.next(), Some('s' | 'g' | 'r'));
+    let class_ok = matches!(it.next(), Some('s' | 'g' | 'r' | 'v'));
     let rest: String = it.collect();
     let Some(num) = rest.strip_suffix("_oe") else {
         return false;
@@ -1491,7 +1514,7 @@ fn oracle_kind(
                 .unwrap_or_default();
             if !is_oe_db_name(&db) {
                 return Err(format!(
-                    "DIFFTEST_ORACLE_KIND=oe: DB `{db}` bukan DB OE (karat_m5<s|g|r>NN_oe); DB oracle hidup ditolak \
+                    "DIFFTEST_ORACLE_KIND=oe: DB `{db}` bukan DB OE (karat_m5<s|g|r|v>NN_oe); DB oracle hidup ditolak \
                      (M5-D18 h)"
                 ));
             }
@@ -1941,18 +1964,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("8020"), "{e}");
+        // Rentang port OE 19700-19999 sama dengan pagar TS `target-kind.ts` (teks K-M5-20, G2-fix-c): batas dalam
+        // diterima, batas luar ditolak.
+        for port in [19700, 19797, 19861, 19999] {
+            let url = format!("http://127.0.0.1:{port}");
+            assert!(
+                oracle_kind(&env_of(base()), &sides_with(&url, Some(oe_db))).is_ok(),
+                "{port}"
+            );
+        }
+        for port in [19699, 20000, 8021] {
+            let url = format!("http://127.0.0.1:{port}");
+            let e = oracle_kind(&env_of(base()), &sides_with(&url, Some(oe_db))).unwrap_err();
+            assert!(e.contains("19700-19999"), "{port}: {e}");
+        }
         // Direktori berkas tidak ada.
         let mut v = base();
         v[2].1 = "/tidak/ada/oe-s03".into();
         assert!(oracle_kind(&env_of(v), &good).is_err());
         // Nama DB OE.
-        for ok in ["karat_m5s03_oe", "karat_m5g1_oe", "karat_m5r12_oe"] {
+        for ok in [
+            "karat_m5s03_oe",
+            "karat_m5g1_oe",
+            "karat_m5r12_oe",
+            "karat_m5g23_oe",
+            "karat_m5v31_oe",
+        ] {
             assert!(is_oe_db_name(ok), "{ok}");
         }
         for bad in [
             "_3e181f3821d6dfc2",
             "karat_m5s03",
             "karat_m5x03_oe",
+            "karat_m5w03_oe",
+            "karat_m5v123_oe",
             "karat_m5s123_oe",
             "karat_dev",
         ] {
@@ -1998,6 +2043,39 @@ mod tests {
             true,
         );
         assert!(off.lines().any(|l| l == "d4_mode\toff"), "{off}");
+    }
+
+    /// Handoff-wave2 bagian 9 butir 6 (G2-fix-c): baris `difftest:myisam` dan ringkasan menyebut mode W4; mode `gate`
+    /// tidak lagi dicetak sebagai "laporan ... (tidak bergerbang)".
+    #[test]
+    fn baris_myisam_menyebut_mode() {
+        let gate = RunTimes {
+            myisam_mode: "gate",
+            ..Default::default()
+        };
+        let line = myisam_line(&gate);
+        assert!(line.starts_with("difftest:myisam gate (W4, S2): 0 skenario, 0 baris"), "{line}");
+        assert!(line.contains("bergerbang") && !line.contains("tidak bergerbang"), "{line}");
+        let report = RunTimes {
+            myisam_mode: "report",
+            myisam_report_scenarios: 2,
+            myisam_report_lines: 5,
+            ..Default::default()
+        };
+        let line = myisam_line(&report);
+        assert!(line.starts_with("difftest:myisam report (W4, S2): 2 skenario, 5 baris"), "{line}");
+        assert!(line.contains("tidak bergerbang"), "{line}");
+        let sum = karat_difftest::report::Summary::default();
+        let tsv = summary_tsv(
+            &sum,
+            &DirDurations::default(),
+            &Default::default(),
+            &gate,
+            Some(4),
+            true,
+            true,
+        );
+        assert!(tsv.lines().any(|l| l == "myisam_mode\tgate"), "{tsv}");
     }
 
     #[test]
