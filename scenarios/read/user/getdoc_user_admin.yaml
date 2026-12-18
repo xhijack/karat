@@ -52,3 +52,12 @@ steps:
       method: GET
       path: /api/v2/document/User/user_follow@example.com
     expect_same: [status, body]
+    # Baca saja: getdoc/frappe.client.get/REST tidak menulis User yang dibaca (tanpa track_seen/track_views). db_check
+    # ini juga membuat runner mempelajari IP klien tiap sisi (`<CLIENT_IP>`, docs/difftest.md "nilai per sisi") dari
+    # login setup Administrator: `last_ip` user_website/user_sysmgr/user_follow ditulis login skenario lain
+    # (sessions.py:update_user_metadata), oracle gateway docker vs Karat 127.0.0.1 (M2-D17), sehingga langkah 3, 4, 6
+    # gagal palsu di run penuh oracle vs Karat (G3 W4, 18 Des 2026); nilainya tetap dibandingkan lewat masker.
+    db_check:
+      - table: tabUser
+        where: "name in ('user_perm2@example.com', 'user_website@example.com', 'user_sysmgr@example.com', 'user_disabled@example.com', 'user_follow@example.com')"
+        columns: [name, modified, modified_by, enabled, user_type]
