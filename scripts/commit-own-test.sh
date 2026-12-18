@@ -488,7 +488,7 @@ for case in \
     "S16 scenarios/write/user/insert_minimal.yaml" "S16 e2e/tests/desk-timeline.spec.ts" \
     "S17 crates/karat-doc/src/custom/custom_field.rs" "S17 crates/karat-doc/src/user_permission.rs" \
     "S17 crates/karat-desk/src/user_admin/account.rs" "S17 crates/karat-desk/src/misc/user_permission.rs" \
-    "S17 scenarios/write/user/add_role_then_login.yaml" "S17 crates/karat-doc/src/lifecycle.rs" \
+    "S17 scenarios/write/user/add_role_then_login.yaml" "S17 crates/karat-doc/src/submission_queue.rs" \
     "S17 crates/karat-cli/src/main.rs" "S17 e2e/tests/desk-user-role.spec.ts" \
     "S18 crates/karat-doc/src/user/user.rs" "S18 crates/karat-doc/src/defaults.rs" "S18 crates/karat-auth/src/session.rs" \
     "S18 crates/karat-auth/src/login.rs" "S18 crates/karat-desk/src/www/env.rs" "S18 scenarios/write/dbdiff.yaml" \
@@ -641,9 +641,9 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S16..S21 = 22 31 24 38 23 14, G2-fix* = 25 20 21, * = 7" \
+check "tabel nyata: jumlah baris S16..S21 = 22 32 24 38 23 14, G2-fix* = 25 20 21, * = 7" \
     test "$(for st in "${wave3[@]}" "${g2fix[@]}" '*'; do
-    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '22 31 24 38 23 14 25 20 21 7 '
+    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '22 32 24 38 23 14 25 20 21 7 '
 check "tabel nyata: G3 dan ORCH hanya punya baris *" \
     test "$(awk -F'\t' '($1 == "G3" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G3:* ORCH:* '
 check "tabel nyata: setiap tahap gelombang 3 punya handoff sendiri" \
