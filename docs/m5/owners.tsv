@@ -196,6 +196,7 @@ S20	docs/deviations.md	hunk: baris DEV-52 dan DEV-53 (plan bagian 6)
 S20	scripts/ci-acceptance-map.tsv	hunk: baris S20 (--patch, plan bagian 9)
 S20	e2e/tests/desk-jobs-scheduler.spec.ts	@M5; nama berawalan desk- supaya masuk proyek desk (K-M5-35, menggantikan jobs-scheduler.spec.ts plan bagian 5.2); langkah tulis hanya Karat, oracle hanya baca; pemilik integrasi gel. 4: S24 (plan bagian 5.2)
 S20	docs/m5/handoff-s20.md
+S20	docs/adr/0003-stub-m1-melewati-m4.md	hunk: penanda "Status gel. 3: baris dihapus S20" di sel status baris S-BOOT-18, S-META-02, S-AUTH-10, S-MISC-04, S-DOC-18 tabel "Registri yang bertahan melewati M4" (aturan 7, review G2 A-3; preseden S8, S9, S14); ditambah S20 dengan izin orchestrator
 
 # --- S21 CLI I: backup, restore, partial-restore, enkripsi, mode baca-saja (plan bagian 3.2 S21; port 19321, OE 19721/19821, karat_m5s21, karat_m5s21_a5*) ---
 S21	crates/karat-cli/src/backup/*	baris registrasi perintah di crates/karat-cli/src/lib.rs lewat baris *
