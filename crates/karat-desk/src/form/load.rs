@@ -27,16 +27,11 @@ fn name_arg(v: Option<&Json>) -> Option<Value> {
     }
 }
 
-/// Bagian pertama `run_onload(doc)` saja (`__onload = _dict()`), untuk pemanggil lama (`savedocs`,
-/// `form/save.rs`) yang belum mendispatch `onload`; jalur `getdoc` memakai [`run_onload_dispatch`].
-pub fn run_onload(doc: &mut Document) {
-    doc.set("__onload", Value::Json(Json::Object(Map::new())));
-}
-
 /// `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")` lewat
 /// registri ([`karat_doc::dispatch::run_method`]): controller Rust yang mengklaim `onload` (`set_onload` = menulis
 /// `__onload`), D-4 (STUB S-DOC-12) bila manifest controller inti mencatat `onload` (atau `__setup__`/kelas dasar)
-/// yang belum di-port, lalu `doc_events` dan pagar konfigurasi (M5-D12, plan S7).
+/// yang belum di-port, lalu `doc_events` dan pagar konfigurasi (M5-D12, plan S7). Dipanggil `getdoc` dan, sejak
+/// K-M5-43, `savedocs` (`form/save.rs`, `desk/form/save.py:savedocs` -> `run_onload(doc)`).
 pub async fn run_onload_dispatch(ctx: &mut Ctx, st: &mut karat_doc::DocState) -> FrappeResult<()> {
     st.doc
         .set("__onload", Value::Json(Json::Object(Map::new())));

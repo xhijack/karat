@@ -147,7 +147,12 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         }
 
         shadow::reach(&st, "onload")?;
-        load::run_onload(&mut st.doc);
+        // `run_onload(doc)` (`desk/form/load.py` 413-415): `__onload = _dict()` lalu `doc.run_method("onload")`
+        // (mis. `User.onload` -> `__onload.all_modules`, dibaca `module_editor.js` sesudah simpan; K-M5-8,
+        // K-M5-43). DocType yang tiba di sini sudah lolos pagar simpan (`guard::check_save`), jadi D-4 S-DOC-12
+        // `onload` hanya untuk controller `Ported`/`Internal` yang tidak mengklaim `onload` padahal manifest inti
+        // mencatatnya (tidak ada di registri bawaan saat K-M5-43).
+        load::run_onload_dispatch(ctx, &mut st).await?;
         send_updated_docs(ctx, &mut st).await?;
         // add_data_to_monitor: monitor tidak aktif (S-HTTP-13).
         let submitted = st.doc.get("docstatus").and_then(Value::as_i64) == Some(1);
