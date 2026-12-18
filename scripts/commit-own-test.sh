@@ -10,12 +10,11 @@
 # tahap tanpa baris sendiri ditolak, serta tabel M3 lewat COMMIT_OWN_OWNERS. Sejak sesudah G3: nama G<n>-fix-<huruf>
 # (G3-fix-h) memakai barisnya sendiri dan baris G<n>, bukan baris G<n>-fix. Sejak bootstrap ORCH M5 (M5-D6): tabel
 # bawaan docs/m5/owners.tsv (tabel M4 dan M3 hanya lewat COMMIT_OWN_OWNERS, tanpa jatuh diam-diam ke tabel lama), nama
-# S3b (S03B, s3b) diterima dan terpisah dari S3. Kasus 9 membaca salinan tabel nyata docs/m5/owners.tsv (gelombang 3,
-# regenerasi ORCH sesudah G2 ditambah baris G2-fix, G2-fix-b, G2-fix-c dari ORCH pra-gelombang 3, K-M5-30: ORCH,
-# S16..S21, G2-fix*, G3; tahap gelombang 1 dan 2, G1, G2, G1-fix, G1-fix-b, tahap M4, dan tahap gelombang berikutnya
-# ditolak; G3-fix memakai baris G3; kepemilikan dan penolakan silang S16..S21; G2-fix* diterima di path-nya dan ditolak
-# di path S16..S21 yang bukan hunk-nya serta di path agen G2-fix* lain; tanpa konflik pemilik, pemeriksanya diuji
-# negatif dengan baris suntikan).
+# S3b (S03B, s3b) diterima dan terpisah dari S3. Kasus 9 membaca salinan tabel nyata docs/m5/owners.tsv (gelombang 4,
+# regenerasi ORCH sesudah G3: ORCH, S22..S25, G4; tahap gelombang 1-3, G1..G3, G1-fix*, G2-fix*, G3-fix* (baris G3-fix
+# belum ditambahkan), tahap M4, G5, dan S26 ditolak; G4-fix memakai baris G4; kepemilikan dan penolakan silang S22..S25;
+# path yang plan hanya sebut di rincian/syarat selesai dan path tahap yang sudah ditutup ditolak untuk S22..S25; tanpa
+# konflik pemilik, pemeriksanya diuji negatif dengan baris suntikan).
 # Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
@@ -310,84 +309,58 @@ check "commit S5a hanya memuat n5a/f.txt" \
 rm -rf n6b n18 bench x3 n3b m4only g/fix.txt shared/kunci.txt
 check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 
-# 9. Tabel nyata docs/m5/owners.tsv gelombang 3 (regenerasi ORCH sesudah G2, M5-D22 c): baris bersama `*`, ORCH `*`,
-#    S16..S21 persis dari butir "Pemilik" plan bagian 3.2 ditambah handoff-sNN.md, baris tabel bagian 9/4.1/5.1 yang
-#    memberi path ke tahap gelombang 3, kewajiban M5-D11 d S16 (K-M5-24), G3 `*`, dan baris G2-fix, G2-fix-b, G2-fix-c
-#    (ORCH pra-gelombang 3, K-M5-30: temuan review G2, tanpa path milik S16..S21 kecuali hunk bercatatan "hunk"). Tahap
-#    gelombang 1 dan 2 (S1..S15, S3b), G1 dan G2 (ditutup), G1-fix dan G1-fix-b, tahap M4, dan tahap gelombang
-#    berikutnya (S22..S26) tidak punya baris. G3-fix dan G3-fix-<huruf> memakai baris G3 selama G3 belum ditutup.
-#    Kasus ini terikat ke isi tabel gelombang 3; perbarui bersama regenerasi tabel berikutnya (M5-D22 c).
+# 9. Tabel nyata docs/m5/owners.tsv gelombang 4 (regenerasi ORCH sesudah G3, M5-D22 c): baris bersama `*`, ORCH `*`,
+#    S22..S25 persis dari butir "Pemilik" plan bagian 3.2 ditambah handoff-sNN.md, baris tabel bagian 9/4.1/4.2/5.1/5.2
+#    yang memberi path ke tahap gelombang 4, baris stub S-MISC-05 S24 (K-M5-37), e2e/playwright.config.ts S24
+#    (permintaan handoff-s09/wave2/wave3), penanda STUB S-DOC-15 di notification_log.rs S23, dan G4 `*`. Tahap gelombang
+#    1-3 (S1..S21, S3b), G1..G3 (ditutup), G1-fix*, G2-fix*, G3-fix* (baris G3-fix belum ditambahkan), tahap M4, G5, dan
+#    S26 tidak punya baris. G4-fix dan G4-fix-<huruf> memakai baris G4 selama G4 belum ditutup. Path yang hanya disebut
+#    rincian/syarat selesai plan (status manifest job S22, ci-parallel-test.sh) sengaja tidak diberikan. Kasus ini
+#    terikat ke isi tabel gelombang 4; perbarui bersama regenerasi tabel berikutnya (M5-D22 c).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
 real_paths=(
-    crates/karat-doc/src/custom/custom_field.rs crates/karat-doc/src/custom/property_setter.rs crates/karat-desk/src/customize.rs
-    scenarios/read/customize/fetch_doctypes.yaml scenarios/read/customize/meta_merged.yaml
-    scenarios/desk/customize_form_open.yaml scenarios/write/customize/add_field_desk.yaml
-    scenarios/write/custom_field/rename_fieldname.yaml scenarios/write/property_setter/rest.yaml
-    e2e/tests/desk-customize.spec.ts e2e/tests/desk-custom-field.spec.ts scenarios/write/dbdiff.yaml
-    crates/karat-http/tests/perm_two_appstate.rs crates/karat-http/tests/customize_two_appstate.rs
-    crates/karat-doc/src/user/user.rs crates/karat-doc/src/role.rs crates/karat-doc/src/has_role.rs
-    crates/karat-doc/src/contact.rs crates/karat-doc/src/defaults.rs crates/karat-auth/src/login.rs
-    crates/karat-auth/src/session.rs crates/karat-desk/src/user_admin/impersonate.rs crates/karat-perm/src/hooks/users.rs
-    scenarios/read/user/getdoc_user_admin.yaml scenarios/write/user/insert_minimal.yaml
-    scenarios/write/role/replicate_role.yaml scenarios/write/perm_manager/effect_immediate.yaml
-    crates/karat-doc/src/user_permission.rs crates/karat-desk/src/misc/user_permission.rs
-    crates/karat-desk/src/user_admin/account.rs crates/karat-desk/src/www/update_password.rs
-    crates/karat-desk/templates/update-password.html scenarios/write/user/add_role_then_login.yaml
-    scenarios/write/auth/change_password.yaml scenarios/write/user_permission/insert_validate.yaml
-    scenarios/read/auth/verify_password.yaml scenarios/www/update_password_key.yaml e2e/tests/desk-user-role.spec.ts
-    e2e/tests/desk-my-settings.spec.ts
-    crates/karat-doc/src/comment.rs crates/karat-doc/src/tags.rs crates/karat-doc/src/like.rs
-    crates/karat-doc/src/collab/mentions.rs crates/karat-doc/src/version.rs crates/karat-core/src/markdown/parse.rs
-    crates/karat-core/src/html/soup.rs crates/karat-core/src/html/allowlist.rs crates/karat-desk/src/www/env.rs
-    crates/karat-desk/src/timeline/form_utils.rs crates/karat-desk/src/timeline/tag.rs
-    crates/karat-desk/src/timeline/like.rs crates/karat-desk/src/form/docinfo.rs crates/karat-desk/src/search/mentions.rs
-    crates/karat-desk/src/misc/notification_log.rs crates/karat-desk/src/rest/mod.rs oracle/scripts/gen_markdown2_corpus.py
-    crates/karat-core/tests/data/markdown2_corpus.jsonl scenarios/read/timeline/tags.yaml
-    scenarios/write/timeline/comment.yaml scenarios/write/timeline/notification_read.yaml scenarios/desk/timeline_form.yaml
-    scenarios/desk/realtime/timeline_comment_events.yaml e2e/tests/desk-timeline.spec.ts
-    e2e/tests/desk-timeline-two.spec.ts
-    crates/karat-jobs/src/scheduler.rs crates/karat-jobs/src/manifest.rs crates/karat-cli/src/schedule.rs
-    crates/karat-cli/src/dev.rs crates/karat-cli/src/scheduler_cmd.rs crates/karat-cli/src/main.rs
-    crates/karat-desk/src/deferred_insert.rs crates/karat-meta/src/user_settings.rs crates/karat-desk/src/boot/mod.rs
-    crates/karat-doc/src/submission_queue.rs crates/karat-doc/src/lifecycle.rs crates/karat-desk/src/form/save.rs
-    crates/karat-desk/src/bulk.rs crates/karat-cli/tests/scheduler_two_procs.rs crates/karat-cli/tests/dev_smoke.rs
-    scenarios/read/jobs/submission_queue_latest.yaml scripts/ci-acceptance-map.tsv e2e/tests/desk-jobs-scheduler.spec.ts
-    e2e/tests/jobs-scheduler.spec.ts
-    crates/karat-cli/src/backup/mod.rs crates/karat-cli/src/backup/encrypt.rs crates/karat-cli/src/restore.rs
-    crates/karat-cli/src/mariadb.rs crates/karat-core/src/tx.rs crates/karat-http/src/pipeline.rs
-    crates/karat-cli/tests/backup_restore.rs crates/karat-http/tests/maintenance.rs
-    docs/stubs.md docs/deviations.md crates/karat-cli/src/lib.rs crates/karat-desk/src/lib.rs
-    crates/karat-desk/src/user_admin/mod.rs crates/karat-perm/src/hooks/mod.rs crates/karat-desk/src/search/mod.rs
-    crates/karat-doc/src/controller.rs crates/karat-doc/src/virtuals.rs crates/karat-doc/src/doc_events.rs
-    docs/m5/handoff-s15.md docs/m5/handoff-s16.md docs/m5/handoff-s17.md docs/m5/handoff-s18.md docs/m5/handoff-s19.md
-    docs/m5/handoff-s20.md docs/m5/handoff-s21.md docs/m5/handoff-s22.md
-    scripts/ci.sh scripts/difftest.sh scripts/e2e-karat.sh scripts/oracle-sandbox.sh crates/karat-difftest/src/runner.rs
-    crates/karat-jobs/src/queue.rs crates/karat-jobs/src/cron.rs crates/karat-doc/src/error_log.rs
-    crates/karat-db/src/schema/column.rs crates/karat-core/src/pystr.rs crates/karat-doc/src/doctype_validate.rs
-    crates/karat-desk/src/user_admin/permission_manager.rs crates/karat-doc/src/collab/follow.rs
-    crates/karat-desk/src/misc/notifications.rs crates/karat-zxcvbn/src/matching.rs crates/karat-doc/tests/hook_order.rs
-    docs/difftest.md e2e/tests/error-log.spec.ts e2e/tests/helpers.ts docs/m5/decisions.md docs/m5/interfaces.md
-    docs/m5/handoff-keputusan.md docs/m5/workflows.tsv Cargo.toml Cargo.lock THIRD_PARTY_NOTICES.md CLAUDE.md zz/acak.txt
-    crates/karat-meta/src/loader.rs crates/karat-meta/src/cache.rs crates/karat-meta/src/lib.rs crates/karat-auth/src/authz.rs
-    crates/karat-db/src/detached.rs crates/karat-core/src/cache.rs crates/karat-doc/src/system_settings.rs
-    crates/karat-doc/src/website_settings.rs scenarios/write/file/settings_reset.yaml
-    scenarios/write/www/login_footer_topbar.yaml crates/karat-db/src/query/perm.rs crates/karat-db/src/query/order.rs
-    crates/karat-db/src/query/dbutil.rs crates/karat-db/src/query/dbutil/tests.rs crates/karat-desk/src/search/widget.rs
-    crates/karat-desk/src/search/pyfn.rs scenarios/read/perm/mask_filter.yaml scenarios/read/perm/mask.yaml
-    scenarios/write/perm/mask_sort_field.yaml crates/karat-desk/src/timeline/follow.rs scenarios/write/timeline/follow.yaml
-    crates/karat-auth/src/user.rs crates/karat-desk/tests/misc_db.rs docs/m5/handoff-g2fix.md
-    crates/karat-db/src/schema/ddl.rs crates/karat-db/src/schema/table.rs crates/karat-db/tests/schema_db.rs
-    crates/karat-meta/src/schema.rs crates/karat-jobs/src/worker.rs crates/karat-jobs/src/execute.rs
-    crates/karat-jobs/src/lua/enqueue.lua crates/karat-jobs/src/lua/truncate.lua crates/karat-jobs/tests/worker_redis.rs
-    crates/karat-http/src/after_commit.rs crates/karat-http/src/after_commit_jobs.rs crates/karat-http/src/jobs_bridge.rs
-    crates/karat-core/src/after_commit.rs crates/karat-http/tests/after_commit.rs docs/m5/handoff-g2fixb.md
-    scripts/ci-parallel-test.sh scripts/prune-target.sh scripts/karat-env.sh e2e/tests/target-kind.ts
-    e2e/scripts/target-kind-selftest.ts crates/karat-difftest/src/main.rs crates/karat-difftest/src/scenario.rs
-    crates/karat-difftest/src/sio.rs crates/karat-difftest/tests/live_fence.rs
-    scenarios/desk/realtime/timeline_assign_events.yaml scenarios/write/jobs/scheduled_job_type_stop.yaml
-    crates/karat-doc/src/scheduled_job_type.rs crates/karat-jobs/src/sjt.rs scenarios/write/jobs/error_log_insert_limited.yaml
-    docs/m5/ci.md docs/m5/handoff-g2fixc.md docs/m5/handoff-wave2.md docs/adr/0009-oracle-kedua-self-check-o6.md
+    crates/karat-cli/src/admin/mod.rs crates/karat-cli/src/admin/set_config.rs crates/karat-desk/src/backups.rs
+    crates/karat-http/src/pipeline.rs scripts/acceptance5.sh scripts/ci.sh scripts/ci-acceptance-map.tsv
+    crates/karat-cli/tests/admin.rs scenarios/read/backups/route_forbidden.yaml
+    scenarios/read/backups/route_admin_missing.yaml scenarios/read/backups/route_admin_indexerror.yaml
+    scenarios/write/backups/route_traversal.yaml scenarios/desk/backups/page_admin.yaml
+    scenarios/desk/backups/page_limited.yaml scenarios/desk/backups/page_load.yaml docs/difftest.md
+    crates/karat-cli/src/main.rs
+    crates/karat-core/src/dateutil/mod.rs crates/karat-core/src/dateutil/parser.rs crates/karat-core/src/sqlparse.rs
+    crates/karat-core/tests/data/dateutil_corpus.jsonl crates/karat-core/tests/data/sqlparse_corpus.jsonl
+    oracle/scripts/gen_dateutil_corpus.py oracle/scripts/gen_sqlparse_corpus.py crates/karat-core/src/cast.rs
+    crates/karat-db/src/query/dates.rs crates/karat-db/src/query/dbutil.rs crates/karat-meta/src/loader.rs
+    crates/karat-doc/src/format.rs crates/karat-doc/src/naming/rule.rs crates/karat-doc/src/validate.rs
+    crates/karat-desk/src/www/redirect.rs crates/karat-meta/tests/cast_oracle.rs crates/karat-doc/tests/format_oracle.rs
+    crates/karat-doc/tests/d4_paths.rs crates/karat-desk/src/misc/notification_log.rs
+    scenarios/write/www/redirect_regex.yaml scenarios/read/filter_shape/between_non_ascii.yaml
+    scenarios/write/naming/review_dnr_sanitize_column_upper.yaml
+    e2e/tests/desk-sweep-m5.spec.ts e2e/tests/helpers.ts e2e/tests/data/fixtures.json
+    crates/karat-cli/tests/stub_registry.rs crates/karat-cli/tests/oracle_methods.rs crates/karat-cli/tests/todo_registry.rs
+    scripts/check-m5-docs.sh docs/adr/0003-stub-m1-melewati-m4.md e2e/tests/desk-password.spec.ts
+    e2e/tests/error-log.spec.ts e2e/tests/desk-customize.spec.ts e2e/tests/desk-custom-field.spec.ts
+    e2e/tests/desk-user-role.spec.ts e2e/tests/desk-my-settings.spec.ts e2e/tests/desk-timeline.spec.ts
+    e2e/tests/desk-timeline-two.spec.ts e2e/tests/desk-jobs-scheduler.spec.ts e2e/tests/desk-slice.spec.ts
+    e2e/tests/www-login.spec.ts e2e/playwright.config.ts
+    scripts/bench.sh scripts/bench_summary.py scenarios/read/bench/points.yaml scenarios/read/bench/t11_customized.yaml
+    docs/bench.md Makefile
+    docs/stubs.md docs/deviations.md crates/karat-cli/src/lib.rs crates/karat-desk/src/lib.rs crates/karat-core/src/lib.rs
+    crates/karat-desk/src/www/mod.rs crates/karat-doc/src/controller.rs crates/karat-doc/src/virtuals.rs
+    crates/karat-doc/src/doc_events.rs
+    docs/m5/handoff-s21.md docs/m5/handoff-s22.md docs/m5/handoff-s23.md docs/m5/handoff-s24.md docs/m5/handoff-s25.md
+    docs/m5/handoff-s26.md
+    crates/karat-doc/src/custom/custom_field.rs crates/karat-doc/src/user/user.rs crates/karat-doc/src/comment.rs
+    crates/karat-jobs/src/scheduler.rs crates/karat-cli/src/restore.rs crates/karat-cli/src/backup/encrypt.rs
+    crates/karat-core/src/tx.rs crates/karat-auth/src/login.rs crates/karat-http/tests/perm_two_appstate.rs
+    scenarios/write/dbdiff.yaml crates/karat-meta/src/cache.rs crates/karat-difftest/src/runner.rs
+    crates/karat-jobs/src/worker.rs crates/karat-doc/src/website_settings.rs scripts/oracle-sandbox.sh
+    scripts/karat-env.sh scripts/difftest.sh scripts/e2e-karat.sh crates/karat-jobs/src/manifest.rs
+    scripts/ci-parallel-test.sh crates/karat-db/src/query/filters/tests.rs scripts/report/ci-stats.py
+    crates/karat-doc/src/lifecycle.rs e2e/tests/global-setup.ts e2e/tests/target-kind.ts crates/karat-doc/tests/hook_order.rs
+    crates/karat-desk/src/nav/widgets.rs e2e/scripts/run-tagged.sh crates/karat-desk/Cargo.toml
+    docs/m5/decisions.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md docs/m5/workflows.tsv Cargo.toml Cargo.lock
+    THIRD_PARTY_NOTICES.md CLAUDE.md docs/upstream-map.md CHANGELOG.md docs/spec-errata.md docs/m5/report.md zz/acak.txt
 )
 for p in "${real_paths[@]}"; do
     mkdir -p "$(dirname "$p")"
@@ -402,263 +375,160 @@ rejected_real() { # rejected_real <pola-pesan> <tahap> <path>: seperti rejected,
     if out=$(COMMIT_OWN_OWNERS=$real "$co" -s "$2" -m "$msg" --dry-run -- "$3" 2>&1); then return 1; fi
     [[ $out == *"$1"* ]] || { echo "     pesan: $out"; return 1; }
 }
-wave3=(S16 S17 S18 S19 S20 S21)
-# Contoh wajib regenerasi gelombang 3 (tahap "ORCH owners gelombang 3" butir 2).
-check "tabel nyata: S16 diterima untuk crates/karat-doc/src/custom/custom_field.rs" \
-    test "$(dry_real S16 crates/karat-doc/src/custom/custom_field.rs)" = S16
-check "tabel nyata: S9 ditolak (gelombang 2 selesai, tanpa baris)" \
-    rejected_real "tahap S9 tidak punya baris" S9 crates/karat-doc/src/error_log.rs
+wave4=(S22 S23 S24 S25)
+# Contoh wajib regenerasi gelombang 4 (tahap "ORCH owners gelombang 4" butir 2).
+check "tabel nyata: S22 diterima untuk crates/karat-cli/src/admin/set_config.rs" \
+    test "$(dry_real S22 crates/karat-cli/src/admin/set_config.rs)" = S22
+check "tabel nyata: S16 ditolak (gelombang 3 selesai, tanpa baris)" \
+    rejected_real "tahap S16 tidak punya baris" S16 crates/karat-doc/src/custom/custom_field.rs
 for p in zz/acak.txt scripts/ci.sh crates/karat-auth/src/login.rs Cargo.toml docs/stubs.md docs/m5/workflows.tsv \
-    crates/karat-difftest/src/runner.rs crates/karat-jobs/src/queue.rs crates/karat-doc/src/custom/custom_field.rs \
-    crates/karat-cli/src/main.rs e2e/tests/helpers.ts; do
-    check "tabel nyata: G3 diterima untuk $p" test "$(dry_real G3 "$p")" = G3
+    crates/karat-difftest/src/runner.rs crates/karat-cli/src/admin/set_config.rs crates/karat-core/src/dateutil/parser.rs \
+    e2e/tests/helpers.ts scripts/bench.sh crates/karat-jobs/src/manifest.rs; do
+    check "tabel nyata: G4 diterima untuk $p" test "$(dry_real G4 "$p")" = G4
     check "tabel nyata: ORCH diterima untuk $p" test "$(dry_real ORCH "$p")" = ORCH
 done
-check "tabel nyata: S016 dinormalkan ke S16" test "$(dry_real S016 docs/m5/handoff-s16.md)" = S16
-check "tabel nyata: s21 dinormalkan ke S21" test "$(dry_real s21 crates/karat-cli/src/restore.rs)" = S21
-check "tabel nyata: G03 dinormalkan ke G3" test "$(dry_real G03 zz/acak.txt)" = G3
-# Tahap gelombang 1 dan 2, gerbang G1/G2 yang sudah ditutup (baris G2 dihapus; G2-fix* hanya memakai barisnya sendiri),
-# G1-fix/G1-fix-b, huruf G2-fix lain yang tidak diberi baris, tahap M4, dan tahap gelombang berikutnya ditolak (tanpa
-# baris).
-for gone in S1 S2 S3 S3b S4 S5 S6 S7 S8 S9 S10 S11 S12 S13 S14 S15 G1 G2 G1-fix G1-fix-b G1-fix-c G2-fix-a G2-fix-d \
-    S5a S6b B0 G4 G4-fix G5 S22 S23 S24 S25 S26; do
+check "tabel nyata: S022 dinormalkan ke S22" test "$(dry_real S022 docs/m5/handoff-s22.md)" = S22
+check "tabel nyata: s23 dinormalkan ke S23" test "$(dry_real s23 crates/karat-core/src/sqlparse.rs)" = S23
+check "tabel nyata: G04 dinormalkan ke G4" test "$(dry_real G04 zz/acak.txt)" = G4
+# Tahap gelombang 1-3, gerbang G1..G3 yang sudah ditutup, G<n>-fix* gelombang sebelumnya (baris G2-fix* dihapus; baris
+# G3-fix belum ditambahkan ORCH), tahap M4, G5, dan S26 ditolak (tanpa baris).
+for gone in S1 S2 S3 S3b S4 S5 S6 S7 S8 S9 S10 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 G1 G2 G3 G1-fix G1-fix-b \
+    G2-fix G2-fix-b G2-fix-c G3-fix G3-fix-a G3-fix-c G3-fix-d S5a S6b B0 G5 G5-fix S26; do
     check "tabel nyata: $gone ditolak (tanpa baris)" rejected_real "tahap $gone tidak punya baris" "$gone" zz/acak.txt
 done
-check "tabel nyata: G02-FIX-C dinormalkan ke G2-fix-c dan diterima untuk scripts/karat-env.sh" \
-    test "$(dry_real G02-FIX-C scripts/karat-env.sh)" = G2-fix-c
-check "tabel nyata: g2-fix-B dinormalkan ke G2-fix-b" test "$(dry_real g2-fix-B crates/karat-jobs/src/worker.rs)" = G2-fix-b
-check "tabel nyata: G02-FIX dinormalkan ke G2-fix" test "$(dry_real G02-FIX crates/karat-meta/src/loader.rs)" = G2-fix
-# G3-fix dan G3-fix-<huruf> memakai baris G3 selama G3 belum ditutup (M4-D20, diwarisi M5).
-check "tabel nyata: G3-fix memakai baris G3" test "$(dry_real G3-fix zz/acak.txt)" = G3-fix
-check "tabel nyata: G03-FIX-C memakai baris G3" test "$(dry_real G03-FIX-C crates/karat-cli/src/main.rs)" = G3-fix-c
-# Kepemilikan per tahap (plan bagian 3.2 "Pemilik"; hunk di file bersama dan baris tabel bagian 9/4.1/5.1).
+check "tabel nyata: G03-FIX-D dinormalkan ke G3-fix-d dan ditolak (tanpa baris)" \
+    rejected_real "tahap G3-fix-d tidak punya baris" G03-FIX-D crates/karat-difftest/src/runner.rs
+# G4-fix dan G4-fix-<huruf> memakai baris G4 selama G4 belum ditutup (M4-D20, diwarisi M5).
+check "tabel nyata: G4-fix memakai baris G4" test "$(dry_real G4-fix zz/acak.txt)" = G4-fix
+check "tabel nyata: G04-FIX dinormalkan ke G4-fix" test "$(dry_real G04-FIX scripts/ci.sh)" = G4-fix
+check "tabel nyata: g4-fix-A dinormalkan ke G4-fix-a dan memakai baris G4" \
+    test "$(dry_real g4-fix-A crates/karat-cli/src/main.rs)" = G4-fix-a
+# Kepemilikan per tahap (plan bagian 3.2 "Pemilik"; hunk di file bersama dan baris tabel bagian 9/4.1/4.2/5.1/5.2).
 for case in \
-    "S16 crates/karat-doc/src/custom/property_setter.rs" "S16 crates/karat-desk/src/customize.rs" \
-    "S16 scenarios/read/customize/fetch_doctypes.yaml" "S16 scenarios/read/customize/meta_merged.yaml" \
-    "S16 scenarios/desk/customize_form_open.yaml" "S16 scenarios/write/customize/add_field_desk.yaml" \
-    "S16 scenarios/write/custom_field/rename_fieldname.yaml" "S16 scenarios/write/property_setter/rest.yaml" \
-    "S16 e2e/tests/desk-customize.spec.ts" "S16 e2e/tests/desk-custom-field.spec.ts" "S16 scenarios/write/dbdiff.yaml" \
-    "S16 crates/karat-http/tests/perm_two_appstate.rs" "S16 crates/karat-http/tests/customize_two_appstate.rs" \
-    "S17 crates/karat-doc/src/user/user.rs" "S17 crates/karat-doc/src/role.rs" "S17 crates/karat-doc/src/has_role.rs" \
-    "S17 crates/karat-doc/src/contact.rs" "S17 crates/karat-doc/src/defaults.rs" "S17 crates/karat-auth/src/login.rs" \
-    "S17 crates/karat-auth/src/session.rs" "S17 crates/karat-desk/src/user_admin/impersonate.rs" \
-    "S17 crates/karat-perm/src/hooks/users.rs" "S17 scenarios/write/dbdiff.yaml" \
-    "S17 crates/karat-http/tests/perm_two_appstate.rs" "S17 scenarios/read/user/getdoc_user_admin.yaml" \
-    "S17 scenarios/write/user/insert_minimal.yaml" "S17 scenarios/write/role/replicate_role.yaml" \
-    "S17 scenarios/write/perm_manager/effect_immediate.yaml" \
-    "S18 crates/karat-doc/src/user_permission.rs" "S18 crates/karat-desk/src/misc/user_permission.rs" \
-    "S18 crates/karat-desk/src/user_admin/account.rs" "S18 crates/karat-desk/src/www/update_password.rs" \
-    "S18 crates/karat-desk/templates/update-password.html" "S18 crates/karat-http/tests/perm_two_appstate.rs" \
-    "S18 scenarios/write/user/add_role_then_login.yaml" "S18 scenarios/write/auth/change_password.yaml" \
-    "S18 scenarios/write/user_permission/insert_validate.yaml" "S18 scenarios/read/auth/verify_password.yaml" \
-    "S18 scenarios/www/update_password_key.yaml" "S18 e2e/tests/desk-user-role.spec.ts" \
-    "S18 e2e/tests/desk-my-settings.spec.ts" \
-    "S19 crates/karat-doc/src/comment.rs" "S19 crates/karat-doc/src/tags.rs" "S19 crates/karat-doc/src/like.rs" \
-    "S19 crates/karat-doc/src/collab/mentions.rs" "S19 crates/karat-doc/src/version.rs" \
-    "S19 crates/karat-core/src/markdown/parse.rs" "S19 crates/karat-core/src/html/soup.rs" \
-    "S19 crates/karat-core/src/html/allowlist.rs" "S19 crates/karat-desk/src/www/env.rs" \
-    "S19 crates/karat-desk/src/timeline/form_utils.rs" "S19 crates/karat-desk/src/timeline/tag.rs" \
-    "S19 crates/karat-desk/src/timeline/like.rs" "S19 crates/karat-desk/src/form/docinfo.rs" \
-    "S19 crates/karat-desk/src/search/mentions.rs" "S19 crates/karat-desk/src/misc/notification_log.rs" \
-    "S19 crates/karat-desk/src/rest/mod.rs" "S19 oracle/scripts/gen_markdown2_corpus.py" \
-    "S19 crates/karat-core/tests/data/markdown2_corpus.jsonl" "S19 scenarios/read/timeline/tags.yaml" \
-    "S19 scenarios/write/timeline/comment.yaml" "S19 scenarios/write/timeline/notification_read.yaml" \
-    "S19 scenarios/desk/timeline_form.yaml" "S19 scenarios/desk/realtime/timeline_comment_events.yaml" \
-    "S19 e2e/tests/desk-timeline.spec.ts" "S19 e2e/tests/desk-timeline-two.spec.ts" \
-    "S20 crates/karat-jobs/src/scheduler.rs" "S20 crates/karat-jobs/src/manifest.rs" "S20 crates/karat-cli/src/schedule.rs" \
-    "S20 crates/karat-cli/src/dev.rs" "S20 crates/karat-cli/src/scheduler_cmd.rs" "S20 crates/karat-cli/src/main.rs" \
-    "S20 crates/karat-desk/src/deferred_insert.rs" "S20 crates/karat-meta/src/user_settings.rs" \
-    "S20 crates/karat-auth/src/session.rs" "S20 crates/karat-auth/src/login.rs" "S20 crates/karat-desk/src/boot/mod.rs" \
-    "S20 crates/karat-doc/src/submission_queue.rs" "S20 crates/karat-doc/src/lifecycle.rs" \
-    "S20 crates/karat-desk/src/form/save.rs" "S20 crates/karat-desk/src/bulk.rs" \
-    "S20 crates/karat-cli/tests/scheduler_two_procs.rs" "S20 crates/karat-cli/tests/dev_smoke.rs" \
-    "S20 scenarios/read/jobs/submission_queue_latest.yaml" "S20 scripts/ci-acceptance-map.tsv" \
-    "S20 e2e/tests/desk-jobs-scheduler.spec.ts" \
-    "S21 crates/karat-cli/src/backup/mod.rs" "S21 crates/karat-cli/src/backup/encrypt.rs" "S21 crates/karat-cli/src/restore.rs" \
-    "S21 crates/karat-cli/src/mariadb.rs" "S21 crates/karat-cli/src/main.rs" "S21 crates/karat-core/src/tx.rs" \
-    "S21 crates/karat-http/src/pipeline.rs" "S21 crates/karat-cli/tests/backup_restore.rs" \
-    "S21 crates/karat-http/tests/maintenance.rs"; do
+    "S22 crates/karat-cli/src/admin/mod.rs" "S22 crates/karat-desk/src/backups.rs" "S22 crates/karat-http/src/pipeline.rs" \
+    "S22 scripts/acceptance5.sh" "S22 scripts/ci.sh" "S22 scripts/ci-acceptance-map.tsv" "S22 crates/karat-cli/tests/admin.rs" \
+    "S22 scenarios/read/backups/route_forbidden.yaml" "S22 scenarios/read/backups/route_admin_missing.yaml" \
+    "S22 scenarios/read/backups/route_admin_indexerror.yaml" "S22 scenarios/write/backups/route_traversal.yaml" \
+    "S22 scenarios/desk/backups/page_admin.yaml" "S22 scenarios/desk/backups/page_limited.yaml" \
+    "S22 scenarios/desk/backups/page_load.yaml" "S22 docs/difftest.md" "S22 crates/karat-cli/src/main.rs" \
+    "S23 crates/karat-core/src/dateutil/mod.rs" "S23 crates/karat-core/src/dateutil/parser.rs" \
+    "S23 crates/karat-core/src/sqlparse.rs" "S23 crates/karat-core/tests/data/dateutil_corpus.jsonl" \
+    "S23 crates/karat-core/tests/data/sqlparse_corpus.jsonl" "S23 oracle/scripts/gen_dateutil_corpus.py" \
+    "S23 oracle/scripts/gen_sqlparse_corpus.py" "S23 crates/karat-core/src/cast.rs" "S23 crates/karat-db/src/query/dates.rs" \
+    "S23 crates/karat-db/src/query/dbutil.rs" "S23 crates/karat-meta/src/loader.rs" "S23 crates/karat-doc/src/format.rs" \
+    "S23 crates/karat-doc/src/naming/rule.rs" "S23 crates/karat-doc/src/validate.rs" \
+    "S23 crates/karat-desk/src/www/redirect.rs" "S23 crates/karat-meta/tests/cast_oracle.rs" \
+    "S23 crates/karat-doc/tests/format_oracle.rs" "S23 crates/karat-doc/tests/d4_paths.rs" \
+    "S23 crates/karat-desk/src/misc/notification_log.rs" "S23 scenarios/write/www/redirect_regex.yaml" \
+    "S23 scenarios/read/filter_shape/between_non_ascii.yaml" \
+    "S23 scenarios/write/naming/review_dnr_sanitize_column_upper.yaml" \
+    "S24 e2e/tests/desk-sweep-m5.spec.ts" "S24 e2e/tests/helpers.ts" "S24 e2e/tests/data/fixtures.json" \
+    "S24 crates/karat-cli/tests/stub_registry.rs" "S24 crates/karat-cli/tests/oracle_methods.rs" \
+    "S24 crates/karat-cli/tests/todo_registry.rs" "S24 scripts/ci-acceptance-map.tsv" "S24 scripts/check-m5-docs.sh" \
+    "S24 scripts/ci.sh" "S24 docs/adr/0003-stub-m1-melewati-m4.md" "S24 e2e/tests/desk-password.spec.ts" \
+    "S24 e2e/tests/error-log.spec.ts" "S24 e2e/tests/desk-customize.spec.ts" "S24 e2e/tests/desk-custom-field.spec.ts" \
+    "S24 e2e/tests/desk-user-role.spec.ts" "S24 e2e/tests/desk-my-settings.spec.ts" "S24 e2e/tests/desk-timeline.spec.ts" \
+    "S24 e2e/tests/desk-timeline-two.spec.ts" "S24 e2e/tests/desk-jobs-scheduler.spec.ts" \
+    "S24 e2e/tests/desk-slice.spec.ts" "S24 e2e/tests/www-login.spec.ts" "S24 e2e/playwright.config.ts" \
+    "S25 scripts/bench.sh" "S25 scripts/bench_summary.py" "S25 scenarios/read/bench/points.yaml" \
+    "S25 scenarios/read/bench/t11_customized.yaml" "S25 docs/bench.md" "S25 Makefile"; do
     read -r st p <<<"$case"
     check "tabel nyata: $st diterima untuk $p" test "$(dry_real "$st" "$p")" = "$st"
 done
-# Penolakan silang antartahap gelombang 3 (path berkas milik tahap lain, termasuk hunk yang tidak diberikan).
+# Penolakan silang antartahap gelombang 4 (path berkas milik tahap lain, termasuk hunk yang tidak diberikan).
 for case in \
-    "S16 crates/karat-doc/src/user/user.rs" "S16 crates/karat-doc/src/comment.rs" "S16 crates/karat-jobs/src/scheduler.rs" \
-    "S16 crates/karat-cli/src/restore.rs" "S16 crates/karat-auth/src/login.rs" "S16 crates/karat-desk/src/www/update_password.rs" \
-    "S16 scenarios/write/user/insert_minimal.yaml" "S16 e2e/tests/desk-timeline.spec.ts" \
-    "S17 crates/karat-doc/src/custom/custom_field.rs" "S17 crates/karat-doc/src/user_permission.rs" \
-    "S17 crates/karat-desk/src/user_admin/account.rs" "S17 crates/karat-desk/src/misc/user_permission.rs" \
-    "S17 scenarios/write/user/add_role_then_login.yaml" "S17 crates/karat-doc/src/submission_queue.rs" \
-    "S17 crates/karat-cli/src/main.rs" "S17 e2e/tests/desk-user-role.spec.ts" \
-    "S18 crates/karat-doc/src/user/user.rs" "S18 crates/karat-doc/src/defaults.rs" "S18 crates/karat-auth/src/session.rs" \
-    "S18 crates/karat-auth/src/login.rs" "S18 crates/karat-desk/src/www/env.rs" "S18 scenarios/write/dbdiff.yaml" \
-    "S18 scenarios/write/user/insert_minimal.yaml" "S18 crates/karat-desk/src/user_admin/impersonate.rs" \
-    "S19 crates/karat-doc/src/custom/custom_field.rs" "S19 crates/karat-jobs/src/scheduler.rs" "S19 crates/karat-desk/src/bulk.rs" \
-    "S19 crates/karat-http/tests/perm_two_appstate.rs" "S19 crates/karat-desk/src/www/update_password.rs" \
-    "S19 scenarios/write/dbdiff.yaml" "S19 crates/karat-doc/src/lifecycle.rs" \
-    "S20 crates/karat-cli/src/restore.rs" "S20 crates/karat-cli/src/backup/encrypt.rs" "S20 crates/karat-core/src/tx.rs" \
-    "S20 crates/karat-http/src/pipeline.rs" "S20 crates/karat-doc/src/comment.rs" \
-    "S20 crates/karat-desk/src/misc/notification_log.rs" "S20 crates/karat-core/src/html/soup.rs" \
-    "S21 crates/karat-cli/src/schedule.rs" "S21 crates/karat-jobs/src/scheduler.rs" "S21 crates/karat-auth/src/session.rs" \
-    "S21 crates/karat-doc/src/lifecycle.rs" "S21 crates/karat-cli/tests/scheduler_two_procs.rs" \
-    "S21 crates/karat-core/src/markdown/parse.rs" "S21 scripts/ci-acceptance-map.tsv" \
-    "S20 e2e/tests/jobs-scheduler.spec.ts"; do
+    "S22 crates/karat-core/src/sqlparse.rs" "S22 crates/karat-desk/src/www/redirect.rs" "S22 crates/karat-doc/src/validate.rs" \
+    "S22 crates/karat-desk/src/misc/notification_log.rs" "S22 scripts/check-m5-docs.sh" \
+    "S22 crates/karat-cli/tests/stub_registry.rs" "S22 e2e/tests/helpers.ts" "S22 docs/adr/0003-stub-m1-melewati-m4.md" \
+    "S22 e2e/playwright.config.ts" "S22 scripts/bench.sh" "S22 Makefile" "S22 docs/bench.md" \
+    "S23 crates/karat-desk/src/backups.rs" "S23 crates/karat-cli/src/admin/set_config.rs" "S23 crates/karat-http/src/pipeline.rs" \
+    "S23 scripts/ci.sh" "S23 scripts/acceptance5.sh" "S23 docs/difftest.md" "S23 crates/karat-cli/src/main.rs" \
+    "S23 scripts/ci-acceptance-map.tsv" "S23 e2e/tests/desk-sweep-m5.spec.ts" "S23 crates/karat-cli/tests/oracle_methods.rs" \
+    "S23 scripts/bench_summary.py" "S23 scenarios/read/bench/points.yaml" \
+    "S24 crates/karat-cli/src/admin/set_config.rs" "S24 crates/karat-desk/src/backups.rs" "S24 crates/karat-cli/tests/admin.rs" \
+    "S24 scenarios/read/backups/route_forbidden.yaml" "S24 docs/difftest.md" "S24 crates/karat-cli/src/main.rs" \
+    "S24 crates/karat-http/src/pipeline.rs" "S24 crates/karat-core/src/sqlparse.rs" "S24 crates/karat-doc/tests/d4_paths.rs" \
+    "S24 scenarios/write/www/redirect_regex.yaml" "S24 scripts/bench.sh" "S24 Makefile" "S24 docs/bench.md" \
+    "S25 crates/karat-desk/src/backups.rs" "S25 crates/karat-core/src/dateutil/parser.rs" "S25 e2e/tests/helpers.ts" \
+    "S25 scripts/check-m5-docs.sh" "S25 e2e/tests/desk-sweep-m5.spec.ts" "S25 scripts/acceptance5.sh" "S25 scripts/ci.sh" \
+    "S25 scripts/ci-acceptance-map.tsv" "S25 docs/difftest.md" "S25 crates/karat-meta/src/loader.rs"; do
     read -r st p <<<"$case"
     check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
 done
-# Baris G2-fix, G2-fix-b, G2-fix-c (ORCH pra-gelombang 3, K-M5-30; review-g2.md bagian 4.2 dan 4.4): diterima di
-# path-nya sendiri (termasuk hunk bercatatan di file bersama dan path ORCH yang diberikan sebagai hunk).
-g2fix=(G2-fix G2-fix-b G2-fix-c)
-for case in \
-    "G2-fix crates/karat-meta/src/loader.rs" "G2-fix crates/karat-meta/src/cache.rs" "G2-fix crates/karat-meta/src/lib.rs" \
-    "G2-fix crates/karat-auth/src/authz.rs" "G2-fix crates/karat-db/src/detached.rs" "G2-fix crates/karat-core/src/cache.rs" \
-    "G2-fix crates/karat-http/tests/perm_two_appstate.rs" "G2-fix crates/karat-doc/src/system_settings.rs" \
-    "G2-fix crates/karat-doc/src/website_settings.rs" "G2-fix scenarios/write/file/settings_reset.yaml" \
-    "G2-fix scenarios/write/www/login_footer_topbar.yaml" "G2-fix crates/karat-db/src/query/perm.rs" \
-    "G2-fix crates/karat-db/src/query/order.rs" "G2-fix crates/karat-db/src/query/dbutil.rs" \
-    "G2-fix crates/karat-db/src/query/dbutil/tests.rs" "G2-fix crates/karat-desk/src/search/widget.rs" \
-    "G2-fix crates/karat-desk/src/search/pyfn.rs" "G2-fix scenarios/read/perm/mask_filter.yaml" \
-    "G2-fix scenarios/read/perm/mask.yaml" "G2-fix scenarios/write/perm/mask_sort_field.yaml" \
-    "G2-fix crates/karat-desk/src/timeline/follow.rs" "G2-fix crates/karat-doc/src/collab/follow.rs" \
-    "G2-fix scenarios/write/timeline/follow.yaml" "G2-fix crates/karat-auth/src/user.rs" "G2-fix crates/karat-core/src/pystr.rs" \
-    "G2-fix crates/karat-desk/src/misc/notifications.rs" "G2-fix crates/karat-desk/tests/misc_db.rs" \
-    "G2-fix docs/m5/handoff-g2fix.md" \
-    "G2-fix-b crates/karat-db/src/schema/ddl.rs" "G2-fix-b crates/karat-db/src/schema/column.rs" \
-    "G2-fix-b crates/karat-db/src/schema/table.rs" "G2-fix-b crates/karat-core/src/pystr.rs" \
-    "G2-fix-b crates/karat-db/tests/schema_db.rs" "G2-fix-b crates/karat-meta/src/schema.rs" \
-    "G2-fix-b crates/karat-jobs/src/worker.rs" "G2-fix-b crates/karat-jobs/src/execute.rs" "G2-fix-b crates/karat-jobs/src/queue.rs" \
-    "G2-fix-b crates/karat-jobs/src/lua/enqueue.lua" "G2-fix-b crates/karat-jobs/src/lua/truncate.lua" \
-    "G2-fix-b crates/karat-jobs/tests/worker_redis.rs" "G2-fix-b crates/karat-http/src/after_commit.rs" \
-    "G2-fix-b crates/karat-http/src/after_commit_jobs.rs" "G2-fix-b crates/karat-http/src/jobs_bridge.rs" \
-    "G2-fix-b crates/karat-core/src/after_commit.rs" "G2-fix-b crates/karat-doc/src/error_log.rs" \
-    "G2-fix-b crates/karat-http/tests/after_commit.rs" "G2-fix-b docs/m5/handoff-g2fixb.md" \
-    "G2-fix-c Cargo.toml" "G2-fix-c scripts/ci.sh" "G2-fix-c scripts/ci-parallel-test.sh" "G2-fix-c scripts/difftest.sh" \
-    "G2-fix-c scripts/e2e-karat.sh" "G2-fix-c scripts/prune-target.sh" "G2-fix-c scripts/oracle-sandbox.sh" \
-    "G2-fix-c scripts/karat-env.sh" "G2-fix-c e2e/tests/target-kind.ts" "G2-fix-c e2e/scripts/target-kind-selftest.ts" \
-    "G2-fix-c crates/karat-difftest/src/runner.rs" "G2-fix-c crates/karat-difftest/src/main.rs" \
-    "G2-fix-c crates/karat-difftest/src/scenario.rs" "G2-fix-c crates/karat-difftest/src/sio.rs" \
-    "G2-fix-c crates/karat-difftest/tests/live_fence.rs" "G2-fix-c scenarios/desk/realtime/timeline_assign_events.yaml" \
-    "G2-fix-c scenarios/write/jobs/scheduled_job_type_stop.yaml" "G2-fix-c crates/karat-doc/src/scheduled_job_type.rs" \
-    "G2-fix-c crates/karat-jobs/src/sjt.rs" "G2-fix-c scenarios/write/jobs/error_log_insert_limited.yaml" \
-    "G2-fix-c docs/difftest.md" "G2-fix-c docs/m5/ci.md" "G2-fix-c docs/m5/handoff-g2fixc.md"; do
-    read -r st p <<<"$case"
-    check "tabel nyata: $st diterima untuk $p" test "$(dry_real "$st" "$p")" = "$st"
-done
-# G2-fix* ditolak di path berkas milik S16..S21 yang bukan hunk-nya (M5-D22 c), termasuk tx.rs S21 (K-M5-31: tanpa hunk
-# G2D-1 di tx.rs), login.rs/session.rs S17/S20, dan registri perintah karat-cli; serta di path ORCH.
-for st in "${g2fix[@]}"; do
-    for p in crates/karat-doc/src/custom/custom_field.rs crates/karat-desk/src/customize.rs crates/karat-doc/src/user/user.rs \
-        crates/karat-doc/src/role.rs crates/karat-auth/src/login.rs crates/karat-auth/src/session.rs \
-        crates/karat-doc/src/user_permission.rs crates/karat-desk/src/www/update_password.rs crates/karat-doc/src/comment.rs \
-        crates/karat-desk/src/search/mentions.rs crates/karat-desk/src/misc/notification_log.rs crates/karat-core/src/html/soup.rs \
-        crates/karat-jobs/src/scheduler.rs crates/karat-jobs/src/manifest.rs crates/karat-desk/src/deferred_insert.rs \
-        crates/karat-meta/src/user_settings.rs crates/karat-doc/src/lifecycle.rs crates/karat-cli/src/main.rs \
-        crates/karat-core/src/tx.rs crates/karat-http/src/pipeline.rs crates/karat-cli/src/restore.rs \
-        scenarios/write/dbdiff.yaml scenarios/write/customize/add_field_desk.yaml scenarios/write/user/insert_minimal.yaml \
-        scenarios/write/timeline/comment.yaml scenarios/desk/realtime/timeline_comment_events.yaml \
-        scripts/ci-acceptance-map.tsv e2e/tests/desk-user-role.spec.ts e2e/tests/desk-jobs-scheduler.spec.ts \
-        docs/m5/handoff-s16.md docs/m5/handoff-s21.md docs/m5/decisions.md docs/m5/interfaces.md \
-        docs/m5/handoff-keputusan.md docs/m5/workflows.tsv docs/m5/handoff-wave2.md docs/adr/0009-oracle-kedua-self-check-o6.md \
-        Cargo.lock THIRD_PARTY_NOTICES.md CLAUDE.md zz/acak.txt; do
+# Path tahap gelombang 3 dan G2-fix* yang sudah ditutup, path ORCH/G4/S26, dan path yang plan hanya sebut di rincian
+# atau syarat selesai (manifest.rs, ci-parallel-test.sh; pola hook_order.rs gelombang 3) atau tanpa pemilik gelombang 4
+# (filters/tests.rs, website_settings.rs, ci-stats.py, lifecycle.rs, global-setup.ts) ditolak untuk semua tahap
+# gelombang 4.
+for st in "${wave4[@]}"; do
+    for p in crates/karat-doc/src/custom/custom_field.rs crates/karat-doc/src/user/user.rs crates/karat-doc/src/comment.rs \
+        crates/karat-jobs/src/scheduler.rs crates/karat-cli/src/restore.rs crates/karat-cli/src/backup/encrypt.rs \
+        crates/karat-core/src/tx.rs crates/karat-auth/src/login.rs crates/karat-http/tests/perm_two_appstate.rs \
+        scenarios/write/dbdiff.yaml crates/karat-meta/src/cache.rs crates/karat-difftest/src/runner.rs \
+        crates/karat-jobs/src/worker.rs crates/karat-doc/src/website_settings.rs scripts/oracle-sandbox.sh \
+        scripts/karat-env.sh scripts/difftest.sh scripts/e2e-karat.sh crates/karat-jobs/src/manifest.rs \
+        scripts/ci-parallel-test.sh crates/karat-db/src/query/filters/tests.rs scripts/report/ci-stats.py \
+        crates/karat-doc/src/lifecycle.rs e2e/tests/global-setup.ts e2e/tests/target-kind.ts \
+        crates/karat-doc/tests/hook_order.rs crates/karat-desk/src/nav/widgets.rs e2e/scripts/run-tagged.sh \
+        crates/karat-desk/Cargo.toml docs/m5/decisions.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md \
+        docs/m5/workflows.tsv Cargo.toml Cargo.lock THIRD_PARTY_NOTICES.md CLAUDE.md docs/upstream-map.md CHANGELOG.md \
+        docs/spec-errata.md docs/m5/report.md zz/acak.txt; do
         check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
     done
 done
-# Tiga agen G2-fix* tidak saling mewarisi baris (G2-fix-b/G2-fix-c tidak memakai baris G2-fix; berkas yang dipegang
-# dua agen hanya pystr.rs dan docs/deviations.md, keduanya hunk).
-for case in \
-    "G2-fix crates/karat-jobs/src/worker.rs" "G2-fix crates/karat-meta/src/schema.rs" "G2-fix crates/karat-db/src/schema/ddl.rs" \
-    "G2-fix scripts/ci.sh" "G2-fix crates/karat-difftest/src/runner.rs" "G2-fix Cargo.toml" "G2-fix docs/m5/handoff-g2fixb.md" \
-    "G2-fix-b crates/karat-meta/src/loader.rs" "G2-fix-b crates/karat-auth/src/authz.rs" "G2-fix-b crates/karat-db/src/query/perm.rs" \
-    "G2-fix-b scripts/karat-env.sh" "G2-fix-b crates/karat-jobs/src/sjt.rs" "G2-fix-b Cargo.toml" "G2-fix-b docs/m5/handoff-g2fix.md" \
-    "G2-fix-c crates/karat-meta/src/cache.rs" "G2-fix-c crates/karat-jobs/src/execute.rs" "G2-fix-c crates/karat-core/src/pystr.rs" \
-    "G2-fix-c crates/karat-http/tests/perm_two_appstate.rs" "G2-fix-c crates/karat-doc/src/system_settings.rs" \
-    "G2-fix-c docs/m5/handoff-g2fixb.md"; do
-    read -r st p <<<"$case"
-    check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
-done
-# Path tahap gelombang 2 yang sudah ditutup, path ORCH, path G2-fix* (runner.rs, ci.sh, column.rs, pystr.rs, follow.rs,
-# notifications.rs: baris G2-fix*, bukan S16..S21), dan path tanpa pemilik gelombang 3 (hook_order.rs: syarat selesai
-# S17 tanpa baris Pemilik) ditolak untuk semua tahap gelombang 3.
-for st in "${wave3[@]}"; do
-    for p in scripts/ci.sh scripts/difftest.sh scripts/e2e-karat.sh scripts/oracle-sandbox.sh \
-        crates/karat-difftest/src/runner.rs crates/karat-jobs/src/queue.rs crates/karat-jobs/src/cron.rs \
-        crates/karat-doc/src/error_log.rs crates/karat-db/src/schema/column.rs crates/karat-core/src/pystr.rs \
-        crates/karat-doc/src/doctype_validate.rs crates/karat-desk/src/user_admin/permission_manager.rs \
-        crates/karat-doc/src/collab/follow.rs crates/karat-desk/src/misc/notifications.rs crates/karat-zxcvbn/src/matching.rs \
-        crates/karat-doc/tests/hook_order.rs docs/difftest.md e2e/tests/error-log.spec.ts e2e/tests/helpers.ts \
-        docs/m5/decisions.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md docs/m5/workflows.tsv Cargo.toml \
-        Cargo.lock THIRD_PARTY_NOTICES.md CLAUDE.md zz/acak.txt; do
-        check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
-    done
-done
-# docs/m5/owners.tsv sendiri hanya milik ORCH (dan G3): salinan sintetis bawaan diubah sementara lalu dipulihkan.
+# docs/m5/owners.tsv sendiri hanya milik ORCH (dan G4, G4-fix lewat baris G4): salinan sintetis bawaan diubah sementara
+# lalu dipulihkan.
 echo ubah >>docs/m5/owners.tsv
-check "tabel nyata: S16 ditolak untuk docs/m5/owners.tsv" rejected_real "di luar kepemilikan S16" S16 docs/m5/owners.tsv
-check "tabel nyata: ORCH diterima untuk docs/m5/owners.tsv" test "$(dry_real ORCH docs/m5/owners.tsv)" = ORCH
-check "tabel nyata: G3 diterima untuk docs/m5/owners.tsv" test "$(dry_real G3 docs/m5/owners.tsv)" = G3
-for st in "${g2fix[@]}"; do
+for st in "${wave4[@]}"; do
     check "tabel nyata: $st ditolak untuk docs/m5/owners.tsv" rejected_real "di luar kepemilikan $st" "$st" docs/m5/owners.tsv
 done
+check "tabel nyata: ORCH diterima untuk docs/m5/owners.tsv" test "$(dry_real ORCH docs/m5/owners.tsv)" = ORCH
+check "tabel nyata: G4 diterima untuk docs/m5/owners.tsv" test "$(dry_real G4 docs/m5/owners.tsv)" = G4
 git checkout -q -- docs/m5/owners.tsv
-# File bersama (`*`) berlaku untuk semua tahap gelombang 3, termasuk baris registrasi controller (plan bagian 9).
-for st in "${wave3[@]}" "${g2fix[@]}"; do
+# File bersama (`*`) berlaku untuk semua tahap gelombang 4, termasuk baris registrasi controller (plan bagian 9).
+for st in "${wave4[@]}"; do
     for p in docs/stubs.md docs/deviations.md crates/karat-cli/src/lib.rs crates/karat-desk/src/lib.rs \
-        crates/karat-desk/src/user_admin/mod.rs crates/karat-perm/src/hooks/mod.rs crates/karat-desk/src/search/mod.rs \
-        crates/karat-doc/src/controller.rs crates/karat-doc/src/virtuals.rs crates/karat-doc/src/doc_events.rs; do
+        crates/karat-core/src/lib.rs crates/karat-desk/src/www/mod.rs crates/karat-doc/src/controller.rs \
+        crates/karat-doc/src/virtuals.rs crates/karat-doc/src/doc_events.rs; do
         check "tabel nyata: $st mendapat file bersama $p" test "$(dry_real "$st" "$p")" = "$st"
     done
 done
-# Setiap tahap gelombang 3 memiliki handoff sendiri dan tidak memiliki handoff tahap lain (gelombang 2 atau 4).
-handoffs=(s16 s17 s18 s19 s20 s21)
-for i in "${!wave3[@]}"; do
-    st=${wave3[$i]}
+# Setiap tahap gelombang 4 memiliki handoff sendiri dan tidak memiliki handoff tahap lain (gelombang 3 atau 5).
+handoffs=(s22 s23 s24 s25)
+for i in "${!wave4[@]}"; do
+    st=${wave4[$i]}
     own=${handoffs[$i]}
     other=${handoffs[$(((i + 1) % ${#handoffs[@]}))]}
     check "tabel nyata: $st diterima untuk docs/m5/handoff-$own.md" test "$(dry_real "$st" "docs/m5/handoff-$own.md")" = "$st"
     check "tabel nyata: $st ditolak untuk docs/m5/handoff-$other.md" \
         rejected_real "di luar kepemilikan $st" "$st" "docs/m5/handoff-$other.md"
-    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s15.md" \
-        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s15.md
-    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s22.md" \
-        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s22.md
+    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s21.md" \
+        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s21.md
+    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s26.md" \
+        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s26.md
 done
-g2handoffs=(g2fix g2fixb g2fixc)
-for i in "${!g2fix[@]}"; do
-    st=${g2fix[$i]}
-    own=${g2handoffs[$i]}
-    other=${g2handoffs[$(((i + 1) % ${#g2handoffs[@]}))]}
-    check "tabel nyata: $st diterima untuk docs/m5/handoff-$own.md" test "$(dry_real "$st" "docs/m5/handoff-$own.md")" = "$st"
-    check "tabel nyata: $st ditolak untuk docs/m5/handoff-$other.md" \
-        rejected_real "di luar kepemilikan $st" "$st" "docs/m5/handoff-$other.md"
-    check "tabel nyata: $st ditolak untuk docs/m5/handoff-s16.md" \
-        rejected_real "di luar kepemilikan $st" "$st" docs/m5/handoff-s16.md
-done
-# Bentuk tabel: tahap yang ada, tanpa pengecualian `!`, tanpa kurung kurawal, jumlah baris per tahap (sidik gelombang 3).
-check "tabel nyata: tahap = * G2-fix G2-fix-b G2-fix-c G3 ORCH S16..S21" \
-    test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | LC_ALL=C sort -u | tr '\n' ' ')" \
-    = '* G2-fix G2-fix-b G2-fix-c G3 ORCH S16 S17 S18 S19 S20 S21 '
+# Bentuk tabel: tahap yang ada, tanpa pengecualian `!`, tanpa kurung kurawal, jumlah baris per tahap (sidik gelombang 4).
+check "tabel nyata: tahap = * G4 ORCH S22..S25" \
+    test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | LC_ALL=C sort -u | tr '\n' ' ')" = '* G4 ORCH S22 S23 S24 S25 '
 check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /^!/' "$real")"
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S16..S21 = 22 33 24 38 24 14, G2-fix* = 25 20 21, * = 7" \
-    test "$(for st in "${wave3[@]}" "${g2fix[@]}" '*'; do
-    awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '22 33 24 38 24 14 25 20 21 7 '
-check "tabel nyata: G3 dan ORCH hanya punya baris *" \
-    test "$(awk -F'\t' '($1 == "G3" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G3:* ORCH:* '
-check "tabel nyata: setiap tahap gelombang 3 punya handoff sendiri" \
-    test "$(for st in "${wave3[@]}"; do awk -F'\t' -v s="$st" -v h="docs/m5/handoff-s${st#S}.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 6
-check "tabel nyata: setiap agen G2-fix* punya handoff sendiri" \
-    test "$(for i in "${!g2fix[@]}"; do awk -F'\t' -v s="${g2fix[$i]}" -v h="docs/m5/handoff-${g2handoffs[$i]}.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 3
+check "tabel nyata: jumlah baris S22..S25 = 18 23 23 6, * = 7" \
+    test "$(for st in "${wave4[@]}" '*'; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '18 23 23 6 7 '
+check "tabel nyata: G4 dan ORCH hanya punya baris *" \
+    test "$(awk -F'\t' '($1 == "G4" || $1 == "ORCH") { print $1 ":" $2 }' "$real" | sort | tr '\n' ' ')" = 'G4:* ORCH:* '
+check "tabel nyata: setiap tahap gelombang 4 punya handoff sendiri" \
+    test "$(for st in "${wave4[@]}"; do awk -F'\t' -v s="$st" -v h="docs/m5/handoff-s${st#S}.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 4
 check "tabel nyata: baris hunk file bersama bercatatan hunk" test -z "$(awk -F'\t' '!/^#/ && $1 != "*" &&
-    ($2 == "docs/stubs.md" || $2 == "docs/deviations.md" || $2 == "scenarios/write/dbdiff.yaml" ||
-     $2 == "crates/karat-http/tests/perm_two_appstate.rs" || $2 == "crates/karat-auth/src/login.rs" ||
-     $2 == "crates/karat-auth/src/session.rs" || $2 == "crates/karat-cli/src/main.rs" ||
-     $2 == "crates/karat-doc/src/lifecycle.rs" || $2 == "crates/karat-doc/src/version.rs" ||
-     $2 == "crates/karat-desk/src/www/env.rs" || $2 == "crates/karat-desk/src/rest/mod.rs" ||
-     $2 == "crates/karat-desk/src/boot/mod.rs" || $2 == "crates/karat-meta/src/user_settings.rs" ||
-     $2 == "crates/karat-http/src/pipeline.rs" || $2 == "scripts/ci-acceptance-map.tsv" ||
-     $2 == "Cargo.toml" || $2 == "crates/karat-core/src/pystr.rs" || $2 == "crates/karat-meta/src/lib.rs") &&
+    ($2 == "docs/stubs.md" || $2 == "docs/deviations.md" || $2 == "scripts/ci.sh" || $2 == "scripts/ci-acceptance-map.tsv" ||
+     $2 == "crates/karat-http/src/pipeline.rs" || $2 == "crates/karat-cli/src/main.rs" || $2 == "docs/difftest.md" ||
+     $2 == "crates/karat-core/src/cast.rs" || $2 == "crates/karat-db/src/query/dates.rs" ||
+     $2 == "crates/karat-db/src/query/dbutil.rs" || $2 == "crates/karat-meta/src/loader.rs" ||
+     $2 == "crates/karat-doc/src/format.rs" || $2 == "crates/karat-doc/src/naming/rule.rs" ||
+     $2 == "crates/karat-doc/src/validate.rs" || $2 == "crates/karat-desk/src/www/redirect.rs" ||
+     $2 == "crates/karat-meta/tests/cast_oracle.rs" || $2 == "crates/karat-doc/tests/format_oracle.rs" ||
+     $2 == "crates/karat-doc/tests/d4_paths.rs" || $2 == "crates/karat-desk/src/misc/notification_log.rs" ||
+     $2 == "docs/bench.md" || $2 == "Makefile") &&
     $3 !~ /^hunk|, hunk/' "$real")"
 # Tanpa konflik pemilik: setiap path yang diklaim dua tahap atau lebih (selain `*`, ORCH, G<n>) punya paling banyak satu
 # baris tanpa catatan hunk (pemilik berkas); pola glob dicoba dengan `*` diganti `zz` (pencocokan seperti
@@ -690,22 +560,22 @@ conflicts=$(owner_conflicts "$real")
 check "tabel nyata: tanpa konflik pemilik (path dua tahap tanpa catatan hunk)" test -z "$conflicts"
 [[ -z $conflicts ]] || printf '     konflik: %s\n' "$conflicts"
 cp "$real" "$work/owners-inject.tsv"
-printf '%s\t%s\t%s\n' S17 crates/karat-doc/src/comment.rs 'suntikan uji negatif' >>"$work/owners-inject.tsv"
-check "tabel nyata: pemeriksa konflik menangkap baris suntikan S17 comment.rs (pemilik berkas S19)" \
-    test "$(owner_conflicts "$work/owners-inject.tsv")" = "crates/karat-doc/src/comment.rs: S19 S17 "
+printf '%s\t%s\t%s\n' S22 scripts/check-m5-docs.sh 'suntikan uji negatif' >>"$work/owners-inject.tsv"
+check "tabel nyata: pemeriksa konflik menangkap baris suntikan S22 check-m5-docs.sh (pemilik berkas S24)" \
+    test "$(owner_conflicts "$work/owners-inject.tsv")" = "scripts/check-m5-docs.sh: S24 S22 "
 cp "$real" "$work/owners-inject.tsv"
-printf '%s\t%s\t%s\n' S21 crates/karat-auth/src/session.rs 'hunk: suntikan kontrol' >>"$work/owners-inject.tsv"
+printf '%s\t%s\t%s\n' S25 scripts/ci.sh 'hunk: suntikan kontrol' >>"$work/owners-inject.tsv"
 check "tabel nyata: baris suntikan bercatatan hunk di file bersama bukan konflik" \
     test -z "$(owner_conflicts "$work/owners-inject.tsv")"
 cp "$real" "$work/owners-inject.tsv"
-printf '%s\t%s\t%s\n' G2-fix crates/karat-core/src/tx.rs 'suntikan uji negatif G2D-1' >>"$work/owners-inject.tsv"
-check "tabel nyata: pemeriksa konflik menangkap baris suntikan G2-fix tx.rs (pemilik berkas S21)" \
-    test "$(owner_conflicts "$work/owners-inject.tsv")" = "crates/karat-core/src/tx.rs: S21 G2-fix "
+printf '%s\t%s\t%s\n' S23 'e2e/tests/*' 'suntikan uji negatif pola glob' >>"$work/owners-inject.tsv"
+check "tabel nyata: pemeriksa konflik menangkap pola glob suntikan S23 e2e/tests/* (pemilik berkas S24)" \
+    test "$(owner_conflicts "$work/owners-inject.tsv" | grep -c ': S24 S23 $')" -ge 1
 rm -f "$work/owners-inject.tsv"
 for p in "${real_paths[@]}"; do
     rm -f "$p"
 done
-rm -rf zz oracle crates e2e scenarios docs/m5/owners-real.tsv
+rm -rf zz oracle crates e2e scenarios scripts/report docs/adr docs/m5/owners-real.tsv
 check "working tree bersih setelah kasus 9" test -z "$(git status --short)"
 
 # 10. Path non-ASCII dan ber-`"` (review G1 A-1): git mengutipnya (core.quotePath) tanpa -z, sehingga pengecualian `!`

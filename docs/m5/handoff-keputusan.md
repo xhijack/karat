@@ -660,3 +660,78 @@ Hasil pembersihan (±17.25): Karat dan worker mati; OE `g3` turun dengan `--drop
 dibangun ulang pada HEAD `ba2f14f`. `rm -rf` scratch `m5-orch-preg3` (±2,9 MB log, skrip bantu, pesan commit; tanpa
 biner dan rahasia) ditolak izin sesi, jadi dibiarkan untuk user (bagian 7). Berkas kunci kosong
 `target/locks/pristine-karat_m5g31_pristine.lock` dibiarkan sesuai pola.
+
+## 14. Progres ORCH owners gelombang 4 (19 Des 2026)
+
+Agen "ORCH owners gelombang 4" (workflow `wf_a27a395f-ba5` menurut `workflows.tsv`, sesudah G3, paralel dengan reviewer
+G3 yang baca saja; tanpa oracle, OE, DB, port, Redis, slot `res-lock`, atau perintah berat). Keputusan yang diterapkan:
+M5-D22 c, M5-D19 b, K-M5-37, K-M5-42.
+
+- [x] **1. `docs/m5/owners.tsv` gelombang 4** (commit yang sama dengan butir ini): baris S16..S21, G2-fix, G2-fix-b,
+  G2-fix-c, dan G3 dihapus (terakhir dimuat `e26a542`). S22..S25 dari butir "Pemilik" plan bagian 3.2 (kurung kurawal
+  dipecah, `**` menjadi `*`, "skenario di atas" diurai menjadi tujuh berkas `read/`/`write/`/`desk/backups` S22, hunk
+  bercatatan "hunk", "baris <ID>" menjadi baris hunk `docs/stubs.md`), ditambah handoff-sNN.md dan G4 `*`. Baris
+  tambahan dari tabel plan: bagian 9 (S22 hunk registrasi perintah `crates/karat-cli/src/main.rs`; spec Playwright M5
+  milik S24 di gel. 4), bagian 4.1 dan 4.2 (S22 S-HTTP-06, bagian `set-maintenance-mode` S-HTTP-05, S-JOB-03; S23
+  S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09), bagian 5.1 (S23 `read/filter_shape/between_non_ascii` dan
+  `write/naming/review_dnr_sanitize_column_upper` yang sudah ada), bagian 5.2 (S24 sembilan spec M5 tahap lain dan
+  `e2e/tests/*.spec.ts` untuk "Spec M4 (16)", tanpa nama di plan), dan K-M5-37 (S24 S-MISC-05). Permintaan path dari
+  handoff yang disebut plan: S24 `e2e/playwright.config.ts` (handoff-s09, handoff-wave2 bagian 10 butir 3,
+  handoff-wave3 bagian 9 butir 7; proyek `desk-*` disebut plan bagian 5.2). Tafsir yang perlu dinilai ORCH: S23 hunk
+  `crates/karat-desk/src/misc/notification_log.rs` untuk penanda `STUB S-DOC-15` di `getdate_arg`. Penanda itu ada di
+  kolom Lokasi baris S-DOC-15 dan ditambah S19 sesudah plan ditulis, jadi masuk "hunk penanda STUB keempat baris"
+  walau berkasnya tidak ada di daftar plan. Tanpa hunk itu S23 tidak bisa menghapus S-DOC-15 (aturan 2
+  `stub_registry`: setiap ID di komentar `STUB` ada di registri). Baris `*` tetap tujuh, contoh di catatannya diganti
+  contoh gelombang 4. Baris G3-fix belum ditambahkan, jadi G3-fix dan G3-fix-<huruf> kini ditolak `commit-own.sh`
+  sampai ORCH memutuskan rute temuan review G3. Jumlah baris: `*` 7, ORCH 1, S22 18, S23 23, S24 23, S25 6, G4 1.
+  Konflik pemilik (path dua tahap tanpa catatan hunk): tidak ada. Path yang diklaim lebih dari satu tahap semuanya
+  hunk: `docs/stubs.md` (S22, S23, S24), `scripts/ci.sh` (S22 `backup-rt`, S24 `rust`), dan
+  `scripts/ci-acceptance-map.tsv` (S22, S24).
+- [x] **2. `scripts/commit-own-test.sh` kasus 9** (commit yang sama): terikat ke tabel gelombang 4. Contoh wajib: S22
+  diterima untuk `crates/karat-cli/src/admin/set_config.rs`, S16 ditolak (tanpa baris), G4 dan ORCH diterima untuk 12
+  path apa pun. Juga diuji:
+  - penolakan tanpa baris untuk S1..S21, S3b, S5a, S6b, B0, G1..G3, G1-fix, G1-fix-b, G2-fix*, G3-fix, G3-fix-a/c/d
+    (termasuk normalisasi `G03-FIX-D`), G5, G5-fix, dan S26;
+  - G4-fix dan G4-fix-a memakai baris G4; normalisasi `S022`, `s23`, `G04`, `G04-FIX`, `g4-fix-A`;
+  - 67 kasus kepemilikan S22..S25 dan 47 penolakan silang antartahap;
+  - 41 path ditolak untuk keempat tahap: path gelombang 3 dan G2-fix* yang ditutup, path ORCH/G4/S26, dan celah di
+    bawah;
+  - `owners.tsv` hanya ORCH dan G4; file bersama `*` untuk keempat tahap; handoff sendiri diterima, handoff tahap lain,
+    S21, dan S26 ditolak;
+  - sidik tabel (tahap, jumlah baris per tahap, satu handoff per tahap, 21 berkas hunk wajib bercatatan hunk);
+  - pemeriksa konflik pemilik dengan tiga uji suntikan: S22 `scripts/check-m5-docs.sh` tertangkap sebagai konflik
+    dengan pemilik berkas S24; S25 `scripts/ci.sh` bercatatan hunk bukan konflik; pola glob S23 `e2e/tests/*`
+    tertangkap.
+  Ditulis ke berkas baru lalu `mv` atomik di bawah `flock target/locks/commit-own-test.sh.lock`; `owners.tsv` dipasang
+  lewat `mv` di bawah `flock target/locks/owners.tsv.lock`. Hasil di repo: **568 lulus, 0 gagal** (kasus 9 = 426
+  pemeriksaan; direktori kerja bawaan terhapus sendiri). Uji negatif: skrip baru terhadap tabel gelombang 3 = 188
+  lulus, 380 gagal.
+- [x] **3. Kesehatan**: tidak ada berkas Rust yang berubah. Commit ini hanya menyentuh `owners.tsv`,
+  `commit-own-test.sh`, dan dokumen ini, dan selain `commit-own.sh` beserta ujinya tidak ada kode yang membaca
+  `owners.tsv`, jadi `make check` tidak terpengaruh. `bash -n` dan `git diff --check` bersih.
+- Celah yang kemungkinan diminta lewat ORCH di tengah gelombang 4. Plan hanya menyebutnya di rincian atau syarat
+  selesai, atau tidak menyebutnya sama sekali, jadi sengaja tidak diberikan (pola `hook_order.rs` gelombang 3):
+  - S22: `crates/karat-jobs/src/manifest.rs` (rincian: status manifest `delete_downloadable_backups` diubah ke Ported;
+    kini `m6(...)`, jadi `register_unported` dan scheduler melewatinya) dan `scripts/ci-parallel-test.sh` (syarat
+    selesai: `backup-rt` lulus dengan tahap latar lain dan beban tiruan).
+  - S23:
+    - `crates/karat-db/src/query/filters/tests.rs`: uji `creation between ["Dec 7 2026", ...]` mengharapkan
+      `Unsupported` (S-QUERY-05), jadi merah begitu `dateutil` di-port.
+    - `crates/karat-doc/src/website_settings.rs`: S-HTTP-24 (d) `validate_redirects` subset pola (permintaan
+      handoff-s09 bagian 1, tidak disebut plan).
+    - Hunk `docs/adr/0003-stub-m1-melewati-m4.md`: penanda status "baris dihapus S23" untuk empat pengecualian
+      ber-"Dihapus di" M5 (aturan 7, pola S20 `afb438d`; berkas milik S24 di gel. 4).
+    - Komentar dokumen `crates/karat-desk/src/nav/widgets.rs` yang menyebut "D-4 S-DOC-15": bukan penanda `STUB`,
+      tidak menggagalkan uji, tetapi usang sesudah port.
+  - S24: `scripts/report/ci-stats.py` jenis `log` (handoff-s18; M5-D18 memberinya ke S3), kode D-4 Manage Dock/Edit
+    Sidebar R0B-3 (K-M5-8; teksnya di S-HTTP-02 oleh G4), `e2e/tests/global-setup.ts`, dan `docs/upstream-map.md`
+    (handoff-s16/s18 menyebut "G3/S24"; plan bagian 9 memberinya ke agen gerbang dan S26).
+  - Tanpa tahap gelombang 4 menurut plan: K-M5-45 (b) `autoname` sesudah DNR di `crates/karat-doc/src/lifecycle.rs`,
+    (c) saran "Did you mean" di `crates/karat-desk/src/rest/mod.rs`, (e) `sha2` di `crates/karat-doc/Cargo.toml`, serta
+    usulan G3-fix-a/b/c handoff-wave3. Semuanya dirute ORCH bersama temuan review G3.
+
+**Lingkungan (ORCH owners gelombang 4).** Tidak memakai oracle, OE, DB, port, Redis, atau slot `res-lock`; tidak ada
+perintah berat (`commit-own-test.sh` hanya git dan bash di repo sintetis). Berkas sementara ada di scratch
+`m5-orch-o4`: generator tabel, salinan uji, dan log (±200 KB, tanpa biner atau rahasia). Direktori kerja run negatif
+(tabel lama) dihapus. Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola. Awal
+tahap: `df -h /` 11 GB, `/home` 61 GB bebas; `MemAvailable` ±6,9 GB.
