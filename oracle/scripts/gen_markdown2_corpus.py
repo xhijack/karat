@@ -18,6 +18,9 @@ Jalur upstream yang ditiru `crates/karat-core/src/markdown/`:
   always_sanitize=True, disallowed_tags=["form", "input", "button"])`. docinfo (`frappe/desk/form/load.py:
   add_comments`) memanggil `frappe.utils.markdown` atas isi tersimpan itu.
 
+Bagian `PLAIN` (G3-fix-u, K-M5-48, review G3 G3C-2): teks polos yang dulu memicu D-4 S-DESK-09 (`[1]`, `C:\\data`, `a |
+b`, indentasi, hr, daftar longgar) dan tautan inline/gambar; generator kombinasi ikut memuat fragmen dan blok itu.
+
 Setiap baris JSON: `text` (masukan), `md` (`md_to_html(text)`, string atau null), `stored` (isi tersimpan), `docinfo`
 (`frappe.utils.markdown(stored)`). Kasus tetap ditulis tangan (timeline.md 2.5 dan sintaks di dalam serta di luar subset
 Karat); kasus kombinasi dibangkitkan dengan benih tetap supaya korpus bisa dibangkitkan ulang identik.
@@ -275,6 +278,121 @@ FIXED = [
     "a\n\n<div>blok</div>\n\nb",
 ]
 
+# G3C-2 (review G3, K-M5-48): teks polos yang dulu memicu D-4 S-DESK-09 lewat `add_comment` (pemicu reviewer dan
+# verifikator: `[1]`, `C:\data`, `a | b`, indentasi 4 spasi, hr, daftar longgar) beserta tetangganya, tautan inline,
+# gambar, dan sintaks eksotis yang tetap D-4 (definisi tautan rujukan, tabel).
+PLAIN = [
+    "Lihat lampiran [1] atau C:\\data",
+    "[1]",
+    "[ ]",
+    "[ ] tugas",
+    "a [b] c",
+    "[a] [b]",
+    "[a][b]",
+    "[a][]",
+    "[]",
+    "[[x]]",
+    "teks [catatan] dan (kurung)",
+    "[a]b",
+    "x ] y [ z",
+    "[tidak tertutup",
+    "tutup ]",
+    "[a] (b)",
+    "[a]\n(b)",
+    "![bukan gambar]",
+    "! [x]",
+    "[*miring*] dan [**tebal**]",
+    "nilai [x_y_z] dan [a*b]",
+    "[1]: catatan kaki",
+    "[1]: http://x.y",
+    "teks\n\n[1]: http://x.y \"judul\"",
+    "[teks](http://a.b)",
+    "[teks](http://a.b \"judul\")",
+    "[teks](http://a.b 'judul')",
+    "![alt](http://x.y/g.png)",
+    "![alt](http://x.y/g.png \"judul\")",
+    "lihat [di sini](http://a.b/c?d=1&e=2) ya",
+    "[a](http://a.b) dan [c](http://c.d)",
+    "[*miring*](http://a.b)",
+    "[a_b](http://a.b/x_y)",
+    "[a]()",
+    "[a](b c)",
+    "[a](http://a.b/(x))",
+    "[a](http://a.b",
+    "[a [b] c](http://a.b)",
+    "![a](x.png) dan [b](y)",
+    "[![a](x.png)](http://a.b)",
+    "teks [1](catatan)",
+    "C:\\data",
+    "C:\\Users\\nama\\file.txt",
+    "a\\b",
+    "\\# bukan judul",
+    "\\[1\\]",
+    "\\- bukan daftar",
+    "1\\. bukan daftar",
+    "akhir \\",
+    "\\",
+    "\\\\",
+    "\\n literal",
+    "`a\\b`",
+    "jalur \\\\server\\share",
+    "\\`x\\`",
+    "\\&amp;",
+    "a \\& b",
+    "\\(kurung\\) \\{kurawal\\} \\! \\. \\+",
+    "C:\\data\\*.txt",
+    "**tebal\\**",
+    "a | b",
+    "a|b",
+    "| a |",
+    "a | b\nc | d",
+    "harga a | b | c",
+    "x || y",
+    "a | b\n--- | ---",
+    "| a | b |\n|---|---|\n| 1 | 2 |",
+    "a | b\n\n---",
+    "    kode",
+    "    kode\n    lagi",
+    "teks\n\n    kode\n\nteks",
+    "teks\n    lanjut",
+    "  dua spasi",
+    "     lima spasi",
+    "\tkode tab",
+    "    a\n\n    b",
+    "    kode & x",
+    "    kode *bukan* miring",
+    "    kode\n  kurang",
+    "    kode\n\n\n    lagi\n",
+    "teks\n\n        delapan",
+    "    [1] C:\\data a | b",
+    "----------",
+    "_ _ _",
+    "  ---",
+    "a\n***",
+    "a\n\n***\n\nb",
+    "* * *\n\nteks",
+    "teks\n\n- - -\n\nlagi",
+    "a\n\n___",
+    "-- -",
+    "judul\n===",
+    "a\nb\n---",
+    "Judul Dua\n--------",
+    "- a\n\n- b\n\n- c",
+    "1. a\n\n2. b",
+    "- a\n- b\n\n- c",
+    "- a\n\n  lanjut",
+    "* satu\n\n* dua",
+    "- **a**\n\n- *b*",
+    "- a [1]\n\n- C:\\data",
+    "- a\n  lanjut\n- b",
+    "- a\nlanjut\n- b",
+    "1. satu\n2. dua\n\n3. tiga",
+    "- a\n\n\n- b",
+    "- a\n\n- b\n\nparagraf",
+    "1.  \nteks",
+    "kata\n\n-\t\n`kode`",
+]
+
 FRAGMENTS = [
     "kata",
     "Kata Besar",
@@ -295,6 +413,10 @@ FRAGMENTS = [
     "!",
     "?",
     "-",
+    "[1]",
+    "C:\\data",
+    "a | b",
+    "[catatan]",
 ]
 
 
@@ -312,6 +434,13 @@ def generated(rng):
                 lines.append("\n".join(f"{marker} {rng.choice(FRAGMENTS)}" for _ in range(rng.randint(1, 3))))
             elif kind < 0.4:
                 lines.append(words + "  \n" + rng.choice(FRAGMENTS))
+            elif kind < 0.48:
+                lines.append("    " + words)
+            elif kind < 0.53:
+                lines.append(rng.choice(["---", "***", "* * *", "___"]))
+            elif kind < 0.6:
+                marker = rng.choice(["-", "*", "1."])
+                lines.append("\n\n".join(f"{marker} {rng.choice(FRAGMENTS)}" for _ in range(rng.randint(2, 3))))
             else:
                 lines.append(words)
         sep = rng.choice(["\n\n", "\n\n", "\n"])
@@ -337,7 +466,7 @@ def main():
     rng = random.Random(SEED)
     seen = set()
     cases = []
-    for text in FIXED + generated(rng):
+    for text in FIXED + PLAIN + generated(rng):
         if text in seen:
             continue
         seen.add(text)

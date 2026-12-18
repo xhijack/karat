@@ -46,6 +46,45 @@ const MUST_PASS: &[&str] = &[
     "<b>x</b> *y*",
     "## Judul komentar\n\nParagraf *miring* dan **tebal**.\n\n- butir satu\n- butir dua",
     "Komentar terbit kt5",
+    // Teks polos yang tidak boleh D-4 (G3-fix-u, K-M5-48): kurung siku tanpa tautan, backslash bukan escape, `|`
+    // tanpa baris pemisah, indentasi (blok kode), hr, setext, daftar longgar.
+    "Lihat lampiran [1] atau C:\\data",
+    "[1]",
+    "[ ]",
+    "[ ] tugas",
+    "a [b] c",
+    "[a][b]",
+    "[[x]]",
+    "teks [catatan] dan (kurung)",
+    "![bukan gambar]",
+    "C:\\data",
+    "C:\\Users\\nama\\file.txt",
+    "akhir \\",
+    "\\\\",
+    "C:\\data\\*.txt",
+    "a | b",
+    "a | b\nc | d",
+    "x || y",
+    "a | b\n\n---",
+    "    kode",
+    "    kode\n    lagi",
+    "teks\n\n    kode\n\nteks",
+    "teks\n    lanjut",
+    "  dua spasi",
+    "\tkode tab",
+    "    kode\n  kurang",
+    "    [1] C:\\data a | b",
+    "----------",
+    "_ _ _",
+    "a\n***",
+    "* * *\n\nteks",
+    "judul\n===",
+    "a\nb\n---",
+    "- a\n\n- b\n\n- c",
+    "1. a\n\n2. b",
+    "- a\n- b\n\n- c",
+    "- a\n\n\n- b",
+    "- a\n\n- b\n\nparagraf",
 ];
 
 #[test]
@@ -109,5 +148,43 @@ fn korpus_markdown2() {
         doc_ok * 2 >= cases.len(),
         "markdown hanya cocok {doc_ok} dari {}",
         cases.len()
+    );
+}
+
+/// Korpus acak tambahan di luar repo (`KARAT_MD2_CORPUS_EXTRA=<jsonl>`, dibangkitkan generator yang sama dengan
+/// seed dan jumlah lain di container sekali pakai): hanya memeriksa bahwa keluaran Karat sama atau D-4, tanpa batas
+/// rasio. Dijalankan manual (`cargo test -p karat-core --lib korpus_markdown2_tambahan -- --ignored`).
+#[test]
+#[ignore = "butuh KARAT_MD2_CORPUS_EXTRA"]
+fn korpus_markdown2_tambahan() {
+    let Ok(path) = std::env::var("KARAT_MD2_CORPUS_EXTRA") else {
+        return;
+    };
+    let mut failures = Vec::new();
+    let (mut n, mut md_ok, mut doc_ok) = (0, 0, 0);
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let c: Json = serde_json::from_str(line).unwrap();
+        n += 1;
+        let text = c["text"].as_str().unwrap();
+        let stored = c["stored"].as_str().unwrap();
+        match (md_to_html(text), &c["md"]) {
+            (Ok(out), Json::String(want)) if out == *want => md_ok += 1,
+            (Ok(out), want) => failures.push(format!("md {text:?}: karat {out:?} oracle {want}")),
+            (Err(_), _) => {}
+        }
+        match (markdown(Some(stored)), &c["docinfo"]) {
+            (Ok(out), Json::String(want)) if out == *want => doc_ok += 1,
+            (Ok(out), want) => {
+                failures.push(format!("docinfo {stored:?}: karat {out:?} oracle {want}"))
+            }
+            (Err(_), _) => {}
+        }
+    }
+    eprintln!("korpus tambahan: {n} kasus, md cocok {md_ok}, docinfo cocok {doc_ok}");
+    assert!(
+        failures.is_empty(),
+        "{} beda:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }
