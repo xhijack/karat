@@ -26,9 +26,9 @@ Ketergantungan (plan bagian 9 "Tahap yang menunggu commit tahap lain"): controll
 | Endpoint `update_password` (`user.py:update_password` 1128-1182, `_get_user_for_update_password` 1254-1280, `reset_user_data` 1306-1313): `MAX_PASSWORD_SIZE`, `test_password_strength` + `handle_password_test_fail`, cabang `key` (`sha256_hash`, kedaluwarsa `reset_password_link_expiry_duration` -> 410 dengan pesan) dan `old_password` (`check_password`), tanpa keduanya `KeyError` 500, `_update_password`, dua `set_value`, `key` + `should_run_2fa` -> `"/login"` (predikat `twofactor.py:should_run_2fa` disalin, permintaan 3), `redirect_after_login`, `karat_auth::login::login_as` (S17 `4a0c2a9`), path Desk/`redirect_url`/`get_default_path`/`get_home_page`. Skenario `write/auth/update_password_old` menyusul | selesai (kode, unit) | `a77a5e6` |
 | Skenario S18 (14 file, semua milestone M5): `read/auth/{update_password_guest,verify_password}`, `write/auth/{change_password,update_password_old,rate_limit_reset_password}`, `write/user/{add_role_then_login,password_weak,self_settings,generate_keys,clear_session_own}`, `write/user_permission/{insert_validate,list_dialog}`, `www/update_password_{guest,user}`. Self-check OE `s18` lulus semua; OE vs Karat 19318 lulus semua kecuali `www/update_password_guest` langkah 4 (`/update-password.html`: OE tanpa nginx 200, Karat dan oracle hidup 301, artefak OE); `www/update_password_*` dan `read/auth/verify_password` juga lulus terhadap oracle hidup (penjaga counter/seed 95 entri tetap). `get_applicable_for_doctype_list` kini juga method langsung (`misc/user_permission.rs`, badan query kustom S15 `search::queries::QUERIES`; dulu 501 lewat `/api/method`). S-WWW-12 bagian (a) dihapus dari registri | selesai | `d4aba10` |
 | Kasus User Permission `crates/karat-http/tests/perm_two_appstate.rs` (syarat selesai S18, plan 2c, K-M5-31/K-M5-35): `s18_user_permission_controller_lintas_proses` (System Manager uji di A: `frappe.client.insert` User Permission, `add_user_permissions`, `frappe.client.delete`, `clear_user_permissions`; request pertama B dan A lewat sesi target sudah memakai daftar KT Simple yang benar) dan `s18_user_permission_serentak_di_bawah_beban` (pola beban G2D-1: empat task GET sesi target di B selama A menyisipkan/menghapus User Permission; `S18_UP_ITER`, bawaan 6). Memakai `S17Env`/`G2D1_LOCK`; jejak Version dan Deleted Document User Permission dibuang `s18_cleanup`. DB `karat_m5s18`: 0 dari 12 dan 0 dari 40 (`S18_UP_ITER=20`, 29.763 request beban) perubahan basi; biner penuh 8/8 lulus (55,7 detik) | selesai | `9b2a5f6` |
-
-| Spec acceptance 2 `e2e/tests/desk-user-role.spec.ts` (a-f) dan `e2e/tests/desk-my-settings.spec.ts` (K-G2-8), keduanya `@M5`, proyek `desk`. Diperbaiki sesudah run 18 Des: nama unik per percobaan (bukan per muatan modul, supaya `--repeat-each`/retry tidak bertabrakan), `openMySettings` membuka list KT Simple dan hanya mencocokkan akhir path (router v16 `/desk/kt-sidebar/kt-simple`), data dialog dari respons `get_value` dialog sendiri (oracle/OE dan Karat sama: role `Desk User` hanya `select` atas User, jadi dari 25 field hanya `full_name`; panel Profile kosong dan switch mulai mati), switch diklik lewat `.switch-visual` (`controls/switch.js`), `roles` user terbatas `[]` (bukan `undefined`), pembersihan user tes 2 per percobaan. OE `s18` (DB baru dari snapshot): `--repeat-each=3` **9/9 lulus** (2,6 menit). Karat dua proses 19318/19418 + worker atas `karat_m5s18` (dipulihkan dari pristine): `desk-my-settings` **2/2 lulus** dengan biner HEAD `3ab7dd9`; `desk-user-role` dengan biner HEAD gagal **hanya** di pemeriksaan galat console A (`Cannot read properties of undefined (reading 'all_modules')`, `savedocs` tanpa `__onload`, permintaan 2 handoff-s17 ke S20/ORCH) sesudah langkah a-e lulus; dengan patch lokal permintaan 2 itu (tidak di-commit) kedua spec `--repeat-each=3` **9/9 lulus** (2,7 menit), 0 respons 5xx, 0 baris `Karat M1:` di log A, B, worker. Latensi bagian "Cara uji" | selesai (bergantung permintaan 4) | (commit ini) |
-| Bukti ulang skenario 18 Des (biner HEAD `3ab7dd9`, OE `s18` DB baru + worker OE, Karat 19318 + `karat worker`, `DIFFTEST_RESET=all`, pristine `karat_m5s18_pristine`): self-check OE 13/14 lulus, `write/user/add_role_then_login` gagal di dbdiff karena urutan token `<TSn>` Contact (job `create_contact` selesai sebelum atau sesudah langkah berikutnya). Tiga skenario yang menyisipkan User (`add_role_then_login`, `password_weak`, `clear_session_own`) kini punya langkah "Contact dari job create_contact" dengan `db_check` `settle` (pola `write/user/insert_minimal` S17), sehingga antrean job kedua sisi ditunggu sebelum langkah berikutnya: self-check `--repeat 2` 6/6. OE vs Karat 12/14 lulus; `www/update_password_{guest,user}` gagal hanya karena artefak OE: `window.socketio_port` 19918 (OE dinyalakan dengan `SANDBOX_SOCKETIO_PORT`, sejak G2-fix-c ditulis ke config OE; oracle hidup 9000) dan langkah 4 `/update-password.html` (OE tanpa nginx 200, Karat dan oracle hidup 301). HTML ketiga varian guest OE dan Karat identik sesudah `socketio_port` dan `sitename` disamakan | selesai | (commit ini) |
+| Spec acceptance 2 `e2e/tests/desk-user-role.spec.ts` (a-f) dan `e2e/tests/desk-my-settings.spec.ts` (K-G2-8), keduanya `@M5`, proyek `desk`. Diperbaiki sesudah run 18 Des: nama unik per percobaan (bukan per muatan modul, supaya `--repeat-each`/retry tidak bertabrakan), `openMySettings` membuka list KT Simple dan hanya mencocokkan akhir path (router v16 `/desk/kt-sidebar/kt-simple`), data dialog dari respons `get_value` dialog sendiri (oracle/OE dan Karat sama: role `Desk User` hanya `select` atas User, jadi dari 25 field hanya `full_name`; panel Profile kosong dan switch mulai mati), switch diklik lewat `.switch-visual` (`controls/switch.js`), `roles` user terbatas `[]` (bukan `undefined`), pembersihan user tes 2 per percobaan. OE `s18` (DB baru dari snapshot): `--repeat-each=3` **9/9 lulus** (2,6 menit). Karat dua proses 19318/19418 + worker atas `karat_m5s18` (dipulihkan dari pristine): `desk-my-settings` **2/2 lulus** dengan biner HEAD `3ab7dd9`; `desk-user-role` dengan biner HEAD gagal **hanya** di pemeriksaan galat console A (`Cannot read properties of undefined (reading 'all_modules')`, `savedocs` tanpa `__onload`, permintaan 2 handoff-s17 ke S20/ORCH) sesudah langkah a-e lulus; dengan patch lokal permintaan 2 itu (tidak di-commit) kedua spec `--repeat-each=3` **9/9 lulus** (2,7 menit), 0 respons 5xx, 0 baris `Karat M1:` di log A, B, worker. Latensi bagian "Cara uji" | selesai (bergantung permintaan 4) | `2655311` |
+| Bukti ulang skenario 18 Des (biner HEAD `3ab7dd9`, OE `s18` DB baru + worker OE, Karat 19318 + `karat worker`, `DIFFTEST_RESET=all`, pristine `karat_m5s18_pristine`): self-check OE 13/14 lulus, `write/user/add_role_then_login` gagal di dbdiff karena urutan token `<TSn>` Contact (job `create_contact` selesai sebelum atau sesudah langkah berikutnya). Tiga skenario yang menyisipkan User (`add_role_then_login`, `password_weak`, `clear_session_own`) kini punya langkah "Contact dari job create_contact" dengan `db_check` `settle` (pola `write/user/insert_minimal` S17), sehingga antrean job kedua sisi ditunggu sebelum langkah berikutnya: self-check `--repeat 2` 6/6. OE vs Karat 12/14 lulus; `www/update_password_{guest,user}` gagal hanya karena artefak OE: `window.socketio_port` 19918 (OE dinyalakan dengan `SANDBOX_SOCKETIO_PORT`, sejak G2-fix-c ditulis ke config OE; oracle hidup 9000) dan langkah 4 `/update-password.html` (OE tanpa nginx 200, Karat dan oracle hidup 301). HTML ketiga varian guest OE dan Karat identik sesudah `socketio_port` dan `sitename` disamakan | selesai | `2b900c0` |
+| Handoff lengkap (bagian 1-9), prosedur jendela G3 (bagian 3), permintaan registri S-AUTH-13 ke G3, cek akhir di HEAD `b4b12a4` (unit S18 lulus, `perm_two_appstate` 8/8, clippy tiga crate bersih; `fmt` gagal di `karat-difftest/src/main.rs` dan `stub_registry` gagal termasuk satu baris S18 yang menunggu teks G3), pembersihan | selesai | (commit ini) |
 
 ### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
 
@@ -70,32 +70,206 @@ Lingkungan: worktree `target/wt-s18`, DB `karat_m5s18`, `karat_m5s18_oe`, `karat
 
 ## 1. Antarmuka nyata
 
-Diisi selama tahap.
+Tidak ada signature baru di `docs/m5/interfaces.md`; semua yang di bawah dipakai lewat registri method/controller.
+
+- `karat_doc::user_permission` (`crates/karat-doc/src/user_permission.rs`, `user_permission.py`): `DOCTYPE`,
+  `EVENTS` (`Validate`, `OnUpdate`, `OnTrash`), `REALTIME_EVENT` = `"update_user_permissions"`,
+  `UserPermissionController`, `register(&mut ControllerRegistry)` (baris registrasi di `karat-doc/src/controller.rs`).
+  `validate` = `validate_user_permission` (duplikat; filter `""` = `IS NULL OR ''`) + `validate_default_permission`
+  (`is_default` ganda: pesan dengan tautan Desk); `on_update`/`on_trash` = `hdel user_permissions <user>` sebelum
+  commit, realtime `update_user_permissions` after-commit ke user itu, dan `clear_user_cache` diulang sesudah commit
+  dan sesudah rollback (M5-D11 a). Permission Log semua field lewat jalur log bersama (S15).
+- `crates/karat-desk/src/misc/user_permission.rs` (S15 gel. 2, S18 gel. 3): method
+  `frappe.core.doctype.user_permission.user_permission.{get_current_user_permissions, get_user_permission_list,
+  check_applicable_doc_perm, clear_user_permissions, add_user_permissions, get_applicable_for_doctype_list}`.
+  `clear_user_permissions` = `DELETE` langsung + `frappe.clear_cache()` (`clear_site_cache`, M5-D11 b) dan
+  pengulangan `clear_user_cache` sesudah commit; `add_user_permissions` mengikuti `user_permission.py:
+  add_user_permissions` (`apply_to_all_doctypes`, `applicable_doctypes`, `is_default`, `hide_descendants`).
+  `get_applicable_for_doctype_list` method langsung memakai badan query kustom S15 (`search::queries::QUERIES`).
+- `crates/karat-desk/src/user_admin/account.rs` (`user.py`, `session_default_settings.py`): method
+  `frappe.core.doctype.user.user.{change_password, update_password, verify_password, generate_keys, reset_password
+  (rate limit `get_password_reset_limit`), set_first_password (rate limit), clear_session (rate limit 10/jam POST),
+  switch_theme}` dan `frappe.core.doctype.session_default_settings.session_default_settings.
+  set_session_default_values`. Publik untuk tahap lain: `MAX_PASSWORD_SIZE` (512), `RESET_PASSWORD_MSG`, dan
+  `login_manager_check_password(ctx, user, pwd: &Json)` (`auth.py:LoginManager.check_password`: cocok ->
+  `delete_login_failed_cache`; tidak cocok -> `LoginManager.fail` 401 + Activity Log `Failed`). `update_password`
+  memakai `karat_auth::login::login_as` (S17 `4a0c2a9`) dan salinan predikat `twofactor.py:should_run_2fa`
+  (permintaan 3).
+- `crates/karat-desk/src/www/update_password.rs`: `get_context(ctx, c)` untuk varian `Ported::UpdatePassword` di
+  `www/template_page.rs` (hunk S18, `ce8da3e`); template `frappe/www/update-password.html` dirender dari source app
+  (`var/apps`), tanpa template salinan di `crates/karat-desk/templates/`.
 
 ## 2. Cara uji
 
-Diisi selama tahap.
+Uji crate (DB pribadi dari snapshot v5; worktree `target/wt-s18`, `CARGO_TARGET_DIR=target/wt-s18-target`,
+`CARGO_BUILD_JOBS=2`):
+
+```text
+KARAT_DB=karat_m5s18 KARAT_SITES_DIR=var/sites-karat_m5s18 scripts/karat-env.sh
+export KARAT_TEST_SITES=$PWD/var/sites-karat_m5s18 KARAT_TEST_REDIS=redis://127.0.0.1:6320 KARAT_DB_MAX_CONNECTIONS=4
+cargo test -p karat-doc --lib user_permission                                       # 5 lulus
+cargo test -p karat-desk --lib -- user_admin::account misc::user_permission www::update_password   # 4 lulus
+cargo test -p karat-http --test perm_two_appstate      # 8/8 lulus (49,9 dtk), termasuk s18_*; S18_UP_ITER=20 beban panjang
+```
+
+Hasil 18 Des 2026 di HEAD `b4b12a4`: ketiga perintah lulus; `cargo clippy -p karat-doc -p karat-desk -p karat-http
+--all-targets -- -D warnings` bersih. `cargo fmt --all --check` gagal hanya di `crates/karat-difftest/src/main.rs`
+(bukan path S18). `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` gagal; satu baris milik S18
+(lihat "Registri"), sisanya berkas S17/S19.
+
+Skenario (OE, prosedur [handoff-s02.md](handoff-s02.md) "Prosedur OE terbukti"; worker kedua sisi karena job
+`create_contact` dan `reset_password`):
+
+```text
+export SANDBOX_STAGE=s18 SANDBOX_DB=karat_m5s18_oe SANDBOX_HTTP_PORT=19718 SANDBOX_REDIS_PORT=19818
+scripts/oracle-sandbox.sh serve > oe.env; eval "$(grep '^export ' oe.env)"; scripts/oracle-sandbox.sh worker
+# heartbeat <= 5 menit selama dipakai; tanpa SANDBOX_SOCKETIO_PORT supaya window.socketio_port OE sama dengan oracle
+bash -c 'source scripts/harness.sh; ensure_pristine_db karat_m5s18_pristine'
+KARAT_BIND=127.0.0.1:19318 KARAT_SITES=var/sites-karat_m5s18 karat serve &   KARAT_SITES=var/sites-karat_m5s18 karat worker &
+ONLY="--only-exact read/auth/update_password_guest --only-exact read/auth/verify_password \
+  --only-exact write/auth/change_password --only-exact write/auth/update_password_old \
+  --only-exact write/auth/rate_limit_reset_password --only-exact write/user/add_role_then_login \
+  --only-exact write/user/password_weak --only-exact write/user/self_settings --only-exact write/user/generate_keys \
+  --only-exact write/user/clear_session_own --only-exact write/user_permission/insert_validate \
+  --only-exact write/user_permission/list_dialog --only-exact www/update_password_guest \
+  --only-exact www/update_password_user"
+DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s18_pristine DIFFTEST_ADMIN_DB=mysql://root:karat-oracle@127.0.0.1:3320 \
+  DIFFTEST_KARAT_SITES=var/sites-karat_m5s18 karat-difftest --self-check $ONLY
+# OE vs Karat: tambah DIFFTEST_KARAT_URL=http://127.0.0.1:19318
+#   DIFFTEST_KARAT_DB=mysql://root:karat-oracle@127.0.0.1:3320/karat_m5s18, tanpa --self-check
+scripts/oracle-sandbox.sh down --drop
+```
+
+Spec acceptance 2 (Playwright, slot `res-lock playwright`):
+
+- Karat dua proses (pola `scripts/e2e-karat.sh` tanpa build/FORCE): pulihkan `karat_m5s18` dari pristine
+  (`DIFFTEST_PRISTINE_DB=karat_m5s18_pristine` diekspor **sebelum** `source scripts/harness.sh`, lalu
+  `restore_karat_db`), nyalakan `karat serve` A `KARAT_BIND=127.0.0.1:19318,[::1]:19318`, B `127.0.0.1:19418,[::1]:19418`
+  (`karat.localhost` resolve ke `::1`, D-10) dan satu `karat worker`, lalu
+  `cd e2e && TARGET=karat KARAT_URL=http://karat.localhost:19318 KARAT_URL_B=http://karat.localhost:19418
+  E2E_KARAT_DB=karat_m5s18 KARAT_MILESTONE=M5 npx playwright test --project=desk tests/desk-user-role.spec.ts
+  tests/desk-my-settings.spec.ts`; periksa `grep -c 'Karat M1:'` dan status 5xx di log A, B, worker.
+- OE: `cd e2e && TARGET=oracle E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:19718 npx playwright test
+  --project=desk <spec>` (OE tanpa socket.io satu origin: langkah realtime `desk-user-role` e dilewati dengan anotasi
+  `catatan`, bagian API tetap diperiksa).
+- Latensi: anotasi `eventually` di laporan JSON (`E2E_JSON_REPORT`, dibaca `scripts/report/ci-stats.py acceptance`
+  baris `acceptance:2`). Cap waktu sisi server (M5-D11 e) dihitung dari log JSON `karat serve`: akhir request A
+  `permission_manager.update`/`savedocs` (baris span `request` dicatat sesudah respons, jadi sesudah commit) dibanding
+  mulai request B berikutnya ke `/api/resource/KT%20Restricted` (`timestamp - duration_ms`). Skrip analisis kecil
+  dipakai di scratch S18 (tidak di-commit); bila gerbang ingin angka otoritatif, analisis yang sama bisa ditambah ke
+  `scripts/report/ci-stats.py` jenis `log` (pemilik S3/S24).
+
+Hasil 18 Des 2026 (informatif, host bersama):
+
+| Run | Hasil | Latensi `eventually` (ms) | Sisi server (ms) |
+| --- | --- | --- | --- |
+| OE `s18` `--repeat-each=3` kedua spec | 9/9 lulus (2,6 menit) | revoke 46, grant 105, cabut role 19, User Permission 13, nonaktifkan 13 (run tunggal) | - |
+| Karat HEAD `3ab7dd9` `desk-my-settings` | 2/2 lulus | - | - |
+| Karat HEAD `3ab7dd9` `desk-user-role` | gagal di `errorsA` (permintaan 4) sesudah a-e lulus | revoke 34, grant 53, cabut role 14, User Permission REST 18, realtime 1, `frappe.defaults` B 102 | - |
+| Karat `3ab7dd9` + patch lokal permintaan 4, `--repeat-each=3` kedua spec | 9/9 lulus (2,7 menit), 0 5xx, 0 `Karat M1:` (A, B, worker) | revoke 34-79, grant 52-53, cabut role 13-14, User Permission REST 18-19, realtime 0-1, `frappe.defaults` B 64-102, nonaktifkan 11 | request B pertama sesudah commit A sudah benar di semua langkah: revoke +72..+79, grant +73..+86, cabut role (savedocs) +187..+188 (jarak ke request B berikutnya; tunda invalidasi lebih kecil dari itu) |
 
 ## 3. Skenario
 
-Diisi selama tahap.
+| Skenario | Isolasi | Status (18 Des, biner HEAD `3ab7dd9`) |
+| --- | --- | --- |
+| `read/auth/update_password_guest` | shared | self-check OE dan OE vs Karat lulus; oracle hidup lulus 16 Des (`d4aba10`) |
+| `read/auth/verify_password` | shared | self-check OE dan OE vs Karat lulus; oracle hidup lulus 16 Des |
+| `write/auth/change_password` | reset | self-check OE dan OE vs Karat lulus |
+| `write/auth/update_password_old` | reset | lulus (dua 500 tiruan oracle: tanpa `key`/`old_password` `KeyError`, password kosong `AttributeError`) |
+| `write/auth/rate_limit_reset_password` | reset | lulus |
+| `write/user/add_role_then_login` | reset | lulus; langkah settle Contact ditambah `2b900c0` (self-check `--repeat 2`) |
+| `write/user/password_weak` | reset | lulus; langkah settle Contact ditambah `2b900c0` |
+| `write/user/self_settings` | reset | lulus |
+| `write/user/generate_keys` | reset | lulus |
+| `write/user/clear_session_own` | reset | lulus; langkah settle Contact ditambah `2b900c0` |
+| `write/user_permission/insert_validate` | reset | lulus |
+| `write/user_permission/list_dialog` | reset | lulus |
+| `www/update_password_guest` | shared | self-check OE lulus; OE vs Karat langkah 1-3 gagal hanya karena `window.socketio_port` OE 19918 (OE dinyalakan dengan `SANDBOX_SOCKETIO_PORT`), langkah 4 artefak OE tanpa nginx (200 vs 301); HTML OE dan Karat identik sesudah port dan `sitename` disamakan; oracle hidup lulus 16 Des |
+| `www/update_password_user` | shared | sama dengan atas (artefak `socketio_port`); oracle hidup lulus 16 Des |
+
+### Jendela G3 (oracle hidup berpemulihan)
+
+Run oracle hidup yang menulis hanya di jendela G3 (M5-D5 c; penjaga counter Playwright menolak run yang menambah
+Custom DocPerm). Agen tahap tidak menjalankan run oracle hidup sesi ini (lihat "Lingkungan").
+
+1. Skenario `reset` (10): `write/auth/{change_password,update_password_old,rate_limit_reset_password}`,
+   `write/user/{add_role_then_login,password_weak,self_settings,generate_keys,clear_session_own}`,
+   `write/user_permission/{insert_validate,list_dialog}`. Self-check oracle hidup lalu oracle vs Karat gerbang
+   (`DIFFTEST_RESET=all`, worker Karat menyala). Di OE: 22 reset, badan ±40 dtk; di oracle hidup perkiraan ±2-3 menit.
+   `rate_limit_reset_password` menulis kunci rate limit `reset_password` di Redis cache oracle: pemulihan oracle
+   (FLUSHALL redis-cache di `restore_oracle`) sesudahnya wajib.
+2. Skenario shared (4): `read/auth/{update_password_guest,verify_password}`, `www/update_password_{guest,user}` (boleh
+   di luar jendela lewat runner biasa; lulus oracle hidup 16 Des).
+3. Spec: `scripts/e2e-oracle-local.sh --project=desk tests/desk-user-role.spec.ts tests/desk-my-settings.spec.ts` di
+   dalam jendela (`KARAT_ORACLE_WINDOW` aktif, `CI=1` boleh) supaya `requireRestoredRun` tidak melewati tes; ±1,5
+   menit. Tes 1 `desk-my-settings` (user_limited, tanpa tulis selain login) aman di luar jendela. `desk-user-role`
+   menulis Role, User, Custom DocPerm (KT Restricted), User Permission; `finally` menghapus User Permission dan
+   `permission_manager.reset` KT Restricted, Role/User dibiarkan sampai pemulihan.
+4. Sesudahnya `restore_oracle` + `verify-v5` 0. Total perkiraan jendela S18: ±5-6 menit di luar pemulihan.
+5. Karat di gerbang: `desk-user-role` baru lulus sesudah permintaan 4 masuk (tanpa itu gagal di galat console A).
 
 ## Registri
 
-Diisi selama tahap.
+- S-WWW-12: bagian (a) `/update-password` dihapus dari registri (`d4aba10`), sisa (b)-(d) tetap.
+- **Permintaan ke G3 (teks registri S-AUTH-13, plan bagian 4.1 "S17, S18; teks G3"):** kolom Lokasi S-AUTH-13 perlu
+  menyebut `crates/karat-desk/src/user_admin/account.rs` (`password_reset_mail`: dua komentar `STUB S-AUTH-13`), dan
+  kolom perilaku ditambah: "`reset_password` cabang user aktif: email reset password dengan `reset_password_template`
+  (Email Template) atau bila Email Account keluar ada (`User.password_reset_mail` -> `frappe.sendmail(now=True)`):
+  D-4; tanpa Email Account keluar `OutgoingEmailError` nyata". Tanpa itu `KARAT_STUB_GATE=M4 cargo test -p karat-cli
+  --test stub_registry` gagal dengan baris `S-AUTH-13: crates/karat-desk/src/user_admin/account.rs memuat STUB
+  S-AUTH-13 tetapi tidak di kolom Lokasi` (baris S17 serupa: `impersonate.rs`, `user/update.rs`). S18 tidak mengedit
+  baris itu (owners.tsv S18 hanya hunk S-WWW-12).
+- S-DOC-12 (teks G3 dari handoff): controller User Permission kini `Ported` (`user_permission.py` `validate`,
+  `on_update`, `on_trash`); keluarkan User Permission dari daftar controller `Unported` bila masih tercantum.
+- S-HTTP-02: tidak ada method S18 yang masih 501; `update_password` terdaftar sejak `a77a5e6`.
+- Tidak ada stub atau deviasi baru dari S18. Perilaku upstream yang ditiru dan perlu diketahui: `client.py:get_value`
+  untuk role `Desk User` (`select` atas User) hanya memberi `full_name` dari 25 field dialog My Settings, jadi panel
+  Profile kosong dan switch mati untuk user non-System Manager, juga untuk dirinya sendiri (oracle/OE dan Karat sama).
 
 ## Notice
 
-Diisi selama tahap.
+Tidak ada dependency atau aset pihak ketiga baru. Kekuatan password memakai `karat-zxcvbn` S6 (lisensi data K-M5-41);
+template `/update-password` dirender dari source Frappe (MIT, sudah di `THIRD_PARTY_NOTICES.md`).
 
 ## Upstream map
 
-Diisi selama tahap.
+Baris untuk `docs/upstream-map.md` (penyunting G3/S24):
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/core/doctype/user_permission/user_permission.py` (`UserPermission.validate`, `on_update`, `on_trash`, `validate_user_permission`, `validate_default_permission`) | `crates/karat-doc/src/user_permission.rs` |
+| `user_permission.py` `add_user_permissions`, `clear_user_permissions`, `get_applicable_for_doctype_list` (S18), `get_user_permissions`, `get_user_permission_list`, `check_applicable_doc_perm` (S15) | `crates/karat-desk/src/misc/user_permission.rs` |
+| `frappe/core/doctype/user/user.py` `change_password`, `update_password`, `_get_user_for_update_password`, `reset_user_data`, `verify_password`, `generate_keys`, `reset_password`, `get_password_reset_limit`, `set_first_password`, `clear_session`, `switch_theme`; `frappe/auth.py:LoginManager.check_password`; `frappe/core/doctype/session_default_settings/session_default_settings.py:set_session_default_values` | `crates/karat-desk/src/user_admin/account.rs` |
+| `frappe/www/update-password.py:get_context` + `update-password.html` | `crates/karat-desk/src/www/update_password.rs`, varian `Ported::UpdatePassword` di `www/template_page.rs` |
 
 ## Ukuran dibanding plan bagian 8
 
-Diisi selama tahap.
+Plan: kode 1.200-1.600, uji 700-900, skenario ±12 + 2 spec. Nyata (baris berkas, termasuk komentar): kode
+±1.390 (`user_permission.rs` doc 214, tambahan `misc/user_permission.rs` ±340, `account.rs` 772, `update_password.rs`
+51, registrasi ±10); uji ±395 (unit di modul ±121, `perm_two_appstate.rs` S18 274), di bawah rencana karena jalur
+HTTP diuji lewat 14 skenario (1.178 baris YAML, rencana ±12) dan 2 spec (767 baris).
 
 ## Lingkungan
 
-Diisi selama tahap.
+- Sesi lanjutan 18 Des 2026 14.25-15.10 WIB. Memori host ketat (swap ±8 dari 8 GB terpakai sepanjang sesi,
+  MemAvailable 9-11 GB); build dengan `CARGO_BUILD_JOBS=2`, satu build/uji besar sekaligus, OE dan Karat dimatikan
+  sesudah dipakai.
+- **Izin ditolak (auto mode):** run Playwright `scripts/e2e-oracle-local.sh` terhadap oracle hidup (kedua spec; hanya
+  tes 1 `desk-my-settings` yang akan berjalan, sisanya `requireRestoredRun`) ditolak pemeriksa otomatis. Tidak dicari
+  jalan lain; run oracle hidup diserahkan ke jendela G3 (bagian 3).
+- OE `s18` dinyalakan dengan DB baru dari snapshot (`DROP DATABASE karat_m5s18_oe` lalu `serve`), worker OE, penjaga
+  detak; dimatikan `down --drop` (slot `oe` dilepas, DB dan user DB dihapus). Slot `playwright` lewat `res-lock run`.
+- Karat hanya di 19318/19418 (+ worker) atas `karat_m5s18`/`var/sites-karat_m5s18`, biner salinan di
+  `target/wt-s18-target/run/` (disk `/home`).
+- Patch lokal permintaan 4 (`save.rs`) hanya pernah ada di worktree `target/wt-s18` untuk pembuktian, sudah
+  dikembalikan (`git -C target/wt-s18 checkout -- crates/karat-desk/src/form/save.rs`); tidak ada di tree utama.
+- **Pembersihan akhir (15.08 WIB):** tidak ada proses Karat/worker/Playwright/penjaga detak S18; tidak ada container
+  `karat-m5-s18-*`; slot `res-lock` bebas semua; `flush_karat_redis karat_m5s18` (24 kunci); DB `karat_m5s18`,
+  `karat_m5s18_pristine`, `karat_m5s18_oe` dan user DB `karat_m5s18`/`karat_m5s18_oe` (`@'%'`, `@'10.0.2.1'`)
+  di-DROP; `var/sites-karat_m5s18` dan `target/oe/s18` dihapus; worktree `target/wt-s18` (`git worktree remove`) dan
+  `target/wt-s18-target` (6,4 GB, termasuk salinan biner) dihapus. Oracle hidup tidak disentuh (tidak ada dokumen
+  `e2e-`/`research-m5-` S18, tidak ada sesi login). Scratch `m5-s18/` berisi log, laporan JSON, jejak Playwright
+  kegagalan, dan skrip kecil (tanpa biner, tanpa rahasia nyata); penghapusan jejak di scratch ditolak izin, dibiarkan.
+  `df -h /home` 66 GB bebas, `/` 11 GB bebas.
+- Agen S18 berikutnya: `KARAT_DB=karat_m5s18 KARAT_SITES_DIR=var/sites-karat_m5s18 scripts/karat-env.sh` dan
+  `ensure_pristine_db karat_m5s18_pristine` membuat ulang DB dalam ±1 menit.
