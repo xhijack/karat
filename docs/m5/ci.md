@@ -610,6 +610,26 @@ proyeksi masih > 45 menit.
   `nice -n 19 cargo build --profile ciopt -j 4 -p karat-cli` di latar belakang selama self-check (self-check tidak
   memakai Karat), lalu `KARAT_BIN=target/ciopt/karat` untuk oracle vs Karat dan e2e-karat; gagal build = gagal tahap.
   `scripts/prune-target.sh` (M4-D24) ikut memangkas `target/ciopt`.
+- **Terpasang dan diukur ulang (G2-fix-c, 18 Des 2026) [U]**. Dipasang seperti di atas dengan dua beda: `-j` bawaan
+  `CARGO_BUILD_JOBS` lalu 2 (`KARAT_CIOPT_JOBS`, catatan memori host), dan e2e-karat tetap `target/debug/karat`
+  (tahap latar yang mulai bersamaan dengan self-check, sebelum build ciopt selesai). Rincian dan stamp basi:
+  `docs/difftest.md` "Binary Karat profil `ciopt`". Build `-j 2` di server ini (8 CPU): dingin 636 dtk dinding /
+  1.243 dtk CPU, RSS rustc maks 1,5 GB, `target/ciopt` 1,4 GB; ulang sesudah `karat-core` berubah 473 dtk dinding /
+  931 dtk CPU; keduanya di bawah self-check ±1.045 dtk. Ukuran ulang OE vs Karat pribadi (OE `g2-fix-c`, O4 sisi
+  serentak, Karat pool 4, binary dari tree yang sama; run kedua = cache hangat):
+
+  | Subset | Request Karat | Jumlah durasi request Karat debug -> ciopt | Dinding debug -> ciopt |
+  | --- | --- | --- | --- |
+  | `read/perm`, `read/filter*`, `read/perm_manager` (94 skenario) | 1.023 | 19,9 -> 14,5 dtk (-27%) | 47,7 -> 47,5 dtk |
+  | `read/meta`, `read/rest_v2`, `read/reportview`, `read/fields`, `read/client` (62) | 1.421 | 14,6 -> 9,5 dtk (-35%) | 43,6 -> 41,4 dtk |
+  | `write/validate` (23) | 272 | 12,3 -> 7,0 dtk (-43%) | 47,7 -> 47,7/49,6 dtk |
+
+  Bacaan: opt-level 2 memotong waktu sisi Karat 27-43%, tetapi sejak O4 (sisi A/B serentak) dinding langkah = sisi
+  yang lebih lambat, dan pada subset ini sisi oracle (OE) yang lebih lambat, sehingga dinding hampir tidak berubah
+  (0-5%). Proyeksi 7.1 (-70..-110 dtk) dihitung dengan model berurutan sebelum O4; penghematan nyata di `full`
+  kemungkinan jauh lebih kecil, dan build ciopt merebut 2 CPU selama self-check. Angka resmi: G3 (run `full` dengan
+  `KARAT_CI_PROFILE=ciopt` bawaan dibanding `KARAT_CI_PROFILE=dev`); bila selisihnya tidak berarti, kembali ke `dev`
+  cukup dengan mengganti bawaan `ci.sh:ci_profile_init` (keputusan ORCH/G3).
 
 ### 7.4 O3: tunggu job oracle lebih murah
 
