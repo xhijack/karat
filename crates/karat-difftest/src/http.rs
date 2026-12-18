@@ -39,9 +39,23 @@ pub struct Target {
     pub host: String,
     /// `http://<host>:<port>` seperti header `Origin` yang dikirim browser.
     pub origin: String,
+    /// Alamat TCP `host:port` socket.io bila beda dari [`Target::addr`] (OE: `node socketio.js` di port `199NN`
+    /// sendiri tanpa nginx, `DIFFTEST_ORACLE_SOCKETIO`; G2-fix-c, handoff-wave2 bagian 9 butir 2). `None` = socket.io
+    /// di alamat HTTP yang sama (oracle hidup lewat nginx 8020, Karat). `Host` dan `Origin` tidak berubah: socket.io
+    /// upstream membandingkan hostname keduanya tanpa port (`realtime/middlewares/authenticate.js`).
+    pub socketio_addr: Option<String>,
 }
 
 impl Target {
+    /// Target yang dipakai klien socket.io sisi ini: `addr` diganti [`Target::socketio_addr`] bila ada.
+    pub fn socketio_target(&self) -> Target {
+        let mut t = self.clone();
+        if let Some(a) = &self.socketio_addr {
+            t.addr = a.clone();
+        }
+        t
+    }
+
     pub fn new(label: &str, url: &str, host: &str) -> Result<Self, HttpError> {
         let rest = url
             .strip_prefix("http://")
@@ -56,6 +70,7 @@ impl Target {
             addr: authority.to_owned(),
             host: host.to_owned(),
             origin: format!("http://{host}:{port}"),
+            socketio_addr: None,
         })
     }
 }

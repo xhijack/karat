@@ -190,6 +190,78 @@ pub struct Step {
     /// Pemeriksaan berkas di direktori site kedua sisi setelah langkah (H2, `crate::fsdiff`).
     #[serde(default)]
     pub fs_check: Vec<FsCheck>,
+    /// Selisih jumlah elemen kunci Redis cache per sisi sebelum dan sesudah langkah ([`RedisCheck`], G2-fix-c).
+    #[serde(default)]
+    pub redis_check: Vec<RedisCheck>,
+}
+
+/// Satu entri `redis_check` langkah (K-M5-30 G2-fix-c, permintaan handoff-s09 bagian 3): jumlah elemen kunci Redis
+/// cache `<db_name>|<key>` sisi itu (awalan `frappe/utils/redis_wrapper.py:RedisWrapper.make_key`, mis. antrean
+/// `insert_queue_for_Error Log` dari `frappe/deferred_insert.py:deferred_insert`) dibaca sebelum dan sesudah langkah
+/// dengan perintah baca saja (`LLEN` untuk list, `ZCARD` untuk zset), lalu SELISIHNYA dibandingkan (isi absolut tidak,
+/// karena antrean bisa sudah berisi dari skenario lain). `${var}` boleh di `key` (tanpa tangkapan langkah ini).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RedisCheck {
+    /// Kunci tanpa awalan DB, mis. `insert_queue_for_Error Log`.
+    pub key: String,
+    /// Jenis kunci (bawaan `list`).
+    #[serde(default)]
+    pub kind: RedisKind,
+    /// `same` (bawaan): selisih kedua sisi sama; bilangan bulat: selisih kedua sisi tepat sebesar itu.
+    #[serde(default)]
+    pub delta: RedisDelta,
+}
+
+/// Jenis kunci `redis_check` dan perintah bacanya.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RedisKind {
+    #[default]
+    List,
+    Zset,
+}
+
+impl RedisKind {
+    /// Perintah Redis baca saja untuk jumlah elemen.
+    pub fn command(self) -> &'static str {
+        match self {
+            RedisKind::List => "LLEN",
+            RedisKind::Zset => "ZCARD",
+        }
+    }
+}
+
+/// Batas mutlak `delta` angka `redis_check`.
+pub const MAX_REDIS_DELTA: i64 = 10_000;
+
+/// Harapan selisih `redis_check`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawRedisDelta")]
+pub enum RedisDelta {
+    /// Selisih sisi A = selisih sisi B.
+    #[default]
+    Same,
+    /// Selisih kedua sisi tepat `n`.
+    Exact(i64),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawRedisDelta {
+    Num(i64),
+    Text(String),
+}
+
+impl TryFrom<RawRedisDelta> for RedisDelta {
+    type Error = String;
+    fn try_from(v: RawRedisDelta) -> Result<Self, String> {
+        match v {
+            RawRedisDelta::Num(n) => Ok(RedisDelta::Exact(n)),
+            RawRedisDelta::Text(t) if t == "same" => Ok(RedisDelta::Same),
+            RawRedisDelta::Text(t) => Err(format!("delta `{t}`: `same` atau bilangan bulat")),
+        }
+    }
 }
 
 /// Langkah `realtime: { as, subscribe, expect_events, within_ms }` (H4, M4-D1, docs/m4/acceptance.md 7.1). Semua
@@ -637,6 +709,8 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
             }
         }
         validate_realtime(&at, st, &defined, &mut errs);
+        // `redis_check` dibaca sebelum request, jadi tidak boleh memakai tangkapan langkah ini.
+        validate_redis_check(&at, st, &defined, &mut errs);
         // `capture` diambil sebelum `db_check` dan `fs_check` (runner), jadi keduanya boleh memakai tangkapannya.
         defined.extend(st.capture.keys().cloned());
         validate_fs_check(&at, st, &defined, &mut errs);
@@ -1736,6 +1810,46 @@ fn validate_fs_check(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut 
     }
 }
 
+/// `redis_check` (G2-fix-c): kunci tidak kosong, paling panjang 200 byte, tanpa karakter kontrol, kutip tunggal, atau
+/// glob (`*?[]`, hanya satu kunci persis yang dibaca); kunci RQ `rq:*` ditolak karena tanpa awalan DB (antrean job
+/// dibandingkan lewat penunggu job, bukan langkah ini); pasangan `key`/`kind` unik; `delta` angka |n| <=
+/// [`MAX_REDIS_DELTA`].
+fn validate_redis_check(at: &str, st: &Step, defined: &HashSet<String>, errs: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+    for rc in &st.redis_check {
+        let k = rc.key.as_str();
+        if k.trim().is_empty() || k.len() > 200 {
+            errs.push(format!(
+                "{at}: redis_check: key kosong atau lebih dari 200 byte"
+            ));
+            continue;
+        }
+        if k.chars()
+            .any(|c| c.is_control() || matches!(c, '\'' | '*' | '?' | '[' | ']'))
+        {
+            errs.push(format!(
+                "{at}: redis_check `{k}`: tanpa karakter kontrol, kutip tunggal, atau glob (*?[])"
+            ));
+        }
+        if k.starts_with("rq:") {
+            errs.push(format!(
+                "{at}: redis_check `{k}`: kunci RQ tanpa awalan DB tidak didukung (pakai penunggu job/settle)"
+            ));
+        }
+        check_vars(&format!("{at}: redis_check key"), k, defined, errs);
+        if !seen.insert((k.to_owned(), rc.kind)) {
+            errs.push(format!("{at}: redis_check `{k}` ({:?}) ganda", rc.kind));
+        }
+        if let RedisDelta::Exact(n) = rc.delta
+            && n.abs() > MAX_REDIS_DELTA
+        {
+            errs.push(format!(
+                "{at}: redis_check `{k}`: delta {n} di luar -{MAX_REDIS_DELTA}..={MAX_REDIS_DELTA}"
+            ));
+        }
+    }
+}
+
 fn check_vars(at: &str, s: &str, defined: &HashSet<String>, errs: &mut Vec<String>) {
     for n in template::vars_in(s) {
         if !defined.contains(&n) {
@@ -2092,6 +2206,46 @@ steps:
     }
 
     /// M5-D18 h: `tolerance` hanya untuk path di bawah `expect_same`, tanpa `[*]`/`$len`, bukan raw/status, 1..=60.
+    /// G2-fix-c: `redis_check` di `--check` (kunci, glob, RQ, ganda, delta, variabel tangkapan langkah yang sama).
+    #[test]
+    fn redis_check_divalidasi() {
+        let yaml = |rc: &str| {
+            format!(
+                "name: write/jobs/x\nmilestone: M5\nvars: {{ q: k }}\nsteps:\n  - name: a\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n    capture: {{ c: body.x }}\n    redis_check: {rc}\n"
+            )
+        };
+        let ok = "[{ key: \"insert_queue_for_Error Log\" }, { key: \"${q}\", kind: zset, delta: 2 }, { key: \"${q}\" }]";
+        assert_eq!(errors_of("write/jobs/x", &yaml(ok), DEVS), "");
+        let l = loaded("write/jobs/x", &yaml(ok));
+        let rc = &l.scenario.steps[0].redis_check;
+        assert_eq!(rc[0].kind, RedisKind::List);
+        assert_eq!(rc[0].delta, RedisDelta::Same);
+        assert_eq!(rc[1].kind.command(), "ZCARD");
+        assert_eq!(rc[1].delta, RedisDelta::Exact(2));
+        for (bad, want) in [
+            ("[{ key: \"\" }]", "key kosong"),
+            ("[{ key: \"a*\" }]", "glob"),
+            ("[{ key: \"a'b\" }]", "kutip tunggal"),
+            ("[{ key: \"rq:queue:default\" }]", "kunci RQ"),
+            ("[{ key: k }, { key: k, kind: list }]", "ganda"),
+            ("[{ key: k, delta: 20000 }]", "di luar"),
+            ("[{ key: \"${c}\" }]", "belum didefinisikan"),
+        ] {
+            let e = errors_of("write/jobs/x", &yaml(bad), DEVS);
+            assert!(e.contains(want), "{bad}: {e}");
+        }
+        for bad in [
+            "[{ key: k, delta: banyak }]",
+            "[{ key: k, kind: hash }]",
+            "[{ key: k, x: 1 }]",
+        ] {
+            assert!(
+                serde_yaml_ng::from_str::<Scenario>(&yaml(bad)).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
     #[test]
     fn tolerance_angka_divalidasi() {
         let bad = r#"

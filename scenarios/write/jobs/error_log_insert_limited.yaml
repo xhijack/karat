@@ -5,8 +5,10 @@
 # `utils/error.py:log_error` tetap `insert(ignore_permissions=True)` untuk user mana pun (diuji
 # `write/bulk/submit_error_log`). Respons 5xx tidak menulis `tabError Log` (`app.py:handle_exception` ->
 # `log_error_snapshot` -> `log_error(defer_insert=True)` -> `Document.deferred_insert` ke antrean Redis
-# `insert_queue_for_Error Log`; runner belum punya langkah baca Redis, isi antrean dibandingkan di handoff-s09 bagian
-# 3), diperiksa lewat db_check langkah terakhir. Tidak ada dokumen yang tersimpan.
+# `insert_queue_for_Error Log`), diperiksa lewat db_check langkah terakhir; antreannya bertambah tepat satu record di
+# kedua sisi (`redis_check`, kunci `<db_name>|insert_queue_for_Error Log`, `deferred_insert.py:deferred_insert`;
+# permintaan handoff-s09 bagian 3, G2-fix-c). Scheduler oracle mati (`save_to_db` tidak jalan), jadi selisihnya stabil.
+# Tidak ada dokumen yang tersimpan.
 name: write/jobs/error_log_insert_limited
 as: user_limited@example.com
 milestone: M5
@@ -44,3 +46,5 @@ steps:
     expect_same: [status, body.exc_type, body.exception]
     db_check:
       - { table: tabError Log, where: "method like '${t}-%' or method like 'Expecting value%'", columns: [method] }
+    redis_check:
+      - { key: "insert_queue_for_Error Log", delta: 1 }

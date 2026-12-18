@@ -30,8 +30,8 @@ use karat_difftest::parallel::{self, Variant};
 use karat_difftest::property::{self, LiveJudge, Spec};
 use karat_difftest::report::{DirDurations, ReadTally, is_gating};
 use karat_difftest::runner::{
-    CacheFlush, Config, DbDiffPolicy, FilesReset, JobsProbe, Options, ResetDb, ResetSetup,
-    ResetSide, Runner, ScenarioReport, SidesMode,
+    CacheFlush, Config, DbDiffPolicy, FilesReset, JobsProbe, Options, RedisSource, ResetDb,
+    ResetSetup, ResetSide, Runner, ScenarioReport, SidesMode,
 };
 use karat_difftest::scenario::{
     GENERATED_MARK, Isolation, Loaded, PROPERTY_DIR, RISK_FROM_MILESTONE, Scenario, ValidateCtx,
@@ -625,16 +625,29 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     // M4-D21 a: run yang memanggil oracle hidup memegang kunci bersama sampai selesai; OE tidak (M5-D21).
     let _oracle_lock = if live { Some(oracle_lock()?) } else { None };
     let oracle_db = sides.oracle_db()?;
-    let (oracle, a_db) = if karat_self {
+    let (mut oracle, a_db) = if karat_self {
         (sides.karat("karat")?, sides.karat_db()?)
     } else {
         (sides.oracle("oracle")?, oracle_db.clone())
     };
-    let (karat, karat_db) = match (cli.self_check, karat_self) {
+    let (mut karat, karat_db) = match (cli.self_check, karat_self) {
         (true, true) => (sides.karat("karat#2")?, a_db.clone()),
         (true, false) => (sides.oracle("oracle#2")?, oracle_db.clone()),
         _ => (sides.karat("karat")?, sides.karat_db()?),
     };
+    // G2-fix-c: socket.io OE di port sendiri (`DIFFTEST_ORACLE_SOCKETIO`) untuk setiap sisi yang OE.
+    if let OracleKind::Oe(OeTarget {
+        socketio: Some(addr),
+        ..
+    }) = &kind
+        && !karat_self
+    {
+        oracle.socketio_addr = Some(addr.clone());
+        if cli.self_check {
+            karat.socketio_addr = Some(addr.clone());
+        }
+        println!("socket.io OE: {addr} (DIFFTEST_ORACLE_SOCKETIO)");
+    }
     let run_id = format!(
         "{}",
         std::time::SystemTime::now()
@@ -761,6 +774,36 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
                 .flatten();
         }
     }
+    // G2-fix-c: sumber Redis `redis_check` per sisi (kunci `<db>|<key>`, hanya baca).
+    let karat_redis = |db: &Option<MySqlConnectOptions>| -> Option<RedisSource> {
+        let addr = sides
+            .karat_site_value("redis_cache")
+            .and_then(|u| dbdiff::karat_redis_addr(&u).ok())?;
+        Some(RedisSource::Tcp {
+            addr,
+            db: db.as_ref().and_then(db::database_name)?,
+        })
+    };
+    let oracle_redis = || -> Option<RedisSource> {
+        let db = cfg.a_db.as_ref().and_then(db::database_name)?;
+        match &kind {
+            OracleKind::Oe(oe) => Some(RedisSource::Tcp {
+                addr: oe.redis.clone(),
+                db,
+            }),
+            OracleKind::Live => Some(RedisSource::OracleCompose {
+                project: env("DIFFTEST_ORACLE_COMPOSE").unwrap_or_else(|| {
+                    karat_difftest::oracle_jobs::DEFAULT_ORACLE_COMPOSE.to_owned()
+                }),
+                db,
+            }),
+        }
+    };
+    opts.redis = match (cli.self_check, karat_self) {
+        (true, true) => [karat_redis(&cfg.a_db), karat_redis(&cfg.b_db)],
+        (true, false) => [oracle_redis(), oracle_redis()],
+        _ => [oracle_redis(), karat_redis(&cfg.b_db)],
+    };
     // W5: antrean job sisi Karat (`jobs_karat::select`, badan S10) ditunggu serentak dengan antrean oracle.
     if !cli.self_check || karat_self {
         opts.karat_jobs =
@@ -1032,8 +1075,12 @@ fn require_karat_log(gate: Option<u32>, karat_log: bool, property_only: bool) ->
 /// selalu 0); `report` = jalan kembali yang hanya melaporkan.
 fn myisam_line(times: &RunTimes) -> String {
     let how = match times.myisam_mode {
-        "gate" => "mode gate: selisih ikut dbdiff skenario (bergerbang), jadi tidak ada yang hanya dilaporkan",
-        "report" => "mode report: hanya dilaporkan, tidak bergerbang (jalan kembali DIFFTEST_MYISAM=report)",
+        "gate" => {
+            "mode gate: selisih ikut dbdiff skenario (bergerbang), jadi tidak ada yang hanya dilaporkan"
+        }
+        "report" => {
+            "mode report: hanya dilaporkan, tidak bergerbang (jalan kembali DIFFTEST_MYISAM=report)"
+        }
         _ => "mode tidak terbaca",
     };
     format!(
@@ -1449,6 +1496,39 @@ struct OeTarget {
     redis: String,
     /// Direktori site OE di host (`site_config.json`, `public/files`, `private/files`).
     files: PathBuf,
+    /// socket.io OE `127.0.0.1:199NN` (`DIFFTEST_ORACLE_SOCKETIO`, `oracle-sandbox.sh socketio`); `None` = langkah
+    /// realtime sisi OE tidak bisa tersambung (handshake ke gunicorn OE).
+    socketio: Option<String>,
+}
+
+/// Rentang port socket.io OE (M5-D6: tahap `199NN`, gerbang `1999N`, reviewer `1997L`).
+const OE_SOCKETIO_PORTS: std::ops::RangeInclusive<u16> = 19900..=19999;
+
+/// Alamat socket.io OE dari `DIFFTEST_ORACLE_SOCKETIO` (G2-fix-c, handoff-wave2 bagian 9 butir 2): `http://` opsional,
+/// host `127.0.0.1`/`localhost`, port di [`OE_SOCKETIO_PORTS`], tanpa path. socket.io oracle hidup (nginx 8020) dan
+/// port lain ditolak.
+fn oe_socketio_addr(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    let v = v.strip_prefix("http://").unwrap_or(v).trim_end_matches('/');
+    let (host, port) = v.rsplit_once(':').ok_or_else(|| {
+        format!("DIFFTEST_ORACLE_SOCKETIO `{value}`: format http://127.0.0.1:199NN")
+    })?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("DIFFTEST_ORACLE_SOCKETIO `{value}`: port bukan angka"))?;
+    if !matches!(host, "127.0.0.1" | "localhost") {
+        return Err(format!(
+            "DIFFTEST_ORACLE_SOCKETIO `{value}`: hanya 127.0.0.1 (socket.io OE milik tahap, M5-D18)"
+        ));
+    }
+    if !OE_SOCKETIO_PORTS.contains(&port) {
+        return Err(format!(
+            "DIFFTEST_ORACLE_SOCKETIO `{value}`: port di luar {}-{} (socket.io OE M5-D6; oracle hidup ditolak)",
+            OE_SOCKETIO_PORTS.start(),
+            OE_SOCKETIO_PORTS.end()
+        ));
+    }
+    Ok(format!("127.0.0.1:{port}"))
 }
 
 /// Rentang port OE yang diterima untuk URL oracle `DIFFTEST_ORACLE_KIND=oe`: 19700-19999, sama dengan pagar TS
@@ -1493,7 +1573,11 @@ fn oracle_kind(
     let kind = env("DIFFTEST_ORACLE_KIND").unwrap_or_else(|| "live".to_owned());
     match kind.as_str() {
         "live" => {
-            for k in ["DIFFTEST_ORACLE_REDIS", "DIFFTEST_ORACLE_FILES"] {
+            for k in [
+                "DIFFTEST_ORACLE_REDIS",
+                "DIFFTEST_ORACLE_FILES",
+                "DIFFTEST_ORACLE_SOCKETIO",
+            ] {
                 if env(k).is_some() {
                     return Err(format!(
                         "{k} hanya untuk DIFFTEST_ORACLE_KIND=oe (M5-D18 h)"
@@ -1549,7 +1633,15 @@ fn oracle_kind(
                     ));
                 }
             }
-            Ok(OracleKind::Oe(OeTarget { db, redis, files }))
+            let socketio = env("DIFFTEST_ORACLE_SOCKETIO")
+                .map(|v| oe_socketio_addr(&v))
+                .transpose()?;
+            Ok(OracleKind::Oe(OeTarget {
+                db,
+                redis,
+                files,
+                socketio,
+            }))
         }
         other => Err(format!(
             "DIFFTEST_ORACLE_KIND=`{other}` tidak dikenal (live, oe)"
@@ -1917,7 +2009,45 @@ mod tests {
                 db: "karat_m5s03_oe".into(),
                 redis: "127.0.0.1:19803".into(),
                 files: dir.clone(),
+                socketio: None,
             })
+        );
+        // G2-fix-c: DIFFTEST_ORACLE_SOCKETIO hanya socket.io OE 127.0.0.1:199NN; oracle hidup dan port lain ditolak.
+        for (val, want) in [
+            ("http://127.0.0.1:19903", "127.0.0.1:19903"),
+            ("127.0.0.1:19999", "127.0.0.1:19999"),
+            ("http://localhost:19900/", "127.0.0.1:19900"),
+        ] {
+            let mut v = base();
+            v.push(("DIFFTEST_ORACLE_SOCKETIO", val.into()));
+            match oracle_kind(&env_of(v), &good).unwrap() {
+                OracleKind::Oe(oe) => assert_eq!(oe.socketio.as_deref(), Some(want), "{val}"),
+                OracleKind::Live => panic!("{val}: bukan OE"),
+            }
+        }
+        for bad in [
+            "http://127.0.0.1:8020",
+            "http://127.0.0.1:9000",
+            "http://127.0.0.1:19899",
+            "http://127.0.0.1:20000",
+            "http://10.0.0.5:19903",
+            "http://127.0.0.1",
+        ] {
+            let mut v = base();
+            v.push(("DIFFTEST_ORACLE_SOCKETIO", bad.into()));
+            assert!(oracle_kind(&env_of(v), &good).is_err(), "{bad}");
+        }
+        let e = oracle_kind(
+            &env_of(vec![(
+                "DIFFTEST_ORACLE_SOCKETIO",
+                "http://127.0.0.1:19903".into(),
+            )]),
+            &good,
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("DIFFTEST_ORACLE_SOCKETIO hanya untuk DIFFTEST_ORACLE_KIND=oe"),
+            "{e}"
         );
         // Bawaan: oracle hidup; variabel OE tanpa kind ditolak.
         assert_eq!(
@@ -2054,8 +2184,14 @@ mod tests {
             ..Default::default()
         };
         let line = myisam_line(&gate);
-        assert!(line.starts_with("difftest:myisam gate (W4, S2): 0 skenario, 0 baris"), "{line}");
-        assert!(line.contains("bergerbang") && !line.contains("tidak bergerbang"), "{line}");
+        assert!(
+            line.starts_with("difftest:myisam gate (W4, S2): 0 skenario, 0 baris"),
+            "{line}"
+        );
+        assert!(
+            line.contains("bergerbang") && !line.contains("tidak bergerbang"),
+            "{line}"
+        );
         let report = RunTimes {
             myisam_mode: "report",
             myisam_report_scenarios: 2,
@@ -2063,7 +2199,10 @@ mod tests {
             ..Default::default()
         };
         let line = myisam_line(&report);
-        assert!(line.starts_with("difftest:myisam report (W4, S2): 2 skenario, 5 baris"), "{line}");
+        assert!(
+            line.starts_with("difftest:myisam report (W4, S2): 2 skenario, 5 baris"),
+            "{line}"
+        );
         assert!(line.contains("tidak bergerbang"), "{line}");
         let sum = karat_difftest::report::Summary::default();
         let tsv = summary_tsv(

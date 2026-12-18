@@ -3,10 +3,16 @@
 # key_map `Assigned`/`Assignment Completed` -> `assignment_logs`): `docinfo_update` `add` lalu `update` ke room
 # `doc:<dt>/<dn>` sesudah commit; notify_assignment -> enqueue_create_notification -> job make_notification_logs ->
 # NotificationLog.after_insert `publish_realtime("notification", after_commit=True, user=for_user)` ke room user
-# assignee (tanpa nama dokumen di argumen, jadi langkah itu tanpa `match`; diterima socket user_limited sesudah worker
-# menjalankan job). user_limited (KT User, read KT Simple) `doc_subscribe` ke dokumen e2e-; assignment Administrator
-# ke dirinya sendiri: `docinfo_update` tanpa `notification`. `list_update` ToDo/Comment tidak dibandingkan (nama hash,
-# M4-D14). Dokumen dihapus di akhir.
+# assignee (payload `{}` tanpa nama dokumen). user_limited (KT User, read KT Simple) `doc_subscribe` ke dokumen e2e-.
+# G2C-2 (review G2, K-M5-30 G2-fix-c): `match` berlaku untuk SEMUA event (`crates/karat-difftest/src/sio.rs:
+# EventFilter::keeps`), jadi langkah yang menunggu `notification` tidak memakai `match` (socket hanya berlangganan room
+# dokumen ini dan room user-nya sendiri). Langkah 1 menunggu `docinfo_update` DAN notifikasi ASSIGN sehingga notifikasi
+# itu tidak terlambat masuk jendela langkah 2; langkah 2 (CLOSE) diperkuat db_check `tabNotification Log` ber-settle
+# (subjek ASSIGN "... assigned a new task ..." dan CLOSE "Your assignment on ... has been removed by ..."). Langkah 3:
+# self-assign OLEH user_limited (token) diamati socket user_limited, sehingga notifikasi self-assign (T-15:
+# `notify_assignment` keluar bila `assigned_by == allocated_to`), kalaupun terbit, menuju room yang diamati `forbid`
+# (dulu Administrator self-assign, yang notifikasinya menuju room Administrator dan T-12 tidak pernah dibuat).
+# `list_update` ToDo/Comment tidak dibandingkan (nama hash, M4-D14). Dokumen dihapus di akhir.
 name: desk/realtime/timeline_assign_events
 as: Administrator
 milestone: M5
@@ -21,7 +27,7 @@ steps:
     expect_same: [status]
     capture: { d: body.data.name }
 
-  - name: assign user_limited terlihat di form (docinfo_update assignment_logs)
+  - name: assign user_limited terlihat di form dan notifikasi ASSIGN dikonsumsi (docinfo_update, notification)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
@@ -30,13 +36,14 @@ steps:
       as: user_limited@example.com
       subscribe:
         - [doc_subscribe, KT Simple, "${d}"]
-      expect_events: [docinfo_update]
-      match: ["${d}"]
-      within_ms: 3000
-      require: [docinfo_update]
+      expect_events: [docinfo_update, notification]
+      within_ms: 5000
+      require: [docinfo_update, notification]
     expect_same: [status, realtime]
+    db_check:
+      - { table: tabNotification Log, where: "for_user = 'user_limited@example.com' and document_name = '${d}'", columns: [type, document_type, subject, from_user, read], settle: 5000 }
 
-  - name: remove user_limited mengirim notification ke assignee
+  - name: remove user_limited mengirim notification CLOSE ke assignee
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.remove
@@ -49,12 +56,15 @@ steps:
       within_ms: 5000
       require: [notification]
     expect_same: [status, realtime]
+    db_check:
+      - { table: tabNotification Log, where: "for_user = 'user_limited@example.com' and document_name = '${d}'", columns: [type, document_type, subject, from_user, read], settle: 5000 }
 
-  - name: self-assign Administrator (docinfo_update tanpa notification)
+  - name: self-assign user_limited diamati socket user_limited (docinfo_update tanpa notification, T-15)
     request:
       method: POST
       path: /api/method/frappe.desk.form.assign_to.add
-      form: { assign_to: '["Administrator"]', description: "<p>e2e sendiri</p>", doctype: KT Simple, name: "${d}" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+      form: { assign_to: '["user_limited@example.com"]', description: "<p>e2e sendiri</p>", doctype: KT Simple, name: "${d}" }
     realtime:
       as: user_limited@example.com
       subscribe:
@@ -64,6 +74,8 @@ steps:
       require: [docinfo_update]
       forbid: [notification]
     expect_same: [status, realtime]
+    db_check:
+      - { table: tabNotification Log, where: "for_user = 'user_limited@example.com' and document_name = '${d}'", columns: [type, subject, from_user], settle: 2000 }
 
   - name: hapus dokumen
     request:

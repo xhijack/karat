@@ -367,6 +367,47 @@ pub async fn flush_oe_cache(addr: &str) -> Result<i64, String> {
     c.int(&["EVAL", OE_FLUSH_LUA, "0"]).await
 }
 
+/// Satu perintah baca berbalasan integer (`LLEN`, `ZCARD`) ke Redis `addr` lewat TCP (`redis_check` G2-fix-c). `addr`
+/// sudah divalidasi pemanggil (`oe_redis_addr` untuk OE, `dbdiff::karat_redis_addr` untuk Karat).
+pub async fn redis_int_tcp(addr: &str, args: &[&str]) -> Result<i64, String> {
+    let mut c = resp::Conn::connect(addr).await?;
+    c.int(args).await
+}
+
+/// Perintah baca yang diizinkan [`redis_int_compose`].
+const READ_INT_COMMANDS: &[&str] = &["LLEN", "ZCARD"];
+
+/// Satu perintah baca berbalasan integer ke `redis-cache` oracle hidup (`docker compose exec ... redis-cli`). Hanya
+/// [`READ_INT_COMMANDS`]; argumen berisi kutip tunggal ditolak (argumen dikutip tunggal di `sh -c`). Pemanggil wajib
+/// memastikan berada di dalam jendela oracle (M5-D18 h).
+pub async fn redis_int_compose(project: &str, args: &[&str]) -> Result<i64, String> {
+    match args.first() {
+        Some(c) if READ_INT_COMMANDS.contains(c) => {}
+        other => {
+            return Err(format!(
+                "redis-cache oracle: perintah {other:?} bukan perintah baca yang diizinkan"
+            ));
+        }
+    }
+    if let Some(a) = args.iter().find(|a| a.contains('\'')) {
+        return Err(format!(
+            "redis-cache oracle: argumen berisi kutip tunggal: {a}"
+        ));
+    }
+    let quoted: Vec<String> = args.iter().map(|a| format!("'{a}'")).collect();
+    let out = docker_exec(
+        project,
+        "redis-cache",
+        &format!("redis-cli {}", quoted.join(" ")),
+    )
+    .await?;
+    let t = out.trim();
+    t.strip_prefix("(integer) ")
+        .unwrap_or(t)
+        .parse()
+        .map_err(|_| format!("redis-cache oracle: balasan `{t}`"))
+}
+
 /// Klien RESP2 minimal (pola `dbdiff.rs` modul `resp`, tanpa dependency Redis baru; hanya fitur tokio `net`).
 mod resp {
     use std::io::ErrorKind::WouldBlock;

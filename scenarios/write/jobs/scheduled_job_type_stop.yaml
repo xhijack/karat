@@ -13,6 +13,15 @@
 #   `active`; `pause_scheduler` tidak di-set, jadi `site_config.json` tidak ditulis.
 # Reset: menulis Scheduled Job Type, Scheduled Job Log, Version, Deleted Document, dan System Settings (method
 # `activate_scheduler` reset-only, `crates/karat-difftest/src/scenario.rs:RESET_ONLY_METHODS`).
+# DEV-56 (K-M5-30 G2-fix-c, handoff-wave2 bagian 9 butir 5): PUT `cron_format` `0 0 31 2 *` di oracle menyimpan dokumen,
+# lalu serialisasi respons (`frappe/utils/response.py:build_response` -> orjson `default=json_handler` ->
+# `Document.__json__` -> `as_dict` -> properti `next_execution`) melempar `CroniterBadDateError` yang orjson ubah menjadi
+# `TypeError`; `frappe/app.py:application` -> `handle_exception` gagal lagi membangun respons sehingga gunicorn menjawab
+# 500 HTML tanpa `exc_type` dan transaksi request tertinggal terbuka (kunci baris dokumen tertahan sampai koneksi
+# worker gunicorn itu dilepas). Karat: 500 JSON `CroniterBadDateError` dan rollback. Langkah itu ber-`deviation:
+# DEV-56`; tidak ada langkah sesudahnya yang menulis `rcp9602nlc` (cron sah baru dipindah ke sebelumnya), jadi oracle tidak
+# lagi menunggu `innodb_lock_wait_timeout` 50 detik (dulu ±105 dtk per self-check dan ±53 dtk oracle vs Karat), dan
+# "tanpa tulis" diperiksa db_check ketat di langkah ping sesudahnya (baca konsisten, tanpa menunggu kunci).
 name: write/jobs/scheduled_job_type_stop
 as: Administrator
 milestone: M5
@@ -68,15 +77,6 @@ steps:
       json: { cron_format: "0 0 * * xyz" }
     expect_same: [status, body.exc_type, body.exception, body._server_messages]
 
-  - name: Cron tanpa tanggal berikut (CroniterBadDateError, tanpa tulis)
-    request:
-      method: PUT
-      path: /api/resource/Scheduled Job Type/rcp9602nlc
-      json: { cron_format: "0 0 31 2 *" }
-    expect_same: [status, body.exc_type]
-    db_check:
-      - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, modified] }
-
   - name: Cron sah baru (next_execution dari cron baru)
     request:
       method: PUT
@@ -85,6 +85,23 @@ steps:
     expect_same: [status, body]
     db_check:
       - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, create_log] }
+
+  - name: Cron tanpa tanggal berikut (CroniterBadDateError saat serialisasi respons, DEV-56)
+    request:
+      method: PUT
+      path: /api/resource/Scheduled Job Type/rcp9602nlc
+      json: { cron_format: "0 0 31 2 *" }
+    expect_same: [status, body.exc_type]
+    deviation: DEV-56
+
+  - name: sesudah cron tanpa tanggal berikut tidak ada tulisan yang ter-commit (baca konsisten)
+    request:
+      method: GET
+      path: /api/method/ping
+    expect_same: [status, body]
+    db_check:
+      - { table: tabScheduled Job Type, where: "name = 'rcp9602nlc'", columns: [name, cron_format, modified] }
+      - { table: tabVersion, where: "ref_doctype = 'Scheduled Job Type' and docname = 'rcp9602nlc'", columns: [ref_doctype, docname, data] }
 
   - name: ubah frekuensi All ke Weekly (create_log dipaksa 1)
     request:

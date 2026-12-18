@@ -210,6 +210,58 @@ pub struct RealtimeOutput {
 /// Hasil `sio::run_step`; `Err` = langkah gagal di sisi itu (pesan masuk laporan).
 pub type StepResult = Result<RealtimeOutput, String>;
 
+/// Selisih sesudah - sebelum per entri `redis_check` (galat salah satu pembacaan menjadi galat entri itu).
+fn redis_deltas(
+    before: Vec<Result<i64, String>>,
+    after: Vec<Result<i64, String>>,
+) -> Vec<Result<i64, String>> {
+    before
+        .into_iter()
+        .zip(after)
+        .map(|(b, a)| match (b, a) {
+            (Ok(b), Ok(a)) => Ok(a - b),
+            (Err(e), _) => Err(format!("sebelum langkah: {e}")),
+            (_, Err(e)) => Err(format!("sesudah langkah: {e}")),
+        })
+        .collect()
+}
+
+/// Baris laporan satu entri `redis_check` (kosong = sama): `delta: same` membandingkan selisih kedua sisi, angka
+/// mewajibkan selisih kedua sisi tepat sebesar itu. Galat baca sisi mana pun = beda.
+pub fn compare_redis(
+    check: &crate::scenario::RedisCheck,
+    got: [Result<i64, String>; 2],
+    labels: Labels<'_>,
+) -> Vec<String> {
+    use crate::scenario::RedisDelta;
+    let what = format!("redis_check `{}` ({})", check.key, check.kind.command());
+    let [a, b] = got;
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            let ok = match check.delta {
+                RedisDelta::Same => a == b,
+                RedisDelta::Exact(n) => a == n && b == n,
+            };
+            if ok {
+                Vec::new()
+            } else {
+                let want = match check.delta {
+                    RedisDelta::Same => String::new(),
+                    RedisDelta::Exact(n) => format!(", harap {n}"),
+                };
+                vec![format!(
+                    "{what}: selisih {}={a} {}={b}{want}",
+                    labels.a, labels.b
+                )]
+            }
+        }
+        (a, b) => [(a, labels.a), (b, labels.b)]
+            .into_iter()
+            .filter_map(|(r, l)| r.err().map(|e| format!("{what} di {l}: {e}")))
+            .collect(),
+    }
+}
+
 /// Titik panggil klien socket.io polling (H4, M4-D1): `crate::sio::run_step` (S4, 8a7a550).
 pub async fn run_realtime(step: &RealtimeStep, ctx: &SideCtx) -> StepResult {
     crate::sio::run_step(step, ctx).await
@@ -258,6 +310,27 @@ pub enum CacheFlush {
         db: String,
     },
     Fake(FakeReset),
+}
+
+/// Pembaca `redis_check` tiruan untuk uji runner: (sisi, perintah, kunci lengkap) → jumlah elemen.
+pub type FakeRedis = Arc<dyn Fn(usize, &str, &str) -> Result<i64, String> + Send + Sync>;
+
+/// Sumber Redis `redis_check` satu sisi (G2-fix-c, permintaan handoff-s09 bagian 3). Kunci yang dibaca selalu
+/// `<db>|<key>` (awalan `RedisWrapper.make_key` upstream; Karat memakai awalan DB yang sama) dan hanya dengan perintah
+/// baca (`LLEN`/`ZCARD`).
+#[derive(Clone)]
+pub enum RedisSource {
+    /// Redis lewat TCP: OE (`DIFFTEST_ORACLE_REDIS`, cache dan antrean satu Redis) atau Karat (`redis_cache` site).
+    Tcp {
+        addr: String,
+        db: String,
+    },
+    /// `redis-cache` oracle hidup lewat `docker compose exec` (proyek compose), hanya di dalam jendela oracle.
+    OracleCompose {
+        project: String,
+        db: String,
+    },
+    Fake(FakeRedis),
 }
 
 /// Sumber dump `db_check`.
@@ -494,6 +567,9 @@ pub struct Options {
     /// O4 (S3b): `false` (bawaan) = sisi A dan B serentak di oracle vs Karat; `true` = berurutan seperti sebelum O4
     /// (`DIFFTEST_SERIAL_SIDES=1`, `--serial-sides`; jalan kembali). Self-check selalu berurutan.
     pub serial_sides: bool,
+    /// Sumber Redis `redis_check` per sisi (G2-fix-c, dipasang `main.rs`); `None` = langkah ber-`redis_check` gagal
+    /// dengan pesan.
+    pub redis: [Option<RedisSource>; 2],
 }
 
 /// Nilai env flag bergaya `clap` (`FalseyValueParser`, sama dengan `--serial-sides` di `main.rs`): kosong, `0`,
@@ -599,6 +675,7 @@ impl Options {
             inside_window: crate::fsrestore::inside_oracle_window,
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
             serial_sides: env_flag(std::env::var("DIFFTEST_SERIAL_SIDES").ok().as_deref()),
+            redis: [None, None],
         }
     }
 }
@@ -914,7 +991,12 @@ struct Replay {
     waits: [HashMap<(usize, usize), String>; 2],
     /// `(langkah, fs_check)` → keadaan berkas.
     fs: [FsStates; 2],
+    /// `(langkah, redis_check)` → selisih jumlah elemen.
+    redis: [RedisDeltas; 2],
 }
+
+/// Selisih `redis_check` terekam per `(langkah, redis_check)`.
+type RedisDeltas = HashMap<(usize, usize), Result<i64, String>>;
 
 /// Keadaan berkas `fs_check` terekam per `(langkah, fs_check)`: `sha256` atau `None` (tidak ada).
 type FsStates = HashMap<(usize, usize), Result<Option<String>, String>>;
@@ -928,6 +1010,7 @@ struct SideRecord {
     dumps: Dumps,
     waits: HashMap<(usize, usize), String>,
     fs: FsStates,
+    redis: RedisDeltas,
     delta: Option<Result<Delta, String>>,
     /// Selisih skema fase ini terhadap pristine (skenario `ddl: true`).
     schema: Option<Result<SchemaReport, String>>,
@@ -1706,6 +1789,7 @@ impl Runner {
             dumps: dumps_a,
             waits: waits_a,
             fs: fs_a,
+            redis: redis_a,
             delta: delta_a,
             schema: schema_a,
             ..
@@ -1715,6 +1799,7 @@ impl Runner {
             dumps: dumps_b,
             waits: waits_b,
             fs: fs_b,
+            redis: redis_b,
             delta: delta_b,
             schema: schema_b,
             ..
@@ -1724,6 +1809,7 @@ impl Runner {
             dumps: [dumps_a, dumps_b],
             waits: [waits_a, waits_b],
             fs: [fs_a, fs_b],
+            redis: [redis_a, redis_b],
         });
         for (i, step) in l.scenario.steps.iter().enumerate() {
             let r = self.run_step(l, i, step, &mut sides).await;
@@ -1791,12 +1877,19 @@ impl Runner {
                     continue;
                 }
             };
+            let before = self.redis_counts(i, step, side).await;
             self.touch();
             let res = exchange(sc, step, side, req, self.cfg.timeout).await;
             let Ok(x) = &res else {
                 rec.resps.push(res);
                 continue;
             };
+            if !step.redis_check.is_empty() {
+                let after = self.redis_counts(i, step, side).await;
+                for (ci, d) in redis_deltas(before, after).into_iter().enumerate() {
+                    rec.redis.insert((idx, ci), d);
+                }
+            }
             let resp = &x.resp;
             let jar_view = side.absorb_step_cookies(resp, explicit_cookie(sc, step));
             if let Ok(doc) = build_doc(resp.status, &resp.headers, &resp.body, jar_view) {
@@ -1945,6 +2038,8 @@ impl Runner {
         let mut resps = Vec::with_capacity(2);
         // Event socket per sisi (langkah `realtime`), menjadi akar `realtime` dokumen respons.
         let mut events: [Option<Vec<Value>>; 2] = [None, None];
+        // `redis_check` (G2-fix-c): selisih per sisi yang diukur run ini (bukan rekaman self-check).
+        let mut redis_live: [Vec<Result<i64, String>>; 2] = [Vec::new(), Vec::new()];
         let concurrent = self.concurrent_sides();
         if concurrent {
             // O4: request kedua sisi dibangun dulu (galat bangun dilaporkan per sisi, tanpa mengirim apa pun), lalu
@@ -1967,10 +2062,21 @@ impl Runner {
                 return rep;
             };
             let timeout = self.cfg.timeout;
+            let (ba, bb) = tokio::join!(
+                self.redis_counts(0, step, &sides[0]),
+                self.redis_counts(1, step, &sides[1]),
+            );
             let (xa, xb) = tokio::join!(
                 exchange(sc, step, &sides[0], ra, timeout),
                 exchange(sc, step, &sides[1], rb, timeout),
             );
+            if !step.redis_check.is_empty() {
+                let (aa, ab) = tokio::join!(
+                    self.redis_counts(0, step, &sides[0]),
+                    self.redis_counts(1, step, &sides[1]),
+                );
+                redis_live = [redis_deltas(ba, aa), redis_deltas(bb, ab)];
+            }
             self.harness_stats.concurrent_steps += 1;
             for (si, res) in [xa, xb].into_iter().enumerate() {
                 match res {
@@ -2002,7 +2108,16 @@ impl Runner {
                     .get(index)
                     .cloned()
                     .unwrap_or_else(|| Err("respons tidak terekam".to_owned())),
-                None => exchange(sc, step, side, req, self.cfg.timeout).await,
+                None => {
+                    // Berurutan: selisih Redis tiap sisi diukur mengapit request sisi itu saja.
+                    let before = self.redis_counts(si, step, side).await;
+                    let res = exchange(sc, step, side, req, self.cfg.timeout).await;
+                    if !step.redis_check.is_empty() {
+                        let after = self.redis_counts(si, step, side).await;
+                        redis_live[si] = redis_deltas(before, after);
+                    }
+                    res
+                }
             };
             match res {
                 Ok(x) => {
@@ -2242,6 +2357,22 @@ impl Runner {
             self.fs_check(check, (index, fi), sides, labels, &mut rep.lines)
                 .await;
         }
+        for (ci, check) in step.redis_check.iter().enumerate() {
+            let got = |si: usize| -> Result<i64, String> {
+                match &self.replay {
+                    Some(r) => r.redis[si]
+                        .get(&(index, ci))
+                        .cloned()
+                        .unwrap_or_else(|| Err("selisih tidak terekam".to_owned())),
+                    None => redis_live[si]
+                        .get(ci)
+                        .cloned()
+                        .unwrap_or_else(|| Err("selisih tidak diukur".to_owned())),
+                }
+            };
+            rep.lines
+                .extend(compare_redis(check, [got(0), got(1)], labels));
+        }
 
         if let Some(dir) = &self.cfg.dump_dir {
             dump_step(dir, l, index, &labels_owned, &na, &nb);
@@ -2267,6 +2398,42 @@ impl Runner {
         };
         rep.lines.extend(warnings);
         rep
+    }
+
+    /// Jumlah elemen setiap kunci `redis_check` langkah di sisi `i` (kosong bila langkah tanpa `redis_check`).
+    async fn redis_counts(&self, i: usize, step: &Step, side: &Side) -> Vec<Result<i64, String>> {
+        let mut out = Vec::with_capacity(step.redis_check.len());
+        for check in &step.redis_check {
+            out.push(self.redis_count(i, check, &side.vars).await);
+        }
+        out
+    }
+
+    /// `LLEN`/`ZCARD` `<db>|<key>` di sumber Redis sisi `i` (hanya baca). Oracle hidup hanya di dalam jendela.
+    async fn redis_count(
+        &self,
+        i: usize,
+        check: &crate::scenario::RedisCheck,
+        vars: &Vars,
+    ) -> Result<i64, String> {
+        let key = render_str(&check.key, vars).map_err(|e| e.to_string())?;
+        let cmd = check.kind.command();
+        match &self.opts.redis[i] {
+            None => Err("sumber Redis sisi ini tidak dikonfigurasi".to_owned()),
+            Some(RedisSource::Fake(f)) => f(i, cmd, &key),
+            Some(RedisSource::Tcp { addr, db }) => {
+                crate::oracle_jobs::redis_int_tcp(addr, &[cmd, &format!("{db}|{key}")]).await
+            }
+            Some(RedisSource::OracleCompose { project, db }) => {
+                if !(self.opts.inside_window)() {
+                    return Err(
+                        "TIDAK-DIJALANKAN: baca redis-cache oracle hidup di luar jendela oracle (M5-D18 h)"
+                            .to_owned(),
+                    );
+                }
+                crate::oracle_jobs::redis_int_compose(project, &[cmd, &format!("{db}|{key}")]).await
+            }
+        }
     }
 
     /// H2: keadaan berkas satu entri `fs_check` di kedua sisi (rekaman pada self-check berurutan).
@@ -3439,6 +3606,7 @@ steps:
             karat_jobs: Arc::new(crate::jobs_karat::NoKaratJobs),
             // O4 bawaan (oracle vs Karat serentak); uji yang menguji jalur berurutan memasang `true`.
             serial_sides: false,
+            redis: [None, None],
         }
     }
 
@@ -6171,6 +6339,161 @@ steps:
         ] {
             assert_eq!(plain_decimal(s), want, "{s}");
         }
+    }
+
+    /// G2-fix-c: `redis_check` dengan sumber palsu di oracle vs Karat (serentak O4) dan self-check (rekaman per sisi).
+    #[tokio::test]
+    async fn redis_check_selisih_per_sisi() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        // G2-fix-c (permintaan handoff-s09 bagian 3): jumlah elemen kunci `<db>|<key>` dibaca sebelum dan sesudah
+        // langkah per sisi; selisihnya yang dibandingkan, bukan isi absolut (sisi B mulai dari 40).
+        const YAML: &str = r#"
+name: write/harness/rc
+milestone: M5
+vars:
+  q: "insert_queue_for_Error Log"
+steps:
+  - name: 5xx
+    request: { method: GET, path: /api/method/x }
+    expect_same: [status]
+    redis_check:
+      - { key: "${q}" }
+      - { key: "insert_queue_for_Error Log", delta: 1 }
+      - { key: "rl:z", kind: zset }
+"#;
+        // `inc[side]` = tambahan list per request di sisi itu; `asked` = (sisi, perintah, kunci).
+        let run = |inc: [i64; 2], self_check: bool, configured: bool| async move {
+            let counts = Arc::new([AtomicI64::new(0), AtomicI64::new(40)]);
+            let asked = Arc::new(std::sync::Mutex::new(Vec::<(usize, String, String)>::new()));
+            let responder = |side: usize| -> Respond {
+                let counts = counts.clone();
+                Arc::new(move |_: &str, _: &str| {
+                    counts[side].fetch_add(inc[side], Ordering::SeqCst);
+                    (500, vec![], "x".to_owned())
+                })
+            };
+            let (c2, log) = (counts.clone(), asked.clone());
+            let fake: FakeRedis = Arc::new(move |side: usize, cmd: &str, key: &str| {
+                log.lock()
+                    .unwrap()
+                    .push((side, cmd.to_owned(), key.to_owned()));
+                Ok(if cmd == "ZCARD" {
+                    7
+                } else {
+                    c2[side].load(Ordering::SeqCst)
+                })
+            });
+            let mut opts = test_opts(None, None);
+            if configured {
+                opts.redis = [
+                    Some(RedisSource::Fake(fake.clone())),
+                    Some(RedisSource::Fake(fake)),
+                ];
+            }
+            let (_, rep) = run_with(
+                responder(0),
+                responder(1),
+                "write/harness/rc",
+                YAML,
+                self_check,
+                opts,
+            )
+            .await;
+            let asked = asked.lock().unwrap().clone();
+            (rep, asked)
+        };
+        for self_check in [false, true] {
+            let (r, asked) = run([1, 1], self_check, true).await;
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Pass],
+                "{self_check}: {:#?}",
+                r.steps
+            );
+            // Dua kali (sebelum, sesudah) per entri per sisi, hanya LLEN/ZCARD.
+            assert_eq!(asked.len(), 12, "{asked:?}");
+            assert!(asked.iter().all(|(_, c, _)| c == "LLEN" || c == "ZCARD"));
+            assert!(
+                asked.contains(&(1, "ZCARD".to_owned(), "rl:z".to_owned())),
+                "{asked:?}"
+            );
+            assert!(asked.contains(&(
+                0,
+                "LLEN".to_owned(),
+                "insert_queue_for_Error Log".to_owned()
+            )));
+            // Sisi B tidak menulis antrean: `same` dan `delta: 1` sama-sama gagal, entri zset tetap sama.
+            let (r, _) = run([1, 0], self_check, true).await;
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Fail],
+                "{self_check}: {:#?}",
+                r.steps
+            );
+            let lines = r.steps[0].lines.join("\n");
+            let b = if self_check { "oracle#2" } else { "karat" };
+            assert!(
+                lines.contains(&format!(
+                    "redis_check `${{q}}` (LLEN): selisih oracle=1 {b}=0"
+                )) || lines.contains("redis_check `${q}` (LLEN): selisih oracle=1"),
+                "{lines}"
+            );
+            assert!(lines.contains(", harap 1"), "{lines}");
+            assert!(!lines.contains("rl:z"), "{lines}");
+            // Kedua sisi menulis dua: `same` lulus, `delta: 1` gagal.
+            let (r, _) = run([2, 2], self_check, true).await;
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Fail],
+                "{self_check}: {:#?}",
+                r.steps
+            );
+            let lines = r.steps[0].lines.join("\n");
+            assert!(
+                lines.contains("selisih oracle=2") && lines.contains("=2, harap 1"),
+                "{lines}"
+            );
+            assert_eq!(lines.matches("redis_check").count(), 1, "{lines}");
+            // Tanpa sumber Redis: gagal dengan pesan, bukan lulus diam-diam.
+            let (r, _) = run([1, 1], self_check, false).await;
+            assert_eq!(
+                statuses(&r),
+                [StepStatus::Fail],
+                "{self_check}: {:#?}",
+                r.steps
+            );
+            assert!(
+                r.steps[0]
+                    .lines
+                    .iter()
+                    .any(|l| l.contains("tidak dikonfigurasi")),
+                "{:#?}",
+                r.steps
+            );
+        }
+    }
+
+    #[test]
+    fn compare_redis_galat_baca_dilaporkan() {
+        use crate::scenario::{RedisCheck, RedisDelta, RedisKind};
+        let c = RedisCheck {
+            key: "k".into(),
+            kind: RedisKind::List,
+            delta: RedisDelta::Same,
+        };
+        let l = Labels {
+            a: "oracle",
+            b: "karat",
+        };
+        assert!(compare_redis(&c, [Ok(3), Ok(3)], l).is_empty());
+        assert_eq!(
+            compare_redis(&c, [Err("putus".into()), Ok(0)], l),
+            ["redis_check `k` (LLEN) di oracle: putus"]
+        );
+        assert_eq!(
+            redis_deltas(vec![Ok(5), Err("x".into())], vec![Ok(7), Ok(1)]),
+            [Ok(2), Err("sebelum langkah: x".to_owned())]
+        );
     }
 
     /// H2 (acceptance.md 7.4): `fs_check` dengan sumber palsu per sisi, path dari `capture`, sama/beda/hilang/galat,

@@ -745,10 +745,12 @@ pub async fn run_step_with(step: &RealtimeStep, ctx: &SideCtx, pacing: Pacing) -
         authorization: None,
     };
     let ns = site_namespace(&ctx.target.host);
+    // OE: socket.io di port sendiri (`Target::socketio_addr`, `DIFFTEST_ORACLE_SOCKETIO`); pemicu tetap ke HTTP sisi.
+    let sio_target = ctx.target.socketio_target();
     let mut attempt = 1;
     let socket = loop {
         match Socket::connect(
-            &ctx.target,
+            &sio_target,
             &ns,
             creds.clone(),
             ctx.timeout,

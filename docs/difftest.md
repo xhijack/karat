@@ -62,7 +62,9 @@ Env `scripts/difftest.sh`:
   DB Karat lewat `scripts/karat-env.sh` (DB di-drop dulu, aset tidak disalin ulang) lalu menghapus kunci
   `<DB Karat>|*` di Redis Karat. `karat`: hanya DB Karat. `0`: tanpa pemulihan (default self-check).
 - `DIFFTEST_PORT` (8022), `DIFFTEST_DB` (`karat_difftest`), `DIFFTEST_SITES_DIR` (`var/sites-difftest`).
-- `KARAT_NO_BUILD=1`: pakai `target/debug/karat` yang ada.
+- `KARAT_NO_BUILD=1`: pakai `target/debug/karat` yang ada (dengan `KARAT_CI_PROFILE=ciopt`: binary ciopt yang ada,
+  hanya bila segar menurut stamp; lihat "Binary Karat profil `ciopt`").
+- `KARAT_CI_PROFILE` (`dev` bawaan, `ciopt`): profil Cargo binary Karat sisi Karat (O2b, M5 tahap G2-fix-c).
 - `DIFFTEST_RESET` (`all`/`karat`/`0`, bawaan mengikuti `DIFFTEST_RESTORE`) dan `DIFFTEST_PRISTINE_DB` (bawaan
   `karat_pristine`): `isolation: reset`, lihat bagian itu. `DIFFTEST_DBDIFF`: dbdiff skenario.
 - `DIFFTEST_FULL_DBDIFF=1` (oracle vs Karat: `--full-dbdiff` diteruskan ke run skenario, K17), `DIFFTEST_PARALLEL`
@@ -811,6 +813,28 @@ Tabel penuh hanya sama bila kedua DB baru dipulihkan dari snapshot dan menerima 
 itu `make difftest` memulihkan keduanya. Pada self-check kedua sisi membaca DB yang sama. Skenario tulis M3 selalu
 memfilter `db_check` dengan nama/judul tangkapan atau `${uniq}` (lihat "Data tulis (M3)").
 
+## redis_check (M5, G2-fix-c)
+
+Permintaan handoff-s09 bagian 3 (syarat S9 "skenario 5xx memeriksa antrean Redis, bukan `tabError Log`"):
+
+```yaml
+redis_check:
+  - { key: "insert_queue_for_Error Log", delta: 1 }   # kind: list (LLEN, bawaan) atau zset (ZCARD)
+```
+
+Runner membaca jumlah elemen `<db_name>|<key>` (awalan `frappe/utils/redis_wrapper.py:RedisWrapper.make_key`) di Redis
+sisi itu sebelum dan sesudah langkah, hanya dengan `LLEN`/`ZCARD`, lalu membandingkan SELISIHNYA: `delta: same` (bawaan)
+= selisih kedua sisi sama, angka = selisih kedua sisi tepat sebesar itu. Sumber per sisi (`runner::RedisSource`,
+dipasang `main.rs`): OE lewat TCP ke `DIFFTEST_ORACLE_REDIS` (cache dan antrean satu Redis), Karat lewat TCP ke
+`redis_cache` site Karat (6320) dengan awalan DB Karat, oracle hidup lewat `docker compose exec redis-cache redis-cli`
+hanya di dalam jendela oracle (di luar jendela langkah gagal `TIDAK-DIJALANKAN`). Oracle vs Karat (O4): pembacaan kedua
+sisi mengapit request serentak; berurutan dan self-check: pembacaan mengapit request sisi itu saja (self-check merekam
+selisih per sisi). Galat baca = beda; `deviation` memaafkan selisihnya seperti `db_check`. `--check`: kunci tidak
+kosong, ≤ 200 byte, tanpa karakter kontrol, kutip tunggal, atau glob; kunci RQ `rq:*` (tanpa awalan DB) ditolak;
+pasangan `key`/`kind` unik; `delta` angka |n| ≤ 10.000; `${var}` boleh, tanpa tangkapan langkah yang sama. Uji:
+`runner::tests::redis_check_selisih_per_sisi`, `compare_redis_galat_baca_dilaporkan`,
+`scenario::tests::redis_check_divalidasi`. Dipakai `write/jobs/error_log_insert_limited` langkah 4.
+
 ## Langkah realtime (socket.io polling, H4)
 
 Tahap S4 M4 (docs/m4/plan.md S4 H4, M4-D1, M4-D12). Kode: `crates/karat-difftest/src/sio.rs`; skema langkah
@@ -939,8 +963,9 @@ untuk MyISAM (`tabError Log`, `tabData Import Log`, `__global_search` di snapsho
 selain InnoDB saat `begin` (seperti baris sequence). `DIFFTEST_MYISAM=gate` (bawaan sejak M5 S9, sesudah aturan Error
 Log S9: `scenarios/write/dbdiff.yaml` `tabError Log`, DEV-37): selisihnya ikut perbandingan bergerbang.
 `DIFFTEST_MYISAM=report` (jalan kembali, bawaan sampai M5 S9): selisihnya disimpan di `Delta::report` dan
-`compare_report` memberi baris `myisam laporan: …` yang dicatat runner/CI (`difftest:myisam laporan`) tanpa
-menggagalkan. Bukti pembalikan (M5 S9, 15 Des 2026): semua `write/` OE vs Karat dalam mode laporan hanya menyisakan
+`compare_report` memberi baris `myisam laporan: …` tanpa menggagalkan. Runner mencetak `difftest:myisam <mode> (W4,
+S2): …` dan menulis kunci ringkasan `myisam_mode`; `scripts/ci.sh` mencatat `difftest:myisam <mode> <bagian> N skenario,
+M baris laporan` (G2-fix-c, handoff-wave2 bagian 9 butir 6: dulu tertulis "laporan" walau mode `gate`). Bukti pembalikan (M5 S9, 15 Des 2026): semua `write/` OE vs Karat dalam mode laporan hanya menyisakan
 selisih artefak OE (langkah realtime tanpa socket.io) dan `write/global_search/sync` (`milestone: M5`, menunggu
 `execute_event` S11); selisih satu-satunya run CI G1 (`write/www/login_footer_topbar`, Error Log "Error Attaching
 File") lulus OE vs Karat dengan `gate` (handoff-s09 bagian "Progres").
@@ -1261,7 +1286,8 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   0.0.0.0); setelan worker/thread sama dengan oracle hidup (2 × 4, gthread). socket.io lewat `node -r bind127.js`
   karena `realtime/index.js` memanggil `server.listen(port)` tanpa host. `ss -ltn` diperiksa sesudah start.
 - **Penjaga**: port dari env dan tabel M5-D6 (`197NN`/`198NN`/`199NN`, CI 8025/16398), `port_in_use` gagal cepat,
-  regex nama DB `^karat_m5(s|g|r)[0-9]{2}_(oe|fx|a5[a-z]+)$` (CI `^karat_citest_a5[a-z]+$`), nama container
+  regex nama DB `^karat_m5(s|g|r|v)[0-9]{2}_(oe|fx|a5[a-z]+)$` (CI `^karat_citest_a5[a-z]+$`; kelas `v` verifikator
+  gerbang, K-M5-37), nama tahap `sNN`, `g<n>`, `g<n>-fix`, `g<n>-fix-<huruf>`, `rNN`, `vNN`, `ci` (G2-fix-c), nama container
   `karat-m5-<tahap>-oe-<pid>[-redis|-worker|-socketio]` dan start ditolak bila container tahap yang sama masih hidup,
   penjaga detak (container keluar bila isi `<kerja>/ctl/alive` bukan `run` atau mtime-nya > 900 detik; `down` menulis
   `stop`, bukan `docker stop`/`rm`), `--rm`, berkas buatan container dibuka `a+rwX` sebelum keluar. `serve` memegang satu
@@ -1282,6 +1308,14 @@ scripts/oracle-sandbox.sh down [--drop]      # --drop: DROP DATABASE, DROP USER 
   dengan DB dipakai ulang 7 detik, `worker` 2 detik, `smoke` lulus, `ss` hanya 127.0.0.1, keempat container keluar
   sendiri saat detak kedaluwarsa, `down` ±4 detik tanpa sisa. Prosedur per tahap: `docs/m5/handoff-s02.md` bagian
   "Prosedur OE terbukti".
+
+**Realtime terhadap OE (G2-fix-c, handoff-wave2 bagian 9 butir 2).** OE tidak punya nginx: socket.io berjalan di port
+`199NN` sendiri. `DIFFTEST_ORACLE_SOCKETIO=http://127.0.0.1:<port>` (port `socketio=` dari `oracle-sandbox.sh
+status`, proses dijalankan `oracle-sandbox.sh socketio`; hanya `127.0.0.1`/`localhost` port 19900-19999, hanya dengan
+`DIFFTEST_ORACLE_KIND=oe`; nilai lain exit 2) membuat klien socket.io sisi OE (kedua sisi
+self-check) tersambung ke port itu (`http::Target::socketio_addr`), sedangkan pemicu langkah tetap ke HTTP OE. `Host` dan
+`Origin` tidak berubah (`realtime/middlewares/authenticate.js` membandingkan hostname tanpa port; `get_url` OE memakai
+`webserver_host`/`webserver_port`). Tanpa variabel itu handshake sisi OE jatuh ke gunicorn (404/500) seperti sebelumnya.
 
 ## Target OE dan pagar oracle hidup di runner (M5, tahap S3)
 
@@ -1535,6 +1569,27 @@ dengan `difftest` dan `e2e-karat`; tahap `rust` di run yang memuat `rust-db` men
 --bins --test <semua uji lain>` lalu `--doc` (`heavy_test_plan`, tanpa uji yang terlewat). Tahap latar mencatat
 durasinya sendiri `latar:<tahap>`. `ROUNDTRIP_SCHEMA_BASE` dari env ditolak `scripts/ci.sh` kecuali
 `KARAT_CI_ALLOW_ROUNDTRIP_SCHEMA_BASE=1`, yang dicatat `difftest:roundtrip-base` (G1B-5).
+
+## Binary Karat profil `ciopt` (O2b, M5 tahap G2-fix-c)
+
+docs/m5/plan.md M5-D4 (jalur bersyarat dipicu G2), docs/m5/ci.md 7.3, handoff-wave2 bagian 6, K-M5-38/K-M5-40.
+`[profile.ciopt]` di `Cargo.toml`: turunan `dev` (override paket dev ikut terwaris), `opt-level = 2`,
+`debug-assertions` dan `overflow-checks` tetap aktif (perilaku panik dan cek overflow sama dengan binary uji),
+`incremental = false`; keluaran `${CARGO_TARGET_DIR:-target}/ciopt/karat`.
+
+- `scripts/difftest.sh --ciopt-build`: `nice -n 19 cargo build --profile ciopt -p karat-cli` (`KARAT_CIOPT_JOBS`,
+  bawaan `CARGO_BUILD_JOBS` lalu 2), lalu stamp `ciopt/karat.stamp` (`rev=` HEAD saat build mulai, `sha256=` binary,
+  `secs=` lama build).
+- `KARAT_CI_PROFILE=ciopt`: tanpa `KARAT_NO_BUILD=1` difftest.sh membangun sendiri; dengan `KARAT_NO_BUILD=1` binary
+  dipakai hanya bila segar (`ciopt_stale_reason`): stamp ada, rev stamp = HEAD, sha256 binary = stamp, dan tidak ada
+  sumber di baris pertama dep-info Cargo `ciopt/karat.d` maupun `Cargo.toml`, `Cargo.lock`, `crates/*/Cargo.toml`
+  yang lebih baru dari stamp atau hilang. Binary basi = exit 2 sebelum kunci oracle, pemulihan, dan Karat.
+- `scripts/ci.sh full` (bawaan `ciopt`; tahap lain bawaan `dev`, `KARAT_CI_PROFILE=dev` untuk jalan kembali): build
+  ciopt berjalan di latar selama self-check (self-check tidak memakai Karat), oracle vs Karat menunggu build lalu
+  memakai binary itu; baris `difftest:profil ciopt <ok|GAGAL> tunggu <n>s` berdurasi lama build. Gagal build = gagal
+  tahap. e2e-karat tetap `target/debug/karat` (tahap latar yang mulai bersamaan dengan self-check). `prune-target.sh`
+  ikut memangkas `target/ciopt`.
+- Uji: `scripts/ci-parallel-test.sh` kasus 10.
 
 ## Self-check
 
