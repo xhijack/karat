@@ -28,7 +28,8 @@ M5), method `bulk_add_roles`/`bulk_remove_roles` (A3), hapus User D-4 (S-DOC-21,
 | Urutan hook insert/simpan User dibanding rekaman OE (syarat selesai S17): perekam OE `oracle/scripts/record_hook_order_user.{sh,py}` (bungkus `Document.run_method` semua DocType kecuali Version, insert User ber-role KT User, simpan dengan tambahan KT Custom Role, simpan `enabled` 0; rollback di `bench console` OE) -> `crates/karat-doc/src/user/hook_order_user.oracle.txt`; uji DB `user::db_tests::hook_order_user_db` (tracer `dispatch::set_tracer`, operasi sama, rollback) membandingkan baris per baris. Perbaikan yang ditemukan: baris child yang sudah ada saat `autoname` User/Contact kini dinamai tepat sesudah induk (`user::validate::name_children_after_autoname`, `document.py` 970-994; sebelumnya bergeser ke `db_insert` karena `flags.name_set`, permintaan 1) | perbaikan penamaan selesai | `24f5988` |
 | Rekaman OE urutan hook User (`hook_order_user.oracle.txt`, 93 baris data + 3 komentar, direkam pendahulu 18 Des ±10.00 WIB di OE `karat_m5s17_oe` lewat `record_hook_order_user.sh`) dan uji `hook_order_user_db` lulus. Dua beda ditemukan dan ditangani: (a) Karat menjalankan `run_method("autoname")` untuk Notification Settings yang sudah bernama (`create_notification_settings` mengisi `name = user`, autoname Prompt), padahal `model/naming.py:set_new_name` tidak mengosongkan nama Prompt dan hanya memanggil `autoname` bila nama kosong: diperbaiki di `lifecycle.rs:set_new_name` (syarat `named_prompt`; baris owners hunk dari ORCH `5231483`); (b) `User.validate_share` (`DocShare.validate` -> `get_doc().run_method("validate_share", self)`) tidak terlihat tracer karena Karat mengevaluasinya langsung di `docshare.rs:run_validate_share` di luar dispatch (User tanpa method/`doc_events` `validate_share`, tanpa efek): uji membuang baris method di luar `Event::ALL` dan menegaskan yang dibuang tepat tiga `User.validate_share` (`oracle_hook_lines`, unit `oracle_hook_lines_memisah_method_di_luar_event`) | selesai | `fcba1f0` |
 | Bukti ulang skenario S17 di HEAD `1dd339d` + `fcba1f0` (self-check OE 10/10, OE vs Karat 9/10 dengan `replicate_role` 501 permintaan 4, baca 3/3, nol `Karat M1:` di worker), prosedur jendela G3 (bagian 3), label S-DOC-21 "disetujui user" di bagian Registri, catatan permintaan 1 dan beda kecil 7 | selesai | `b82affa` |
-| Skenario `write/user/savedocs_onload` (reset; K-M5-8): self-check OE lulus 3/3; OE vs Karat gagal di langkah 1 (`__onload.all_modules` tidak ada di respons `savedocs` Karat); patch `save.rs` (permintaan 2, milik S20 menurut `owners.tsv`) diuji di worktree: skenario lulus dan 76 skenario `savedocs` lain tidak berubah. Baris owners skenario dari ORCH `22b54a3` | skenario selesai; kode menunggu permintaan 2 | (commit ini) |
+| Skenario `write/user/savedocs_onload` (reset; K-M5-8): self-check OE lulus 3/3; OE vs Karat gagal di langkah 1 (`__onload.all_modules` tidak ada di respons `savedocs` Karat); patch `save.rs` (permintaan 2, milik S20 menurut `owners.tsv`) diuji di worktree: skenario lulus dan 76 skenario `savedocs` lain tidak berubah. Baris owners skenario dari ORCH `22b54a3` | skenario selesai; kode menunggu permintaan 2 | `896b645` |
+| Cek akhir di worktree `target/wt-s17` HEAD `896b645`: `cargo clippy --workspace --all-targets -- -D warnings` 0; `cargo deny check` ok; `cargo fmt --check` gagal hanya di `crates/karat-difftest/src/main.rs` (`myisam_line` dan ujinya, G2-fix-c `f06ef77`, bukan berkas S17); `cargo test --workspace --no-fail-fast` gagal hanya di dua uji di luar path S17: `karat-cli --test oracle_methods` `registri_sama_dengan_karat_serve` (urutan register `karat_jobs::manifest`, S20) dan `stub_registry` `registri_dan_kode_sinkron_dua_arah` (lokasi baru baris multi-tahap S-AUTH-13, S-DOC-08, S-HTTP-24 dari S17 dan S-DOC-12/S-DOC-15/S-HTTP-02 dari S19/S18, menunggu G3, bagian Registri); `KARAT_STUB_GATE=M4 stub_registry` menambah `aturan_7_8_9_registri` (baris S20 yang dihapus belum bertanda di ADR 0003). Uji DB S17 dengan `KARAT_TEST_SITES` (`karat_m5s17`): karat-doc `user::`/`contact`/`role`/`has_role`/`defaults` 33, karat-perm `hooks::users`/`diperiksa_ulang` 6, karat-desk `user_admin::impersonate` 1, karat-http `perm_two_appstate s17_` 2: lulus; `cargo test -p karat-doc` penuh lulus kecuali `tests/d4_paths.rs` `comment_bertindak`/`controller_internal_onload` (Comment Ported S19, sudah dicatat handoff-g2fix). Pembersihan lingkungan: bagian Lingkungan | selesai | (commit ini) |
 
 ### Lanjutan kedua (catatan orchestrator, 18 Des 2026 ±10.00 WIB)
 
@@ -98,6 +99,11 @@ lalu commit. Lingkungan: worktree `target/wt-s17`, DB `karat_m5s17`, `karat_m5s1
    untuk Role (`no_value_attr`: kelas Role tanpa properti/atribut kelas/`__init__`) dan User (perlu penentu nilai
    `active_sessions` cached_property). S19 butuh jalur argumen yang sama untuk `add_comment`. Skenario
    `write/role/replicate_role` lulus di OE dan menunggu ini untuk Karat.
+5. **ORCH (ratifikasi baris owners `5231483`):** tabel "Satu penulis per file bersama" plan bagian 9 menulis
+   `crates/karat-doc/src/lifecycle.rs` "S20 (gel. 3)", sedangkan `owners.tsv` hanya memberi S20 hunk S-DOC-18 dan
+   permintaan 1 menyebut bagian `set_new_name` tanpa pemilik. S17 menambah baris hunk `set_new_name` lewat `-s ORCH`
+   (perubahan satu syarat, `fcba1f0`) tanpa bentrok dengan hunk S20 (S20 tidak punya perubahan belum di-commit di berkas
+   itu saat commit). Mohon ORCH mengesahkan atau memindahkan hunk itu ke S20.
 
 ## 1. Antarmuka nyata
 
@@ -348,7 +354,7 @@ Plan S17: produksi 1.900–2.400, uji 1.100–1.300, ±12 skenario. Nyata (jumla
 `rustfmt`): produksi ±3.450 (`user/` 1.890 tanpa uji, `contact.rs` 622, `role.rs` 331, `has_role.rs` 97,
 `defaults.rs` +168, `impersonate.rs` 174, `hooks/users.rs` 133, hunk `login.rs`/`session.rs` ±125, hunk
 `karat-perm` cache/roles/user_perm ±130), uji ±1.900 (`user/db_tests.rs` ±690, hunk `perm_two_appstate.rs` 536, uji
-DB `karat-perm` ±200, unit di modul ±300), skenario 12 (sesuai plan) + bagian User `dbdiff.yaml`, perekam OE 2 berkas
+DB `karat-perm` ±200, unit di modul ±300), skenario 13 (plan ±12; tambahan `write/user/savedocs_onload` K-M5-8) + bagian User `dbdiff.yaml`, perekam OE 2 berkas
 (±110 baris). Di atas plan karena `User.validate` upstream sangat bercabang (zxcvbn, role profile, modul, username,
 social login, inbox), Contact sempit tetap butuh `get_full_name`/`append_number_if_name_exists`/tautan dinamis, dan
 `impersonate` + `login_as` masuk S17 (U4 a).
@@ -365,6 +371,17 @@ social login, inbox), Contact sempit tetap butuh `get_full_name`/`append_number_
 - 16 Des: percobaan `serve` OE pertama (±09.35 WIB) berhenti oleh `timeout` 600 detik saat kedua slot dipegang
   `OE-s18` dan `OE-s19`; proses pemegang slot yang tertinggal dihentikan (`release` melaporkan slot sudah lepas).
   Percobaan kedua 10.02 WIB dengan `RES_LOCK_WAIT=5400` di latar.
+- Pembersihan 18 Des ±14.50 WIB (agen lanjutan ketiga): Karat 19317, `karat worker`, dan loop heartbeat dimatikan; OE
+  `oracle-sandbox.sh down --drop` (slot `oe` dilepas, DB `karat_m5s17_oe` dan user-nya dihapus, `target/oe/s17` hilang);
+  DB `karat_m5s17` dan `karat_m5s17_pristine` beserta user-nya di-DROP, `var/sites-karat_m5s17` dihapus,
+  `flush_karat_redis karat_m5s17` (16 kunci), salinan biner di scratch dihapus. Tidak ada dokumen
+  `research-m5-`/`e2e-` S17 di oracle hidup (oracle hidup tidak dipakai sesi ini). **Izin ditolak:** penghapusan
+  worktree `target/wt-s17` (berisi symlink `var/assets` -> `var/assets` utama, HEAD `896b645`, tanpa perubahan belum
+  di-commit) dan target dir `target/wt-s17-target` (±7,8 GB) ditolak pemeriksa izin otomatis sesi ini; tidak dicari
+  jalan pintas. Sisa untuk ORCH/user: `unlink target/wt-s17/var/assets && rmdir target/wt-s17/var && git worktree
+  remove target/wt-s17 && rm -rf target/wt-s17-target` (symlink hanya dilepas, isi `var/assets` utama tidak
+  tersentuh). Berkas kunci `target/locks/pristine-karat_m5s17_pristine.lock` (kosong, DB-nya sudah di-DROP) juga
+  dibiarkan.
 - 18 Des (agen lanjutan ketiga, ±13.40 WIB): pendahulu sempat menyalakan OE (09.59 WIB) dan merekam
   `hook_order_user.oracle.txt` di worktree (10.00 WIB) sebelum terputus; container OE sudah hilang, berkas state
   `target/oe/s17/state` tertinggal dan penahan slotnya sudah mati, jadi `oracle-sandbox.sh down` dijalankan dulu.
