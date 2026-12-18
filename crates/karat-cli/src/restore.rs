@@ -760,13 +760,21 @@ async fn post_import(
                     .await
                     .map_err(karat_core::FrappeError::internal)?
                     .unwrap_or_else(|| "[]".to_owned());
-                let mut list = karat_core::json::orjson_loads(&raw)
-                    .map_err(|e| karat_core::FrappeError::new(karat_core::ExcType::ValidationError, e))?;
+                let mut list = karat_core::json::orjson_loads(&raw).map_err(|e| {
+                    karat_core::FrappeError::new(karat_core::ExcType::ValidationError, e)
+                })?;
                 let mut installed: Vec<String> = list
                     .as_array()
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
                     .unwrap_or_default();
-                if MISSING_APPS.iter().any(|m| installed.iter().any(|a| a == m)) {
+                if MISSING_APPS
+                    .iter()
+                    .any(|m| installed.iter().any(|a| a == m))
+                {
                     if let Some(arr) = list.as_array_mut() {
                         arr.retain(|v| !v.as_str().is_some_and(|s| MISSING_APPS.contains(&s)));
                     }
@@ -786,12 +794,9 @@ async fn post_import(
                     if !installed.iter().any(|a| a == app) {
                         // STUB S-CLI-01: install_app dari nol (sinkron DocType JSON, patch, fixtures) adalah M6
                         // (SPEC.md:389, :395); D-4 fail-closed sebelum toggle_scheduler dan commit.
-                        return Err(karat_core::FrappeError::new(
-                            karat_core::ExcType::NotImplementedError,
-                            format!(
-                                "Karat M5: install_app {app} saat restore belum didukung (S-CLI-01, M6 FR-CLI-2/FR-CLI-8)"
-                            ),
-                        ));
+                        return Err(karat_core::FrappeError::not_implemented(format!(
+                            "install_app {app} saat restore (S-CLI-01, M6 FR-CLI-2/FR-CLI-8)"
+                        )));
                     }
                     messages.push(format!("App {app} already installed"));
                 }

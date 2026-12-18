@@ -285,22 +285,24 @@ pub struct BackupDone {
     pub db: PathBuf,
     pub public: PathBuf,
     pub private: PathBuf,
+    /// Jalur seperti yang disimpan upstream (`backup_path_*`: relatif `./<site>/private/backups/...` tanpa
+    /// `--backup-path`, atau apa adanya dari opsi), urutan conf/db/public/private; hanya untuk lebar kolom
+    /// `print_summary` (`max(len(x["path"]))`), sedangkan yang dicetak `os.path.abspath`.
+    pub shown: [String; 4],
 }
 
 impl BackupDone {
     /// `get_summary()` + `print_summary()` tanpa baris judul.
     pub fn summary_lines(&self) -> Result<Vec<String>, BackupError> {
         let mut rows = vec![("config", &self.conf), ("database", &self.db)];
+        let mut shown = vec![&self.shown[0], &self.shown[1]];
         if self.public.exists() && self.private.exists() {
             rows.push(("public", &self.public));
             rows.push(("private", &self.private));
+            shown.extend([&self.shown[2], &self.shown[3]]);
         }
         let title = rows.iter().map(|(t, _)| t.len()).max().unwrap_or(0);
-        let width = rows
-            .iter()
-            .map(|(_, p)| p.to_string_lossy().chars().count())
-            .max()
-            .unwrap_or(0);
+        let width = shown.iter().map(|p| p.chars().count()).max().unwrap_or(0);
         rows.iter()
             .map(|(t, p)| {
                 let size = std::fs::metadata(p).map_err(io_err(p))?.len();
@@ -425,11 +427,32 @@ impl<'a> BackupGenerator<'a> {
         let pick = |given: &Option<PathBuf>, name: &str| {
             Self::abs(&given.clone().unwrap_or_else(|| base.join(name)))
         };
+        // `get_backup_path()` relatif cwd sites: `./<site>/<backup_path>`.
+        let base_shown = match &self.args.backup_path {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None => format!(
+                "./{}/{}",
+                self.site,
+                self.conf.str("backup_path").unwrap_or("private/backups")
+            ),
+        };
+        let show = |given: &Option<PathBuf>, name: &str| match given {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None if base_shown.ends_with('/') => format!("{base_shown}{name}"),
+            None => format!("{base_shown}/{name}"),
+        };
+        let a = self.args;
         let done = BackupDone {
-            conf: pick(&self.args.backup_path_conf, &names.conf),
-            db: pick(&self.args.backup_path_db, &names.db),
-            public: pick(&self.args.backup_path_files, &names.public),
-            private: pick(&self.args.backup_path_private_files, &names.private),
+            conf: pick(&a.backup_path_conf, &names.conf),
+            db: pick(&a.backup_path_db, &names.db),
+            public: pick(&a.backup_path_files, &names.public),
+            private: pick(&a.backup_path_private_files, &names.private),
+            shown: [
+                show(&a.backup_path_conf, &names.conf),
+                show(&a.backup_path_db, &names.db),
+                show(&a.backup_path_files, &names.public),
+                show(&a.backup_path_private_files, &names.private),
+            ],
         };
         let db = done.db.clone();
         self.step(std::slice::from_ref(&db), |g| g.take_dump(&spec, &db))?;
@@ -1050,6 +1073,12 @@ mod tests {
             db: mk("a-database.sql.gz", 354_611),
             public: dir.join("tidak-ada.tar"),
             private: mk("a-private-files.tar", 10),
+            shown: [
+                dir.join("a-site_config_backup.json").display().to_string(),
+                dir.join("a-database.sql.gz").display().to_string(),
+                String::new(),
+                String::new(),
+            ],
         };
         let lines = done.summary_lines().unwrap();
         assert_eq!(lines.len(), 2, "public tidak ada -> tanpa baris berkas");
@@ -1064,6 +1093,21 @@ mod tests {
         );
         assert!(lines[1].starts_with("Database: "));
         assert!(lines[1].ends_with(" 346.3KiB"));
+        // Tanpa `--backup-path` upstream menyimpan jalur relatif: lebar kolom < jalur absolut, tanpa padding.
+        let rel = BackupDone {
+            shown: [
+                "./s/private/backups/a.json".into(),
+                "./s/private/backups/b.sql.gz".into(),
+                String::new(),
+                String::new(),
+            ],
+            ..done.clone()
+        };
+        let lines = rel.summary_lines().unwrap();
+        assert_eq!(
+            lines[0],
+            format!("Config  : {} 347.0B", done.conf.display())
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         let k = fernet_key().unwrap();
         assert_eq!(k.len(), 44);
