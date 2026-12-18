@@ -1,0 +1,39 @@
+# Serah terima gelombang 3 M5 (gerbang G3)
+
+Agen gerbang G3 (workflow `wf_a27a395f-ba5`), 18 Desember 2026, mulai 17.13 WIB. Port 19530 (proses kedua 19535; OE
+19793/19893/19993), DB `karat_m5g30` (DB OE `karat_m5g30_oe`). Acuan: [plan.md](plan.md) bagian 3.3 baris G3, M5-D3,
+M5-D4, M5-D5 (a, k), M5-D7 d, M5-D22, keputusan K-M5-1..K-M5-46 ([decisions.md](decisions.md)), dan handoff tahap
+gelombang 3 (`handoff-s16.md`..`handoff-s21.md`, `handoff-g2fix.md`, `handoff-g2fixb.md`, `handoff-g2fixc.md`,
+`handoff-keputusan.md` bagian 12-13 untuk ORCH pra-gelombang 3 dan ORCH pra-G3).
+
+Dokumen ini merangkum gelombang 3 (S16-S21, G2-fix, G2-fix-b, G2-fix-c, ORCH pra-gelombang 3, ORCH pra-G3) dan hasil
+G3. Review adversarial G3 dan regenerasi `owners.tsv` dijalankan orchestrator sesudah dokumen ini (tidak dikerjakan
+agen gerbang).
+
+Memori host (catatan ORCH 18 Des): `CARGO_BUILD_JOBS=2`, satu build besar atau satu `cargo test --workspace` pada satu
+waktu, Karat/worker/Playwright/OE dimatikan segera sesudah dipakai, `free -m` diperiksa sebelum build besar.
+
+## Progres
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim | selesai 17.15: HEAD `5f9c3ec` bersih, tanpa proses tahap atau container `karat-m5-*`, tanpa `/tmp/karat-oracle.lock.dirty`/`.window`; semua slot res-lock bebas; tidak ada DB/user `karat_m5*`, `var/sites-karat_m5*`, worktree tambahan, atau `target/wip/`; prune awal `FORCE=1 PRUNE_HARD_GB=0 scripts/prune-target.sh`: `target/debug` 15 GB -> 6,4 GB, `/` 11 GB bebas, `/home` 72 GB bebas | |
+| (1) `make check`, `cargo deny`, `commit-own-test`, `stub_registry`, `res-lock --self-test`, self-test harness `--repeat 2`, permintaan handoff ke G3 | berjalan | |
+| (2) Di luar kunci: uji acceptance 3 x3, spec 1/2/4 `TARGET=karat --repeat-each=3` dua proses, self-check Karat-vs-Karat, penutup S18 | belum | |
+| (3) Jendela `G3-wave3` | belum | |
+| (4) Notice, registri multi-tahap (termasuk AREA CLI), Upstream map | belum | |
+| (5) `interfaces.md` dicocokkan dengan HEAD | belum | |
+| (6) Butir unchecked review G2 (review-g2.md 4.3) | belum | |
+| (7) Pemantauan ambang 3x dan proyeksi milestone | belum | |
+| (8) Handoff gelombang 3 lengkap | belum | |
+| (9) Pembersihan | belum | |
+
+## Progres jendela
+
+Ditulis sebelum dan sesudah setiap langkah (M5-D7 d). Agen pengganti yang menemukan jendela setengah jalan atau
+penanda `/tmp/karat-oracle.lock.dirty` memulai dari langkah pemulihan (handoff-s04.md 4.1 langkah 3), lalu mengambil
+alih token lewat `export KARAT_ORACLE_WINDOW="$(oracle_window_token)"`.
+
+| Langkah | Mulai | Selesai | Hasil |
+| --- | --- | --- | --- |
+| (jendela belum dibuka) | | | |
