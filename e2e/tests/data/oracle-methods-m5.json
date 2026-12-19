@@ -1,0 +1,918 @@
+{
+  "source": "OE s24 (oracle-sandbox.sh serve/worker/socketio, DB dari snapshot fixture v5), page.on(response) /api/method/* spec @M5 proyek desk termasuk desk-sweep-m5.spec.ts (e2e/tests/helpers.ts recordMethods, diringkas e2e/scripts/aggregate-methods.mjs); desk-timeline*.spec.ts tidak lengkap di OE (tanpa realtime), direkam ulang di jendela G4 terhadap oracle berpemulihan",
+  "count": 51,
+  "methods": [
+    {
+      "method": "frappe.apps.get_apps",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.get_single_value",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.get_value",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.save",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.set_value",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.validate_link_and_fetch",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "Guest",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.doctype.doctype.get_row_size_utilization",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.error_log.error_log.get_fingerprint_stats",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.rq_job.rq_job.get_custom_queues",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.session_default_settings.session_default_settings.set_session_default_values",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.change_password",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.clear_session",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.get_all_roles",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.get_timezones",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.reset_password",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.switch_theme",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user.user.test_password_strength",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-password.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.page.permission_manager.permission_manager.add",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.page.permission_manager.permission_manager.get_permissions",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.page.permission_manager.permission_manager.get_roles_and_doctypes",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.page.permission_manager.permission_manager.update",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.custom.doctype.custom_field.custom_field.get_fields_label",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.custom.doctype.custom_field.custom_field.rename_fieldname",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.desk_page.getpage",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200,
+        403
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.event.event.get_events",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.notification_log.notification_log.get_notification_logs",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.notification_log.notification_log.trigger_indicator_hide",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.getdoc",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.getdoctype",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.save.savedocs",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.listview.get_list_settings",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.notifications.get_open_count",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts",
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get_count",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.reportview.get_list",
+      "verbs": [
+        "GET",
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.search.get_link_title",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts",
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.search.get_names_for_mentions",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-sweep-m5.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.search.search_link",
+      "verbs": [
+        "GET",
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.geo.country_info.get_country_timezone_info",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-password.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.model.utils.user_settings.save",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.sessions.clear",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-set-mxucfhqwwzun@example.com"
+      ],
+      "specs": [
+        "desk-my-settings.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.utils.scheduler.activate_scheduler",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.utils.scheduler.get_scheduler_status",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-jobs-scheduler.spec.ts"
+      ]
+    },
+    {
+      "method": "login",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Guest"
+      ],
+      "specs": [
+        "desk-custom-field.spec.ts",
+        "desk-customize.spec.ts",
+        "desk-jobs-scheduler.spec.ts",
+        "desk-my-settings.spec.ts",
+        "desk-password.spec.ts",
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
+        "desk-user-role.spec.ts",
+        "error-log.spec.ts"
+      ]
+    },
+    {
+      "method": "run_doc_method",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-sweep-m5.spec.ts"
+      ]
+    }
+  ]
+}

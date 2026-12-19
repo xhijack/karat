@@ -24,6 +24,13 @@
 //!
 //! Method yang tidak terdaftar dan tidak ada di TSV selalu gagal, apa pun gerbangnya. Baris TSV untuk method yang
 //! tidak ada di rekaman juga gagal (TSV basi).
+//!
+//! M5 (docs/m5/plan.md bagian 3.2 S24 dan 4.3): rekaman kedua `e2e/tests/data/oracle-methods-m5.json` memuat method
+//! Desk admin M5 (Customize Form, User/Role/Role Permission, Scheduled Job Type, Error Log, timeline, panel lonceng,
+//! sapuan A7 `desk-sweep-m5.spec.ts`) dari run spec `@M5` terhadap OE (atau oracle berpemulihan di jendela G4). Kedua
+//! rekaman digabung per method sebelum diaudit; [`ADMIN_M5`] wajib ada di rekaman M5. Sejak `KARAT_STUB_GATE` >= M5,
+//! jangkar `spec` wajib FR milestone di atas gerbang (M6/M7): method FR M5 yang tidak terdaftar tidak bisa lagi
+//! dikecualikan.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -86,11 +93,40 @@ struct Recorded {
     specs: Vec<String>,
 }
 
-/// `e2e/tests/data/oracle-methods.json`.
-fn recorded() -> Vec<Recorded> {
-    let path = root().join("e2e/tests/data/oracle-methods.json");
+/// Rekaman oracle yang diaudit: `@M4` (Desk user biasa, S16 M4) dan `@M5` (Desk admin, S24 M5).
+const REKAMAN: [&str; 2] = [
+    "e2e/tests/data/oracle-methods.json",
+    "e2e/tests/data/oracle-methods-m5.json",
+];
+
+/// Method Desk admin M5 yang wajib ada di rekaman `@M5` (bukti rekaman mencakup layar admin M5, bukan hanya Desk user
+/// biasa): Customize Form, Role Permission Manager, User, Scheduled Job Type, Error Log, panel lonceng, mention, dan
+/// F12 Submission Queue.
+const ADMIN_M5: [&str; 12] = [
+    "run_doc_method",
+    "frappe.core.page.permission_manager.permission_manager.get_permissions",
+    "frappe.core.page.permission_manager.permission_manager.update",
+    "frappe.core.doctype.user.user.reset_password",
+    "frappe.core.doctype.user.user.get_all_roles",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.execute_event",
+    "frappe.core.doctype.scheduled_job_type.scheduled_job_type.skip_next_execution",
+    "frappe.core.doctype.error_log.error_log.get_fingerprint_stats",
+    "frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns",
+    "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value",
+    "frappe.desk.search.get_names_for_mentions",
+    "frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions",
+];
+
+/// Satu berkas rekaman (`source`, `methods`), `count` dicocokkan dengan isi.
+fn recorded_file(rel: &str) -> (String, Vec<Recorded>) {
+    let path = root().join(rel);
     let text = std::fs::read_to_string(&path).unwrap();
     let doc = karat_core::json::orjson_loads(&text).unwrap();
+    let source = doc
+        .get("source")
+        .and_then(|s| s.as_str())
+        .expect("kunci source")
+        .to_owned();
     let methods = doc
         .get("methods")
         .and_then(|m| m.as_array())
@@ -105,7 +141,7 @@ fn recorded() -> Vec<Recorded> {
         "count {} tidak sama dengan isi methods",
         path.display()
     );
-    methods
+    let rec = methods
         .iter()
         .map(|m| {
             // Tipe nilai JSON tidak dinamai: karat-cli tidak bergantung langsung pada serde_json.
@@ -128,6 +164,28 @@ fn recorded() -> Vec<Recorded> {
                 users: strings("users"),
                 specs: strings("specs"),
             }
+        })
+        .collect();
+    (source, rec)
+}
+
+/// Gabungan semua [`REKAMAN`] per method (user dan spec digabung, urut).
+fn recorded() -> Vec<Recorded> {
+    merge(REKAMAN.iter().flat_map(|f| recorded_file(f).1))
+}
+
+fn merge(rec: impl IntoIterator<Item = Recorded>) -> Vec<Recorded> {
+    let mut by: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
+    for r in rec {
+        let e = by.entry(r.method).or_default();
+        e.0.extend(r.users);
+        e.1.extend(r.specs);
+    }
+    by.into_iter()
+        .map(|(method, (users, specs))| Recorded {
+            method,
+            users: users.into_iter().collect(),
+            specs: specs.into_iter().collect(),
         })
         .collect()
 }
@@ -190,8 +248,9 @@ fn parse_anchored(text: &str) -> Result<Vec<Anchored>, String> {
     Ok(out)
 }
 
-/// Jangkar `spec`: `SPEC.md:<n>` yang barisnya memuat teks FR dan penanda milestone M5-M7.
-fn check_spec_anchor(a: &Anchored, spec_lines: &[&str]) -> Result<(), String> {
+/// Jangkar `spec`: `SPEC.md:<n>` yang barisnya memuat teks FR dan penanda milestone di atas M4 dan di atas gerbang
+/// (`gate` >= 5: hanya M6/M7, dst.).
+fn check_spec_anchor(a: &Anchored, spec_lines: &[&str], gate: u32) -> Result<(), String> {
     let n: usize = a
         .jangkar
         .strip_prefix("SPEC.md:")
@@ -206,12 +265,12 @@ fn check_spec_anchor(a: &Anchored, spec_lines: &[&str]) -> Result<(), String> {
             a.method, a.fr
         ));
     }
-    let above_m4 = ["M5", "M6", "M7"]
-        .iter()
-        .any(|m| line.contains(&format!("({m}")) || line.contains(&format!("| {m} |")));
-    if !above_m4 {
+    let min = gate.max(4) + 1;
+    let above =
+        (min..=7).any(|m| line.contains(&format!("(M{m}")) || line.contains(&format!("| M{m} |")));
+    if !above {
         return Err(format!(
-            "{}: SPEC.md:{n} bukan FR M5-M7: {line:?}",
+            "{}: SPEC.md:{n} bukan FR M{min}-M7: {line:?}",
             a.method
         ));
     }
@@ -253,7 +312,14 @@ struct Audit {
     notes: Vec<String>,
 }
 
-fn audit(reg: &Registry, rec: &[Recorded], anchored: &[Anchored], spec: &str, adr: &str) -> Audit {
+fn audit(
+    reg: &Registry,
+    rec: &[Recorded],
+    anchored: &[Anchored],
+    spec: &str,
+    adr: &str,
+    gate: u32,
+) -> Audit {
     let spec_lines: Vec<&str> = spec.lines().collect();
     let by_method: BTreeMap<&str, &Anchored> =
         anchored.iter().map(|a| (a.method.as_str(), a)).collect();
@@ -262,12 +328,12 @@ fn audit(reg: &Registry, rec: &[Recorded], anchored: &[Anchored], spec: &str, ad
     for a in anchored {
         if !recorded.contains(a.method.as_str()) {
             out.violations.push(format!(
-                "{}: baris TSV tanpa rekaman di oracle-methods.json (basi)",
+                "{}: baris TSV tanpa rekaman di oracle-methods.json/oracle-methods-m5.json (basi)",
                 a.method
             ));
         }
         let checked = match a.jenis {
-            Jenis::Spec => check_spec_anchor(a, &spec_lines),
+            Jenis::Spec => check_spec_anchor(a, &spec_lines, gate),
             Jenis::U4b => check_u4b_anchor(a, adr),
             Jenis::G12Port => {
                 // Hanya FR acceptance M4 (FR-DESK-1..6, `SPEC.md:349-354`); FR-DESK-7..13 milik M5/M6.
@@ -319,13 +385,14 @@ fn audit(reg: &Registry, rec: &[Recorded], anchored: &[Anchored], spec: &str, ad
 fn method_oracle_terdaftar_di_registri_karat() {
     let reg = registry();
     let rec = recorded();
-    assert!(!rec.is_empty(), "oracle-methods.json kosong");
+    assert!(!rec.is_empty(), "rekaman method oracle kosong");
     let tsv =
         std::fs::read_to_string(root().join("e2e/tests/data/oracle-methods-anchored.tsv")).unwrap();
     let anchored = parse_anchored(&tsv).unwrap();
     let spec = std::fs::read_to_string(root().join("SPEC.md")).unwrap();
     let adr = std::fs::read_to_string(root().join("docs/adr/0003-stub-m1-melewati-m4.md")).unwrap();
-    let a = audit(&reg, &rec, &anchored, &spec, &adr);
+    let g = gate();
+    let a = audit(&reg, &rec, &anchored, &spec, &adr, g);
     for n in &a.notes {
         eprintln!("oracle_methods: {n}");
     }
@@ -341,13 +408,53 @@ fn method_oracle_terdaftar_di_registri_karat() {
         "audit G12 gagal:\n{}",
         a.violations.join("\n")
     );
-    let g = gate();
     assert!(
         g < 4 || a.waiting.is_empty(),
         "KARAT_STUB_GATE=M{g}: {} method FR-DESK-1..6 masih jatuh ke S-HTTP-02 (menunggu G12-port): {}",
         a.waiting.len(),
         a.waiting.join("; ")
     );
+}
+
+/// Rekaman `@M5` (S24): sumbernya run spec `@M5`, isinya memuat method Desk admin M5 [`ADMIN_M5`], dan setiap
+/// method admin itu terdaftar di registri Karat (bukan pengecualian).
+#[test]
+fn rekaman_m5_memuat_method_desk_admin() {
+    let (source, rekaman) = recorded_file(REKAMAN[1]);
+    assert!(source.contains("@M5"), "source rekaman M5: {source:?}");
+    let methods: BTreeSet<&str> = rekaman.iter().map(|r| r.method.as_str()).collect();
+    let missing: Vec<&str> = ADMIN_M5
+        .iter()
+        .copied()
+        .filter(|m| !methods.contains(m))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "rekaman {} tanpa method admin M5: {missing:?}",
+        REKAMAN[1]
+    );
+    let reg = registry();
+    let unregistered: Vec<&str> = ADMIN_M5
+        .iter()
+        .copied()
+        .filter(|m| !registered(&reg, m))
+        .collect();
+    assert!(
+        unregistered.is_empty(),
+        "method admin M5 tidak terdaftar: {unregistered:?}"
+    );
+    // Penggabungan: method yang ada di dua rekaman muncul sekali dengan user/spec gabungan.
+    let merged = merge(rec(&["frappe.ping"]).into_iter().chain([Recorded {
+        method: "frappe.ping".into(),
+        users: vec!["Administrator".into()],
+        specs: vec!["desk-sweep-m5.spec.ts".into()],
+    }]));
+    assert_eq!(merged.len(), 1);
+    assert_eq!(
+        merged[0].users,
+        ["Administrator", "user_limited@example.com"]
+    );
+    assert_eq!(merged[0].specs, ["desk-sweep-m5.spec.ts"]);
 }
 
 /// Daftar `register` di `crates/karat-cli/src/lib.rs:registry` sama dengan [`REGISTER`] dan fungsi itu tidak
@@ -415,11 +522,19 @@ fn audit_registri_palsu() {
         &[],
         SPEC_UJI,
         ADR_UJI,
+        4,
     );
     assert!(a.violations.is_empty() && a.waiting.is_empty(), "{a:?}");
 
     // Tidak terdaftar tanpa TSV: gagal.
-    let a = audit(&reg, &rec(&["karat.uji.tidak_ada"]), &[], SPEC_UJI, ADR_UJI);
+    let a = audit(
+        &reg,
+        &rec(&["karat.uji.tidak_ada"]),
+        &[],
+        SPEC_UJI,
+        ADR_UJI,
+        4,
+    );
     assert_eq!(a.violations.len(), 1, "{a:?}");
     assert!(a.violations[0].contains("S-HTTP-02"));
 
@@ -429,7 +544,7 @@ fn audit_registri_palsu() {
         karat.uji.tunggu\tg12-port\tFR-DESK-4\tFR-DESK-4\tc\n";
     let anchored = parse_anchored(tsv).unwrap();
     let r = rec(&["karat.uji.spec", "karat.uji.u4b", "karat.uji.tunggu"]);
-    let a = audit(&reg, &r, &anchored, SPEC_UJI, ADR_UJI);
+    let a = audit(&reg, &r, &anchored, SPEC_UJI, ADR_UJI, 4);
     assert!(a.violations.is_empty(), "{a:?}");
     assert_eq!(a.waiting.len(), 1, "{a:?}");
     assert!(a.waiting[0].starts_with("karat.uji.tunggu"));
@@ -468,6 +583,7 @@ fn audit_registri_palsu() {
             &anchored,
             SPEC_UJI,
             ADR_UJI,
+            4,
         );
         assert!(
             a.violations.iter().any(|v| v.contains(frag)),
@@ -482,11 +598,33 @@ fn audit_registri_palsu() {
             &rec(&["karat.uji.spec"]),
             &anchored,
             SPEC_UJI,
-            ADR_UJI
+            ADR_UJI,
+            4
         )
         .violations
         .is_empty()
     );
+
+    // Gerbang >= M5 (S24): jangkar FR M5 tidak lagi mengecualikan; M6 sah sampai gerbang M5, gagal di gerbang M6.
+    let r = rec(&["karat.uji.spec"]);
+    let m5 = parse_anchored("karat.uji.spec\tspec\tSPEC.md:4\t**FR-Y-2**\tc\n").unwrap();
+    let m6 = parse_anchored("karat.uji.spec\tspec\tSPEC.md:2\t**FR-X-1**\tc\n").unwrap();
+    for (anchored, gate, ok) in [
+        (&m5, 0, true),
+        (&m5, 4, true),
+        (&m5, 5, false),
+        (&m6, 5, true),
+        (&m6, 6, false),
+    ] {
+        let a = audit(&reg, &r, anchored, SPEC_UJI, ADR_UJI, gate);
+        assert_eq!(a.violations.is_empty(), ok, "gerbang M{gate}: {a:?}");
+        if !ok {
+            assert!(
+                a.violations.iter().any(|v| v.contains("bukan FR M")),
+                "{a:?}"
+            );
+        }
+    }
 
     // Baris TSV basi (tanpa rekaman) dan method terdaftar yang masih dikecualikan: gagal. g12-port yang sudah
     // terdaftar hanya catatan (agen G12-port tidak perlu menyunting TSV).
@@ -496,6 +634,7 @@ fn audit_registri_palsu() {
         &parse_anchored("frappe.ping\tu4b\tS-DESK-03\t-\tc\n").unwrap(),
         SPEC_UJI,
         ADR_UJI,
+        4,
     );
     assert!(
         a.violations
@@ -509,6 +648,7 @@ fn audit_registri_palsu() {
         &parse_anchored("frappe.ping\tg12-port\tx\tFR-DESK-1\tc\n").unwrap(),
         SPEC_UJI,
         ADR_UJI,
+        4,
     );
     assert!(
         a.violations.is_empty() && a.waiting.is_empty() && a.notes.len() == 1,
@@ -520,6 +660,7 @@ fn audit_registri_palsu() {
         &parse_anchored("karat.uji.spec\tspec\tSPEC.md:2\t**FR-X-1**\tc\n").unwrap(),
         SPEC_UJI,
         ADR_UJI,
+        4,
     );
     assert!(a.violations.iter().any(|v| v.contains("basi")), "{a:?}");
 
