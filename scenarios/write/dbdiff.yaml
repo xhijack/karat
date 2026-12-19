@@ -112,3 +112,17 @@ tables:
   # Setter `<doc_type>-<field>-<property>` deterministik, nama hash baris kustom dan Permission Log menjadi <Hn>,
   # `changes` Permission Log (`frappe.as_json({"from", "to"}, indent=0)` tanpa field bawaan) tidak memuat nilai acak.
   # Fieldname break tanpa label (`custom_field.py: set_fieldname`, `random_string(5)`) tidak dipakai skenario S16.
+  # --- Bagian Email Queue (G3-fix-u, K-M5-52: write/user/reset_password_outgoing dan change_password_outgoing, milestone
+  # M6). `message` = MIME utuh (`email_body.py:EMail.as_string`): boundary `email.generator` acak, header `Message-Id`
+  # (`get_message_id` = `email.utils.make_msgid`, acak per kirim) dan `Date` (`formatdate` detik kirim), serta kunci
+  # reset `key=` (`user.py:_reset_password`, `frappe.generate_hash`) dalam quoted-printable dengan soft line break.
+  # Hanya bagian itu yang disamarkan; subjek, pengirim, penerima, dan isi tetap dibandingkan.
+  tabEmail Queue:
+    mask_columns: [message_id]
+    mask_patterns:
+      message:
+        - '===============[0-9]+=='
+        - 'Message-Id: <[^>]+>'
+        - 'Date: [A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+][0-9]{4}'
+        - 'key=3D(?:[0-9a-f]|=\r?\n)+'
+    reason: "MIME boundary, Message-Id make_msgid, Date kirim, dan kunci reset generate_hash acak per kirim (email_body.py, user.py:_reset_password)"

@@ -4,10 +4,16 @@
 # `kt5-timeline-1`: Comment HTML Quill user_limited (`kt5-cmt-html`, jalur is_html), Comment markdown Administrator
 # (`kt5-cmt-markdown`: judul ATX + header-ids, paragraf emphasis, daftar), Comment terbit, Like, Assigned/Assignment
 # Completed, Shared. `kt5-timeline-2` tanpa Comment tipe Comment. user_limited (KT User) melihat Comment lewat hook
-# comment.py:has_permission. get_docinfo tidak menulis apa pun (getdoc tidak dipakai: View Log/_seen). Baca saja.
+# comment.py:has_permission. get_docinfo tidak menulis apa pun (getdoc tidak dipakai: View Log/_seen).
+# G3C-2 (K-M5-48, review G3): komentar teks polos yang dulu membuat seluruh form 501 (D-4 S-DESK-09) ditambahkan ke
+# `kt5-timeline-2` lewat frappe/desk/form/utils.py:add_comment 25-50 (Comment.validate sanitize_html, isi tersimpan),
+# lalu dirender docinfo: `[1]` dan `C:\data`, `a | b` tanpa baris pemisah, blok kode berindentasi, baris lanjutan
+# berindentasi, daftar longgar, path Windows. Langkah baca kt5-timeline-1 di atas tetap sebelum tulisan.
+# reset (sejak G3-fix-u): menulis Comment dan `_comments` KT Timeline; oracle hidup hanya di jendela gerbang atau OE.
 name: read/timeline/docinfo_comments
 as: Administrator
 milestone: M5
+isolation: reset
 headers:
   Accept: application/json
 steps:
@@ -46,4 +52,97 @@ steps:
       path: /api/method/frappe.desk.form.load.get_docinfo
       query: { doctype: KT Timeline, name: kt5-timeline-1 }
       headers: { Authorization: "token ktpermkey000001:ktpermsec000001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 1 (kurung siku dan backslash)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "Lihat lampiran [1] atau C:\\data"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 2 (pipa tanpa baris pemisah)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "a | b\nc | d"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 3 (blok kode berindentasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "teks\n\n    kode\n\nteks"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 4 (baris lanjutan berindentasi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "teks\n    lanjut"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 5 (daftar longgar)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "- a\n\n- b\n\n- c"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment teks polos 6 (path Windows)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "C:\\Users\\nama\\file.txt"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: Administrator get_docinfo kt5-timeline-2 (komentar teks polos dirender, bukan 501)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+    expect_same: [status, body]
+
+  - name: user_limited get_docinfo kt5-timeline-2 (komentar teks polos)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.get_docinfo
+      query: { doctype: KT Timeline, name: kt5-timeline-2 }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
     expect_same: [status, body]
