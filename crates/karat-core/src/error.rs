@@ -174,6 +174,18 @@ exc_types! {
     /// Campuran nilai hari-minggu biasa dan `#`.
     CroniterUnsupportedSyntaxError => ("croniter.croniter", Some(E::CroniterBadCronError), None),
 
+    // python-dateutil 2.9.0.post0 dan modul `decimal` CPython (MRO diperiksa di image oracle, M5 S23): galat
+    // `dateutil.parser.parse` (`karat_core::dateutil`) yang lolos dari `utils/data.py:get_datetime`, `get_time`,
+    // dan `to_timedelta` ke respons.
+    /// `dateutil.parser._parser.ParserError(ValueError)`: `Unknown string format: ...`, `String does not contain a
+    /// date: ...`, atau `<ValueError datetime>: ...` dari `_build_naive`.
+    ParserError => ("dateutil.parser._parser", Some(E::ValueError), None),
+    /// `decimal.DecimalException(ArithmeticError)`.
+    DecimalException => ("decimal", Some(E::ArithmeticError), None),
+    /// `decimal.InvalidOperation(DecimalException)`: `Decimal % 1` dengan hasil bagi bulat lebih dari 28 digit
+    /// (`[<class 'decimal.DivisionImpossible'>]`, `_parser.py:_parse_min_sec`/`_assign_hms`).
+    InvalidOperation => ("decimal", Some(E::DecimalException), None),
+
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.
     Exception => ("builtins", None, None),

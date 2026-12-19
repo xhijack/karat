@@ -14,9 +14,9 @@ Python 3.14.8; `time.tzname` = `('UTC', 'UTC')` dan container oracle hidup tanpa
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. Generator korpus `dateutil` dan korpus emas | belum | – |
-| 2. Port `dateutil.parser.parse` (`crates/karat-core/src/dateutil/`) dan uji korpus | belum | – |
+| 0. Kerangka handoff | selesai | `254d02d` |
+| 1. Generator korpus `dateutil` dan korpus emas | selesai: 12.254 baris (6.758 `parse`, 5.495 `frappe`, 1 meta), deterministik (dua kali dibangkitkan, sha256 sama) | (commit ini) |
+| 2. Port `dateutil.parser.parse` (`crates/karat-core/src/dateutil/`) dan uji korpus | selesai: 12.250 baris korpus sama persis (3 baris `getdate("")`/`between("")` butuh site, dilewati; cabang itu milik pemanggil) | (commit ini) |
 | 3. Pemanggil `dateutil`: `cast.rs`, `dates.rs`, `dbutil.rs`, `loader.rs`, `validate.rs`, `format.rs`, `rule.rs`, `notification_log.rs` | belum | – |
 | 4. Port `sqlparse.format` untuk `sanitize_column` dan korpus | belum | – |
 | 5. Regex Python redirect (`redirect.rs`, `website_settings.rs:validate_redirects`) dan skenario `write/www/redirect_regex` | belum | – |

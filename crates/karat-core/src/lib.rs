@@ -9,6 +9,7 @@ pub mod clock;
 pub mod config;
 pub mod cookies;
 pub mod ctx;
+pub mod dateutil;
 pub mod document;
 pub mod error;
 pub mod extensions;
