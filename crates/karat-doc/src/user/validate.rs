@@ -40,64 +40,13 @@ pub fn before_naming(st: &mut DocState) {
     }
 }
 
-/// `autoname`: `is_admin`/`is_guest` -> `self.name = self.first_name`; selain itu `self.email =
+/// `autoname` (`user.py` 206-212): `is_admin`/`is_guest` -> `self.name = self.first_name`; selain itu `self.email =
 /// self.email.strip().lower()` dan `self.name = self.email` (email None -> `AttributeError` 500 sebelum cek
-/// mandatory).
-///
-/// Urutan `naming.set_new_name` (`model/naming.py` 141-197): nama dikosongkan sesudah `before_naming`, Document Naming
-/// Rule lebih dulu, baru `run_method("autoname")` bila masih tanpa nama, lalu `validate_name`. `run_method("autoname")`
-/// Karat jalan sebelum `naming.document_set_new_name` (lifecycle.rs), jadi handler ini menjalankan langkah itu sendiri
-/// dan mengunci nama dengan `flags.name_set` (pola S16 `property_setter.rs:autoname`; permintaan ke ORCH di
-/// handoff-s17 untuk memindahkan panggilan ke posisi upstream).
-pub async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    let meta = st.metas.parent.clone();
-    st.doc.set("name", Value::Null);
-    crate::naming::rule::set_naming_from_document_naming_rule(ctx, &mut st.doc, &meta).await?;
-    if !st.doc.get("name").is_some_and(pyval::truthy) {
-        name_from_email(st)?;
-    }
-    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-    let name = if pyval::truthy(&name) {
-        name
-    } else {
-        // `make_autoname("hash")` (nama admin/guest tanpa `first_name`).
-        Value::Str(crate::naming::make_hash(ctx)?)
-    };
-    let name = crate::naming::validate_name_value(ctx, &meta, &name).await?;
-    st.doc.set("name", name);
-    st.flags.name_set = true;
-    name_children_after_autoname(ctx, st).await
-}
-
-/// Bagian child `Document.set_new_name(set_child_names=True)` (`model/document.py` 970-994) untuk controller yang
-/// mengunci nama di `autoname` (User, Contact): baris child yang sudah ada saat itu dinamai `naming.set_new_name(d)`
-/// (`before_naming`, `autoname` per baris, lalu nama baru) tepat sesudah induk, seperti upstream. Lifecycle Karat
-/// melewati langkah itu bila `flags.name_set` (permintaan 1 handoff-s17), sehingga tanpa ini baris dinamai saat
-/// `db_insert` (urutan hook berbeda dari rekaman OE, `hook_order_user_db`). Baris yang ditambahkan sesudahnya (mis.
-/// User Social Login dari `validate`) tetap dinamai saat `db_insert`, seperti upstream.
-pub(crate) async fn name_children_after_autoname(
-    ctx: &mut Ctx,
-    st: &mut DocState,
-) -> FrappeResult<()> {
-    let doctypes: Vec<String> = st
-        .doc
-        .children
-        .values()
-        .flatten()
-        .map(|r| r.doctype.clone())
-        .collect();
-    for doctype in doctypes {
-        let child_meta = st.metas.meta_of(&doctype)?.clone();
-        crate::dispatch::check_child_method(
-            ctx,
-            &child_meta,
-            crate::controller::Event::BeforeNaming,
-        )
-        .await?;
-        crate::dispatch::check_child_method(ctx, &child_meta, crate::controller::Event::Autoname)
-            .await?;
-    }
-    crate::child::set_new_name_in_children(ctx, st).await
+/// mandatory). Dipanggil `naming::set_new_name_with_autoname` di posisi upstream (sesudah Document Naming Rule, hanya
+/// bila nama masih kosong; K-M5-45 b); hash bila nama tetap kosong, `validate_name`, dan nama baris child dikerjakan
+/// penamaan umum sesudahnya.
+pub fn autoname(st: &mut DocState) -> FrappeResult<()> {
+    name_from_email(st)
 }
 
 /// Badan `User.autoname` (`user.py` 206-212).

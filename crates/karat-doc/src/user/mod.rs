@@ -202,7 +202,7 @@ impl DocController for UserController {
         Box::pin(async move {
             match ev {
                 Event::BeforeNaming => validate::before_naming(st),
-                Event::Autoname => validate::autoname(ctx, st).await?,
+                Event::Autoname => validate::autoname(st)?,
                 Event::BeforeInsert => validate::before_insert(ctx, st).await?,
                 Event::Validate => validate::validate(ctx, st).await?,
                 Event::AfterInsert => update::after_insert(ctx, st).await?,

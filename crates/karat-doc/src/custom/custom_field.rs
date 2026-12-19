@@ -165,8 +165,9 @@ pub fn set_fieldname(ctx: &mut Ctx, doc: &mut karat_core::Document) -> FrappeRes
     Ok(())
 }
 
-/// `autoname`: `set_fieldname()`, `self.name = self.dt + "-" + self.fieldname`, lalu `validate_name`. Nama dikunci
-/// dengan `flags.name_set` (lihat `property_setter.rs:autoname`).
+/// `autoname`: `set_fieldname()`, `self.name = self.dt + "-" + self.fieldname`. Dipanggil
+/// `naming::set_new_name_with_autoname` di posisi upstream (sesudah Document Naming Rule, hanya bila nama masih kosong;
+/// K-M5-45 b); `validate_name` dikerjakan penamaan umum sesudahnya.
 async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     set_fieldname(ctx, &mut st.doc)?;
     let Some(dt) = text(st.doc.get("dt")).map(str::to_owned) else {
@@ -177,10 +178,7 @@ async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         ));
     };
     let name = format!("{dt}-{}", py_str(st.doc.get("fieldname")));
-    let meta = st.metas.parent.clone();
-    let name = crate::naming::validate_name_value(ctx, &meta, &Value::Str(name)).await?;
-    st.doc.set("name", name);
-    st.flags.name_set = true;
+    st.doc.set("name", Value::Str(name));
     Ok(())
 }
 

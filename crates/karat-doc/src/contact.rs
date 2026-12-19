@@ -143,35 +143,22 @@ pub async fn append_number_if_name_exists(
 }
 
 /// `autoname` (54-63): nama = `_get_full_name()`, ditambah `-<link_name>` tautan pertama, lalu
-/// `append_number_if_name_exists` bila sudah ada. Urutan `naming.set_new_name` (Document Naming Rule lebih dulu,
-/// lalu `validate_name`) dijalankan di sini dan nama dikunci `flags.name_set` (lihat `crate::user::validate::autoname`).
+/// `append_number_if_name_exists` bila sudah ada. Dipanggil `naming::set_new_name_with_autoname` di posisi upstream
+/// (sesudah Document Naming Rule, hanya bila nama masih kosong; K-M5-45 b); `validate_name` dan nama baris child
+/// dikerjakan penamaan umum sesudahnya.
 async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    let meta = st.metas.parent.clone();
-    st.doc.set("name", Value::Null);
-    crate::naming::rule::set_naming_from_document_naming_rule(ctx, &mut st.doc, &meta).await?;
-    if !st.doc.get("name").is_some_and(pyval::truthy) {
-        let mut name = own_full_name(&st.doc);
-        if let Some(link) = st.doc.children.get("links").and_then(|rows| rows.first()) {
-            let link_name = link.get("link_name").map(pyval::cstr).unwrap_or_default();
-            name = format!("{name}-{}", link_name.trim());
-        }
-        let name = if exists_name(ctx, DOCTYPE, &name).await? {
-            append_number_if_name_exists(ctx, DOCTYPE, &name).await?
-        } else {
-            name
-        };
-        st.doc.set("name", Value::Str(name));
+    let mut name = own_full_name(&st.doc);
+    if let Some(link) = st.doc.children.get("links").and_then(|rows| rows.first()) {
+        let link_name = link.get("link_name").map(pyval::cstr).unwrap_or_default();
+        name = format!("{name}-{}", link_name.trim());
     }
-    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-    let name = if pyval::truthy(&name) {
-        name
+    let name = if exists_name(ctx, DOCTYPE, &name).await? {
+        append_number_if_name_exists(ctx, DOCTYPE, &name).await?
     } else {
-        Value::Str(crate::naming::make_hash(ctx)?)
+        name
     };
-    let name = crate::naming::validate_name_value(ctx, &meta, &name).await?;
-    st.doc.set("name", name);
-    st.flags.name_set = true;
-    crate::user::validate::name_children_after_autoname(ctx, st).await
+    st.doc.set("name", Value::Str(name));
+    Ok(())
 }
 
 /// `validate` (65-78).

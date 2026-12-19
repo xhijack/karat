@@ -79,7 +79,7 @@ impl DocController for PropertySetterController {
     ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
         Box::pin(async move {
             match ev {
-                Event::Autoname => autoname(ctx, st).await?,
+                Event::Autoname => autoname(st),
                 Event::Validate => validate(ctx, st).await?,
                 Event::OnUpdate => on_update(ctx, st).await?,
                 Event::OnTrash => {
@@ -114,20 +114,17 @@ pub fn ps_name(
     format!("{}-{field}-{}", py_str(doc_type), py_str(prop))
 }
 
-/// `autoname`: nama tetap, lalu `validate_name` (`naming.set_new_name`). `run_method("autoname")` Karat jalan
-/// sebelum `naming.document_set_new_name` (lifecycle.rs), jadi nama dikunci dengan `flags.name_set`.
-async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
+/// `autoname`: nama tetap `{doc_type}-{field_name atau row_name atau "main"}-{property}`. Dipanggil
+/// `naming::set_new_name_with_autoname` di posisi upstream (sesudah Document Naming Rule, hanya bila nama masih
+/// kosong; K-M5-45 b); `validate_name` dikerjakan penamaan umum sesudahnya.
+fn autoname(st: &mut DocState) {
     let name = ps_name(
         st.doc.get("doc_type"),
         st.doc.get("field_name"),
         st.doc.get("row_name"),
         st.doc.get("property"),
     );
-    let meta = st.metas.parent.clone();
-    let name = crate::naming::validate_name_value(ctx, &meta, &Value::Str(name)).await?;
-    st.doc.set("name", name);
-    st.flags.name_set = true;
-    Ok(())
+    st.doc.set("name", Value::Str(name));
 }
 
 /// `validate_fieldtype_change`: `property == "fieldtype"` untuk `naming_series` ditolak.

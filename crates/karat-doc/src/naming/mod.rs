@@ -149,10 +149,47 @@ pub fn auth_name(meta: &DocMeta, name: &Value) -> Value {
     }
 }
 
-/// `naming.set_new_name(doc)` (naming.py 141–198), urutan naming.md 2.3. `run_method("before_naming")` dan
-/// `run_method("autoname")` milik dispatch controller (S6, marker `// M3 S6:` di `lifecycle.rs`); DocType fixture
-/// tidak punya controller.
+/// `naming.set_new_name(doc)` (naming.py 141–198), urutan naming.md 2.3, untuk dokumen tanpa controller Rust (baris
+/// child, `db_insert` baris internal): bagian [`set_new_name_head`] lalu [`set_new_name_tail`]. `run_method("autoname")`
+/// di antaranya hanya dijalankan [`set_new_name_with_autoname`] (induk ber-[`DocState`]); baris child dicek fail-closed
+/// oleh pemanggilnya (`lifecycle.rs:check_child_naming`).
 pub async fn set_new_name(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
+    if set_new_name_head(ctx, doc, meta).await? {
+        return Ok(());
+    }
+    set_new_name_tail(ctx, doc, meta).await
+}
+
+/// `naming.set_new_name(doc)` untuk induk (`Document.set_new_name` -> `_set_new_name(self)`, K-M5-45 b): sesudah
+/// nama dikosongkan, cabang autoincrement/UUID/amendment, nama Single, dan Document Naming Rule, `doc.run_method(
+/// "autoname")` dijalankan hanya bila nama masih kosong (`if not doc.name:`, naming.py 186-187), lalu opsi `autoname`
+/// meta, hash, dan `validate_name` untuk nama apa pun yang diisi controller. Controller `autoname` (User, Contact, File,
+/// Custom Field, Property Setter) cukup mengisi `name` seperti upstream; urutan DNR/`validate_name`/nama child tidak
+/// lagi diulang di controller (dulu dikunci `flags.name_set` karena `autoname` Karat jalan sebelum penamaan).
+/// `before_naming` dijalankan pemanggil (`lifecycle.rs:set_new_name`) sebelum fungsi ini.
+pub async fn set_new_name_with_autoname(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    meta: &DocMeta,
+) -> FrappeResult<()> {
+    if set_new_name_head(ctx, &mut st.doc, meta).await? {
+        return Ok(());
+    }
+    if !has_name(&st.doc) {
+        crate::shadow::call(st, "autoname")?;
+        crate::dispatch::run_method(ctx, st, crate::controller::Event::Autoname).await?;
+    }
+    set_new_name_tail(ctx, &mut st.doc, meta).await
+}
+
+/// Bagian awal `naming.set_new_name` (naming.py 155-184): `doc.name = None` (selain Prompt/UUID), autoincrement dan
+/// UUID (selesai, `true`), amendment (selesai bila bernama), nama Single, lalu Document Naming Rule bila masih tanpa
+/// nama. `false` = lanjut ke `autoname` controller dan [`set_new_name_tail`].
+async fn set_new_name_head(
+    ctx: &mut Ctx,
+    doc: &mut Document,
+    meta: &DocMeta,
+) -> FrappeResult<bool> {
     let autoname = meta.get_str("autoname").unwrap_or_default().to_owned();
     // `frappe.flags.in_import` tidak pernah aktif di jalur HTTP Karat.
     if !matches!(autoname.to_lowercase().as_str(), "prompt" | "uuid") {
@@ -168,15 +205,16 @@ pub async fn set_new_name(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> 
             ));
         };
         doc.set("name", Value::Int(next));
-        return Ok(());
+        return Ok(true);
     }
     if autoname == "UUID" {
-        return set_uuid_name(ctx, doc);
+        set_uuid_name(ctx, doc)?;
+        return Ok(true);
     }
     if doc.get("amended_from").is_some_and(pyval::truthy) {
         amend::set_amended_name(ctx, doc).await?;
         if has_name(doc) {
-            return Ok(());
+            return Ok(true);
         }
     } else if meta.issingle() {
         doc.set("name", Value::from(meta.name.as_str()));
@@ -184,6 +222,13 @@ pub async fn set_new_name(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> 
     if !has_name(doc) {
         rule::set_naming_from_document_naming_rule(ctx, doc, meta).await?;
     }
+    Ok(false)
+}
+
+/// Bagian akhir `naming.set_new_name` (naming.py 189-197): opsi `autoname` meta bila masih tanpa nama, hash, lalu
+/// `validate_name`.
+async fn set_new_name_tail(ctx: &mut Ctx, doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
+    let autoname = meta.get_str("autoname").unwrap_or_default().to_owned();
     if !has_name(doc) && !autoname.is_empty() {
         set_name_from_naming_options(ctx, &autoname, doc, meta).await?;
     }
@@ -434,7 +479,7 @@ pub async fn document_set_new_name(
             let name = validate_name_value(ctx, &meta, name).await?;
             st.doc.set("name", name);
         }
-        _ => set_new_name(ctx, &mut st.doc, &meta).await?,
+        _ => set_new_name_with_autoname(ctx, st, &meta).await?,
     }
     st.flags.name_set = true;
     Ok(true)

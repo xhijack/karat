@@ -108,7 +108,7 @@ impl DocController for FileController {
             ops::init_state(st);
             match ev {
                 Event::BeforeInsert => ops::before_insert(ctx, st).await?,
-                Event::Autoname => ops::autoname(ctx, st).await?,
+                Event::Autoname => ops::autoname(st)?,
                 Event::BeforeValidate => ops::validate_attachment_change(ctx, st).await?,
                 Event::Validate => ops::validate(ctx, st).await?,
                 Event::AfterInsert => ops::after_insert(ctx, st).await?,

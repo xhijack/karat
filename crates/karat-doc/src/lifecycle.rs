@@ -593,13 +593,11 @@ async fn relink_mismatched_files(ctx: &mut Ctx, st: &mut DocState) -> FrappeResu
 /// `Document.set_new_name(set_child_names=True)` (`document.py` 970–994) beserta hook `naming.set_new_name`.
 ///
 /// `run_method("before_naming")` dijalankan di awal `naming.set_new_name` (tidak untuk cabang Prompt `__newname`).
-/// `run_method("autoname")` upstream jalan setelah aturan penamaan dokumen bila nama masih kosong; Karat
-/// memanggilnya sebelum [`naming::document_set_new_name`] kecuali untuk autoincrement, UUID, dan amendment (cabang
-/// yang selalu `return` lebih dulu) serta Prompt yang sudah bernama (nama tidak dikosongkan). Satu-satunya efek
-/// panggilan ini hari ini adalah D-4 fail-closed (tidak ada controller Ported yang mengklaim `autoname`), jadi D-4
-/// bisa muncul pada DocType inti ber-`autoname` yang namanya diisi Document Naming Rule; lebih ketat, tidak pernah
-/// lebih longgar. Baris child: `set_new_name(d)`
-/// menjalankan `before_naming`/`autoname` milik baris, dicek fail-closed lewat [`dispatch::check_child_method`].
+/// `run_method("autoname")` jalan di posisi upstream (K-M5-45 b, `model/naming.py:set_new_name` 141-197): sesudah nama
+/// dikosongkan, cabang autoincrement/UUID/amendment, nama Single, dan Document Naming Rule, hanya bila nama masih
+/// kosong ([`naming::set_new_name_with_autoname`]); nama yang diisi controller lalu melewati `validate_name`, dan baris
+/// child dinamai sesudahnya. Baris child: `set_new_name(d)` menjalankan `before_naming`/`autoname` milik baris, dicek
+/// fail-closed lewat [`dispatch::check_child_method`].
 async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     if st.flags.name_set {
         return Ok(());
@@ -609,25 +607,11 @@ async fn set_new_name(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let prompt = autoname.eq_ignore_ascii_case("prompt")
         && st.doc.get("__newname").is_some_and(pyval::truthy);
     if !prompt {
-        // `naming.set_new_name`: `before_naming` selalu, `autoname` hanya bila belum bernama; keduanya dilewati
-        // untuk Prompt + `__newname` dan nama yang sudah diset (temuan review L1a-42).
+        // `naming.set_new_name`: `before_naming` selalu; dilewati untuk Prompt + `__newname` (temuan review L1a-42).
         shadow::call(st, "before_naming")?;
         run_method(ctx, st, Event::BeforeNaming).await?;
-        // `autoname.lower() not in ("prompt", "uuid")`: nama Prompt tidak dikosongkan, jadi `if not doc.name:
-        // doc.run_method("autoname")` tidak jalan untuk Prompt yang sudah bernama (mis. `create_notification_settings`
-        // mengisi `name = user` lalu `insert`; rekaman OE urutan hook User, M5 S17).
-        let named_prompt = autoname.eq_ignore_ascii_case("prompt")
-            && st.doc.get("name").is_some_and(pyval::truthy);
-        let skips_autoname = naming::is_autoincremented(&meta)
-            || autoname == "UUID"
-            || named_prompt
-            || st.doc.get("amended_from").is_some_and(pyval::truthy);
-        if !skips_autoname {
-            shadow::call(st, "autoname")?;
-            run_method(ctx, st, Event::Autoname).await?;
-        }
     }
-    // M3 S7: naming::document_set_new_name (Prompt, seri, autoincrement, UUID, DNR, `format:`, amend).
+    // M3 S7: naming::document_set_new_name (Prompt, seri, autoincrement, UUID, DNR, `autoname`, `format:`, amend).
     if name_with_instance_attrs(ctx, st).await? {
         check_child_naming(ctx, st, false).await?;
         child::set_new_name_in_children(ctx, st).await?;

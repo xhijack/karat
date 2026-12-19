@@ -79,30 +79,21 @@ pub fn is_remote_file(st: &DocState) -> bool {
         .is_none_or(FileContent::is_empty)
 }
 
-/// `autoname` (94-103).
-pub async fn autoname(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    // `model/naming.py:set_new_name`: `doc.name = None`, Document Naming Rule lebih dulu, baru `autoname` controller
-    // bila masih tanpa nama, lalu `validate_name`. Penamaan bawaan Karat (`naming::set_new_name`) tidak lagi
-    // dijalankan (`flags.name_set`), karena ia mengosongkan nama dan jatuh ke hash basis-36, bukan `generate_hash`.
-    let meta = st.metas.parent.clone();
-    st.doc.set("name", Value::Null);
-    crate::naming::rule::set_naming_from_document_naming_rule(ctx, &mut st.doc, &meta).await?;
-    if !st.doc.get("name").is_some_and(pyval::truthy) {
-        let name = if tget(st, "is_folder") {
-            if tget(st, "folder") {
-                store::py_join(&[&sget(st, "folder"), &sget(st, "file_name")])
-            } else {
-                sget(st, "file_name")
-            }
+/// `autoname` (94-103): folder -> `folder/file_name` (atau `file_name` untuk Home), selain itu
+/// `frappe.generate_hash(length=10)`. Dipanggil `naming::set_new_name_with_autoname` di posisi upstream (sesudah
+/// Document Naming Rule, hanya bila nama masih kosong; K-M5-45 b); `validate_name` dikerjakan penamaan umum
+/// sesudahnya.
+pub fn autoname(st: &mut DocState) -> FrappeResult<()> {
+    let name = if tget(st, "is_folder") {
+        if tget(st, "folder") {
+            store::py_join(&[&sget(st, "folder"), &sget(st, "file_name")])
         } else {
-            karat_core::random::generate_hash(10).map_err(FrappeError::internal)?
-        };
-        set(st, "name", Value::Str(name));
-    }
-    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
-    let validated = crate::naming::validate_name_value(ctx, &meta, &name).await?;
-    st.doc.set("name", validated);
-    st.flags.name_set = true;
+            sget(st, "file_name")
+        }
+    } else {
+        karat_core::random::generate_hash(10).map_err(FrappeError::internal)?
+    };
+    set(st, "name", Value::Str(name));
     Ok(())
 }
 
