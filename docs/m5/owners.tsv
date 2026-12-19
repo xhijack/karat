@@ -89,7 +89,7 @@ S23	crates/karat-db/src/query/dbutil.rs	hunk: penanda STUB S-META-09 (cast_value
 S23	crates/karat-meta/src/loader.rs	hunk: penanda STUB S-META-09 (apply_property_setters)
 S23	crates/karat-doc/src/format.rs	hunk: penanda STUB S-DOC-15
 S23	crates/karat-doc/src/naming/rule.rs	hunk: penanda STUB S-META-09 (get_timedelta, sanitize_column)
-S23	crates/karat-doc/src/validate.rs	gel. 4, hunk: penanda STUB S-DOC-15 (plan bagian 9: S1 dan S8 gel. 1, S23 gel. 4)
+S23	crates/karat-doc/src/validate.rs	gel. 4, hunk: penanda STUB S-DOC-15 (plan bagian 9: S1 dan S8 gel. 1, S23 gel. 4) dan penanda STUB S-DOC-22 (py_datetime)
 S23	crates/karat-desk/src/www/redirect.rs	hunk: penanda STUB S-WWW-09 (resolve_redirect, fancy-regex)
 S23	crates/karat-meta/tests/cast_oracle.rs	hunk: uji keempat baris
 S23	crates/karat-doc/tests/format_oracle.rs	hunk: uji keempat baris
@@ -98,10 +98,11 @@ S23	crates/karat-desk/src/misc/notification_log.rs	hunk: penanda STUB S-DOC-15 g
 S23	scenarios/write/www/redirect_regex.yaml	baru, reset; menulis Website Settings lewat controller S9
 S23	scenarios/read/filter_shape/between_non_ascii.yaml	sudah ada, milestone: M5 (plan bagian 5.1); lulus tanpa dilonggarkan
 S23	scenarios/write/naming/review_dnr_sanitize_column_upper.yaml	sudah ada, milestone: M5 (plan bagian 5.1); lulus tanpa dilonggarkan
-S23	docs/stubs.md	hunk: baris S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 dihapus (plan bagian 4.1, port U3)
+S23	docs/stubs.md	hunk: baris S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 dihapus (plan bagian 4.1, port U3); baris baru S-DOC-22 (offset zona berpecahan detik di validate.rs:py_datetime, ORCH untuk S23)
 S23	crates/karat-db/src/query/filters/tests.rs	hunk: uji between `Dec 7 2026` S-QUERY-05 (ORCH pasca-G3, celah cb22615)
 S23	crates/karat-doc/src/website_settings.rs	hunk: validate_redirects S-HTTP-24 (d) (permintaan handoff-s09 bagian 1; ORCH pasca-G3)
-S23	crates/karat-desk/src/nav/widgets.rs	hunk: komentar dokumen yang menyebut D-4 S-DOC-15 (ORCH pasca-G3)
+S23	crates/karat-desk/src/nav/widgets.rs	hunk: komentar dokumen yang menyebut D-4 S-DOC-15 (ORCH pasca-G3) dan cabang DateArg::Str getdate lewat karat_core::dateutil (ORCH untuk S23)
+S23	crates/karat-meta/src/cast.rs	hunk: re-export karat_core::cast tanpa CastUnsupported (port dateutil S-META-09; ORCH untuk S23)
 S23	crates/karat-desk/Cargo.toml	hunk: fancy-regex (K-M5-54: di akhir S23 hapus bila karat-desk tetap tidak memakainya, usulan G3-fix-c)
 S23	crates/karat-core/src/error.rs	hunk: varian ExcType ParserError (dateutil.parser._parser) dan InvalidOperation (decimal) untuk galat dateutil.parser.parse yang lolos ke respons (getdate/get_datetime/get_time); ditambah S23 dengan izin orchestrator
 S23	docs/m5/handoff-s23.md

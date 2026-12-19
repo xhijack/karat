@@ -362,7 +362,7 @@ real_paths=(
     scripts/karat-env.sh scripts/difftest.sh scripts/e2e-karat.sh crates/karat-jobs/src/manifest.rs
     scripts/ci-parallel-test.sh crates/karat-db/src/query/filters/tests.rs scripts/report/ci-stats.py
     crates/karat-doc/src/lifecycle.rs e2e/tests/global-setup.ts e2e/tests/target-kind.ts crates/karat-doc/tests/hook_order.rs
-    crates/karat-desk/src/nav/widgets.rs e2e/scripts/run-tagged.sh crates/karat-desk/Cargo.toml
+    crates/karat-desk/src/nav/widgets.rs e2e/scripts/run-tagged.sh crates/karat-desk/Cargo.toml crates/karat-meta/src/cast.rs
     docs/m5/decisions.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md docs/m5/workflows.tsv Cargo.toml Cargo.lock
     THIRD_PARTY_NOTICES.md CLAUDE.md docs/upstream-map.md CHANGELOG.md docs/spec-errata.md docs/m5/report.md zz/acak.txt
     crates/karat-desk/src/nav/dock.rs crates/karat-desk/src/nav/sidebar.rs
@@ -457,7 +457,7 @@ for case in \
     "S23 crates/karat-doc/tests/format_oracle.rs" "S23 crates/karat-doc/tests/d4_paths.rs" \
     "S23 crates/karat-desk/src/misc/notification_log.rs" "S23 scenarios/write/www/redirect_regex.yaml" \
     "S23 scenarios/read/filter_shape/between_non_ascii.yaml" \
-    "S23 scenarios/write/naming/review_dnr_sanitize_column_upper.yaml" \
+    "S23 scenarios/write/naming/review_dnr_sanitize_column_upper.yaml" "S23 crates/karat-meta/src/cast.rs" \
     "S24 e2e/tests/desk-sweep-m5.spec.ts" "S24 e2e/tests/helpers.ts" "S24 e2e/tests/data/fixtures.json" \
     "S24 crates/karat-cli/tests/stub_registry.rs" "S24 crates/karat-cli/tests/oracle_methods.rs" \
     "S24 crates/karat-cli/tests/todo_registry.rs" "S24 scripts/ci-acceptance-map.tsv" "S24 scripts/check-m5-docs.sh" \
@@ -658,8 +658,8 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S22..S25 = 20 28 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
-    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 28 27 6 7 43 37 28 '
+check "tabel nyata: jumlah baris S22..S25 = 20 29 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
+    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 29 27 6 7 43 37 28 '
 check "tabel nyata: setiap lajur G3-fix punya handoff sendiri" \
     test "$(for x in u j h; do awk -F'\t' -v s="G3-fix-$x" -v h="docs/m5/handoff-g3fix$x.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 3
 check "tabel nyata: G4 dan ORCH hanya punya baris *" \
