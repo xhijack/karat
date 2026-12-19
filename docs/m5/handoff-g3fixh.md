@@ -21,8 +21,8 @@ Butir (urut prioritas, prompt tahap):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. G3A-2 | belum | – |
+| 0. Kerangka handoff | selesai | `93d1c70` |
+| 1. G3A-2 (K-M5-51) | selesai. Akar dipastikan di OE: langkah 11 `dua Custom Field bernama sama` menjawab 417 `UniqueFieldnameError`, tetapi Custom Field `custom_e2e_dup` baris pertama tetap ter-commit (`CustomField.on_update` -> `frappe.db.updatedb` = DDL, commit implisit MariaDB sebelum `validate_fields_for_doctype` melempar), sehingga langkah `Custom Field bernama name (restricted)` menghapus `custom_code` dan `custom_e2e_dup` dalam satu `save_customization` (`customize_form.py:CustomizeForm.delete_custom_fields` mengiterasi `set`). Langkah baru 12 `baris ganda dibuang lalu disimpan ulang (custom_code dihapus sendiri)` = payload langkah 11 tanpa baris `E2E Dup 2` (idx sesudahnya digeser); kini setiap `save_customization` skenario menghapus paling banyak satu Custom Field (tabDeleted Document OE: `custom_code`, `custom_e2e_dup`, `custom_e2e_name` di tiga request berbeda). Urutan hapus Karat tidak diubah; tanpa aturan dbdiff baru, tanpa DEV. Bukti terhadap 5 OE (OE awal + 4 kali `down`/`serve` dengan seed gunicorn baru), Karat pribadi `karat_m5g34` biner HEAD `93d1c70`: skenario lama (dari `HEAD`, akar skenario scratch) OE vs Karat lulus di putaran 1, 2, 3, 5 dan **GAGAL di putaran 4** (`FAIL 18. dbdiff (isi DB)`: `tabComment.added[1].subject` oracle `custom_code` vs Karat `custom_e2e_dup`, `tabDeleted Document.added[1].deleted_name` tertukar, sama dengan G3A-2); skenario baru lulus self-check OE 5/5 (20/20 langkah) dan OE vs Karat 5/5 (20/20), termasuk OE putaran 4 | (commit ini) |
 | 2. O5 | belum | – |
 | 3. K-M5-45 (d) | belum | – |
 | 4. G3-fix-b | belum | – |
