@@ -443,9 +443,10 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         } else {
             ctx.system_settings.get_int("logout_on_password_reset")
         };
-        // K-M5-52 (sapuan G3-fix-u): `reset_user_data` di bawah menyimpan User; D-4 S-DOC-08 (User Type non-standar)
-        // di `set_system_user` diperiksa sebelum commit tengah `clear_sessions` `_update_password`.
-        karat_doc::user::validate::user_type_d4_precheck(ctx, &user).await?;
+        // `if key and should_run_2fa(user)` dihitung lebih dulu (hanya baca; tulisan di antaranya tidak mengubah
+        // System Settings maupun role user) supaya prapemeriksaan `login_as` hanya berlaku bila `login_as` jalan.
+        let run_2fa = !key.is_empty() && should_run_2fa(ctx, &user).await?;
+        update_password_d4_precheck(ctx, &user, !run_2fa).await?;
         karat_auth::password::update_password(ctx, &user, &new_password, logout != 0).await?;
         let (user_type, redirect_url) = reset_user_data(ctx, &user).await?;
         // `user_doc.validate_reset_password()`: `pass` di kelas User.
@@ -464,7 +465,7 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         .await?;
         // `if key and should_run_2fa(user): return "/login"` (tanpa `login_as`; login berikutnya lewat alur 2FA
         // `login.rs`, yang D-4 S-AUTH-11).
-        if !key.is_empty() && should_run_2fa(ctx, &user).await? {
+        if run_2fa {
             return Ok(Some(Json::String("/login".into())));
         }
         let mut redirect_url = redirect_url;
@@ -496,6 +497,42 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
         let home = karat_auth::home::get_home_page(ctx).await?;
         Ok(Some(Json::String(home)))
     })
+}
+
+/// G4B-2 (a) (K-M5-69), K-M5-63 b, K-M5-70: D-4 di endpoint `update_password` yang jatuh sesudah commit tengah
+/// (`_update_password` -> `clear_sessions(force=True)` meng-commit per sesi, lalu `login_as` -> `Session.start`
+/// meng-commit sesi baru) diperiksa sebelum tulisan `__Auth` dan commit pertama, supaya 501 tidak menyusul sandi
+/// yang sudah berganti, sesi yang terhapus, atau sesi yatim. Urutan mengikuti jalur nyata: User Type non-standar
+/// `set_system_user` (G3-fix-u), pagar simpan User `reset_user_data` (`guard::precheck_save`, semua sumber
+/// `GUARD_SQL`) beserta insert Version bila User `track_changes`, pagar insert Activity Log (`logout_feed` di
+/// `clear_sessions`, `login_feed` di `on_session_creation`), lalu D-4 `login_as` (hook `on_login`/`on_session_creation`,
+/// Notification User saat login S-AUTH-09, `get_apps`/`get_home_page` S-AUTH-14; `karat_auth::login::
+/// login_as_d4_precheck`) bila `login_as` akan jalan.
+async fn update_password_d4_precheck(
+    ctx: &mut Ctx,
+    user: &str,
+    login_as: bool,
+) -> FrappeResult<()> {
+    use karat_doc::controller::Use;
+    karat_doc::user::validate::user_type_d4_precheck(ctx, user).await?;
+    let user_meta = karat_meta::get_meta(ctx, "User")
+        .await
+        .map_err(FrappeError::from)?;
+    karat_doc::guard::precheck_save(ctx, &user_meta, Use::Save).await?;
+    let mut inserts = vec!["Activity Log"];
+    if user_meta.truthy("track_changes") {
+        inserts.insert(0, "Version");
+    }
+    for doctype in inserts {
+        let meta = karat_meta::get_meta(ctx, doctype)
+            .await
+            .map_err(FrappeError::from)?;
+        karat_doc::guard::precheck_save(ctx, &meta, Use::InternalInsert).await?;
+    }
+    if login_as {
+        karat_auth::login::login_as_d4_precheck(ctx, user).await?;
+    }
+    Ok(())
 }
 
 /// Hasil `_get_user_for_update_password` (`frappe._dict` dengan `user` dan/atau `message`).

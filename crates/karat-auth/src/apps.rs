@@ -127,6 +127,35 @@ async fn app_permission(ctx: &mut Ctx, path: &Json) -> FrappeResult<bool> {
     }
 }
 
+/// Prapemeriksaan D-4 [`get_apps`] tanpa efek samping (K-M5-63 b, K-M5-70): entri `add_to_apps_screen` app
+/// terpasang selain frappe dengan `has_permission` yang belum di-port (STUB S-AUTH-14), pesan sama dengan
+/// [`app_permission`]. Lebih luas dari `get_apps` (tanpa syarat setup wizard dan System Manager), jadi D-4 yang
+/// mungkin jatuh sesudah commit tengah (`get_default_path` di `set_user_info`/`update_password`) jatuh di sini
+/// lebih dulu.
+pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+    let apps = karat_db::globals::installed_apps(&ctx.site, &mut ctx.db).await?;
+    for app in apps.iter().filter(|a| a.as_str() != "frappe") {
+        let hooks = karat_sdk::hooks::app_hooks(app).map_err(FrappeError::internal)?;
+        for detail in hooks.list("add_to_apps_screen") {
+            let Some(path) = detail
+                .as_object()
+                .and_then(|d| d.get("has_permission"))
+                .filter(|v| karat_core::pystr::truthy(v))
+            else {
+                continue;
+            };
+            if path.as_str() != Some("frappe.permissions.check_app_permission") {
+                // STUB S-AUTH-14: sama dengan [`app_permission`].
+                return Err(ctx.not_implemented(format!(
+                    "has_permission add_to_apps_screen {}",
+                    path.as_str().unwrap_or_default()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `apps.py:get_default_app()`: `User.default_app` session user, lalu System Settings `default_app`.
 pub async fn get_default_app(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     let rows = karat_db::sql(

@@ -8,7 +8,7 @@
 
 use crate::session::{self, Session};
 use crate::user::{self, Password, UserInfo};
-use crate::{csrf, feed, home, hooks, lang, tracker};
+use crate::{apps, csrf, feed, home, hooks, lang, tracker};
 use karat_core::cookies::SetCookie;
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult, GUEST, Value};
 use karat_http::registry::{Limit, RateLimit};
@@ -400,10 +400,36 @@ async fn post_login_with(
     if user != GUEST {
         guard_user_notifications(ctx).await?;
     }
+    // K-M5-70 (sapuan G4-fix-u): D-4 S-AUTH-13/S-AUTH-14 sesudah commit `Session.start` (`on_session_creation`,
+    // `home_page` di `set_user_info`) diperiksa sebelum commit itu, supaya 501 tidak meninggalkan sesi yatim.
+    session_creation_d4_precheck(ctx, &user).await?;
     make_session_with(ctx, lm, &info, session_end, audit_user).await?;
     // `setup_boot_cache()` (cache Redis jumlah baris tabel dan domain terbatas) tidak ditulis: tidak ada pembacanya
     // di Karat, jadi tidak teramati.
     set_user_info(ctx, lm, false).await
+}
+
+/// Prapemeriksaan D-4 yang di `post_login` jatuh sesudah commit `Session.start` (K-M5-70, aturan ADR 0003): hook
+/// `on_session_creation` ([`hooks::trigger_d4_precheck`]), `get_apps`/`get_default_path`
+/// ([`apps::hooks_d4_precheck`]), dan `get_home_page` ([`home::hooks_d4_precheck`]) untuk `home_page`
+/// `set_user_info`. Tanpa efek samping. Pagar Activity Log `login_feed` (S-DOC-08) ada di `karat-doc` di balik
+/// jembatan `AuthEvents` dan belum diperiksa di sini (K-M5-75, M6).
+pub async fn session_creation_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    hooks::trigger_d4_precheck(ctx, "on_session_creation", user).await?;
+    apps::hooks_d4_precheck(ctx).await?;
+    home::hooks_d4_precheck(ctx).await
+}
+
+/// Prapemeriksaan D-4 [`login_as`] tanpa efek samping untuk pemanggil yang menjalankan `login_as` sesudah commit
+/// tengah (K-M5-63 b, K-M5-70; `user.py:update_password` sesudah `_update_password` -> `clear_sessions`): hook
+/// `on_login`, Notification atas User saat login (S-AUTH-09), lalu [`session_creation_d4_precheck`]. Pagar
+/// Activity Log `login_feed` diperiksa pemanggil di `karat-desk` (`karat_doc::guard::precheck_save`).
+pub async fn login_as_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    hooks::trigger_d4_precheck(ctx, "on_login", user).await?;
+    if user != GUEST {
+        guard_user_notifications(ctx).await?;
+    }
+    session_creation_d4_precheck(ctx, user).await
 }
 
 /// `Session.start` -> `update_user_metadata(run_notifications=True)` menjalankan Notification untuk DocType
@@ -842,6 +868,8 @@ async fn logout_inner(ctx: &mut Ctx, lm: &mut LoginManager) -> FrappeResult<()> 
     let user = ctx.user.clone();
     let lm_user = lm.user.clone().unwrap_or_default();
     hooks::run_trigger(ctx, "on_logout", &lm_user).await?;
+    // K-M5-70 (sapuan G4-fix-u): D-4 `post_login` Guest sesudah commit `delete_session` diperiksa lebih dulu.
+    session_creation_d4_precheck(ctx, GUEST).await?;
     // `frappe.session.sid`: sid mentah, atau nama user setelah `set_user` (token API).
     let sid = ctx
         .ext

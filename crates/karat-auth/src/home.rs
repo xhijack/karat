@@ -139,6 +139,19 @@ fn last_str(v: &Json) -> Option<String> {
     }
 }
 
+/// Prapemeriksaan D-4 [`get_home_page`] tanpa efek samping (K-M5-63 b, K-M5-70): hook
+/// `get_website_user_home_page` (STUB S-AUTH-14), pesan sama dengan [`get_home_page_via_hooks`]. Lebih luas dari
+/// jalur nyata (tanpa syarat role home page, Portal Settings, dan cache), jadi D-4 yang mungkin jatuh sesudah
+/// commit tengah (`set_user_info`, `update_password`) jatuh di sini lebih dulu.
+pub async fn hooks_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
+    if let Some(path) = hooks.strs("get_website_user_home_page").last() {
+        // STUB S-AUTH-14: sama dengan [`get_home_page_via_hooks`].
+        return Err(ctx.not_implemented(format!("hook get_website_user_home_page {path}")));
+    }
+    Ok(())
+}
+
 /// `get_home_page_via_hooks()`.
 async fn get_home_page_via_hooks(ctx: &mut Ctx) -> FrappeResult<Option<String>> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;

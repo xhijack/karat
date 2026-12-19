@@ -167,6 +167,14 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         }
         // `frappe.get_doc` -> kelas controller: `__setup__` ([`DocState::from_loaded`]).
         let mut st = karat_doc::DocState::from_loaded(loaded.doc, loaded.metas);
+        // K-M5-63 b (aturan ADR 0003 K-M5-52): `ErrorLog.onload` meng-commit `seen=1` di tengah request, jadi D-4
+        // `get_docinfo` sesudahnya (markdown Comment S-DESK-09, hook `additional_timeline_content` S-DOC-10)
+        // diperiksa sebelum commit itu.
+        if meta.name == karat_doc::error_log::DOCTYPE
+            && karat_doc::error_log::onload_commits(ctx, &st.doc)
+        {
+            docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await?;
+        }
         run_onload_dispatch(ctx, &mut st).await?;
         let mut loaded = karat_doc::Loaded {
             doc: st.doc,

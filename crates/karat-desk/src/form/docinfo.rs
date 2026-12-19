@@ -261,17 +261,7 @@ pub async fn get_docinfo(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> Frapp
     } else {
         Vec::new()
     };
-    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
-    if let Some(h) = hooks.dict("additional_timeline_content")
-        && [doctype.as_str(), "*"]
-            .iter()
-            .any(|k| h.get(*k).is_some_and(karat_core::pystr::truthy))
-    {
-        // STUB S-DOC-10: hook additional_timeline_content.
-        return Err(FrappeError::not_implemented(
-            "hook additional_timeline_content",
-        ));
-    }
+    additional_timeline_content_d4(ctx, &doctype).await?;
     let milestones = rows_json(
         query(
             ctx,
@@ -487,6 +477,43 @@ pub async fn add_comments(
         }
     }
     Ok(())
+}
+
+/// Hook `additional_timeline_content` untuk `doctype` atau `*` (STUB S-DOC-10).
+async fn additional_timeline_content_d4(ctx: &mut Ctx, doctype: &str) -> FrappeResult<()> {
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
+    if let Some(h) = hooks.dict("additional_timeline_content")
+        && [doctype, "*"]
+            .iter()
+            .any(|k| h.get(*k).is_some_and(karat_core::pystr::truthy))
+    {
+        // STUB S-DOC-10: hook additional_timeline_content.
+        return Err(FrappeError::not_implemented(
+            "hook additional_timeline_content",
+        ));
+    }
+    Ok(())
+}
+
+/// Prapemeriksaan D-4 [`get_docinfo`] yang bergantung pada data dokumen atau hook, tanpa efek samping (K-M5-63 b,
+/// aturan ADR 0003 K-M5-52): markdown isi Comment tipe `Comment` (S-DESK-09, [`add_comments`]) dan hook
+/// `additional_timeline_content` (S-DOC-10). Dipanggil `getdoc` sebelum `run_onload` yang meng-commit di tengah
+/// request (`ErrorLog.onload` `seen=1`), supaya 501 tidak menyusul tulisan yang sudah ter-commit.
+pub async fn get_docinfo_d4_precheck(ctx: &mut Ctx, doc: &Document) -> FrappeResult<()> {
+    let name = pyval::cstr(doc.get("name").unwrap_or(&Value::Null));
+    for c in get_document_comments(ctx, &doc.doctype, &name).await? {
+        let comment_type = c.get("comment_type").map(pyval::cstr).unwrap_or_default();
+        if log_key(&comment_type) != Some("comments") {
+            continue;
+        }
+        // Sama dengan [`add_comments`]: hanya isi teks yang diteruskan, selain itu `None`.
+        let content = match c.get("content").map(Value::to_json) {
+            Some(Json::String(s)) => Some(s),
+            _ => None,
+        };
+        karat_core::markdown::markdown(content.as_deref())?;
+    }
+    additional_timeline_content_d4(ctx, &doc.doctype).await
 }
 
 /// `frappe.desk.form.load.get_docinfo`.

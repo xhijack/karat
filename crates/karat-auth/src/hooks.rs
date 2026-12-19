@@ -50,6 +50,33 @@ async fn call(ctx: &mut Ctx, path: &str, lm_user: &str) -> FrappeResult<()> {
     }
 }
 
+/// Prapemeriksaan D-4 [`run_trigger`] tanpa efek samping (K-M5-63 b, K-M5-70; aturan ADR 0003 "D-4 sebelum commit
+/// tengah"): path tanpa port Rust (STUB S-AUTH-14) dan syarat D-4 path frappe yang di-port
+/// (`notify_admin_access_to_system_manager`, `complete_prefilled_setup`; S-AUTH-13) dengan pesan yang sama dengan
+/// jalur nyata. Dipanggil sebelum commit pertama oleh pemanggil yang menjalankan hook ini sesudah commit tengah
+/// (`login_as` sesudah `_update_password`, `on_session_creation` sesudah commit `Session.start`).
+pub async fn trigger_d4_precheck(ctx: &mut Ctx, event: &str, lm_user: &str) -> FrappeResult<()> {
+    let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
+    let paths: Vec<String> = hooks.strs(event).into_iter().map(str::to_owned).collect();
+    for path in paths {
+        match path.as_str() {
+            "frappe.desk.doctype.note.note._get_unseen_notes"
+            | "frappe.core.doctype.activity_log.feed.login_feed"
+            | "frappe.core.doctype.session_default_settings.session_default_settings.clear_session_defaults" =>
+                {}
+            "frappe.core.doctype.user.user.notify_admin_access_to_system_manager" => {
+                notify_admin_access_to_system_manager(ctx, lm_user)?;
+            }
+            "frappe.desk.page.setup_wizard.setup_wizard.complete_prefilled_setup" => {
+                complete_prefilled_setup(ctx).await?;
+            }
+            // STUB S-AUTH-14: sama dengan [`call`].
+            other => return Err(ctx.not_implemented(format!("hook login {other}"))),
+        }
+    }
+    Ok(())
+}
+
 /// `auth.py:validate_auth_via_hooks`: `frappe.get_attr(auth_hook)()` per path `auth_hooks`.
 pub async fn validate_auth_via_hooks(ctx: &mut Ctx) -> FrappeResult<()> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;

@@ -92,11 +92,17 @@ fn split_method(method: String, error: String) -> (String, String) {
     }
 }
 
+/// Syarat `ErrorLog.onload` meng-commit di tengah request: `not self.seen and not frappe.flags.read_only`. Dipakai
+/// `getdoc` (`karat_desk::form::load`) untuk memeriksa D-4 sesudah `run_onload` sebelum commit itu (K-M5-63 b,
+/// aturan ADR 0003 K-M5-52).
+pub fn onload_commits(ctx: &Ctx, doc: &karat_core::Document) -> bool {
+    !doc.get("seen").is_some_and(crate::pyval::truthy) && !ctx.flags.read_only
+}
+
 /// `ErrorLog.onload`: `if not self.seen and not frappe.flags.read_only: self.db_set("seen", 1, update_modified=0);
 /// frappe.db.commit()`. Commit di tengah request (juga GET) menjalankan item after-commit yang siap.
 async fn onload(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
-    let seen = st.doc.get("seen").is_some_and(crate::pyval::truthy);
-    if seen || ctx.flags.read_only {
+    if !onload_commits(ctx, &st.doc) {
         return Ok(());
     }
     lifecycle::db_set(
