@@ -16,7 +16,8 @@ langkah `self_settings` tidak berulang), meskipun waktunya 2.693 dtk (44,9 menit
 Syarat lain lulus: registri `KARAT_STUB_GATE=M5` hijau, E-18 lengkap, audit method 5/5, gerbang flake M5 141/141 x3,
 acceptance 3 tiga kali berturut-turut, acceptance 5 dua kali (+ dua kali di gladi), spec `@M5` Karat dua proses 57/57
 dan oracle berpemulihan enam run, self-check Karat-vs-Karat 675/675. K-M5-61 a-f selesai (f: `karat-cli:admin` ke
-`CI_HEAVY_DB_TESTS`, `99f4537`). Usulan G4-fix baru: bagian 10 butir 7-8 (wajib sebelum S26b).
+`CI_HEAVY_DB_TESTS`, `99f4537`). Usulan G4-fix baru: bagian 10 butir 7-8 (wajib sebelum S26b). Gladi ulang sesudah
+gelombang 5 (K-M5-67): bagian 13.
 
 ## Progres
 
@@ -483,3 +484,48 @@ Isu terbuka lain:
   `numstat.py`, `reflow.py`) dibiarkan untuk review G4.
 - Tidak ada permission denied (rm, docker). Jam: `date` di host berlocale 12 jam; jam di dokumen ini dari
   `date +%H:%M` (WIB) dan stempel UTC `target/ci`.
+
+## 13. Gladi ulang (gelombang 5)
+
+Agen gerbang G4 (gladi ulang, K-M5-66 butir 6 sebagaimana direvisi K-M5-67; commit `-s G4`, baris owners `G4 *`),
+20 Desember 2026, mulai 06.33 WIB, satu-satunya agen yang berjalan. Port 19540 (proses kedua 19545; OE
+`SANDBOX_STAGE=g4` 19797/19897/19997), DB `karat_m5g40`. Acuan: K-M5-60, K-M5-66..K-M5-81
+([decisions.md](decisions.md)), [review-g4.md](review-g4.md) bagian 3-4, handoff lajur gelombang 5
+([handoff-g4fixh.md](handoff-g4fixh.md), [handoff-g4fixu.md](handoff-g4fixu.md), [handoff-g4fixj.md](handoff-g4fixj.md),
+[handoff-s26.md](handoff-s26.md)). Skrip dan log di scratch `m5-g4/ulang/`. Handoff ini ditulis di scratch selama
+`ci.sh full` berjalan dan di-commit sesudah run (pelajaran W7, bagian 10 butir 14).
+
+### 13.1 Progres
+
+| Langkah | Status | Commit |
+| --- | --- | --- |
+| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim, disk | selesai 06.40 (13.3) | commit ini |
+| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur | berjalan | |
+| (2) Jendela: pemulihan pembuka, skenario gelombang 5 (self-check lalu oracle vs Karat), gladi resik `ci.sh full` | belum | |
+| (3) Langkah akhir M5-D5 a, `oracle_window_end` | belum | |
+| (4) Bagian 13 lengkap (history, rincian, selisih W7b, isolasi, pembersih cache, penjaga tengah malam, proyeksi, syarat lanjut, review-g4 4.4) | belum | |
+| (5) Pembersihan | belum | |
+
+### 13.2 Progres jendela
+
+Ditulis sebelum dan sesudah setiap langkah (M5-D7 d).
+
+| Langkah | Mulai | Selesai | Hasil |
+| --- | --- | --- | --- |
+
+### 13.3 Pemeriksaan awal (langkah 0)
+
+- 06.33: `git status --short` kosong di HEAD `168083c`; tidak ada proses tahap (`karat serve`/`worker`, Playwright,
+  `karat-difftest`, cargo/rustc); tidak ada `/tmp/karat-oracle.lock.dirty`/`.window`; semua slot `res-lock` bebas
+  (`MemAvailable` ±9,2 GB, swap terpakai ±9,4 GB); hanya worktree utama.
+- Sisa lajur G4-fix-j yang pembersihannya ditolak pemeriksa mode otomatis di sesi lajur (handoff-g4fixj Permintaan 4)
+  dibersihkan di sini (wewenang langkah 5 gladi ulang atas `karat_m5g4*` dan `target/wt-*`): `target/wt-g4-fix-j-target`
+  (21 GB, tanpa symlink; worktree-nya sudah dilepas), DB `karat_m5g42`, `karat_m5g42_pristine`, user `karat_m5g42@'%'`,
+  `var/sites-karat_m5g42` (tanpa symlink), Redis `karat_m5g42|*` (14 kunci). `/home` 31 GB -> 52 GB bebas, `/` 11 GB,
+  `/mnt` 174 GB; prune awal tidak diperlukan (`/home` >= 30 GB).
+- Container `youthful_noyce` (image `karat-oracle:v16.63.1`, `--rm`, generator korpus scratch G4-fix-j yang macet,
+  `python -I - 1 3000`, ±100% satu inti sejak 04.53) masih hidup. `docker stop/kill/rm` terlarang bagi agen (aturan
+  mode otomatis), jadi dibiarkan dan dicatat: satu dari delapan inti terpakai selama gladi (derau waktu, bagian 13.6).
+  Volume-nya anonim (bukan volume oracle hidup).
+- Sisa milik pihak lain yang tidak disentuh: scratch `m5-g4-fix-j` (±414 MB biner salinan, disk `/`), direktori target
+  `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target` dan `karat-review-g4-{A,B,C,D}`.
