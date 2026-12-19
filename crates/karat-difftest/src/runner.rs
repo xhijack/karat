@@ -1372,6 +1372,11 @@ impl Runner {
             self.run_sequential(l, sides, dbdiff, &mut report).await;
             return report;
         }
+        let db_compare = dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty());
+        if ip_probe_needed(sc.user() == "Guest", reset, db_compare, &self.client_ips) {
+            // K-M5-66 butir 5: sebelum reset, supaya login probe tidak meninggalkan residu.
+            self.probe_client_ips(sc).await;
+        }
         if reset && let Err(e) = self.reset_pair().await {
             report.setup_error = Some(e);
             return report;
@@ -1390,7 +1395,7 @@ impl Runner {
                 return report;
             }
         }
-        if dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty()) {
+        if db_compare {
             let user = (sc.user() != "Guest").then(|| sc.user());
             self.learn_client_ip(&mut sides, user).await;
         }
@@ -2816,6 +2821,45 @@ impl Runner {
         }
     }
 
+    /// K-M5-66 butir 5 (gladi G4 W8): skenario Guest `isolation: reset` yang membandingkan isi DB (mis.
+    /// `write/auth/login_lockout`, `tabActivity Log.ip_address`) dulu bergantung pada skenario ber-user sebelumnya di
+    /// run yang sama untuk masker `<CLIENT_IP>`; di subset tanpa skenario seperti itu IP oracle (gateway docker) dan
+    /// Karat (`127.0.0.1`) tidak dimasker. Probe ini login [`IP_PROBE_USER`] di kedua sisi, membaca `last_ip`-nya
+    /// ([`Self::learn_client_ip`], `frappe/auth.py:LoginManager.post_login`, kolom yang sama dengan login setup), lalu
+    /// logout. Dipanggil sebelum reset skenario (residu login dipulihkan reset). Gagal login hanya dicetak: dbdiff
+    /// skenario lalu melaporkan beda IP-nya sendiri, tidak disembunyikan.
+    async fn probe_client_ips(&mut self, sc: &Scenario) {
+        let mut probe = match self.new_sides(sc) {
+            Ok(s) => s,
+            Err(e) => {
+                println!("  catatan: probe <CLIENT_IP> tidak dijalankan: {e}");
+                return;
+            }
+        };
+        self.touch();
+        let concurrent = self.concurrent_sides();
+        let errs = login_sides(&mut probe, IP_PROBE_USER, self.cfg.timeout, concurrent).await;
+        if errs.is_empty() {
+            self.learn_client_ip(&mut probe, Some(IP_PROBE_USER)).await;
+        }
+        teardown_sides(&mut probe, self.cfg.timeout, concurrent).await;
+        let learned: Vec<String> = self
+            .client_ips
+            .iter()
+            .zip([&self.cfg.a.label, &self.cfg.b.label])
+            .map(|(ip, label)| format!("{label}={}", ip.as_deref().unwrap_or("?")))
+            .collect();
+        println!(
+            "  probe <CLIENT_IP> (K-M5-66 butir 5, login {IP_PROBE_USER} sebelum reset): {}{}",
+            learned.join(", "),
+            if errs.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", errs.join("; "))
+            }
+        );
+    }
+
     /// `tabUser.last_ip` user di DB sisi `i` (kosong/gagal = `None`).
     async fn read_client_ip(&mut self, i: usize, user: &str) -> Option<String> {
         let where_clause = format!("`name` = '{}'", user.replace('\'', "''"));
@@ -3081,6 +3125,21 @@ async fn finish_plain(
         *slot = None;
     }
     r
+}
+
+/// User probe `<CLIENT_IP>` ([`Runner::probe_client_ips`]): login-nya menulis `tabUser.last_ip` di kedua sisi.
+const IP_PROBE_USER: &str = "Administrator";
+
+/// Probe `<CLIENT_IP>` perlu? Hanya skenario Guest (tanpa login setup yang mengajarkan IP) yang membandingkan isi DB
+/// (dbdiff atau `db_check`), ber-`isolation: reset` (residu login probe dipulihkan reset sebelum langkah pertama), dan
+/// bila IP salah satu sisi belum dipelajari skenario sebelumnya (K-M5-66 butir 5).
+fn ip_probe_needed(
+    guest: bool,
+    reset: bool,
+    db_compare: bool,
+    known: &[Option<String>; 2],
+) -> bool {
+    guest && reset && db_compare && known.iter().any(Option::is_none)
 }
 
 /// Login setup kedua sisi (O4: serentak; berurutan bila `concurrent` salah). Galat per sisi berurutan A lalu B, format
@@ -3545,6 +3604,34 @@ mod tests {
 
     fn scenario(yaml: &str) -> Scenario {
         serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    /// K-M5-66 butir 5: probe `<CLIENT_IP>` hanya untuk skenario Guest ber-reset yang membandingkan isi DB dan bila IP
+    /// salah satu sisi belum dipelajari (dulu: tidak ada probe, sehingga subset W8 `write/auth/login_lockout` gagal di
+    /// `tabActivity Log.ip_address` 10.0.2.1 vs 127.0.0.1 bila tidak ada skenario ber-user sebelumnya).
+    #[test]
+    fn probe_client_ip_hanya_guest_reset_tanpa_ip() {
+        let none: [Option<String>; 2] = [None, None];
+        let half = [Some("10.0.2.1".to_owned()), None];
+        let both = [Some("10.0.2.1".to_owned()), Some("127.0.0.1".to_owned())];
+        assert!(ip_probe_needed(true, true, true, &none));
+        assert!(ip_probe_needed(true, true, true, &half));
+        assert!(
+            !ip_probe_needed(true, true, true, &both),
+            "IP sudah dipelajari"
+        );
+        assert!(
+            !ip_probe_needed(false, true, true, &none),
+            "user non-Guest dipelajari login setup"
+        );
+        assert!(
+            !ip_probe_needed(true, false, true, &none),
+            "tanpa reset residu login probe tertinggal"
+        );
+        assert!(
+            !ip_probe_needed(true, true, false, &none),
+            "tanpa dbdiff/db_check IP tidak dibandingkan"
+        );
     }
 
     #[test]

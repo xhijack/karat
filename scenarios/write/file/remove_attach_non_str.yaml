@@ -16,11 +16,24 @@
 # (`File.on_trash` menolak menghapus Home/Attachments lewat nama teks). Langkah `fid` `true`/`1` dan langkah baca
 # sebelum `fid` `0` dibandingkan tegas; langkah `fid` `0` dan baca sesudahnya ber-`deviation: DEV-46` dengan `db_check`
 # seluruh `tabFile` (snapshot, 24 baris) dan Deleted Document File.
+#
+# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi G4 W7b G4-A): residu langkah `fid` `0` (W7b: `tabFile` 7 vs 24
+# baris, `tabDeleted Document` 1 vs 0, satu Comment lampiran hanya di oracle, placeholder waktu `tabUser` yang ikut
+# bergeser, dan berkas di disk; OE G4-fix-h tanpa opt-in: `tabFile`, `tabComment`, `tabDeleted Document`, `tabUser`)
+# menetap sampai reset berikutnya dan menggagalkan segmen dbdiff penuh sesudahnya; aturan `scenarios/write/dbdiff.yaml`
+# tidak bisa menyempitkannya ke baris yang terdampak. Harness mengambil titik dbdiff penuh tepat sebelum skenario ini,
+# sesudahnya membandingkan skema kedua DB lalu memulihkan kedua DB (dan berkas) ke pristine; asersi dan `db_check` di
+# bawah tidak berubah.
 name: write/file/remove_attach_non_str
 as: Administrator
 milestone: M5
 isolation: reset
 db_diff: { mode: off, deviation: DEV-46 }
+full_dbdiff:
+  isolate: DEV-46
+  reason: >-
+    langkah fid 0 (DEV-46) menghapus 17 File berawalan huruf hanya di oracle (tabFile, tabDeleted Document, Comment
+    lampiran, berkas di disk); selisih berbaris ini tidak bisa disempitkan aturan dbdiff tanpa melonggarkan tabFile
 headers:
   Accept: application/json
 steps:

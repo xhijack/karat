@@ -5,6 +5,16 @@
 # (`insert_after` Custom Field lain), alert sukses, `frappe.clear_cache()`. DEV-49: fieldname yang tidak lolos
 # `validate_column_name` (spasi, tanda baca) ditolak Karat sebelum DDL; upstream mengeksekusi `CHANGE COLUMN` dengan nama
 # itu (kolom ber-spasi, meta rusak).
+#
+# Langkah DEV-49 memakai Custom Field Data sekali pakai `custom_e2e_dev` (K-M5-73 d, review G4 G4E-1): upstream
+# `frappe/database/mariadb/database.py:rename_column` menulis ulang kolom hanya dengan `get_column_type`
+# (`varchar(140)`), jadi dua rename oracle (ke nama berspasi lalu kembali) tidak mengubah definisi kolom Data, dan tidak
+# ada Custom Field lain ber-`insert_after: custom_e2e_dev` yang disentuh `_update_fieldname_references`. Sebelumnya
+# langkah DEV memakai kolom Int `custom_e2e_ikut`: dua `CHANGE COLUMN` oracle membuang `NOT NULL DEFAULT 0`
+# (`int(11) NULL default=NULL`), Karat yang menolak tetap `int(11) NOT NULL default=0`, dan beda skema itu menetap
+# sampai dbdiff penuh (gladi G4 W7b G4-A). Kini isi DB dan skema kembali sama sesudah langkah pembersih, jadi dbdiff
+# isi, dbdiff skema skenario (definisi dan posisi kolom yang hanya ada di satu sisi terhadap pristine ikut dibandingkan
+# sejak K-M5-73 a), dan dbdiff penuh segmen tetap tegas tanpa isolasi opt-in.
 name: write/custom_field/rename_fieldname
 as: Administrator
 milestone: M5
@@ -83,32 +93,41 @@ steps:
       path: "/api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname?custom_field=KT%20Customize-custom_e2e_lama&fieldname=custom_y"
     expect_same: [status, body]
 
+  - name: Custom Field Data sekali pakai untuk langkah DEV-49
+    request:
+      method: POST
+      path: /api/resource/Custom Field
+      json: { dt: KT Customize, label: "E2E Dev", fieldname: custom_e2e_dev, fieldtype: Data,
+              insert_after: custom_e2e_ikut }
+    expect_same: [status, body]
+
   - name: rename ke nama berspasi (DEV-49 fail-safe)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
       headers: { Origin: "${origin}" }
-      json: { custom_field: KT Customize-custom_e2e_ikut, fieldname: "custom e2e ikut!" }
+      json: { custom_field: KT Customize-custom_e2e_dev, fieldname: "custom e2e dev!" }
     expect_same: [status, body]
     deviation: DEV-49
 
-  # Bersihkan (DEV-49): oracle mengembalikan kolom dan fieldname `custom e2e ikut!` ke `custom_e2e_ikut` (200), Karat
+  # Bersihkan (DEV-49): oracle mengembalikan kolom dan fieldname `custom e2e dev!` ke `custom_e2e_dev` (200), Karat
   # menolak karena kolom itu masih ada (417); sesudahnya Custom Field disimpan ulang di kedua sisi (`modified` baru
-  # menimpa jejak `db_set` oracle) sehingga isi DB dan skema kembali sama.
-  - name: bersihkan rename balik ke custom_e2e_ikut (DEV-49)
+  # menimpa jejak `db_set` oracle) sehingga isi DB dan skema (kolom Data, definisi tidak berubah oleh `rename_column`)
+  # kembali sama.
+  - name: bersihkan rename balik ke custom_e2e_dev (DEV-49)
     request:
       method: POST
       path: /api/method/frappe.custom.doctype.custom_field.custom_field.rename_fieldname
       headers: { Origin: "${origin}" }
-      json: { custom_field: KT Customize-custom_e2e_ikut, fieldname: custom_e2e_ikut }
+      json: { custom_field: KT Customize-custom_e2e_dev, fieldname: custom_e2e_dev }
     expect_same: [status, body]
     deviation: DEV-49
 
-  - name: bersihkan simpan ulang Custom Field custom_e2e_ikut
+  - name: bersihkan simpan ulang Custom Field custom_e2e_dev
     request:
       method: PUT
-      path: /api/resource/Custom Field/KT Customize-custom_e2e_ikut
-      json: { label: "E2E Ikut Lagi" }
+      path: /api/resource/Custom Field/KT Customize-custom_e2e_dev
+      json: { label: "E2E Dev Lagi" }
     expect_same: [status, body]
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }

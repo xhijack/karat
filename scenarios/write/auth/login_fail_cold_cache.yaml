@@ -15,10 +15,20 @@
 # `tabSessions` kolom `user`/`status` (tanpa `sid`, `sessiondata`, `ipaddress`, `lastupdate`; snapshot v5 tanpa
 # Activity Log Administrator dan tanpa `tabSessions`). `tabUser.last_*` tidak dicek (`last_ip` beda IP sisi). Login/
 # logout Administrator juga dijaga dbdiff di `write/auth/login_lockout` (dbdiff auto); review G1 G1D-5.
+# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi G4 W7b G4-A): baris Activity Log langkah 1 tetap berbeda
+# owner/modified_by sampai reset berikutnya, jadi segmen dbdiff penuh sesudahnya selalu gagal oleh DEV-54. Harness
+# mengambil titik dbdiff penuh tepat sebelum skenario ini, sesudahnya membandingkan skema kedua DB lalu memulihkan kedua
+# DB ke pristine; asersi dan `db_check` di bawah tidak berubah.
 name: write/auth/login_fail_cold_cache
 milestone: M5
 isolation: reset
 db_diff: { mode: off, deviation: DEV-54 }
+full_dbdiff:
+  isolate: DEV-54
+  reason: >-
+    langkah 1 (DEV-54) menulis baris tabActivity Log login gagal ber-owner/modified_by Administrator di oracle dan Guest
+    di Karat; dbdiff isi tidak bisa memaafkan satu baris tanpa melonggarkan tabel, dan kolom lain baris itu dibandingkan
+    db_check langkah 1
 headers:
   Accept: application/json
 steps:
