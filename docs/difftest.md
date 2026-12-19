@@ -1097,10 +1097,11 @@ oracle, dbdiff **skema** penuh oracle vs Karat (skema yang beda tetap menggagalk
 `Runner::isolate_reset` memulihkan kedua DB ke pristine; segmen berikutnya mulai sesudah skenario itu. Asersi dan dbdiff
 skenario opt-in sendiri tidak berubah. Skenario tanpa opt-in yang meninggalkan selisih tetap menggagalkan titik segmen
 (uji `suite::tests::isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya`; kontrol negatif OE: tanpa opt-in subset W8
-5 LULUS 2 GAGAL). Kini opt-in: `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str`
-(DEV-46). Laporan `isolasi dbdiff penuh opt-in (K-M5-73 b): N kali, X LULUS, Y GAGAL: …`, kunci ringkasan
-`full_dbdiff_isolations`, `full_dbdiff_isolation_failures`, `full_dbdiff_isolation_seconds`, baris W7 `isolasi
-opt-in <n> kali <dtk> dtk`, dan baris CI `difftest:rincian … isolasi=<n>x/<dtk>s/<gagal>gagal`.
+5 LULUS 2 GAGAL). Kini opt-in: `write/auth/login_fail_cold_cache` (DEV-54), `write/file/remove_attach_non_str`
+(DEV-46), dan `write/timeline/add_comment_dev58` (DEV-58, ditambah gladi ulang G4). Laporan `isolasi dbdiff penuh
+opt-in (K-M5-73 b): N kali, X LULUS, Y GAGAL: …`, kunci ringkasan `full_dbdiff_isolations`,
+`full_dbdiff_isolation_failures`, `full_dbdiff_isolation_seconds`, baris W7 `isolasi opt-in <n> kali <dtk> dtk`, dan
+baris CI `difftest:rincian … isolasi=<n>x/<dtk>s/<gagal>gagal`.
 
 ## isolation: reset
 

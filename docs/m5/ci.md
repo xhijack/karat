@@ -782,7 +782,8 @@ Rinci di `docs/difftest.md` (bagian dbdiff penuh, "Cache worker oracle dan penja
 
 - **Isolasi dbdiff penuh opt-in (K-M5-73 b)**: hanya skenario yang menyatakan `full_dbdiff: {isolate: DEV-NN, reason}`
   (divalidasi loader) diisolasi dari dbdiff penuh segmen; skenario lain yang meninggalkan selisih tetap menggagalkan
-  titik segmen. Kini `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str` (DEV-46).
+  titik segmen. Kini `write/auth/login_fail_cold_cache` (DEV-54), `write/file/remove_attach_non_str` (DEV-46), dan
+  `write/timeline/add_comment_dev58` (DEV-58, ditambah gladi ulang G4).
   Jumlah, kegagalan, dan detiknya masuk ringkasan (`full_dbdiff_isolations`, `full_dbdiff_isolation_failures`,
   `full_dbdiff_isolation_seconds`) dan baris `difftest:rincian` (`isolasi=<n>x/<dtk>s/<gagal>gagal`). Biaya ±3 dtk per
   oracle vs Karat.

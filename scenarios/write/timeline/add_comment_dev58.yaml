@@ -13,11 +13,23 @@
 # membuat Comment (OE vs Karat 20 Des: kontrol di posisi 4 berbeda hanya karena nomor itu bergeser). reset: menulis
 # Comment dan `_comments` KT Series/KT Timeline. dbdiff dimatikan dengan deviation: isi tabComment sengaja berbeda
 # (baris ditolak dan penulis).
+# Isolasi opt-in dari dbdiff penuh (K-M5-73 b; gladi ulang G4 W4 20 Des, pola G4-A): selisih langkah DEV-58 tetap ada
+# sampai reset berikutnya, jadi titik dbdiff penuh segmen sesudah skenario ini gagal oleh DEV-58 (tabComment 52 vs 48
+# baris dan penulis/tipe, `_comments` KT Series dan KT Timeline, serta penomoran <TSn> `tabUser.last_active`/
+# `last_login` user_limited yang bergeser karena Comment yang hanya ada di oracle). Harness mengambil titik dbdiff penuh
+# tepat sebelum skenario ini, sesudahnya membandingkan skema kedua DB lalu memulihkan kedua DB ke pristine; asersi,
+# `db_check`, dan langkah kontrol di bawah tidak berubah.
 name: write/timeline/add_comment_dev58
 as: user_limited@example.com
 milestone: M5
 isolation: reset
 db_diff: { mode: off, deviation: DEV-58 }
+full_dbdiff:
+  isolate: DEV-58
+  reason: >-
+    langkah 3-8 (DEV-58) membuat Comment atas nama user_sysmgr atau bertipe selain Comment hanya di oracle, sedangkan
+    Karat menolaknya atau memaksa penulis user sesi; dbdiff isi tidak bisa memaafkan baris itu tanpa melonggarkan
+    tabComment, dan isi setiap baris dibandingkan db_check langkahnya
 headers:
   Accept: application/json
   X-Frappe-CMD: ""

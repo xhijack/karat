@@ -500,8 +500,8 @@ Agen gerbang G4 (gladi ulang, K-M5-66 butir 6 sebagaimana direvisi K-M5-67; comm
 | Langkah | Status | Commit |
 | --- | --- | --- |
 | (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim, disk | selesai 06.40 (13.3) | commit ini |
-| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur | berjalan | |
-| (2) Jendela: pemulihan pembuka, skenario gelombang 5 (self-check lalu oracle vs Karat), gladi resik `ci.sh full` | belum | |
+| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur | selesai 06.50 (13.4) | |
+| (2) Jendela: pemulihan pembuka, skenario gelombang 5 (self-check lalu oracle vs Karat), gladi resik `ci.sh full` | berjalan: W1-W4b selesai; perbaikan integrasi opt-in DEV-58 (13.5) | commit ini |
 | (3) Langkah akhir M5-D5 a, `oracle_window_end` | belum | |
 | (4) Bagian 13 lengkap (history, rincian, selisih W7b, isolasi, pembersih cache, penjaga tengah malam, proyeksi, syarat lanjut, review-g4 4.4) | belum | |
 | (5) Pembersihan | belum | |
@@ -512,6 +512,11 @@ Ditulis sebelum dan sesudah setiap langkah (M5-D7 d).
 
 | Langkah | Mulai | Selesai | Hasil |
 | --- | --- | --- | --- |
+| W1 Buka jendela `G4-ulang-m5`, pemulihan dan verifikasi pembuka | 06.46 | 06.48 | `oracle_window_begin G4-ulang-m5` (pid penahan 2692940, `ORACLE_WINDOW_MAX` 14400, `.dirty` ditulis, `prev=` kosong). Sebelum pemulihan `tabSessions` 0; jejak `last_active`/`last_ip` 02.44 (`10.0.2.1`) pada Administrator, `user_limited`, `user_sysmgr` (pemakai baca-saja oracle hidup sesudah G4; K-M5-81). `restore_oracle` 105,9 dtk (termasuk membangun `karat_m5g40_pristine` dari snapshot, cocok `pristine-v5.sums`; `reset-db` 2 DML 0,67 dtk), verify-v5 `JUMLAH BEDA 0`, counter 94 entri sama dengan pristine (`tabSeries` '' 12, KT- 2, KT-SER-2026- 3, KTS- 7; DNR `kt-rule-naming` 0; Dashboard Settings 0), berkas cocok `files-v4.sha256`, `reset-db --verify-only` sama (checksum dan sidik skema), `tabSessions` 0 |
+| W2 Self-test harness `--repeat 2` | 06.48 | 06.49 | `DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only write/harness/ --repeat 2`: **22/22**, 94 PASS, 0 FAIL, 0 DEV, 84 dtk. Pembersih cache oracle target `live` pertama kali terhadap oracle hidup: `worker gunicorn sebelum siaran: pid 11 pelanggan, pid 12 pelanggan`, `clear_global_cache selesai (0.58 dtk, tanpa commit)`, sesudah jeda 3 dtk keduanya pelanggan, `LULUS` |
+| W3 Gerbang flake skenario baru/berubah gelombang 5 (self-check berpemulihan `--repeat 3`) | 06.50 | 06.52 | 13 skenario (`auth/sign_up_disabled`, `read/timeline/docinfo_comments`, `read/timeline/get_next`, `write/auth/login_fail_cold_cache`, `write/auth/login_lockout`, `write/custom_field/rename_fieldname`, `write/file/remove_attach_non_str`, `write/naming/dnr_property_setter` M6, `write/timeline/add_comment_dev58`, `write/user/reset_password_guard_s_doc_08` M6, `write/user/update_password_guard_s_doc_08` M6, `write/website_settings/redirect_subset_g4fixj`, `write/www/redirect_regex`) `--milestone M5 --repeat 3`: **39/39**, 495 PASS, 0 FAIL, 0 DEV, 162 dtk; pembersih cache LULUS |
+| W4 Oracle vs Karat (19540, `karat_m5g40`) 13 skenario W3 + subset W8 G4-A/B/C (`desk/boot_fixture_v4_misc`, `desk/boot_user_limited`, `desk/boot_user_perm`, `write/customize/add_field_desk`, `write/file/settings_reset`, `write/user/self_settings`), `DIFFTEST_FULL_DBDIFF=1` | 06.52 | 06.54 | **GAGAL** (exit 1), 69 dtk: 16/16 skenario bergerbang lulus, 3 M6 di luar gerbang (insert Document Naming Rule/Notification D-4 S-DOC-12, diharapkan handoff-g4fixu); isolasi opt-in 2/2 LULUS; segmen dbdiff penuh 9 diambil, 8 LULUS, **1 GAGAL**: segmen sesudah skenario baru `write/timeline/add_comment_dev58` (G4-fix-u, `db_diff: {mode: off, deviation: DEV-58}` tanpa opt-in) berbeda 4 tabel (`tabComment` 52 vs 48 baris, penulis/tipe; `_comments` KT Series dan KT Timeline; penomoran `<TSn>` `tabUser.last_active`/`last_login` `user_limited`). Pola G4-A yang sama dengan W7b: residu langkah DEV di skenario baru yang dibuktikan lajur hanya tanpa `--full-dbdiff`. Bagian 13.5 |
+| W4b Ulang W4 sesudah opt-in `full_dbdiff: {isolate: DEV-58}` (13.5) | 06.55 | 06.56 | **LULUS** 69 dtk: 16/16 bergerbang, 3 M6 di luar gerbang; segmen dbdiff penuh 8/8 LULUS; isolasi opt-in **3 kali, 3 LULUS** (DEV-54, DEV-46, DEV-58; 2,9 dtk); dbdiff penuh akhir LULUS; `desk/boot_*` (G4-B) dan `self_settings` (G4-C) lulus; `login_lockout` lulus di subset dengan `probe <CLIENT_IP> (K-M5-66 butir 5, login Administrator sebelum reset): oracle=10.0.2.1, karat=127.0.0.1` (perilaku G4-fix-h butir 7 pertama kali terhadap oracle hidup); reset 34 kali 11,1 dtk; H5 3 baris D-4 di tiga skenario M6 (laporan) |
 
 ### 13.3 Pemeriksaan awal (langkah 0)
 
@@ -529,3 +534,26 @@ Ditulis sebelum dan sesudah setiap langkah (M5-D7 d).
   Volume-nya anonim (bukan volume oracle hidup).
 - Sisa milik pihak lain yang tidak disentuh: scratch `m5-g4-fix-j` (±414 MB biner salinan, disk `/`), direktori target
   `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target` dan `karat-review-g4-{A,B,C,D}`.
+
+### 13.4 Langkah 1 (di luar jendela, HEAD `168083c`/`65bf5d4`)
+
+- `scripts/heavy.sh make check` 06.35-06.43: rc 0, 499 dtk; fmt, clippy `-D warnings`, `cargo test --workspace`
+  **2.054 lulus, 0 gagal, 4 diabaikan** (115 biner uji). Uji DB tanpa `KARAT_TEST_SITES` dilewati oleh rancangan
+  (dijalankan sungguhan di tahap `rust`/`rust-db` gladi).
+- `KARAT_STUB_GATE=M5 scripts/heavy.sh cargo test -p karat-cli --test stub_registry`: **15 lulus, 0 gagal** (41 dtk).
+- `scripts/heavy.sh cargo deny check`: advisories ok, bans ok, licenses ok, sources ok.
+- `scripts/commit-own-test.sh`: **815 lulus, 0 gagal** (36 dtk).
+- Self-test harness `--repeat 2` di jendela (W2): 22/22.
+- Handoff lajur dibaca: G4-fix-h (skenario berubah `rename_fieldname`, opt-in DEV-54/DEV-46, probe `<CLIENT_IP>`,
+  pembersih cache, penjaga tengah malam; perkiraan +11 dtk per run), G4-fix-u (skenario baru `add_comment_dev58`,
+  `sign_up_disabled`, tiga M6; `get_next` +6 langkah; perkiraan difftest +35 dtk, `rust` +30-60 dtk), G4-fix-j
+  (`redirect_subset_g4fixj`, hunk `docinfo_comments`; perkiraan +25-35 dtk), S26a (`check-m5-docs.sh` mode draf,
+  daftar periksa review-g4 4.4 di laporan 7.1). Perkiraan gabungan +70-140 dtk terhadap W7b 2.693 dtk.
+- Proyeksi penjaga tengah malam pukul 06.45: `ci-stats.py tengah-malam --bagian full`: `ok` (self-check 06.46-07.22,
+  oracle vs Karat 07.10-07.35 WIB; p95 2 run full, margin 300 dtk).
+
+### 13.5 Perbaikan integrasi gladi ulang
+
+| Commit | Isi | Bukti |
+| --- | --- | --- |
+| (commit ini) | `scenarios/write/timeline/add_comment_dev58.yaml` (skenario baru G4-fix-u, DEV-58) mendapat opt-in `full_dbdiff: {isolate: DEV-58, reason}` beserta komentar alasan (K-M5-73 b, pola `login_fail_cold_cache`/`remove_attach_non_str`); daftar opt-in di `docs/difftest.md` (bagian dbdiff penuh) dan `docs/m5/ci.md` 7.12 diperbarui. Asersi, `db_check`, langkah kontrol, dan `db_diff` skenario tidak berubah; loader (`karat-difftest --check`, 681 skenario valid) menerima DEV-58 karena ada di `docs/deviations.md` dan dinyatakan langkah 3-8 serta `db_diff` skenario | W4 tanpa opt-in: segmen sesudahnya GAGAL 4 tabel (kontrol negatif nyata untuk E13: skenario ber-DEV tanpa opt-in tetap menggagalkan dbdiff penuh); W4b dengan opt-in: segmen 8/8, isolasi 3/3 LULUS |
