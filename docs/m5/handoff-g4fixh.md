@@ -30,7 +30,7 @@ Butir (urut prioritas, prompt tahap):
 | 0. Kerangka handoff | selesai | `19772fb` |
 | 1. G4-A | selesai. (a)-(c) uji unit `schema::tests::delta_satu_sisi_membawa_definisi_dan_posisi` (v), `suite::tests::isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya` (i)-(iv), `suite::tests::isolasi_opt_in_skema_putaran_dan_gerbang`, `scenario::tests::full_dbdiff_isolate_divalidasi_loader`; `cargo test -p karat-difftest` semua target lulus (lib 292 sebelum uji butir 7). (d) opt-in hanya `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str` (DEV-46); `write/custom_field/rename_fieldname` diubah supaya tanpa residu (tanpa opt-in), `write/file/optimize_file` (DEV-35) tanpa opt-in dan lulus; teks DEV-49 final. Bukti OE di bagian "Bukti" | `ae50c94` (a)-(c); (d) commit ini |
 | 2. G4-B | selesai. Pembersih `oracle/scripts/oracle_cache_clear.sh` (+ `.py`) dipanggil `scripts/difftest.sh` (`oracle_cache_step`) sebelum self-check dan sebelum oracle vs Karat, hanya oracle hidup di jendela; probe OE `oracle/scripts/oracle_cache_probe.py`; penjaga tengah malam `ci-stats.py tengah-malam` + `ci.sh` `midnight_guard` (tolak-mulai `full`, cek ulang saat self-check dan oracle vs Karat mulai, status 75 dan baris `harus diulang`, override dev `KARAT_CI_MIDNIGHT_GUARD=off` = `total tidak-sah`). Uji: `ci-stats.py --self-test` (kasus `tengah-malam`, jam palsu), `scripts/ci-parallel-test.sh` kasus 12 (226 lulus; dengan `ci.sh`/`difftest.sh` HEAD berhenti "ci_now tidak ditemukan"), bukti OE di bagian "Bukti butir 2" | commit ini |
-| 3. G4E-4 | belum | |
+| 3. G4E-4 | selesai: opsi "ronde pemanasan Karat ikut dinilai" (K-M5-77). `parallel.rs` `Plan::warmup_gated` (diisi `Plan::for_target(karat)`, hanya varian bergerbang P1 terhadap Karat), `judge` menambah kegagalan gerbang untuk insert pemanasan bukan 2xx dan setiap ronde serentak yang tidak N/N; baris laporan "pemanasan ... (dinilai, gerbang Karat)". Oracle tetap tidak dinilai (K-M5-55). Uji unit `parallel::tests::karat_warmup_rounds_are_gated`; bukti proksi di bagian "Bukti butir 3" | commit ini |
 | 4. G4E-6 | belum | |
 | 5. G4A-5 (`ci.sh`), G4A-6 | G4A-5 selesai: `stage_e2e-karat` di gerbang >= M5 gagal (status 1, kode bukan nol e2e-karat.sh tidak ditimpa) dengan baris `e2e-karat:laporan tidak ada atau kosong` bila JSON Playwright tidak ada atau kosong, `acceptance_history karat <json> bergerbang` mencatat `acceptance:karat GAGAL ...` dan status 1 (pemanggil berbasis log dengan REPORT kosong tidak terkena); uji `ci-parallel-test.sh` 12l-12o (dengan `ci.sh` HEAD 12l GAGAL "dapat [0] harap [1]"), `ci-e2e-report-test.sh` 105 lulus. G4A-6 belum | G4A-5 commit ini |
 | 6. G4E-7, `docs/difftest.md` | belum | |
@@ -100,6 +100,19 @@ Karat, `karat serve` + `karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_
 - **Biaya ci full**: pembersih 2 kali (sebelum self-check, sebelum oracle vs Karat) ±4 dtk masing-masing (jeda 3 dtk +
   `docker compose exec` + `frappe.connect`), penjaga 3 kali ±0,05 dtk: **±8 dtk** per `ci.sh full`.
 
+## Bukti butir 3 (20 Des 2026, Karat pribadi 19543 di belakang proksi 19548)
+
+Proksi uji (scratch tahap, Python) meneruskan ke Karat `karat_m5g43` (dipulihkan dari pristine) tetapi menjawab 500
+`QueryDeadlockError` untuk POST `/api/resource/KT%20Series` ke-2..17 (seluruh ronde pemanasan 1), seperti bukti review
+G4. `karat-difftest parallel --target karat --variant p1 --n 50 --karat-url http://127.0.0.1:19548`:
+
+- Biner sebelum perbaikan: "pemanasan serentak (tidak dihitung): ronde 1 0/16, ronde 2 16/16 2xx", "2xx 50/50",
+  "=> LULUS", **exit 0** (proksi menjawab 500 sebanyak 16).
+- Biner baru: "pemanasan serentak (dinilai, gerbang Karat): ronde 1 0/16, ronde 2 16/16 2xx", "PELANGGARAN: pemanasan
+  serentak ronde 1 hanya 0/16 2xx (gerbang pemanasan Karat: semua)", "=> GAGAL (gerbang varian)", **exit 1**.
+- Biner baru tanpa gangguan proksi: ronde 1 16/16, ronde 2 16/16, 50/50, "=> LULUS", exit 0.
+- Biaya: tidak ada request tambahan (pemanasan sudah dikirim ke Karat sebelumnya), hanya penilaian.
+
 ## Antarmuka nyata
 
 - Butir 1 (a): `crates/karat-difftest/src/schema.rs` `SchemaDelta::TableOnly { table, side, fingerprint, lines }` dan
@@ -131,6 +144,11 @@ Karat, `karat serve` + `karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_
   `difftest`/`difftest-self` status 75 dan baris `difftest:<bagian> harus diulang (penjaga tengah malam)`,
   `report_stage` status 75 + penanda = baris tahap `harus diulang`; baris akhir `total harus diulang` (exit 75) hanya
   bila tidak ada GAGAL lain, override = `total tidak-sah`.
+
+- Butir 3: `parallel::Plan` field baru `warmup_gated: bool` dan `Plan::for_target(self, karat: bool) -> Plan`
+  (`main.rs:run_parallel` memanggilnya untuk setiap varian); `Verdict::gate` memuat baris `insert pemanasan <status>
+  <exc> (gerbang pemanasan Karat: 2xx)` dan `pemanasan serentak ronde <r> hanya <ok>/<n> 2xx (gerbang pemanasan Karat:
+  semua)`. `scripts/difftest.sh` tidak berubah (exit `parallel` sudah menentukan hasil).
 
 ## Registri
 

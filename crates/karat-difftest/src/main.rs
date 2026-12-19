@@ -1873,6 +1873,8 @@ fn run_parallel(args: &ParallelArgs) -> anyhow::Result<bool> {
         if !warmup {
             plan.warmup = None;
         }
+        // K-M5-77 (G4E-4): pemanasan P1 terhadap Karat ikut dinilai.
+        let plan = plan.for_target(args.target == ParallelTarget::Karat);
         // Counter seri bawaan (KT-, KTS-) oracle hanya boleh ditulis di jendela berpemulihan (M3-D13, suite.md 2.5).
         if args.target == ParallelTarget::Oracle && *v != Variant::P2 && !restore_all {
             println!(

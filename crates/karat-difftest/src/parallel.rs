@@ -7,7 +7,7 @@
 //!
 //! | Varian | Auth | DocType, kunci | Gerbang |
 //! | --- | --- | --- | --- |
-//! | P1 | sesi Administrator | KT Series `KT-.####` (kunci ada) | N/N 2xx |
+//! | P1 | sesi Administrator | KT Series `KT-.####` (kunci ada) | N/N 2xx; terhadap Karat juga pemanasan (K-M5-77) |
 //! | P2 | sesi Administrator | KT Series `E2E-PAR-<uniq>-.####` (kunci baru) | dicatat |
 //! | P3 | token `user_limited` | KT Submittable `KTS-.#####` | dicatat (oracle: sebagian 500 1020) |
 //! | P4 | sesi `user_limited` | KT Submittable `KTS-.#####` | dicatat |
@@ -90,6 +90,11 @@ pub struct Plan {
     /// read view sebelum `getseries … FOR UPDATE` lalu dijawab 500 1020 (terbukti di OE G3: sesudah
     /// `clear_cache(doctype="KT Series")` P1 46/50 dengan satu insert pemanasan). Hanya varian bergerbang (P1).
     pub warmup_rounds: usize,
+    /// Pemanasan ikut dinilai (K-M5-77, review G4 G4E-4, merevisi K-M5-55): insert pemanasan dan setiap ronde serentak
+    /// wajib semuanya 2xx, kegagalan masuk `Verdict::gate`. Diisi [`Plan::for_target`]: hanya varian bergerbang terhadap
+    /// Karat. Alasan pemanasan (cache per worker gunicorn yang dingin) hanya berlaku untuk oracle; tanpa penilaian,
+    /// kegagalan Karat pada burst dingin pertama tersembunyi di baris "tidak dihitung".
+    pub warmup_gated: bool,
 }
 
 /// Jumlah insert per ronde pemanasan serentak: dua kali `workers x threads` gunicorn oracle (K18: 8), supaya setiap
@@ -127,6 +132,7 @@ impl Variant {
                 all_success: true,
                 warmup: Some(warmup_body(uniq, Some("KT-.####"))),
                 warmup_rounds: 6,
+                warmup_gated: false,
             },
             Variant::P2 => Plan {
                 variant: self,
@@ -139,6 +145,7 @@ impl Variant {
                 all_success: false,
                 warmup: Some(warmup_body(uniq, Some(&format!("E2E-PARW-{uniq}-.####")))),
                 warmup_rounds: 0,
+                warmup_gated: false,
             },
             Variant::P3 => Plan {
                 variant: self,
@@ -157,6 +164,7 @@ impl Variant {
                 all_success: false,
                 warmup: Some(warmup_body(uniq, None)),
                 warmup_rounds: 0,
+                warmup_gated: false,
             },
             Variant::P4 => Plan {
                 variant: self,
@@ -171,6 +179,7 @@ impl Variant {
                 all_success: false,
                 warmup: Some(warmup_body(uniq, None)),
                 warmup_rounds: 0,
+                warmup_gated: false,
             },
         }
     }
@@ -186,6 +195,14 @@ fn warmup_body(uniq: &str, naming_series: Option<&str>) -> Value {
 }
 
 impl Plan {
+    /// Rencana untuk target `parallel --target`: terhadap Karat (`karat` = true) pemanasan varian bergerbang (P1)
+    /// ikut dinilai (K-M5-77 G4E-4); terhadap oracle tetap tidak dihitung (K-M5-55: oracle sendiri menjawab sebagian
+    /// 500 1020 di worker yang dingin).
+    pub fn for_target(mut self, karat: bool) -> Self {
+        self.warmup_gated = karat && self.all_success && self.warmup.is_some();
+        self
+    }
+
     fn body(&self, i: usize) -> Value {
         let mut b = json!({ "title": format!("{}{i}", self.title_prefix) });
         if let (Some(ns), Some(o)) = (&self.naming_series, b.as_object_mut()) {
@@ -329,6 +346,23 @@ pub fn judge(plan: &Plan, n: usize, o: &Observed) -> Verdict {
             v.success
         ));
     }
+    if plan.warmup_gated {
+        if let Some(w) = o.warmup.as_ref().filter(|w| !w.ok()) {
+            v.gate.push(format!(
+                "insert pemanasan {} {} (gerbang pemanasan Karat: 2xx)",
+                w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
+                w.error.as_deref().unwrap_or("?")
+            ));
+        }
+        for (i, (ok, all)) in o.warmup_rounds.iter().enumerate() {
+            if ok != all {
+                v.gate.push(format!(
+                    "pemanasan serentak ronde {} hanya {ok}/{all} 2xx (gerbang pemanasan Karat: semua)",
+                    i + 1
+                ));
+            }
+        }
+    }
     v
 }
 
@@ -394,10 +428,15 @@ impl Report {
                 v.details.len() - MAX_DETAILS
             );
         }
+        let counted = if p.warmup_gated {
+            "dinilai, gerbang Karat"
+        } else {
+            "tidak dihitung"
+        };
         if let Some(w) = &o.warmup {
             let _ = writeln!(
                 s,
-                "  pemanasan (tidak dihitung): {} {}",
+                "  pemanasan ({counted}): {} {}",
                 w.status.map_or_else(|| "-".to_owned(), |x| x.to_string()),
                 w.name.as_deref().or(w.error.as_deref()).unwrap_or("?")
             );
@@ -410,7 +449,7 @@ impl Report {
                 .map(|(i, (ok, all))| format!("ronde {} {ok}/{all}", i + 1))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let _ = writeln!(s, "  pemanasan serentak (tidak dihitung): {rounds} 2xx");
+            let _ = writeln!(s, "  pemanasan serentak ({counted}): {rounds} 2xx");
         }
         for l in v.violations.iter().chain(&v.gate) {
             let _ = writeln!(s, "  PELANGGARAN: {l}");
@@ -873,6 +912,65 @@ mod tests {
             "{}",
             r.render()
         );
+    }
+
+    /// K-M5-77 (review G4 G4E-4): terhadap Karat pemanasan P1 dinilai; ronde serentak yang tidak N/N 2xx dan insert
+    /// pemanasan yang gagal menjadi kegagalan gerbang. Terhadap oracle dan varian tak bergerbang tetap tidak dihitung.
+    #[test]
+    fn karat_warmup_rounds_are_gated() {
+        let p1k = Variant::P1.plan("1").for_target(true);
+        assert!(p1k.warmup_gated);
+        assert!(!Variant::P1.plan("1").for_target(false).warmup_gated);
+        for v in [Variant::P2, Variant::P3, Variant::P4] {
+            assert!(!v.plan("1").for_target(true).warmup_gated, "{v:?}");
+        }
+        let mut no_warm = Variant::P1.plan("1");
+        no_warm.warmup = None;
+        assert!(!no_warm.for_target(true).warmup_gated);
+        // Kasus bukti proksi review G4: ronde 1 0/16, ronde 2 12/16, ronde 3 16/16, lalu 50/50.
+        let mut o = observed(Some(2), Some(3), &["KT-0003"], vec![ok("KT-0003")]);
+        o.warmup = Some(ok("KT-0002"));
+        o.warmup_rounds = vec![(0, 16), (12, 16), (16, 16)];
+        let v = judge(&p1k, 1, &o);
+        assert!(!v.ok(), "{v:?}");
+        assert!(v.violations.is_empty(), "{v:?}");
+        assert_eq!(
+            v.gate,
+            vec![
+                "pemanasan serentak ronde 1 hanya 0/16 2xx (gerbang pemanasan Karat: semua)"
+                    .to_owned(),
+                "pemanasan serentak ronde 2 hanya 12/16 2xx (gerbang pemanasan Karat: semua)"
+                    .to_owned(),
+            ]
+        );
+        let r = Report {
+            plan: p1k.clone(),
+            target: "karat".into(),
+            n: 1,
+            in_flight: None,
+            observed: o.clone(),
+            verdict: v,
+        };
+        let out = r.render();
+        assert!(
+            out.contains("  pemanasan serentak (dinilai, gerbang Karat): ronde 1 0/16, ronde 2 12/16, ronde 3 16/16 2xx\n"),
+            "{out}"
+        );
+        assert!(out.contains("  => GAGAL (gerbang varian)\n"), "{out}");
+        // Oracle dengan pengamatan yang sama: tetap lulus (K-M5-55).
+        assert!(judge(&Variant::P1.plan("1").for_target(false), 1, &o).ok());
+        // Insert pemanasan tunggal Karat yang gagal.
+        o.warmup = Some(err(500, "QueryDeadlockError"));
+        o.warmup_rounds = vec![(16, 16), (16, 16)];
+        assert_eq!(
+            judge(&p1k, 1, &o).gate,
+            vec![
+                "insert pemanasan 500 QueryDeadlockError (gerbang pemanasan Karat: 2xx)".to_owned()
+            ]
+        );
+        // Semua pemanasan Karat 2xx: lulus.
+        o.warmup = Some(ok("KT-0002"));
+        assert!(judge(&p1k, 1, &o).ok());
     }
 
     fn observed(
