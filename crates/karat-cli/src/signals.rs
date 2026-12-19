@@ -23,7 +23,9 @@
 //! sinyal tidak bisa dilempar ulang).
 
 use std::io::{Read, Write};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+use std::process::{
+    Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio,
+};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -416,7 +418,8 @@ mod tests {
 
     #[test]
     fn sigign_dibaca_dari_status() {
-        let status = "Name:\tkarat\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000003\nSigCgt:\t0\n";
+        let status =
+            "Name:\tkarat\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000000003\nSigCgt:\t0\n";
         let m = sig_ignored(status);
         assert_eq!(m & (1 << (Sig::Hup.number() - 1)), 1);
         assert_ne!(m & (1 << (Sig::Int.number() - 1)), 0);
@@ -434,7 +437,12 @@ mod tests {
         let r = reg();
         let log = Arc::new(Mutex::new(Vec::<&str>::new()));
         let l = log.clone();
-        let ((), g0) = guarded_in(r, || Ok::<(), ()>(()), move || l.lock().unwrap().push("normal")).unwrap();
+        let ((), g0) = guarded_in(
+            r,
+            || Ok::<(), ()>(()),
+            move || l.lock().unwrap().push("normal"),
+        )
+        .unwrap();
         drop(g0);
         assert_eq!(*log.lock().unwrap(), ["normal"]);
         assert_eq!(lock(r).counts(), (0, 0));
@@ -444,8 +452,18 @@ mod tests {
         assert_eq!(lock(r).counts(), (0, 0));
 
         let (l1, l2) = (log.clone(), log.clone());
-        let ((), g1) = guarded_in(r, || Ok::<(), ()>(()), move || l1.lock().unwrap().push("pertama")).unwrap();
-        let ((), g2) = guarded_in(r, || Ok::<(), ()>(()), move || l2.lock().unwrap().push("kedua")).unwrap();
+        let ((), g1) = guarded_in(
+            r,
+            || Ok::<(), ()>(()),
+            move || l1.lock().unwrap().push("pertama"),
+        )
+        .unwrap();
+        let ((), g2) = guarded_in(
+            r,
+            || Ok::<(), ()>(()),
+            move || l2.lock().unwrap().push("kedua"),
+        )
+        .unwrap();
         assert_eq!(lock(r).counts(), (0, 2));
         let held = fire(r, Sig::Term);
         assert_eq!(held.fired(), Some(Sig::Term));

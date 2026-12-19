@@ -526,7 +526,11 @@ mod tests {
         assert!(!argv.iter().any(|a| a.contains("pw\"a")), "{argv:?}");
         let path = PathBuf::from(argv[0].trim_start_matches("--defaults-file="));
         let dir = path.parent().unwrap().to_owned();
-        assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()), "{path:?}");
+        assert_eq!(
+            dir.parent(),
+            Some(std::env::temp_dir().as_path()),
+            "{path:?}"
+        );
         assert!(
             dir.file_name()
                 .unwrap()

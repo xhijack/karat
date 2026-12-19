@@ -569,13 +569,9 @@ fn setup_database(sc: &SiteCtx<'_>, root: &DbParams, verbose: bool) -> Result<()
 
 /// `check_compatible_versions()`: peringatan versi server di luar 10.6-11.8.
 fn check_compatible_versions(sc: &SiteCtx<'_>) {
-    let version = run_sql(
-        &sc.params(),
-        Some(sc.db_name()),
-        "select version();\n",
-    )
-    .ok()
-    .and_then(|o| o.lines().next().map(str::to_owned));
+    let version = run_sql(&sc.params(), Some(sc.db_name()), "select version();\n")
+        .ok()
+        .and_then(|o| o.lines().next().map(str::to_owned));
     let parsed = version.as_deref().and_then(|v| {
         let base = v.split('-').next().unwrap_or_default();
         let major = base.rsplit_once('.').map_or(base, |(m, _)| m).to_owned();
@@ -1151,7 +1147,11 @@ mod tests {
         std::fs::create_dir_all(&site).unwrap();
         let tar = site.join("kept-files.tar");
         std::fs::write(&tar, vec![7u8; 10240]).unwrap();
-        let via = d.join("site").join("..").join("site").join("kept-files.tar");
+        let via = d
+            .join("site")
+            .join("..")
+            .join("site")
+            .join("kept-files.tar");
         for given in [&tar, &via] {
             let Err(Stop::Err(msg)) = extract_files(&site, given) else {
                 panic!("harus SameFileError");
@@ -1181,7 +1181,9 @@ mod tests {
         );
         let other = d.join("other.bin");
         std::fs::write(&other, b"isi").unwrap();
-        extract_files(&site, &other).map_err(|e| format!("{e:?}")).unwrap();
+        extract_files(&site, &other)
+            .map_err(|e| format!("{e:?}"))
+            .unwrap();
         assert_eq!(std::fs::read(&other).unwrap(), b"isi");
         assert!(!site.join("other.bin").exists());
         assert_eq!(

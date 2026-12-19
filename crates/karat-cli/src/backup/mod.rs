@@ -734,8 +734,8 @@ fn pipe_to<W: Write>(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = crate::signals::spawn(&mut cmd)
-        .map_err(|e| MariaDbError::io(display.to_owned(), e))?;
+    let mut child =
+        crate::signals::spawn(&mut cmd).map_err(|e| MariaDbError::io(display.to_owned(), e))?;
     let stderr_thread = child.stderr.take().map(|mut err| {
         std::thread::spawn(move || {
             let mut s = Vec::new();
