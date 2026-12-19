@@ -15,6 +15,7 @@
 //! | `clear_session` | `user.py:clear_session` 1773-1788 (`@rate_limit` 10/jam untuk POST) |
 //! | `switch_theme` | `user.py:switch_theme` 1720-1723 |
 //! | `set_session_default_values` | `session_default_settings.py:set_session_default_values` 45-53 |
+//! | `sign_up` | `user.py:sign_up` 1321-1366 (cabang `disable_signup` nyata, signup aktif D-4 S-HTTP-02; K-M5-72) |
 
 use karat_auth::user::Password;
 use karat_core::messages::MsgPrint;
@@ -774,6 +775,32 @@ fn set_session_default_values<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a,
     })
 }
 
+/// `@frappe.whitelist(allow_guest=True) sign_up(email: str, full_name: str, redirect_to: str)` (`user.py` 1321-1366;
+/// K-M5-72, review G4 G4A-2): `is_signup_disabled()` (`website/utils.py:is_signup_disabled` =
+/// `frappe.get_website_settings("disable_signup")`) -> `frappe.throw(_("Sign Up is disabled"), title=_("Not Allowed"))`
+/// (417 ValidationError, tanpa User baru), sama dengan fixture (`disable_signup` 1).
+fn sign_up<'a>(ctx: &'a mut Ctx, _args: Args) -> BoxFuture<'a, MethodResult> {
+    Box::pin(async move {
+        let ws = crate::www::settings::website_settings(ctx).await?;
+        if crate::www::settings::truthy(&crate::www::settings::website_setting(
+            &ws,
+            "disable_signup",
+        )) {
+            return Err(ctx.throw_with(
+                MsgPrint::new("Sign Up is disabled")
+                    .raise(ExcType::ValidationError)
+                    .indicator("red")
+                    .title("Not Allowed"),
+            ));
+        }
+        // STUB S-HTTP-02: signup aktif (User ada -> "Already Registered"/"Registered but disabled"; batas
+        // `max_signups_allowed_per_hour`; insert Website User, `Portal Settings.default_role`, `redirect_after_login`)
+        // menjawab `1`/`2` menurut `user.flags.email_sent` dari email selamat datang (`send_welcome_mail_to_user`,
+        // Email Queue M6 `SPEC.md:412`).
+        Err(ctx.not_implemented("sign_up dengan signup aktif (email selamat datang)"))
+    })
+}
+
 pub fn register(reg: &mut Registry) {
     reg.method(
         MethodSpec::new(&format!("{USER_PY}.change_password"), change_password)
@@ -815,6 +842,15 @@ pub fn register(reg: &mut Registry) {
                 seconds: 60 * 60,
                 ..RateLimit::default()
             }),
+    );
+    reg.method(
+        MethodSpec::new(&format!("{USER_PY}.sign_up"), sign_up)
+            .allow_guest()
+            .params(&[
+                Param::required("email", ParamType::Str),
+                Param::required("full_name", ParamType::Str),
+                Param::required("redirect_to", ParamType::Str),
+            ]),
     );
     reg.method(
         MethodSpec::new(&format!("{USER_PY}.set_first_password"), set_first_password)
@@ -869,6 +905,7 @@ mod tests {
             "set_first_password",
             "clear_session",
             "switch_theme",
+            "sign_up",
         ] {
             assert!(
                 reg.get(&format!("{USER_PY}.{m}")).is_some(),

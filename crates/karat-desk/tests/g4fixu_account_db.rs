@@ -468,3 +468,45 @@ async fn g4fixu_getdoc_error_log_d4_sebelum_commit_seen() {
     assert!(control.is_ok(), "{control:?}");
     assert_eq!(seen_after_control, 1, "onload tidak meng-commit seen=1");
 }
+
+/// K-M5-72 (G4A-2): `sign_up` Guest (`user.py:sign_up` 1321-1366). Fixture `disable_signup` 1 -> 417 ValidationError
+/// "Sign Up is disabled" tanpa User baru; signup aktif (Website Settings diubah di transaksi uji, `singles::get`
+/// membaca transaksi yang punya tulisan) -> D-4 S-HTTP-02, juga tanpa User baru. Kode lama: method tidak terdaftar.
+#[tokio::test]
+async fn g4fixu_sign_up_disable_signup() {
+    let _serial = SERIAL.lock().await;
+    let Some(mut ctx) = new_ctx("Guest", "Website User").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    let email = "g4fixu-signup@example.com";
+    let form = json!({ "email": email, "full_name": "G4fixu Signup", "redirect_to": "" });
+    let user_sql = "SELECT COUNT(*) FROM `tabUser` WHERE `name` = ? OR `email` = ?";
+    let params = [Value::from(email), Value::from(email)];
+
+    let err = call(
+        &mut ctx,
+        "frappe.core.doctype.user.user.sign_up",
+        form.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.exc, ExcType::ValidationError, "{err:?}");
+    assert_eq!(err.message, "Sign Up is disabled");
+    assert_eq!(count(&mut ctx, user_sql, &params).await, 0);
+    ctx.db.rollback_and_chain().await.unwrap();
+
+    exec(
+        &mut ctx,
+        "UPDATE `tabSingles` SET `value` = '0' WHERE `doctype` = 'Website Settings' AND `field` = 'disable_signup'",
+        &[],
+    )
+    .await;
+    let err = call(&mut ctx, "frappe.core.doctype.user.user.sign_up", form)
+        .await
+        .unwrap_err();
+    assert_eq!(count(&mut ctx, user_sql, &params).await, 0);
+    ctx.db.rollback_and_chain().await.unwrap();
+    assert_eq!(err.exc, ExcType::NotImplementedError, "{err:?}");
+    assert!(err.message.contains("sign_up"), "{}", err.message);
+}

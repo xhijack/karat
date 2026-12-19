@@ -1,0 +1,34 @@
+# Guest sign_up dengan Website Settings disable_signup = 1 bawaan fixture (K-M5-72, review G4 G4A-2):
+# frappe/core/doctype/user/user.py:sign_up 1321-1324, @frappe.whitelist(allow_guest=True) tanpa batas metode HTTP:
+# is_signup_disabled() (frappe/website/utils.py:is_signup_disabled = get_website_settings("disable_signup")) ->
+# frappe.throw(_("Sign Up is disabled"), title=_("Not Allowed")), 417 ValidationError, tanpa User baru, baik untuk
+# email baru maupun email user yang ada. Argumen wajib (email, full_name, redirect_to: str) divalidasi sebelum badan
+# fungsi. Cabang signup aktif (Website User, email selamat datang) D-4 S-HTTP-02 M6 SPEC.md:412, tidak diuji di sini.
+# Gerbang/OE saja (auth/, M5-D5).
+name: auth/sign_up_disabled
+milestone: M5
+headers:
+  Accept: application/json
+steps:
+  - name: POST sign_up email baru ditolak 417
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.sign_up
+      form: { email: g4fixu-signup@example.com, full_name: G4fixu Signup, redirect_to: /me }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabUser, where: "name = 'g4fixu-signup@example.com' or email = 'g4fixu-signup@example.com'", columns: [name, enabled, user_type] }
+
+  - name: GET sign_up email user yang ada ditolak 417 (cek disable_signup lebih dulu)
+    request:
+      method: GET
+      path: /api/method/frappe.core.doctype.user.user.sign_up
+      query: { email: user_limited@example.com, full_name: User Terbatas, redirect_to: "" }
+    expect_same: [status, error_shape, body]
+
+  - name: argumen redirect_to kurang
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.sign_up
+      form: { email: g4fixu-signup@example.com, full_name: G4fixu Signup }
+    expect_same: [status, error_shape]
