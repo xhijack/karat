@@ -4,10 +4,16 @@
 //! Keduanya hanya menulis berkas config lewat [`karat_core::config::update_site_config`] (kunci berkas
 //! `locks/site_config.lock`, koersi `"0"`/`"1"`/`"true"`/`"false"`/`"None"`, `json.dumps(indent=1, sort_keys=True)`,
 //! `<f>.<pid>.tmp` + `copymode` + `os.replace`). Proses Karat yang sedang hidup membaca nilai baru sesudah TTL cache
-//! config site (60 detik, `karat_db::Sites`); upstream `clear_site_config_cache()` hanya membersihkan proses bench itu
-//! sendiri, proses gunicorn membaca ulang per request.
+//! config site (60 detik, `karat_db::Sites`), sama dengan upstream: request web membaca config lewat
+//! `frappe/config.py:_cached_get_site_config`/`_cached_get_common_site_config` (`site_cache(ttl=60, maxsize=16)`, per
+//! proses gunicorn), dan `clear_site_config_cache()` di `set_config` hanya membersihkan proses bench itu sendiri
+//! (review G4 butir C5; koreksi K-M5-76).
+//!
+//! `-p` fail-closed (DEV-57, K-M5-76 a): int di luar i64/u64 dan float tak hingga ditolak `literal_eval`
+//! ([`super::literal::LiteralError::Unsupported`], `NotImplementedError`, exit 1) sebelum berkas apa pun ditulis,
+//! bukan ditulis diam-diam sebagai float.
 
-use super::literal::literal_eval;
+use super::literal::{LiteralError, literal_eval};
 use crate::sites::{get_site, get_sites};
 use crate::{CliError, GlobalOpts};
 use std::path::Path;
@@ -41,14 +47,16 @@ pub struct MaintenanceArgs {
 }
 
 /// Nilai `set-config` sebagai teks JSON: `-p` -> `ast.literal_eval(value)`, selain itu string apa adanya (koersi
-/// `"0"`/`"1"`/`"true"`/`"false"`/`"None"` di `update_site_config`).
+/// `"0"`/`"1"`/`"true"`/`"false"`/`"None"` di `update_site_config`). Literal yang ditolak upstream: `ValueError`;
+/// literal sah upstream yang tidak bisa ditulis Karat tanpa berubah: `NotImplementedError` (DEV-57). Keduanya exit 1.
 pub fn config_value_json(args: &SetConfigArgs) -> Result<String, CliError> {
     if args.parse {
         return literal_eval(&args.value).map_err(|e| {
-            CliError::Frappe(karat_core::FrappeError::new(
-                karat_core::ExcType::ValueError,
-                e.to_string(),
-            ))
+            let exc = match e {
+                LiteralError::Invalid(_) => karat_core::ExcType::ValueError,
+                LiteralError::Unsupported(_) => karat_core::ExcType::NotImplementedError,
+            };
+            CliError::Frappe(karat_core::FrappeError::new(exc, e.to_string()))
         });
     }
     Ok(karat_core::json::py_json_dumps(&args.value.clone().into()))
@@ -119,6 +127,24 @@ mod tests {
         let e = config_value_json(&a).unwrap_err();
         assert_eq!(e.exit_code(), 1);
         assert_eq!(e.to_string(), "ValueError: malformed node or string");
+        // G4C-2 (K-M5-76 a, DEV-57): fail-closed, bukan float.
+        for (value, msg) in [
+            (
+                "18446744073709551616",
+                super::super::literal::INT_OUT_OF_RANGE,
+            ),
+            ("1e999", super::super::literal::NON_FINITE_FLOAT),
+        ] {
+            let a = SetConfigArgs {
+                key: "k".into(),
+                value: value.into(),
+                global: false,
+                parse: true,
+            };
+            let e = config_value_json(&a).unwrap_err();
+            assert_eq!(e.exit_code(), 1);
+            assert_eq!(e.to_string(), format!("NotImplementedError: {msg}"));
+        }
     }
 
     #[test]

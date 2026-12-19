@@ -11,21 +11,45 @@
 //!
 //! Hasilnya teks JSON, bukan nilai `serde_json`: karat-cli tidak bergantung langsung pada `serde_json` (perubahan
 //! `Cargo.toml` milik ORCH, M5-D22 e); pemanggil mem-parse-nya dengan `karat_core::json::orjson_loads`.
+//!
+//! Fail-closed (DEV-57, K-M5-76 a, review G4 G4C-2): literal sah upstream yang tidak bisa dibawa teks JSON itu tanpa
+//! berubah, yaitu int di luar rentang i64/u64 (termasuk heksadesimal/oktal/biner besar dan int ribuan digit) dan
+//! float tak hingga (`1e999`), ditolak dengan [`LiteralError::Unsupported`]. Upstream menulis int utuh atau `Infinity`
+//! (`json.dumps`); dulu Karat menulis int besar sebagai float lewat `orjson_loads` atau gagal dengan pesan parser JSON.
 
-/// Galat `literal_eval` (pesan baris terakhir traceback upstream tanpa alamat objek AST).
+/// Galat `literal_eval`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiteralError(pub String);
+pub enum LiteralError {
+    /// Teks yang juga ditolak upstream: pesan baris terakhir traceback tanpa alamat objek AST (`ValueError: malformed
+    /// node or string`; kelas `SyntaxError`/`TypeError` upstream tidak dibedakan, DEV-57).
+    Invalid(String),
+    /// Literal sah upstream yang tidak bisa ditulis Karat apa adanya (fail-closed, DEV-57).
+    Unsupported(String),
+}
 
 impl std::fmt::Display for LiteralError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            LiteralError::Invalid(m) | LiteralError::Unsupported(m) => f.write_str(m),
+        }
     }
 }
 
 impl std::error::Error for LiteralError {}
 
 fn malformed() -> LiteralError {
-    LiteralError("malformed node or string".to_owned())
+    LiteralError::Invalid("malformed node or string".to_owned())
+}
+
+/// Pesan int di luar rentang yang bisa ditulis tanpa berubah.
+pub const INT_OUT_OF_RANGE: &str = "set-config -p: int di luar rentang i64/u64 tidak didukung Karat (upstream \
+     menulis int utuh; DEV-57)";
+/// Pesan float tak hingga.
+pub const NON_FINITE_FLOAT: &str = "set-config -p: float tak hingga tidak didukung Karat (upstream menulis \
+     Infinity; DEV-57)";
+
+fn int_out_of_range() -> LiteralError {
+    LiteralError::Unsupported(INT_OUT_OF_RANGE.to_owned())
 }
 
 /// Satu nilai hasil parse: teks JSON dan jenisnya (unary `-` hanya untuk bilangan).
@@ -57,7 +81,47 @@ pub fn literal_eval(text: &str) -> Result<String, LiteralError> {
     if p.i != p.s.len() {
         return Err(malformed());
     }
+    check_int_values(&v.json)?;
     Ok(v.json)
+}
+
+/// Setiap token bilangan bulat (nilai, bukan kunci: kunci JSON selalu string) di teks JSON hasil harus muat di i64
+/// (negatif) atau u64 (positif), supaya `orjson_loads` membacanya sebagai int, bukan float. Dicek sesudah semua `+`/`-`
+/// uner diterapkan (`--9223372036854775809` sah).
+fn check_int_values(json: &str) -> Result<(), LiteralError> {
+    let b = json.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            c if c == b'-' || c.is_ascii_digit() => {
+                let start = i;
+                while i < b.len()
+                    && (b[i].is_ascii_digit() || matches!(b[i], b'-' | b'+' | b'.' | b'e' | b'E'))
+                {
+                    i += 1;
+                }
+                let tok = &json[start..i];
+                let is_int = !tok.contains(['.', 'e', 'E']);
+                let fits = if tok.starts_with('-') {
+                    tok.parse::<i64>().is_ok()
+                } else {
+                    tok.parse::<u64>().is_ok()
+                };
+                if is_int && !fits {
+                    return Err(int_out_of_range());
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(())
 }
 
 struct Parser<'a> {
@@ -224,9 +288,7 @@ impl Parser<'_> {
             }
         }
         let raw = &self.text[start..self.i];
-        parse_number(raw)
-            .map(|json| Lit { json, number: true })
-            .ok_or_else(malformed)
+        parse_number(raw).map(|json| Lit { json, number: true })
     }
 
     /// Satu atau lebih literal string bersebelahan (`'a' 'b'` = `'ab'`).
@@ -386,21 +448,23 @@ fn json_str(s: &str) -> String {
     out
 }
 
-/// Literal bilangan Python sebagai teks JSON: bulat (`_`, `0x`/`0o`/`0b`) desimal, float lewat `repr`.
-fn parse_number(raw: &str) -> Option<String> {
+/// Literal bilangan Python sebagai teks JSON: bulat (`_`, `0x`/`0o`/`0b`) desimal, float lewat `repr`. Bulat
+/// berprefiks di atas `u64::MAX` dan float tak hingga: [`LiteralError::Unsupported`]; rentang bulat desimal dicek
+/// [`check_int_values`] sesudah tanda diterapkan.
+fn parse_number(raw: &str) -> Result<String, LiteralError> {
     if raw.is_empty() || raw.starts_with('_') || raw.ends_with('_') || raw.contains("__") {
-        return None;
+        return Err(malformed());
     }
     let clean: String = raw.chars().filter(|c| *c != '_').collect();
     let lower = clean.to_ascii_lowercase();
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
         if let Some(digits) = lower.strip_prefix(prefix) {
-            if digits.is_empty() {
-                return None;
+            if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+                return Err(malformed());
             }
-            return u128::from_str_radix(digits, radix)
-                .ok()
-                .map(|n| n.to_string());
+            return u64::from_str_radix(digits, radix)
+                .map(|n| n.to_string())
+                .map_err(|_| int_out_of_range());
         }
     }
     if !lower.contains(['.', 'e']) {
@@ -408,10 +472,10 @@ fn parse_number(raw: &str) -> Option<String> {
         if !lower.chars().all(|c| c.is_ascii_digit())
             || (lower.len() > 1 && lower.starts_with('0') && lower.chars().any(|c| c != '0'))
         {
-            return None;
+            return Err(malformed());
         }
         let trimmed = lower.trim_start_matches('0');
-        return Some(if trimmed.is_empty() {
+        return Ok(if trimmed.is_empty() {
             "0".to_owned()
         } else {
             trimmed.to_owned()
@@ -421,13 +485,13 @@ fn parse_number(raw: &str) -> Option<String> {
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | '+' | '-'))
     {
-        return None;
+        return Err(malformed());
     }
-    lower
-        .parse::<f64>()
-        .ok()
-        .filter(|f| f.is_finite())
-        .map(karat_core::json::py_float_repr)
+    let f = lower.parse::<f64>().map_err(|_| malformed())?;
+    if !f.is_finite() {
+        return Err(LiteralError::Unsupported(NON_FINITE_FLOAT.to_owned()));
+    }
+    Ok(karat_core::json::py_float_repr(f))
 }
 
 /// Kunci dict `json.dumps`: str apa adanya, bool -> `true`/`false`, None -> `null`, int/float -> teks bilangan;
@@ -438,7 +502,7 @@ fn json_key(k: &str) -> Result<String, LiteralError> {
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
             .ok_or_else(malformed),
-        Some('[' | '{') => Err(LiteralError(
+        Some('[' | '{') => Err(LiteralError::Invalid(
             "keys must be str, int, float, bool or None, not tuple".to_owned(),
         )),
         _ => Ok(k.to_owned()),
@@ -506,5 +570,53 @@ mod tests {
             assert!(literal_eval(bad).is_err(), "{bad:?}");
         }
         assert_eq!(literal_eval("abc"), Err(malformed()));
+        // Bukan digit radix: tetap sintaks salah, bukan "di luar rentang".
+        assert_eq!(literal_eval("0x1g"), Err(malformed()));
+        assert_eq!(literal_eval("0b102"), Err(malformed()));
+    }
+
+    /// G4C-2 (K-M5-76 a): int di luar i64/u64 dan float tak hingga fail-closed, bukan float diam-diam; batas yang
+    /// muat tetap int utuh. Tanda dicek sesudah semua `+`/`-` uner.
+    #[test]
+    fn di_luar_rentang_fail_closed() {
+        let unsupported = |t: &str| match literal_eval(t) {
+            Err(LiteralError::Unsupported(m)) => m,
+            other => panic!("{t:?}: {other:?}"),
+        };
+        for t in [
+            "18446744073709551616",
+            "-9223372036854775809",
+            "-18446744073709551615",
+            "0x10000000000000000",
+            "0o2000000000000000000000",
+            "-0x8000000000000001",
+            "[1, {'a': 99999999999999999999}]",
+            "(1, -99999999999999999999)",
+        ] {
+            assert_eq!(unsupported(t), INT_OUT_OF_RANGE, "{t:?}");
+        }
+        assert_eq!(unsupported(&"1".repeat(400)), INT_OUT_OF_RANGE);
+        assert_eq!(
+            unsupported(&format!("0x1{}", "0".repeat(32))),
+            INT_OUT_OF_RANGE
+        );
+        for t in ["1e999", "-1e999", "[1.5, 1e400]", "{'x': -1e309}"] {
+            assert_eq!(unsupported(t), NON_FINITE_FLOAT, "{t:?}");
+        }
+        let ok = |t: &str| literal_eval(t).unwrap_or_else(|e| panic!("{t:?}: {e:?}"));
+        assert_eq!(ok("18446744073709551615"), "18446744073709551615");
+        assert_eq!(ok("-9223372036854775808"), "-9223372036854775808");
+        assert_eq!(ok("--9223372036854775809"), "9223372036854775809");
+        assert_eq!(ok("0xffffffffffffffff"), "18446744073709551615");
+        assert_eq!(ok("-0x8000000000000000"), "-9223372036854775808");
+        assert_eq!(ok("1.7e308"), "1.7e+308");
+        // Kunci dict int besar adalah string JSON (seperti `json.dumps`), bukan nilai int: tidak dicek.
+        assert_eq!(
+            ok("{99999999999999999999: 'x', 'k\\\"-1': -1}"),
+            r#"{"99999999999999999999":"x","k\"-1":-1}"#
+        );
+        for t in ["[1, 2.5, -3, True]", "{'a': 'x-1e999'}"] {
+            karat_core::json::orjson_loads(&ok(t)).unwrap();
+        }
     }
 }

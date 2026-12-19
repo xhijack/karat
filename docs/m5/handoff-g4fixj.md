@@ -34,8 +34,8 @@ Butir (urut prioritas, prompt tahap):
 | 1. S-WWW-13 regex redirect (K-M5-68) | selesai: kode, korpus, uji unit, skenario `write/website_settings/redirect_subset_g4fixj`, teks S-WWW-13; OE self-check dan OE vs Karat lulus | `c1f1dec`, `54d4032` |
 | 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | selesai: kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, teks S-DESK-09; OE self-check dan OE vs Karat lulus | `54d4032` |
 | 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | `38ee11a` |
-| 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | (commit ini) |
-| 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | belum | |
+| 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | `9a698c6` |
+| 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | selesai: `LiteralError::Unsupported` untuk int di luar i64/u64 dan float tak hingga (exit 1, berkas tidak berubah), teks DEV-57 final; komentar `config_cmd.rs` `site_cache` ttl=60 (butir 6) ikut | (commit ini) |
 | 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | belum | |
 
 ## Antarmuka nyata
@@ -139,6 +139,27 @@ Butir 4 (G4C-1, K-M5-76 b):
   (CI tahap `rust` tidak menjalankan worker di `karat_citest`). Dokumen lama yang menyebut penanda:
   `docs/m5/handoff-s22.md:189-191` (riwayat, tidak diubah).
 
+Butir 5 (G4C-2, K-M5-76 a):
+
+- `karat_cli::admin::literal::LiteralError` kini enum: `Invalid(String)` (ditolak upstream juga; `ValueError`) dan
+  `Unsupported(String)` (sah upstream, tidak bisa ditulis Karat tanpa berubah; `NotImplementedError`). Konstanta pesan
+  `INT_OUT_OF_RANGE`, `NON_FINITE_FLOAT`. `literal_eval` memeriksa setiap token int nilai (bukan kunci) di teks JSON
+  hasil sesudah tanda diterapkan (`check_int_values`: negatif muat i64, positif muat u64); `0x`/`0o`/`0b` di atas
+  `u64::MAX` dan float tak hingga ditolak di `parse_number`. `config_value_json` dipanggil sebelum berkas mana pun
+  disentuh (juga `--site all` dan `-g`).
+- Pesan CLI: `NotImplementedError: set-config -p: int di luar rentang i64/u64 tidak didukung Karat (upstream menulis
+  int utuh; DEV-57)` dan `NotImplementedError: set-config -p: float tak hingga tidak didukung Karat (upstream menulis
+  Infinity; DEV-57)`, exit 1.
+- Komentar `config_cmd.rs` (dulu baris 7-8 "proses gunicorn membaca ulang per request") dikoreksi: upstream request
+  web membaca `frappe/config.py:_cached_get_site_config` (`site_cache(ttl=60, maxsize=16)`), sama dengan TTL 60 detik
+  Karat (butir 6 bagian komentar).
+- Bukti: `crates/karat-cli/tests/g4fixj_set_config.rs` (biner, tanpa DB; 9 literal x site/`-g`, berkas tidak berubah;
+  batas `18446744073709551615`, `-9223372036854775808`, `--9223372036854775809`, `0xffffffffffffffff` tetap int utuh)
+  gagal dengan kode lama (`18446744073709551616` exit 0, ditulis float). Uji unit
+  `admin::literal::tests::di_luar_rentang_fail_closed` dan `admin::config_cmd::tests::argumen_set_config`.
+- Catatan: clap (seperti click upstream) membaca nilai berawalan `-` sebagai opsi; uji memakai `--` sebelum
+  `KEY VALUE`.
+
 ## Registri
 
 - S-WWW-13 (butir 1, `54d4032`): ditulis ulang; perluasan subset G4-fix-j, sisa D-4, radius baris hasil migrasi
@@ -150,6 +171,8 @@ Butir 4 (G4C-1, K-M5-76 b):
   `crates/karat-desk/src/boot/query.rs:cast_fieldtype`; kalimat K-M5-63 c (jenuh, Check nyata, D-4 jalur nilai tepat,
   sisa `validate.rs:cast_fieldtype` jujur); `|x|` di-escape `\|x\|` (review-g4 4.5). Kelas tetap D-4, "Dihapus di"
   tetap.
+- DEV-57 (butir 5): kalimat "rencana G4-fix-j, belum di kode" diganti teks final (cakupan, pesan, exit, berkas tidak
+  berubah, beda kelas galat yang tersisa), kolom alasan dan uji, dan kolom milestone "perluasan G4-fix-j, K-M5-76 a".
 
 ## Upstream map
 
