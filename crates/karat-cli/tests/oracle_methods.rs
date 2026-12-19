@@ -100,9 +100,10 @@ const REKAMAN: [&str; 2] = [
 ];
 
 /// Method Desk admin M5 yang wajib ada di rekaman `@M5` (bukti rekaman mencakup layar admin M5, bukan hanya Desk user
-/// biasa): Customize Form, Role Permission Manager, User, Scheduled Job Type, Error Log, panel lonceng, mention, dan
-/// F12 Submission Queue.
-const ADMIN_M5: [&str; 12] = [
+/// biasa): Customize Form, Role Permission Manager, User, Scheduled Job Type, Error Log, panel lonceng, mention, F12
+/// Submission Queue, dan aksi timeline acceptance 4 (comment, assign, like, tag, mark all as read; terekam di OE sejak
+/// proksi socket.io `e2e/tests/helpers.ts:routeOeSocketIo`, langkahnya menunggu realtime).
+const ADMIN_M5: [&str; 17] = [
     "run_doc_method",
     "frappe.core.page.permission_manager.permission_manager.get_permissions",
     "frappe.core.page.permission_manager.permission_manager.update",
@@ -115,6 +116,11 @@ const ADMIN_M5: [&str; 12] = [
     "frappe.desk.doctype.notification_settings.notification_settings.set_seen_value",
     "frappe.desk.search.get_names_for_mentions",
     "frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions",
+    "frappe.desk.form.utils.add_comment",
+    "frappe.desk.form.assign_to.add",
+    "frappe.desk.like.toggle_like",
+    "frappe.desk.doctype.tag.tag.add_tag",
+    "frappe.desk.doctype.notification_log.notification_log.mark_all_as_read",
 ];
 
 /// Satu berkas rekaman (`source`, `methods`), `count` dicocokkan dengan isi.

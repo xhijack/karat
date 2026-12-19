@@ -18,8 +18,9 @@
 // - e. User Permission KT Simple = `kt-simple-seed-1` dibuat lewat form Desk di A (`user_permission.py:
 //   UserPermission.on_update` -> `hdel user_permissions` + realtime `update_user_permissions`): B menerima event,
 //   Desk B memanggil `get_current_user_permissions` (`desk.js` 366-374, `defaults.js: update_user_permissions`), dan
-//   list KT Simple B hanya `kt-simple-seed-1`. OE tidak punya socket.io satu origin (gunicorn 404, handoff-s19), jadi
-//   bagian realtime hanya diperiksa di Karat dan oracle; bagian API selalu.
+//   list KT Simple B hanya `kt-simple-seed-1`. OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`,
+//   helpers.ts routeOeSocketIo) tidak punya socket.io satu origin (gunicorn 404, handoff-s19), jadi di sana bagian
+//   realtime dilewati dengan anotasi `catatan`; bagian API selalu.
 // - f. Administrator menonaktifkan user lewat form (`user.py: User.on_update` -> `LoginManager.logout(user)` ->
 //   `clear_sessions`): sesi B berakhir dalam `eventually(2000 ms)`.
 // Oracle hidup: seluruh tes menulis Role, User, Custom DocPerm, dan User Permission, jadi hanya di run berpemulihan
@@ -34,6 +35,7 @@ import {
   collectSocketFrames,
   eventually,
   login,
+  oeWithoutSocketIo,
   requireRestoredRun,
   requireSecondProcess,
   secondBrowser,
@@ -62,11 +64,12 @@ function freshNames() {
   FIRST = `E2E S18 ${stamp}`;
   NEW_USER = { usr: EMAIL, pwd: `Kunci-Acc2#${stamp}-Desk` };
 }
-const OE = process.env.E2E_TARGET_KIND === "oe";
+const OE_TANPA_SOCKET = oeWithoutSocketIo();
 const PM = "frappe.core.page.permission_manager.permission_manager";
 
-// OE: Desk mencoba socket.io satu origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console.
-const ALLOW = [...allowSocketIo404(), ...(OE ? [/Error connecting to socket\.io: xhr poll error/] : [])];
+// OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT` kosong, helpers.ts routeOeSocketIo): Desk mencoba socket.io satu
+// origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console.
+const ALLOW = [...allowSocketIo404(), ...(OE_TANPA_SOCKET ? [/Error connecting to socket\.io: xhr poll error/] : [])];
 
 const isMethod = (r: Response, method: string) =>
   new URL(r.url()).pathname === `/api/method/${method}` && r.request().method() === "POST";
@@ -315,12 +318,12 @@ test.describe("acceptance 2: user dan role lewat Desk, izin berlaku di proses la
         await expect(bp.locator(".list-row-container:visible, .no-result:visible").first()).toBeVisible({
           timeout: 15_000,
         });
-        if (!OE) await bp.waitForFunction(() => frappe?.realtime?.socket?.connected === true, null, { timeout: 20_000 });
+        if (!OE_TANPA_SOCKET) await bp.waitForFunction(() => frappe?.realtime?.socket?.connected === true, null, { timeout: 20_000 });
         const before = await listAs(bc, "KT Simple");
         expect(before.status).toBe(200);
         expect(before.names.length).toBeGreaterThan(1);
         expect(before.names).toContain("kt-simple-seed-1");
-        const permsCalled = OE
+        const permsCalled = OE_TANPA_SOCKET
           ? undefined
           : bp.waitForResponse(
               (r) =>
@@ -352,7 +355,7 @@ test.describe("acceptance 2: user dan role lewat Desk, izin berlaku di proses la
           timeout: 2000,
           label: "acceptance2 User Permission list REST di B",
         });
-        if (OE) {
+        if (OE_TANPA_SOCKET) {
           test.info().annotations.push({
             type: "catatan",
             description: "OE tanpa socket.io satu origin: realtime update_user_permissions tidak diperiksa",

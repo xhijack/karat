@@ -25,7 +25,8 @@ rekaman audit method adalah langkah jendela G4 (bagian "Jendela G4").
 | 9. Sapuan A7 bagian www (plan bagian 7, baris carry-over A7: halaman www yang ditautkan `/me`): `user_limited` membuka `/me`, memeriksa tiga tautan (`/update-password`, `/third_party_apps`, `/update-profile/<user>`), mengklik Reset Password ke `/update-password` (M5 S18) dan memicu indikator kekuatan (`test_password_strength` lewat POST `/` ber-`cmd`, `request.js` `frappe.request.url`), tanpa kirim. `/third_party_apps` (S-WWW-12 c, M7 OAuth provider `SPEC.md:81`) dan Edit Profile (Web Form `edit-profile`, S-WWW-12 d, Permanen `SPEC.md:74`) didaftar `JALUR_M6_M7` dan tidak diklik; tes statis kini menerima jangkar `Permanen` dan memeriksa kolom `kunci` di baris stub | selesai; OE s24 5/5 (run 7), Karat dua proses `KARAT_MILESTONE=M5` 5/5, log A/B/worker tanpa 5xx dan tanpa `Karat M1:` | `b4b5e9f` |
 | 10. Bagian handoff 1-3, Registri (pemeriksaan jangkar/kelas semua baris, usulan teks G4 untuk 10 baris), Notice, Upstream map, Ukuran, Lingkungan, Isu terbuka (temuan baru: `admin_db` S22 bergantung urutan uji, usulan patch teruji), Jendela G4; daftar 5xx tiruan M5 (E-18). Pemeriksaan akhir: `make check` lulus, `cargo deny check` ok, `stub_registry` M4 15/15 (M5 gagal di baris tahap lain), `oracle_methods` M4/M5 5/5, tahap `rust` lokal M5 gagal hanya di `admin_db` (Isu terbuka 1 dan 2) | sebagian (tahap `rust` utuh menunggu perbaikan `admin.rs` oleh G4) | `336124f` |
 | 11. Agen lanjutan ke-2: K-M5-60 di `scripts/report/ci-stats.py` (hunk anggaran; `ci-stats.py` di gelombang 4 hanya milik S24): `BUDGETS = {"M5": 3300}`, `budget_for`, `resolve_budget` (`--budget` menimpa; selain itu gerbang `--milestone` atau milestone run `full` terpilih terakhir), judul laporan menyebut gerbang, JSON `projection.budget_milestone`; ambang informatif 42 menit (`WARN`, M5-D4) tetap. `--self-test` +9 kasus | selesai; `ci-stats --self-test` 0 gagal, `ci-e2e-report-test` 105/0 | `72e0506` |
-| 12. `ci-stats.py latensi-server` (hunk "jenis log" milik S24: handoff-s18 bagian 2, M5-D11 e): latensi acceptance 2 dari cap waktu sisi server, log JSON `karat serve` A dan B (span `request` `karat-http/src/lib.rs:trace_request`, akhir = `timestamp`, mulai = `timestamp - duration_ms`); per tulis A 200 (`permission_manager.add/update/remove/reset`, `savedocs`) dan per user probe B (`/api/resource/KT Restricted`): status probe terakhir sebelum commit, probe pertama yang berubah sesudahnya (latensi, jumlah probe basi); baris akhir `latensi-server<TAB><ok\|GAGAL\|belum ada><TAB><metrik>`, GAGAL bila > `--batas-ms` 2.000. `--self-test` +5 kasus (log tiruan, pecahan detik 9 digit untuk Python 3.10) | selesai; log `target/e2e-karat` run CI 18 Des (`karat-serve.log`, `karat-serve-b.log`): revoke +82 ms, grant +77 ms, cabut role +171 ms, 0 basi (sejalan dengan angka scratch S18) | (commit ini) |
+| 12. `ci-stats.py latensi-server` (hunk "jenis log" milik S24: handoff-s18 bagian 2, M5-D11 e): latensi acceptance 2 dari cap waktu sisi server, log JSON `karat serve` A dan B (span `request` `karat-http/src/lib.rs:trace_request`, akhir = `timestamp`, mulai = `timestamp - duration_ms`); per tulis A 200 (`permission_manager.add/update/remove/reset`, `savedocs`) dan per user probe B (`/api/resource/KT Restricted`): status probe terakhir sebelum commit, probe pertama yang berubah sesudahnya (latensi, jumlah probe basi); baris akhir `latensi-server<TAB><ok\|GAGAL\|belum ada><TAB><metrik>`, GAGAL bila > `--batas-ms` 2.000. `--self-test` +5 kasus (log tiruan, pecahan detik 9 digit untuk Python 3.10) | selesai; log `target/e2e-karat` run CI 18 Des (`karat-serve.log`, `karat-serve-b.log`): revoke +82 ms, grant +77 ms, cabut role +171 ms, 0 basi (sejalan dengan angka scratch S18) | `f6a56b4` |
+| 13. Spec `@M5` di OE dengan realtime (syarat selesai 1; plan 3.2 S24 "OE (mode serve/worker/socketio)"): `e2e/tests/helpers.ts:routeOeSocketIo` memainkan peran blok nginx `location /socket.io` oracle hidup (polling lewat `route.fetch` dan websocket lewat `WebSocket` Node ke port socketio OE, header Origin/`X-Frappe-Site-Name` seperti nginx; tanpa Origin itu handshake polling ditolak "Invalid origin" karena GET satu origin tidak membawa Origin), dipanggil `login()`, aktif hanya dengan `E2E_TARGET_KIND=oe` + `E2E_OE_SOCKETIO_PORT=199NN`; `collectSocketFrames` membaca penyadap proksi; kelonggaran galat socket.io OE di tujuh spec dan langkah realtime e `desk-user-role` yang dilewati di OE kini hanya bila OE tanpa proksi (`oeWithoutSocketIo`). Rekaman `oracle-methods-m5.json` digabung dengan run OE berproksi: 63 method (+12: timeline, tag, assign, like, lonceng, `get_current_user_permissions`); `ADMIN_M5` 17 (+5 aksi acceptance 4) | selesai; OE s24 segar `--grep @M5` **19/19 lulus** (3,5 menit, tanpa anotasi `catatan`), termasuk `desk-timeline` (1), `desk-timeline-two` (2), dan langkah realtime e `desk-user-role`; `oracle_methods` 5/5 di `KARAT_STUB_GATE=M4` dan `M5`; regresi Karat dua proses `KARAT_MILESTONE=M5` semua spec **35/35** (5,0 menit), H9 `h9_issues 0`, `h9_m5_issues 0`, log A/B/worker nol 5xx dan nol `Karat M1:`; `latensi-server` pada log run itu: +83/+75/+189 ms, 0 basi | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -36,9 +37,11 @@ rekaman audit method adalah langkah jendela G4 (bagian "Jendela G4").
 | Hunk `stage_rust` `scripts/ci.sh` | `scripts/ci.sh` | bila `MILESTONE >= M5`: `check-m5-docs.sh --self-test`, lalu pemeriksa; baris `rust:check-m5-docs <ringkasan tanpa awalan>` atau `rust:check-m5-docs GAGAL` di `target/ci/history.tsv` |
 | `DIR_DIPINDAI` (5 direktori) | `crates/karat-cli/tests/todo_registry.rs` | `scripts`, `e2e/tests`, `oracle/scripts`, `oracle/apps/karat_fixtures`, `e2e/scripts`; direktori kosong = gagal |
 | `REKAMAN`, `ADMIN_M5`, `merge`, `check_spec_anchor(a, spec_lines, gate)`, `audit(..., gate)` | `crates/karat-cli/tests/oracle_methods.rs` | dua rekaman digabung per method; jangkar `spec` sejak gerbang >= M5 wajib M6/M7 |
-| `e2e/tests/data/oracle-methods-m5.json` | data | 51 method rekaman OE `@M5` (bentuk sama dengan `oracle-methods.json`; `source` memuat `@M5`) |
+| `e2e/tests/data/oracle-methods-m5.json` | data | 63 method rekaman OE `@M5` (51 dari empat run awal + 12 dari run OE berproksi socket.io; bentuk sama dengan `oracle-methods.json`; `source` memuat `@M5`) |
 | `JALUR_M6_M7` (diekspor) | `e2e/tests/desk-sweep-m5.spec.ts` | `{layar, tombol, method, stub, jangkar, kunci?}`; tes statis mencocokkan `stub` dengan `docs/stubs.md` (kelas D-4, `kunci` ada di baris), `jangkar` berawalan `M6`/`M7`/`Permanen` |
 | Proyek Playwright `desk` | `e2e/playwright.config.ts` | `testMatch: /(desk-.*\|error-log)\.spec\.ts/` |
+| `routeOeSocketIo(context, env?)`, `oeSocketIoPort(env?)`, `oeWithoutSocketIo(env?)`; env `E2E_OE_SOCKETIO_PORT` | `e2e/tests/helpers.ts` | proksi socket.io satu origin untuk OE (peran blok nginx `location /socket.io` oracle hidup): polling lewat `context.route` + `route.fetch` ke `127.0.0.1:<port socketio OE>` dengan header Origin `http://<site>` dan `X-Frappe-Site-Name <site>` seperti nginx, websocket lewat `context.routeWebSocket` + `WebSocket` Node berheader sama; dipanggil `login()`; env hanya sah dengan `E2E_TARGET_KIND=oe` dan port `199NN` (selain itu galat). `allowSocketIo404` dan kelonggaran "Error connecting to socket.io" di tujuh spec hanya berlaku bila `oeWithoutSocketIo()`. `collectSocketFrames` juga membaca bingkai dari penyadap proksi (websocket yang di-route tidak memicu `page.on("websocket")`) |
+| `latensi-server` | `scripts/report/ci-stats.py` | lihat Progres butir 12 |
 
 Dependency: tidak ada yang baru.
 
@@ -64,12 +67,12 @@ E2E (S24 tidak memegang jendela; OE dan Karat pribadi):
 E2E_KARAT_PORT=19324 E2E_KARAT_PORT_B=19424 E2E_KARAT_DB=karat_m5s24 E2E_KARAT_SITES_DIR=var/sites-karat_m5s24 \
   E2E_KARAT_FORCE=1 E2E_KARAT_LOG_DIR=target/e2e-karat-s24 KARAT_MILESTONE=M5 KARAT_DB_MAX_CONNECTIONS=4 \
   scripts/res-lock.sh run playwright --label s24-karat -- scripts/heavy.sh scripts/e2e-karat.sh [tests/desk-sweep-m5.spec.ts]
-# OE (serve, worker, socketio):
+# OE (serve, worker, socketio; proksi socket.io satu origin lewat E2E_OE_SOCKETIO_PORT = SANDBOX_SOCKETIO_PORT):
 SANDBOX_STAGE=s24 SANDBOX_DB=karat_m5s24_oe SANDBOX_HTTP_PORT=19724 SANDBOX_REDIS_PORT=19824 \
   SANDBOX_SOCKETIO_PORT=19924 scripts/oracle-sandbox.sh serve     # lalu worker dan socketio
 cd e2e && ../scripts/res-lock.sh run playwright --label s24-oe -- ../scripts/heavy.sh env TARGET=oracle \
-  E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:19724 E2E_RECORD_METHODS=<rekaman.jsonl> \
-  npx playwright test --project=desk --grep @M5
+  E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:19724 E2E_OE_SOCKETIO_PORT=19924 \
+  E2E_SUBMITTABLE="KT Submittable" E2E_RECORD_METHODS=<rekaman.jsonl> npx playwright test --project=desk --grep @M5
 # rekaman -> data audit (aggregator menulis source "@M4"; source diganti):
 node e2e/scripts/aggregate-methods.mjs <rekaman.jsonl> <keluaran.json>
 ```
@@ -85,7 +88,8 @@ A7:
 | Karat dua proses, `desk-sweep-m5.spec.ts` akhir | `e2e-karat-3` | **5/5**; log A/B/worker nol 5xx, nol `Karat M1:` |
 | OE s24, `--grep @M5` | run 1 | 12/19; 7 gagal: `desk-password` (galat konsol socket.io OE, diperbaiki `7dae66f`), 3 tes sapuan (selektor, diperbaiki), `desk-timeline` (1) dan `desk-timeline-two` (2) |
 | OE s24, `desk-password` + sapuan akhir | run 2..7 | `desk-password` 1/1; sapuan **5/5** (run 7) |
-| OE s24, `desk-timeline*.spec.ts` | run 1 | **tidak terverifikasi di OE**: menunggu `frappe.realtime.socket.connected`, padahal OE tanpa socket.io satu origin (artefak OE yang sama dengan handoff-s19). Lulus di Karat dua proses; oracle berpemulihan di jendela G4 |
+| OE s24, `desk-timeline*.spec.ts` | run 1 | tidak terverifikasi di OE tanpa proksi: menunggu `frappe.realtime.socket.connected`, padahal OE tanpa socket.io satu origin (artefak OE yang sama dengan handoff-s19) |
+| OE s24 berproksi socket.io (`E2E_OE_SOCKETIO_PORT=19924`, agen lanjutan ke-2) | `oe-timeline-2`, `oe-ws-1`, `oe-ur-1`, `oe-m5-all-3` | timeline 3/3; sapuan + timeline 6/6 sesudah proksi websocket (proksi polling saja membuat `waitForLoadState("networkidle")` sapuan tidak pernah tercapai: 3 gagal di `oe-m5-all-1`); `desk-user-role` + `desk-timeline-two` 3/3 sesudah penyadap bingkai (tanpa itu langkah e gagal: websocket yang di-route tidak memicu `page.on("websocket")`, `oe-m5-all-2` 18/19); **OE segar `--grep @M5` 19/19** (`oe-m5-all-3`) |
 
 **Daftar 5xx tiruan M5 (E-18).** E2E: nol respons >= 500 di kedua target (dijaga `watchErrors`; log Karat juga diperiksa),
 nol 501, nol `Karat M1:`. Difftest (run `full` terakhir sebelum gelombang 4, `20261218T182316Z`, `6105dda`, gerbang M4;
@@ -221,13 +225,10 @@ hidup. Pembersihan: lihat bagian "Isu terbuka" butir terakhir.
 7. **`scripts/report/ci-stats.py`**: anggaran gerbang M5 kini 3.300 dtk (K-M5-60, butir Progres 11); run `full` gerbang
    M4 dan sebelumnya tetap dinilai 2.700. `check-m5-docs.sh --final` juga memakai 3.300. Komentar `scripts/ci.sh`
    baris `history_line total` ("anggaran 45 menit") di hunk bukan milik S24: untuk G4/S26.
-8. **`desk-timeline*.spec.ts` tidak bisa diverifikasi di OE** (tanpa socket.io satu origin); lulus di Karat dua proses;
-   verifikasi oracle di jendela G4.
+8. **`desk-timeline*.spec.ts` di OE**: selesai oleh agen lanjutan ke-2 (Progres 13, proksi socket.io OE). Sisa: `desk-realtime.spec.ts` (M1, bukan `@M5`) memeriksa URL websocket lewat `page.on("websocket")`, yang tidak terpicu untuk websocket yang di-route, jadi spec itu tetap tidak untuk OE (di luar cakupan `@M5`).
 9. **Pesan commit `7dae66f`** menyebut "FR-DESK-11" (Workflow, M6) dan "FR-JOB-2" secara keliru; FR yang benar
-   FR-AUTH-6 (indikator sandi), FR-DESK-8 (acceptance 1b), FR-JOB-3 (acceptance 3). Commit tidak ditulis ulang.
-10. **Rekaman audit method M5** dibuat dari OE: method `desk-timeline*.spec.ts` (mis. `frappe.desk.form.utils.add_comment`,
-    `like.toggle_like`, `tag.add_tag`, `assign_to.add`/`close`, `notification_log.mark_all_as_read`) belum terekam
-    dari oracle; di Karat semuanya 200 (rekaman Karat `karat-methods.jsonl` 77 method). Rekaman ulang di jendela G4.
+   FR-AUTH-6 (indikator sandi), FR-DESK-8 (acceptance 1b), FR-JOB-3 (acceptance 3). Commit tidak ditulis ulang. Pesan commit `f6a56b4` (agen lanjutan ke-2) menyebut "FR-AUTH-7" (pembatasan percobaan login) secara keliru; yang dimaksud acceptance 2 M5 (`SPEC.md:559`, controller inti kelompok M5); tidak ditulis ulang.
+10. **Rekaman audit method M5** dibuat dari OE; sejak Progres 13 lengkap untuk 19 test `@M5` (63 method, termasuk method `desk-timeline*.spec.ts`). Rekaman ulang terhadap oracle berpemulihan tetap langkah jendela G4 (plan 3.2 S24).
 
 ## Jendela G4
 

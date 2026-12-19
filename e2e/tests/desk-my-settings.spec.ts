@@ -28,6 +28,7 @@ import {
   login,
   loginApi,
   logout,
+  oeWithoutSocketIo,
   requireRestoredRun,
   USER_LIMITED,
   watchErrors,
@@ -38,9 +39,10 @@ import {
 declare const cur_frm: any;
 declare const frappe: any;
 
-const OE = process.env.E2E_TARGET_KIND === "oe";
-// OE: Desk mencoba socket.io satu origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console.
-const ALLOW = [...allowSocketIo404(), ...(OE ? [/Error connecting to socket\.io: xhr poll error/] : [])];
+const OE_TANPA_SOCKET = oeWithoutSocketIo();
+// OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT` kosong, helpers.ts routeOeSocketIo): Desk mencoba socket.io satu
+// origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console.
+const ALLOW = [...allowSocketIo404(), ...(OE_TANPA_SOCKET ? [/Error connecting to socket\.io: xhr poll error/] : [])];
 const USER_PY = "frappe.core.doctype.user.user";
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;

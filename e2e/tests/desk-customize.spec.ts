@@ -32,6 +32,7 @@ import {
   dbQuery,
   eventually,
   login,
+  oeWithoutSocketIo,
   requireRestoredRun,
   secondBrowser,
   TARGET,
@@ -52,11 +53,11 @@ const INT_LABEL = `E2E Acc Int ${stamp}`;
 const DATA_FN = `custom_e2e_acc_data_${stamp}`;
 const INT_FN = `custom_e2e_acc_int_${stamp}`;
 const TITLE = `e2e-s16-acc-${stamp}`;
-// OE: Desk mencoba socket.io satu origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console
-// (pola sama dengan desk-user-role.spec.ts).
+// OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`): Desk mencoba socket.io satu origin (gunicorn 404); klien realtime
+// mencatat galat koneksi berulang di console (pola sama dengan desk-user-role.spec.ts).
 const ALLOW = [
   ...allowSocketIo404(),
-  ...(process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io: xhr poll error/] : []),
+  ...(oeWithoutSocketIo() ? [/Error connecting to socket\.io: xhr poll error/] : []),
 ];
 
 const isMethod = (r: Response, method: string) => new URL(r.url()).pathname === `/api/method/${method}`;

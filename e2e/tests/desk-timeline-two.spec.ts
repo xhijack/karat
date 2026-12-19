@@ -19,8 +19,8 @@
 // `get_events`; notifications.js on_open) lalu "Mark all as read" (`mark_all_as_read`). Langkah ini menulis
 // Notification Settings dan Notification Log user seed, jadi di oracle hidup hanya di run berpemulihan
 // (`requireRestoredRun()`, M5-D5 c).
-// OE tanpa socket.io (E2E_TARGET_KIND=oe) tidak bisa menjalankan spec ini karena timeline dan lonceng bergantung pada
-// realtime.
+// OE (E2E_TARGET_KIND=oe) butuh `scripts/oracle-sandbox.sh socketio` dan `E2E_OE_SOCKETIO_PORT` (proksi socket.io
+// helpers.ts routeOeSocketIo, S24) karena timeline dan lonceng bergantung pada realtime.
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import {
   apiAs,

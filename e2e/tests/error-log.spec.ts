@@ -11,7 +11,7 @@
 // Nama berkas mengikuti plan bagian 5.2; proyek Playwright yang memuatnya ditambahkan pemilik integrasi (S24) di
 // `playwright.config.ts` (proyek `desk` hanya `desk-*.spec.ts`).
 import { expect, test, type Page } from "@playwright/test";
-import { TARGET, allowSocketIo404, apiAs, login, logout, watchErrors, type Api } from "./helpers";
+import { TARGET, allowSocketIo404, apiAs, login, logout, oeWithoutSocketIo, watchErrors, type Api } from "./helpers";
 
 test.afterEach(async ({ page }) => {
   await logout(page);
@@ -52,9 +52,10 @@ async function cleanup(api: Api, names: string[]) {
 }
 
 test("Error Log: Not Seen lalu Seen, Show Similar Errors, panel statistik", { tag: "@M5" }, async ({ page, context }) => {
-  // OE (`E2E_TARGET_KIND=oe`): socket.io OE berjalan di port terpisah (tanpa nginx), jadi klien realtime Desk gagal
-  // menyambung; artefak OE, bukan perilaku target. Oracle hidup dan Karat tidak diberi kelonggaran ini.
-  const oeSocket = process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io/] : [];
+  // OE (`E2E_TARGET_KIND=oe`) tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo): socket.io OE
+  // berjalan di port terpisah (tanpa nginx), jadi klien realtime Desk gagal menyambung; artefak OE, bukan perilaku
+  // target. Oracle hidup, Karat, dan OE berproksi tidak diberi kelonggaran ini.
+  const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io/] : [];
   const errors = watchErrors(page, { allow: [...allowSocketIo404(), ...oeSocket] });
   await login(page);
   const api = await apiAs(context);

@@ -181,11 +181,133 @@ export async function waitListLoaded(page: Page, doctype: string, { open = true 
 
 /**
  * Pola error yang diizinkan [`watchErrors`] hanya untuk OE tanpa proses socket.io (`E2E_TARGET_KIND=oe`,
- * scripts/oracle-sandbox.sh `serve` tanpa `socketio`): permintaan `/socket.io/` dijawab 404. Target lain: kosong.
+ * scripts/oracle-sandbox.sh `serve` tanpa `socketio` atau tanpa `E2E_OE_SOCKETIO_PORT`, [`routeOeSocketIo`]):
+ * permintaan `/socket.io/` dijawab 404. Target lain: kosong.
  */
 export function allowSocketIo404(env: Record<string, string | undefined> = process.env): Allow[] {
-  if (env.E2E_TARGET_KIND !== "oe") return [];
+  if (!oeWithoutSocketIo(env)) return [];
   return [/socket\.io.*404|404.*socket\.io/i, /\/socket\.io\/.*(Failed to load resource|ERR_)/];
+}
+
+/**
+ * OE tanpa socket.io satu origin: `E2E_TARGET_KIND=oe` tanpa `E2E_OE_SOCKETIO_PORT` ([`routeOeSocketIo`]). Hanya di
+ * keadaan ini spec boleh mengizinkan galat koneksi socket.io di console atau melewati langkah realtime; OE dengan
+ * proksi socket.io diperiksa seketat oracle hidup.
+ */
+export function oeWithoutSocketIo(env: Record<string, string | undefined> = process.env): boolean {
+  return env.E2E_TARGET_KIND === "oe" && oeSocketIoPort(env) === undefined;
+}
+
+/**
+ * Port socket.io OE untuk [`routeOeSocketIo`]: env `E2E_OE_SOCKETIO_PORT` (port `199NN` tabel M5-D6, yang didengar
+ * `scripts/oracle-sandbox.sh socketio` di 127.0.0.1). Hanya untuk `E2E_TARGET_KIND=oe`: env ini di target lain melempar
+ * galat, jadi oracle hidup dan Karat tidak pernah diproksi. `undefined` bila env kosong.
+ */
+export function oeSocketIoPort(env: Record<string, string | undefined> = process.env): string | undefined {
+  const port = (env.E2E_OE_SOCKETIO_PORT ?? "").trim();
+  if (!port) return undefined;
+  if (env.E2E_TARGET_KIND !== "oe") {
+    throw new Error(`E2E_OE_SOCKETIO_PORT hanya untuk E2E_TARGET_KIND=oe (dapat '${env.E2E_TARGET_KIND ?? ""}')`);
+  }
+  if (!/^199[0-9]{2}$/.test(port)) {
+    throw new Error(`E2E_OE_SOCKETIO_PORT di luar port socket.io OE 199NN (M5-D6): '${port}'`);
+  }
+  return port;
+}
+
+const socketIoProxied = new WeakSet<BrowserContext>();
+/** Penyadap bingkai teks websocket proksi OE per konteks: websocket yang di-route tidak memicu `page.on("websocket")`. */
+type SocketIoTap = (dir: "in" | "out", payload: string) => void;
+const socketIoTaps = new WeakMap<BrowserContext, Set<SocketIoTap>>();
+function tapsOf(context: BrowserContext): Set<SocketIoTap> {
+  let taps = socketIoTaps.get(context);
+  if (!taps) {
+    taps = new Set();
+    socketIoTaps.set(context, taps);
+  }
+  return taps;
+}
+
+/**
+ * Socket.io satu origin untuk OE (`E2E_TARGET_KIND=oe` dengan `E2E_OE_SOCKETIO_PORT`, [`oeSocketIoPort`]). Klien Desk
+ * menyambung ke origin halaman (`frappe/public/js/frappe/socketio_client.js: get_host`, `window.dev_server` mati) dan
+ * di oracle hidup nginx frontend meneruskan `location /socket.io` ke proses socketio (image frappe_docker), sedangkan
+ * gunicorn OE (`oracle-sandbox.sh serve`) menjawabnya 404, sehingga spec yang bergantung pada realtime (timeline,
+ * lonceng) tidak bisa berjalan di OE (handoff-s19, handoff-s24). Peran nginx itu dimainkan di sini: request polling
+ * engine.io `/socket.io/` konteks diteruskan ke port socketio OE dengan host yang sama dan cookie halaman, ditambah
+ * header yang dipasang blok nginx itu (`proxy_set_header Origin $scheme://<site>`, `X-Frappe-Site-Name <site>`;
+ * site = hostname halaman). Tanpa Origin itu handshake polling ditolak "Invalid origin": browser tidak mengirim Origin
+ * pada GET satu origin, padahal `realtime/middlewares/authenticate.js` membandingkan hostname Host dan Origin dari
+ * request handshake. Upgrade websocket juga diteruskan (sambungan Node ke port socketio dengan header yang sama),
+ * sehingga seperti di oracle hidup engine.io naik ke websocket dan long-poll berhenti
+ * (`waitForLoadState("networkidle")` tetap bisa tercapai). Klien, server socket.io, dan event yang diterbitkan OE tidak diubah. Target lain atau OE
+ * tanpa env: tanpa efek. Idempoten per konteks; dipanggil [`login`].
+ */
+export async function routeOeSocketIo(
+  context: BrowserContext,
+  env: Record<string, string | undefined> = process.env,
+): Promise<void> {
+  const port = oeSocketIoPort(env);
+  if (!port || socketIoProxied.has(context)) return;
+  socketIoProxied.add(context);
+  await context.route(/\/socket\.io\//, async (route) => {
+    const url = new URL(route.request().url());
+    url.port = port;
+    try {
+      const headers = {
+        ...(await route.request().allHeaders()),
+        origin: `${url.protocol}//${url.hostname}`,
+        "x-frappe-site-name": url.hostname,
+      };
+      // Long-poll GET ditahan server sampai ada paket atau ping (pingInterval socket.io 25 detik): tanpa batas waktu.
+      const response = await route.fetch({ url: url.toString(), headers, timeout: 0 });
+      await route.fulfill({ response });
+    } catch {
+      // Konteks ditutup saat long-poll masih menunggu, atau socketio OE mati (halaman lalu melihat galat jaringan).
+      await route.abort().catch(() => undefined);
+    }
+  });
+  await context.routeWebSocket(/\/socket\.io\//, async (ws) => {
+    // `connectToServer()` hanya ke URL asli (port HTTP OE), jadi websocket ke port socketio dibuka sendiri dengan
+    // header yang sama seperti nginx (cookie konteks untuk host halaman, Origin, X-Frappe-Site-Name); bingkai
+    // diteruskan dua arah, bingkai halaman sebelum sambungan terbuka ditampung.
+    const page = new URL(ws.url());
+    const url = new URL(ws.url());
+    url.port = port;
+    const scheme = page.protocol === "wss:" ? "https:" : "http:";
+    const cookie = (await context.cookies(`${scheme}//${page.host}`)).map((c) => `${c.name}=${c.value}`).join("; ");
+    // Node (undici) menerima `WebSocketInit` `{headers}` di argumen kedua; tipe DOM hanya mengenal `protocols`.
+    const init = { headers: { cookie, origin: `${scheme}//${page.hostname}`, "x-frappe-site-name": page.hostname } };
+    const server = new WebSocket(url.toString(), init as unknown as string[]);
+    server.binaryType = "arraybuffer";
+    const pending: (string | Buffer)[] = [];
+    let closed = false;
+    const closePage = () => {
+      if (closed) return;
+      closed = true;
+      ws.close({ code: 1000, reason: "OE: socketio menutup sambungan" });
+    };
+    const taps = tapsOf(context);
+    ws.onMessage((m) => {
+      if (typeof m === "string") for (const tap of taps) tap("out", m);
+      if (server.readyState === WebSocket.OPEN) server.send(m);
+      else pending.push(m);
+    });
+    ws.onClose(() => {
+      closed = true;
+      if (server.readyState === WebSocket.OPEN || server.readyState === WebSocket.CONNECTING) server.close();
+    });
+    server.onopen = () => {
+      for (const m of pending.splice(0)) server.send(m);
+    };
+    server.onmessage = (e: MessageEvent) => {
+      if (closed) return;
+      if (typeof e.data === "string") for (const tap of taps) tap("in", e.data);
+      ws.send(typeof e.data === "string" ? e.data : Buffer.from(e.data as ArrayBuffer));
+    };
+    server.onclose = closePage;
+    server.onerror = closePage;
+  });
 }
 
 /**
@@ -216,9 +338,13 @@ export function dbQuery(sql: string, env: Record<string, string | undefined> = p
     .map((l) => l.split("\t"));
 }
 
-/** Bagian 2.2 butir 1: form /login lalu tunggu /desk. `user` boleh objek `{usr, pwd}` atau kunci `USERS`. */
+/**
+ * Bagian 2.2 butir 1: form /login lalu tunggu /desk. `user` boleh objek `{usr, pwd}` atau kunci `USERS`. Di OE
+ * dengan `E2E_OE_SOCKETIO_PORT` konteks halaman lebih dulu diberi proksi socket.io ([`routeOeSocketIo`]).
+ */
 export async function login(page: Page, user: User | UserKey = ADMIN) {
   const { usr, pwd } = typeof user === "string" ? USERS[user] : user;
+  await routeOeSocketIo(page.context());
   await page.goto("/login");
   await page.fill("#login_email", usr);
   await page.fill("#login_password", pwd);
@@ -390,7 +516,9 @@ export function parseSocketEvent(packet: string): Omit<SocketFrame, "at" | "dir"
 
 /**
  * Rekam bingkai EVENT socket.io halaman, baik lewat websocket (`page.on("websocket")`) maupun polling XHR (respons
- * GET dan body POST `/socket.io/`, paket dipisah `\x1e`). Desk mulai dengan polling lalu upgrade ke websocket.
+ * GET dan body POST `/socket.io/`, paket dipisah `\x1e`). Desk mulai dengan polling lalu upgrade ke websocket. Di OE
+ * berproksi ([`routeOeSocketIo`]) websocket di-route sehingga `page.on("websocket")` tidak terpicu; bingkainya diambil
+ * dari penyadap proksi konteks halaman (semua halaman konteks itu; spec memakai satu halaman per konteks).
  */
 export function collectSocketFrames(page: Page) {
   const frames: SocketFrame[] = [];
@@ -401,6 +529,7 @@ export function collectSocketFrames(page: Page) {
       if (ev) frames.push({ at: Date.now() - t0, dir, transport, ...ev });
     }
   };
+  tapsOf(page.context()).add((dir, payload) => take(dir, "websocket", payload));
   page.on("websocket", (ws) => {
     if (!ws.url().includes("/socket.io/")) return;
     ws.on("framereceived", ({ payload }) => typeof payload === "string" && take("in", "websocket", payload));

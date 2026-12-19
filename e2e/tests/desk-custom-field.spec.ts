@@ -21,6 +21,7 @@ import {
   closeSession,
   dbQuery,
   login,
+  oeWithoutSocketIo,
   requireRestoredRun,
   TARGET,
   watchErrors,
@@ -66,9 +67,9 @@ test("Custom Field baru lewat form, rename fieldname, field muncul di form KT Cu
   // Bug upstream yang terlihat di kedua target (aset JS sama): `custom_field.js: add_rename_field` memanggil
   // `frm.reload()`, padahal Form v16 hanya punya `reload_doc` (`public/js/frappe/form/form.js`), jadi sesudah
   // `rename_fieldname` berhasil muncul pageerror "frm.reload is not a function" dan form tidak dimuat ulang sendiri.
-  // OE: Desk mencoba socket.io satu origin (gunicorn 404); klien realtime mencatat galat koneksi berulang di console
-  // (pola sama dengan desk-user-role.spec.ts).
-  const oeSocket = process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io: xhr poll error/] : [];
+  // OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`): Desk mencoba socket.io satu origin (gunicorn 404); klien
+  // realtime mencatat galat koneksi berulang di console (pola sama dengan desk-user-role.spec.ts).
+  const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io: xhr poll error/] : [];
   const errors = watchErrors(page, { allow: [/frm\.reload is not a function/, ...allowSocketIo404(), ...oeSocket] });
   await login(page, ADMIN);
 

@@ -38,6 +38,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import {
   ADMIN,
+  oeWithoutSocketIo,
   USER_LIMITED,
   allowSocketIo404,
   apiAs,
@@ -142,9 +143,12 @@ test.afterEach(async ({ page }) => {
   await logout(page);
 });
 
-/** Kelonggaran error konsol hanya untuk OE: socket.io OE di port terpisah tanpa nginx (pola error-log.spec.ts). */
+/**
+ * Kelonggaran error konsol hanya untuk OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo):
+ * socket.io OE di port terpisah tanpa nginx (pola error-log.spec.ts).
+ */
 function oeAllow(): Allow[] {
-  const oeSocket = process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io/] : [];
+  const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io/] : [];
   return [...allowSocketIo404(), ...oeSocket];
 }
 

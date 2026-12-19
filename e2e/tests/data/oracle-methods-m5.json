@@ -1,6 +1,6 @@
 {
-  "source": "OE s24 (oracle-sandbox.sh serve/worker/socketio, DB dari snapshot fixture v5), page.on(response) /api/method/* spec @M5 proyek desk termasuk desk-sweep-m5.spec.ts (e2e/tests/helpers.ts recordMethods, diringkas e2e/scripts/aggregate-methods.mjs); desk-timeline*.spec.ts tidak lengkap di OE (tanpa realtime), direkam ulang di jendela G4 terhadap oracle berpemulihan",
-  "count": 51,
+  "source": "OE s24 (oracle-sandbox.sh serve/worker/socketio, DB dari snapshot fixture v5), page.on(response) /api/method/* spec @M5 proyek desk termasuk desk-sweep-m5.spec.ts (e2e/tests/helpers.ts recordMethods, diringkas e2e/scripts/aggregate-methods.mjs); gabungan empat run awal (desk-timeline*.spec.ts belum terekam, OE tanpa realtime) dan run 19 test OE berproksi socket.io (E2E_OE_SOCKETIO_PORT, helpers.ts routeOeSocketIo) yang melengkapi method timeline, lonceng, dan acceptance 2 e; direkam ulang di jendela G4 terhadap oracle berpemulihan",
+  "count": 63,
   "methods": [
     {
       "method": "frappe.apps.get_apps",
@@ -13,12 +13,28 @@
       "users": [
         "Administrator",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
         "desk-user-role.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.client.delete",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
       ]
     },
     {
@@ -48,6 +64,7 @@
       "users": [
         "Administrator",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -81,7 +98,8 @@
         200
       ],
       "users": [
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts"
@@ -99,6 +117,7 @@
         "Administrator",
         "Guest",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -197,7 +216,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -222,7 +243,8 @@
         200
       ],
       "users": [
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts"
@@ -253,7 +275,8 @@
       ],
       "users": [
         "Administrator",
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts",
@@ -269,7 +292,8 @@
         200
       ],
       "users": [
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts"
@@ -302,6 +326,7 @@
       "users": [
         "Administrator",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -334,7 +359,8 @@
         200
       ],
       "users": [
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts"
@@ -353,6 +379,21 @@
       ],
       "specs": [
         "desk-password.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.core.doctype.user_permission.user_permission.get_current_user_permissions",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "e2e-s18-mxufxrxyp6df@example.com"
+      ],
+      "specs": [
+        "desk-user-role.spec.ts"
       ]
     },
     {
@@ -474,6 +515,7 @@
       "users": [
         "Administrator",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -501,7 +543,8 @@
         "user_limited@example.com"
       ],
       "specs": [
-        "desk-sweep-m5.spec.ts"
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts"
       ]
     },
     {
@@ -515,7 +558,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -532,6 +577,21 @@
       ]
     },
     {
+      "method": "frappe.desk.doctype.notification_log.notification_log.mark_all_as_read",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-timeline-two.spec.ts"
+      ]
+    },
+    {
       "method": "frappe.desk.doctype.notification_log.notification_log.trigger_indicator_hide",
       "verbs": [
         "POST"
@@ -544,7 +604,8 @@
         "user_limited@example.com"
       ],
       "specs": [
-        "desk-sweep-m5.spec.ts"
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts"
       ]
     },
     {
@@ -560,7 +621,100 @@
         "user_limited@example.com"
       ],
       "specs": [
-        "desk-sweep-m5.spec.ts"
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.tag.tag.add_tag",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.tag.tag.get_tags",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar",
+      "verbs": [
+        "GET"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.assign_to.add",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.assign_to.close",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-timeline-two.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.load.get_user_info_for_viewers",
+      "verbs": [
+        "QUERY"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-customize.spec.ts",
+        "desk-timeline-two.spec.ts"
       ]
     },
     {
@@ -574,6 +728,7 @@
       "users": [
         "Administrator",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -600,7 +755,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -635,6 +792,53 @@
       ]
     },
     {
+      "method": "frappe.desk.form.utils.add_comment",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator",
+        "user_limited@example.com"
+      ],
+      "specs": [
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.form.utils.update_comment",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
+      "method": "frappe.desk.like.toggle_like",
+      "verbs": [
+        "POST"
+      ],
+      "statuses": [
+        200
+      ],
+      "users": [
+        "Administrator"
+      ],
+      "specs": [
+        "desk-timeline.spec.ts"
+      ]
+    },
+    {
       "method": "frappe.desk.listview.get_list_settings",
       "verbs": [
         "GET"
@@ -645,7 +849,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -653,6 +859,7 @@
         "desk-jobs-scheduler.spec.ts",
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts",
         "error-log.spec.ts"
       ]
@@ -684,7 +891,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -692,6 +901,7 @@
         "desk-jobs-scheduler.spec.ts",
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts",
         "error-log.spec.ts"
       ]
@@ -707,7 +917,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -715,6 +927,7 @@
         "desk-jobs-scheduler.spec.ts",
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts",
         "error-log.spec.ts"
       ]
@@ -731,7 +944,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -739,6 +954,7 @@
         "desk-jobs-scheduler.spec.ts",
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts",
         "error-log.spec.ts"
       ]
@@ -772,7 +988,8 @@
         "user_limited@example.com"
       ],
       "specs": [
-        "desk-sweep-m5.spec.ts"
+        "desk-sweep-m5.spec.ts",
+        "desk-timeline-two.spec.ts"
       ]
     },
     {
@@ -789,6 +1006,8 @@
       ],
       "specs": [
         "desk-custom-field.spec.ts",
+        "desk-timeline-two.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts"
       ]
     },
@@ -818,7 +1037,9 @@
       "users": [
         "Administrator",
         "e2e-s18-mxucp23ctj1r@example.com",
+        "e2e-s18-mxufxrxyp6df@example.com",
         "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com",
         "user_limited@example.com"
       ],
       "specs": [
@@ -826,6 +1047,7 @@
         "desk-jobs-scheduler.spec.ts",
         "desk-my-settings.spec.ts",
         "desk-sweep-m5.spec.ts",
+        "desk-timeline.spec.ts",
         "desk-user-role.spec.ts",
         "error-log.spec.ts"
       ]
@@ -839,7 +1061,8 @@
         200
       ],
       "users": [
-        "e2e-s18-set-mxucfhqwwzun@example.com"
+        "e2e-s18-set-mxucfhqwwzun@example.com",
+        "e2e-s18-set-mxufvbdudqw7@example.com"
       ],
       "specs": [
         "desk-my-settings.spec.ts"

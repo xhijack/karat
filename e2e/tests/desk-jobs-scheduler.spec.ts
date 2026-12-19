@@ -26,7 +26,17 @@
 // `modified` System Settings dan DefaultValue `enable_scheduler` 0 dari pemulihan lewat `frappe.client.set_value`
 // (`SystemSettings.on_update` -> `set_defaults`); Scheduled Job Log yang dibuat dihapus.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { allowSocketIo404, apiAs, isLiveOracle, login, logout, watchErrors, type Allow, type Api } from "./helpers";
+import {
+  allowSocketIo404,
+  apiAs,
+  isLiveOracle,
+  login,
+  logout,
+  oeWithoutSocketIo,
+  watchErrors,
+  type Allow,
+  type Api,
+} from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare const cur_frm: any;
@@ -40,9 +50,12 @@ test.afterEach(async ({ page }) => {
   await logout(page);
 });
 
-/** Kelonggaran error konsol hanya untuk OE: socket.io OE di port terpisah tanpa nginx (pola error-log.spec.ts). */
+/**
+ * Kelonggaran error konsol hanya untuk OE tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo):
+ * socket.io OE di port terpisah tanpa nginx (pola error-log.spec.ts).
+ */
 function oeAllow(): Allow[] {
-  const oeSocket = process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io/] : [];
+  const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io/] : [];
   return [...allowSocketIo404(), ...oeSocket];
 }
 

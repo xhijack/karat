@@ -6,7 +6,7 @@
 // v2, field `password`); tidak menyimpan apa pun, jadi aman di oracle hidup (M5-D5). Sesi login form ditutup di
 // afterEach, juga sesudah tes yang gagal (K-G1-6, review G1 B-9, K-G2-2).
 import { expect, test, type Page } from "@playwright/test";
-import { allowSocketIo404, login, logout, watchErrors } from "./helpers";
+import { allowSocketIo404, login, logout, oeWithoutSocketIo, watchErrors } from "./helpers";
 
 const METHOD = "/api/method/frappe.core.doctype.user.user.test_password_strength";
 
@@ -50,9 +50,10 @@ async function typePassword(page: Page, value: string) {
 }
 
 test("indikator kekuatan password KT Types tanpa dialog galat", { tag: "@M5" }, async ({ page }) => {
-  // OE (`E2E_TARGET_KIND=oe`): socket.io OE di port terpisah tanpa nginx, jadi klien realtime Desk gagal menyambung
-  // (artefak OE, pola error-log.spec.ts; S24). Oracle hidup dan Karat tidak diberi kelonggaran ini.
-  const oeSocket = process.env.E2E_TARGET_KIND === "oe" ? [/Error connecting to socket\.io/] : [];
+  // OE (`E2E_TARGET_KIND=oe`) tanpa proksi socket.io (`E2E_OE_SOCKETIO_PORT`, helpers.ts routeOeSocketIo): socket.io
+  // OE di port terpisah tanpa nginx, jadi klien realtime Desk gagal menyambung (artefak OE, pola error-log.spec.ts;
+  // S24). Oracle hidup, Karat, dan OE berproksi tidak diberi kelonggaran ini.
+  const oeSocket = oeWithoutSocketIo() ? [/Error connecting to socket\.io/] : [];
   const errors = watchErrors(page, { allow: [...allowSocketIo404(), ...oeSocket] });
   await login(page);
   await page.goto("/desk/kt-types/ktt-001");

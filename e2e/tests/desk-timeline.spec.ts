@@ -12,8 +12,9 @@
 //   untuk tag);
 // - Hapus comment dari menu comment (`frappe.client.delete`) -> hilang dari timeline lewat `docinfo_update` `delete`.
 // Aman di oracle hidup (dokumen `e2e-` KT Simple ber-nama hash dan Tag seed; ToDo, Comment, Tag Link, dan Notification
-// Log assignment ikut terhapus bersama dokumen lewat `delete_dynamic_links`). OE tanpa socket.io (E2E_TARGET_KIND=oe)
-// tidak bisa menjalankan spec ini karena timeline bergantung pada realtime.
+// Log assignment ikut terhapus bersama dokumen lewat `delete_dynamic_links`). OE (E2E_TARGET_KIND=oe) butuh
+// `scripts/oracle-sandbox.sh socketio` dan `E2E_OE_SOCKETIO_PORT` (proksi socket.io helpers.ts routeOeSocketIo, S24)
+// karena timeline bergantung pada realtime.
 import { expect, test, type Page } from "@playwright/test";
 import { apiAs, eventually, login, logout, watchErrors } from "./helpers";
 
