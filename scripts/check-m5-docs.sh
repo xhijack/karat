@@ -19,8 +19,14 @@
 #   pra-stempel  untuk tiga run penutupan S26b: hanya isian kategori `stempel` yang boleh tersisa; semua tegas.
 #   final        tanpa isian; `--final` = `--mode final`. Tambahan: bagian 13 laporan dicocokkan dengan
 #                target/ci/history.tsv (tiga run full M5 berturut-turut untuk rev yang sama, masing-masing `total ok`
-#                <= 3.300 detik (55 menit, K-M5-60), tanpa `rust:uji-db dilewati`, baris `acceptance:<n>` 1-5 semuanya
-#                `ok`, baris `rust:check-m5-docs` bukan kerangka dan LULUS), dan `git diff --name-only` disebut.
+#                <= 3.300 detik (55 menit, K-M5-60), tanpa `rust:uji-db dilewati`, semua baris `acceptance:*` `ok`;
+#                untuk setiap acceptance di scripts/ci-acceptance-map.tsv: jenis `spec` wajib punya baris `ok oracle`
+#                DAN `ok karat` bergerbang, jenis `log` wajib punya baris log (G4A-5, K-M5-78); baris
+#                `penjaga:tengah-malam` ada dan semuanya `ok` (override ditolak, K-M5-74; permintaan G4-fix-h); baris
+#                `rust:check-m5-docs` bukan kerangka dan LULUS), dan M5-D23 c dijalankan sungguhan (G4A-4, K-M5-78):
+#                `git diff --name-only <rev_ci> HEAD` di <root> (rev_ci leluhur HEAD) hanya menyentuh `docs/`,
+#                `CHANGELOG.md`, `CLAUDE.md`, dan sama persis dengan daftar path ber-backtick di butir
+#                `- \`git diff --name-only ...\`` bagian 13.
 # Mode eksplisit hanya bisa memperketat status dokumen, tidak melonggarkannya; status tidak sah = final.
 # Kategori isian: `bench` (bench resmi S26b), `gelombang5` (gabungan handoff gelombang 5), `stempel` (commit stempel).
 #
@@ -33,7 +39,9 @@
 #     berawalan "lulus menurut tafsir U8 b–d, menunggu user"; sesudah U8 diputuskan, frasa "menunggu user" ditolak.
 #     Acceptance 4 yang lulus menyebut E-22 (tag di sidebar, U8 a).
 #  3. Baris `Angka registri: N baris stub (D-4 a, diam b, D-4+diam c); k pengecualian biaya bernama; n baris DEV
-#     (DEV-1..DEV-m` = hitungan docs/stubs.md, ADR 0003, docs/deviations.md; baris `Gerbang registri M5: X baris
+#     (DEV-1..DEV-m` = hitungan docs/stubs.md, ADR 0003 (k = baris AKTIF tabel "Pengecualian biaya bernama", tanpa
+#     baris bertanda "baris dihapus", sama dengan stub_registry.rs `bertanda_dihapus`; G4A-3, K-M5-78),
+#     docs/deviations.md; baris `Gerbang registri M5: X baris
 #     bertoken <= M5, Y baris aturan 7b` = hitungan mesin (token `\bM\d\b(?!-D)` <= 5 di kolom "Dihapus di"; aturan 7b
 #     dengan tabel `MILESTONE_BUTIR` dan `SPEC_SAH` yang diurai dari crates/karat-cli/tests/stub_registry.rs, satu
 #     sumber dengan uji gerbang). Di pra-stempel/final X dan Y wajib 0 (DoD: tanpa baris ber-"Dihapus di" <= M5).
@@ -187,6 +195,11 @@ def adr_table(adr, title):
     return out
 
 
+def removed_row(line):
+    """Baris tabel ADR bertanda "baris dihapus" (padanan stub_registry.rs `bertanda_dihapus`; G4A-3, K-M5-78)."""
+    return "baris dihapus" in line.lower()
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Aturan 6 dan 7b (padanan crates/karat-cli/tests/stub_registry.rs: milestone_tokens, rujukan, rujukan_sah,
 # butir_rujukan, langgar_7b). Tabel diurai dari berkas uji itu supaya tidak ada salinan kedua.
@@ -296,6 +309,85 @@ def parse_history(text):
     return runs, order
 
 
+def acceptance_map(text):
+    """scripts/ci-acceptance-map.tsv: {n: set(jenis)} (jenis `spec` atau `log`); None bila tak terbaca."""
+    out = {}
+    for line in (text or "").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        p = line.split("\t")
+        if len(p) >= 2 and p[0].isdigit() and p[1] in ("spec", "log"):
+            out.setdefault(int(p[0]), set()).add(p[1])
+    return out or None
+
+
+def acceptance_rows_ok(run_rows, amap, s, errors):
+    """G4A-5 (review G4, K-M5-78): semua baris `acceptance:*` ok; spec = `ok oracle` DAN `ok karat` bergerbang (baris
+    berakhiran "(laporan)" bukan bukti), log = baris uji (`ok` tanpa kata target)."""
+    for k, v, _ in run_rows:
+        if k.startswith("acceptance:") and not v.startswith("ok"):
+            errors.append(f"history.tsv {s}: {k} bukan ok ({v})")
+    for n in sorted(amap):
+        vals = [v for k, v, _ in run_rows if k == f"acceptance:{n}" and v.startswith("ok")
+                and not v.rstrip().endswith("(laporan)")]
+        if not any(k == f"acceptance:{n}" for k, _, _ in run_rows):
+            errors.append(f"history.tsv {s}: tanpa baris acceptance:{n}")
+            continue
+        words = [v.split()[1] if len(v.split()) > 1 else "" for v in vals]
+        if "spec" in amap[n]:
+            for target in ("oracle", "karat"):
+                if target not in words:
+                    errors.append(f"history.tsv {s}: acceptance:{n} tanpa baris `ok {target}` bergerbang (G4A-5)")
+        if "log" in amap[n] and not any(w not in ("oracle", "karat") for w in words):
+            errors.append(f"history.tsv {s}: acceptance:{n} tanpa baris log uji (G4A-5)")
+
+
+def git_lines(root, *args):
+    p = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    return p.returncode, [l for l in p.stdout.splitlines() if l.strip()], p.stderr.strip()
+
+
+DIFF_OK = re.compile(r"^(docs/.+|CHANGELOG\.md|CLAUDE\.md)$")
+
+
+def check_stamp_diff(root, sec13, rev_ci, errors):
+    """G4A-4 (review G4, K-M5-78; M5-D23 c): commit sesudah rev_ci hanya menyentuh docs/, CHANGELOG.md, CLAUDE.md,
+    diperiksa dengan `git diff --name-only` sungguhan dan dicocokkan dengan daftar di bagian 13."""
+    rc, top, err = git_lines(root, "rev-parse", "--show-toplevel")
+    if rc != 0 or not top or os.path.realpath(top[0]) != os.path.realpath(root):
+        errors.append(f"git: {root} bukan akar repo git ({err or (top[0] if top else '-')}); M5-D23 c tidak bisa "
+                      f"diperiksa")
+        return
+    rc, full, err = git_lines(root, "rev-parse", "--verify", "--quiet", rev_ci + "^{commit}")
+    if rc != 0 or not full:
+        errors.append(f"git: `rev_ci` {rev_ci} bukan commit di repo ini")
+        return
+    if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", full[0], "HEAD"],
+                      capture_output=True).returncode != 0:
+        errors.append(f"git: `rev_ci` {rev_ci} bukan leluhur HEAD")
+        return
+    rc, changed, err = git_lines(root, "diff", "--name-only", full[0], "HEAD")
+    if rc != 0:
+        errors.append(f"git diff --name-only {rev_ci} HEAD gagal: {err}")
+        return
+    bad = [p for p in changed if not DIFF_OK.match(p)]
+    if bad:
+        errors.append(f"M5-D23 c: commit sesudah `rev_ci` {rev_ci} menyentuh path di luar docs/, CHANGELOG.md, "
+                      f"CLAUDE.md: {', '.join(bad)}")
+    listed, inside = [], False
+    for line in sec13.splitlines():
+        if line.startswith("- "):
+            inside = "git diff --name-only" in line
+        if inside:
+            listed += [t for t in re.findall(r"`([^`]+)`", line) if "git diff" not in t]
+    if not listed:
+        errors.append("report.md bagian 13: butir '- `git diff --name-only <rev_ci>..HEAD`: `<path>`, ...' tanpa "
+                      "daftar path")
+    elif set(listed) != set(changed):
+        errors.append(f"report.md bagian 13: daftar `git diff --name-only` ({', '.join(sorted(set(listed)))}) beda "
+                      f"dengan git ({', '.join(changed) or '-'})")
+
+
 def full_stages(ci_sh):
     m = re.search(r'\[ "\$\{stages\[\*\]\}" = full \] && stages=\(([^)]*)\)', ci_sh or "")
     return m.group(1).split() if m else None
@@ -305,6 +397,11 @@ def check_history(root, report, hist_path, errors):
     sec13 = section(report, "## 13. Stempel penutupan")
     if "git diff --name-only" not in sec13:
         errors.append("report.md bagian 13: tanpa `git diff --name-only <rev_ci>..HEAD` (M5-D23 c)")
+    rm = re.search(r"`rev_ci`\)?:\s*`([0-9a-f]{7,40})`", sec13)
+    if not rm:
+        errors.append("report.md bagian 13: baris HEAD kode akhir (`rev_ci`): `<hash>` tidak ada")
+    else:
+        check_stamp_diff(root, sec13, rm.group(1), errors)
     bullet, inside = [], False
     for line in sec13.splitlines():
         if line.startswith("- "):
@@ -319,12 +416,13 @@ def check_history(root, report, hist_path, errors):
         errors.append(f"report.md bagian 13: butir '- Tiga run ...' harus menyebut tepat tiga stempel CI, ada "
                       f"{len(stamps)}")
         return
-    rm = re.search(r"`rev_ci`\)?:\s*`([0-9a-f]{7,40})`", sec13)
-    if not rm:
-        errors.append("report.md bagian 13: baris HEAD kode akhir (`rev_ci`): `<hash>` tidak ada")
     stages = full_stages(read(root, "scripts/ci.sh"))
     if not stages:
         errors.append("scripts/ci.sh: daftar tahap `full` tidak terbaca")
+        return
+    amap = acceptance_map(read(root, "scripts/ci-acceptance-map.tsv"))
+    if amap is None:
+        errors.append("scripts/ci-acceptance-map.tsv tidak terbaca (bukti acceptance per target, G4A-5)")
         return
     try:
         with open(hist_path, encoding="utf-8") as f:
@@ -357,13 +455,14 @@ def check_history(root, report, hist_path, errors):
         for k, v, _ in run["rows"]:
             if k == "rust:uji-db" and v.startswith("dilewati"):
                 errors.append(f"history.tsv {s}: uji DB dilewati ({v})")
-        for n in range(1, 6):
-            acc = [v for k, v, _ in run["rows"] if k == f"acceptance:{n}"]
-            if not acc:
-                errors.append(f"history.tsv {s}: tanpa baris acceptance:{n}")
-            for v in acc:
-                if not v.startswith("ok"):
-                    errors.append(f"history.tsv {s}: acceptance:{n} bukan ok ({v})")
+        acceptance_rows_ok(run["rows"], {**{n: set() for n in range(1, 6)}, **amap}, s, errors)
+        guard = [v for k, v, _ in run["rows"] if k == "penjaga:tengah-malam"]
+        if not guard:
+            errors.append(f"history.tsv {s}: tanpa baris penjaga:tengah-malam (K-M5-74)")
+        for v in guard:
+            if not v.startswith("ok"):
+                errors.append(f"history.tsv {s}: penjaga:tengah-malam bukan ok ({v}; override atau harus diulang "
+                              f"tidak sah untuk gerbang, K-M5-74)")
         docs = [v for k, v, _ in run["rows"] if k == "rust:check-m5-docs"]
         if not docs or any(v.startswith("kerangka") or not v.endswith("LULUS") for v in docs):
             errors.append(f"history.tsv {s}: baris rust:check-m5-docs harus ada, bukan kerangka, dan LULUS "
@@ -410,6 +509,9 @@ def check(root, mode_arg, hist_path):
     exc = adr_table(adr, "Pengecualian biaya bernama")
     if not exc:
         errors.append("ADR 0003: tabel 'Pengecualian biaya bernama' kosong")
+    # G4A-3 (review G4, K-M5-78): hanya baris aktif yang dihitung dan membebaskan aturan 7b; baris "baris dihapus"
+    # (mis. empat baris yang di-port S23) tetap di tabel sebagai riwayat.
+    exc_active = {i: l for i, l in exc.items() if not removed_row(l)}
     kelas = {}
     for r in rows.values():
         kelas[r.get("Kelas", "?")] = kelas.get(r.get("Kelas", "?"), 0) + 1
@@ -419,10 +521,10 @@ def check(root, mode_arg, hist_path):
         errors.append(f"{STUB_REGISTRY}: tabel MILESTONE_BUTIR/SPEC_SAH tidak terbaca (aturan 7b)")
         tok, r7b = [], []
     else:
-        tok, r7b = gate_counts(rows, exc, tables)
+        tok, r7b = gate_counts(rows, exc_active, tables)
     computed = {
         "baris": len(rows), "d4": kelas.get("D-4", 0), "diam": kelas.get("diam", 0),
-        "d4diam": kelas.get("D-4+diam", 0), "exc": len(exc), "dev": len(dev_ids),
+        "d4diam": kelas.get("D-4+diam", 0), "exc": len(exc_active), "dev": len(dev_ids),
         "devmax": dev_ids[-1] if dev_ids else 0, "tok": len(tok), "r7b": len(r7b),
     }
     if tok or r7b:
@@ -525,7 +627,7 @@ def check(root, mode_arg, hist_path):
     # 8. ADR 0003
     if not re.search(r"^## .*K-M5-52", adr, re.M):
         errors.append("ADR 0003: bagian aturan umum D-4 sebelum commit tengah (K-M5-52) tidak ada")
-    d21 = exc.get("S-DOC-21")
+    d21 = exc_active.get("S-DOC-21")
     if d21 is None:
         errors.append("ADR 0003 'Pengecualian biaya bernama': baris S-DOC-21 (U4 a, K-M5-42) tidak ada")
     elif "Disetujui user" not in cells(d21)[-1]:
@@ -593,7 +695,7 @@ def run(root, mode_arg, hist_path):
     rinci = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "-"
     verdict = "LULUS" if not errors else f"GAGAL ({len(errors)} galat)"
     print(f"check-m5-docs: mode {mode}, registri {c['baris']} baris (D-4 {c['d4']}, diam {c['diam']}, D-4+diam "
-          f"{c['d4diam']}), {c['exc']} pengecualian, DEV-1..{c['devmax']} ({c['dev']} baris), gerbang M5 {c['tok']} "
+          f"{c['d4diam']}), {c['exc']} pengecualian aktif, DEV-1..{c['devmax']} ({c['dev']} baris), gerbang M5 {c['tok']} "
           f"bertoken <= M5 dan {c['r7b']} aturan 7b, {n} isian S26b ({rinci}), {len(warnings)} peringatan, {verdict}")
     return 0 if not errors else 1
 
@@ -670,6 +772,8 @@ Isi.
     "scripts/ci.sh": '[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat backup-rt '
                      'rust-db)\n',
     STUB_REGISTRY: RULE_SRC,
+    "scripts/ci-acceptance-map.tsv": "# peta\n1\tspec\ta.spec.ts\tx\n2\tspec\tb.spec.ts\tx\n3\tlog\tuji\tx\n"
+                                     "3\tspec\tc.spec.ts\tx\n4\tspec\td.spec.ts\tx\n5\tlog\tacceptance5\tx\n",
 }
 REPORT_T = """# M5
 
@@ -734,11 +838,20 @@ SEC13_FINAL = ("- HEAD kode akhir (`rev_ci`): `abc1234`\n- Tiga run `KARAT_MILES
 STAGES = "oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db"
 
 
-def hist_run(st, rev="abc1234def", gerbang="M5 " + STAGES, total="ok\t3100s", acc=None, extra_rows=()):
+ACC_ROWS = {1: ["ok oracle 3 test", "ok karat 3 test"], 2: ["ok oracle 3 test", "ok karat 3 test"],
+            3: ["ok oracle 3 test, 2 dilewati", "ok I0 pengalihan 9,5 dtk", "ok karat 3 test"],
+            4: ["ok oracle 3 test", "ok karat 3 test"], 5: ["ok 274 dtk, dua arah"]}
+REV = "abc1234def"  # diganti hash commit kode repo git sementara di kasus final (G4A-4)
+
+
+def hist_run(st, rev=REV, gerbang="M5 " + STAGES, total="ok\t3100s", acc=None, extra_rows=(),
+             guard=("ok full: selesai 23:10",)):
     rows = [("gerbang", gerbang + "\t-")]
+    rows += [("penjaga:tengah-malam", g + "\t-") for g in guard]
     rows += [("rust:check-m5-docs", "pra-stempel, registri 3 baris, LULUS\t-")]
     for n in range(1, 6):
-        rows.append((f"acceptance:{n}", (acc or {}).get(n, "ok x") + "\t-"))
+        for v in (acc or {}).get(n, ACC_ROWS[n]):
+            rows.append((f"acceptance:{n}", v + "\t-"))
     rows += list(extra_rows)
     rows.append(("total", total))
     return "".join(f"{st}\t{rev}\t{k}\t{v}\n" for k, v in rows)
@@ -850,7 +963,7 @@ def self_test(script):
     case("final: uji DB dilewati", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(
         ST[1], extra_rows=[("rust:uji-db", "dilewati (Redis Karat tidak jalan)\t-")]) + hist_run(ST[2]), **fin)
     case("final: acceptance 3 GAGAL", 1, files=final_files,
-         hist=hist_run(ST[0]) + hist_run(ST[1], acc={3: "GAGAL I1"}) + hist_run(ST[2]), **fin)
+         hist=hist_run(ST[0]) + hist_run(ST[1], acc={3: ACC_ROWS[3][:2] + ["GAGAL I1"]}) + hist_run(ST[2]), **fin)
     case("final: acceptance 5 tidak ada", 1, files=final_files, hist=hist_run(ST[0]) + "".join(
         l + "\n" for l in hist_run(ST[1]).splitlines() if "acceptance:5" not in l) + hist_run(ST[2]), **fin)
     case("final: check-m5-docs kerangka di run", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(ST[1]).replace(
@@ -862,6 +975,47 @@ def self_test(script):
         "20261220T013000Z", total="GAGAL\t900s") + hist_run(ST[1]) + hist_run(ST[2]), **fin)
     case("final: run rust saja di antaranya tidak memutus", 0, files=final_files, hist=hist_run(ST[0]) + hist_run(
         "20261220T013000Z", gerbang="M5 rust audit") + hist_run(ST[1]) + hist_run(ST[2]), **fin)
+    # G4A-5 (K-M5-78): bukti acceptance per target dan baris log uji
+    for n, rows, why in ((2, ["ok oracle x"], "tanpa baris karat"), (4, ["ok karat x"], "tanpa baris oracle"),
+                         (1, ["ok oracle x", "ok karat x (laporan)"], "karat hanya baris mode laporan"),
+                         (3, ["ok oracle x", "ok karat x"], "tanpa baris log uji"),
+                         (5, ["ok karat x"], "hanya baris spec")):
+        case(f"final: acceptance {n} {why} (G4A-5)", 1, files=final_files,
+             hist=hist_run(ST[0]) + hist_run(ST[1], acc={n: rows}) + hist_run(ST[2]), **fin)
+    case("final: acceptance:karat GAGAL laporan JSON tidak ada (G4A-5)", 1, files=final_files, hist=hist_run(ST[0])
+         + hist_run(ST[1], extra_rows=[("acceptance:karat", "GAGAL laporan JSON Playwright tidak ada atau kosong\t-")])
+         + hist_run(ST[2]), **fin)
+    case("final: peta acceptance tidak ada", 1, files=dict(final_files, **{"scripts/ci-acceptance-map.tsv": None}),
+         **fin)
+    # K-M5-74 (permintaan G4-fix-h): penjaga tengah malam
+    case("final: penjaga tengah malam override", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        ST[1], guard=("ok full: x", "override oracle-vs-karat (KARAT_CI_MIDNIGHT_GUARD=off; run tidak sah)"))
+         + hist_run(ST[2]), **fin)
+    case("final: tanpa baris penjaga tengah malam", 1, files=final_files,
+         hist=hist_run(ST[0]) + hist_run(ST[1], guard=()) + hist_run(ST[2]), **fin)
+    # G4A-4 (K-M5-78, M5-D23 c): git diff --name-only sungguhan antara rev_ci dan HEAD
+    lst = "`git diff --name-only <rev_ci>..HEAD`: `docs/m5/report.md`"
+    case("final: commit kode sesudah rev_ci (G4A-4)", 1, files=final_files,
+         after={"scripts/ci.sh": FAKE["scripts/ci.sh"] + "# ubah\n"},
+         **dict(fin, sec13=SEC13_FINAL.replace(lst, lst + ", `scripts/ci.sh`")))
+    case("final: daftar bagian 13 beda dengan git (G4A-4)", 1, files=final_files,
+         after={"CHANGELOG.md": FAKE["CHANGELOG.md"] + "\n"}, **fin)
+    case("final: CLAUDE.md, CHANGELOG.md, dan docs/ sesudah rev_ci sah (G4A-4)", 0, files=final_files,
+         after={"CLAUDE.md": FAKE["CLAUDE.md"] + "\n", "CHANGELOG.md": FAKE["CHANGELOG.md"] + "\n",
+                "docs/m5/catatan.md": "x\n"},
+         **dict(fin, sec13=SEC13_FINAL.replace(lst, lst + ", `CLAUDE.md`, `CHANGELOG.md`, `docs/m5/catatan.md`")))
+    case("final: bagian 13 tanpa daftar path (G4A-4)", 1, files=final_files,
+         **dict(fin, sec13=SEC13_FINAL.replace(lst, "`git diff --name-only <rev_ci>..HEAD`: lihat di bawah")))
+    case("final: rev_ci bukan leluhur HEAD (G4A-4)", 1, files=final_files, side=True, **fin)
+    # G4A-3 (K-M5-78): baris ADR "baris dihapus" tidak dihitung
+    adr_removed = FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
+        "(U4 a, K-M5-42, M5 S17) |\n", "(U4 a, K-M5-42, M5 S17) |\n| S-WWW-09 | Regex | x | Disetujui Gate 2. *Status "
+        "M5 gel. 4: baris dihapus S23* |\n")
+    case("pra-stempel: baris ADR 'baris dihapus' tidak dihitung (G4A-3)", 0, mode="pra-stempel",
+         files=dict(final_files, **{"docs/adr/0003-stub-m1-melewati-m4.md": adr_removed}))
+    case("pra-stempel: laporan menghitung baris ADR yang dihapus (G4A-3)", 1, mode="pra-stempel",
+         files=dict(final_files, **{"docs/adr/0003-stub-m1-melewati-m4.md": adr_removed}),
+         angka=GOOD["angka"].replace("1 pengecualian", "2 pengecualian"))
 
     def write_tree(tmp, tree):
         for rel, text in tree.items():
@@ -875,6 +1029,20 @@ def self_test(script):
                 f.write(text)
 
     fails = 0
+    genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="karat",
+                GIT_AUTHOR_EMAIL="karat@example.invalid", GIT_COMMITTER_NAME="karat",
+                GIT_COMMITTER_EMAIL="karat@example.invalid")
+
+    def git(tmp, *args):
+        out = subprocess.run(["git", "-C", tmp, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull,
+                              *args], capture_output=True, text=True, env=genv, check=True)
+        return out.stdout.strip()
+
+    def commit_all(tmp, msg):
+        git(tmp, "add", "-A")
+        git(tmp, "commit", "-q", "--allow-empty", "-m", msg)
+        return git(tmp, "rev-parse", "HEAD")
+
     for name, want_rc, cli, files, hist, with_report, kw in cases:
         with tempfile.TemporaryDirectory() as tmp:
             merged = dict(FAKE)
@@ -886,9 +1054,22 @@ def self_test(script):
                 rep = REPORT_T.format(**params)
                 if params["mode"] == "final":
                     rep = rep.replace("{{diisi S26b:stempel: jam aktif}}", "30 jam")
+                    # G4A-4: repo git sementara; commit kode = rev_ci, laporan (dan `after`) = commit stempel.
+                    git(tmp, "init", "-q")
+                    rev = commit_all(tmp, "kode")
+                    if kw.get("side"):
+                        git(tmp, "checkout", "-q", "-b", "sisi")
+                        write_tree(tmp, {"docs/sisi.md": "x\n"})
+                        rev = commit_all(tmp, "sisi")
+                        git(tmp, "checkout", "-q", "-")
+                    rep = rep.replace("`abc1234`", f"`{rev[:10]}`")
+                    hist = hist.replace(REV, rev)
                 if "drop" in kw:
                     rep = rep.replace(kw["drop"] + "\n", "")
                 write_tree(tmp, {REPORT: rep})
+                if params["mode"] == "final":
+                    write_tree(tmp, kw.get("after", {}))
+                    commit_all(tmp, "stempel")
             hp = os.path.join(tmp, "history.tsv")
             write_tree(tmp, {"history.tsv": hist})
             argv = ["bash", script, "--root", tmp, "--history", hp]
