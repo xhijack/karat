@@ -1251,6 +1251,7 @@ fn session_scenario(spec: &Spec, user: &str) -> Scenario {
         ddl: false,
         volatile: Vec::new(),
         db_diff: None,
+        full_dbdiff: None,
         steps: Vec::new(),
     }
 }

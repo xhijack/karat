@@ -73,7 +73,27 @@ pub struct Scenario {
     /// S4; tanpa nilai, S4 memakai bawaan per direktori (`write/**`: `auto`).
     #[serde(default)]
     pub db_diff: Option<DbDiff>,
+    /// Isolasi dari dbdiff penuh segmen (K-M5-73 b, review G4 G4E-1/G4E-2), OPT-IN eksplisit:
+    /// `{ isolate: DEV-n, reason: "…" }`. Di run oracle vs Karat ber-`--full-dbdiff`, untuk skenario bergerbang
+    /// [`crate::suite::drive`] mengambil titik dbdiff penuh tepat sebelumnya (residu skenario lain tetap dibandingkan),
+    /// lalu sesudahnya membandingkan skema kedua DB dan memulihkan kedua DB ke pristine, sehingga residu isi DB
+    /// skenario ini (selisih yang dijelaskan DEV-n) tidak mencapai titik dbdiff penuh berikutnya. Divalidasi
+    /// [`validate`]: DEV-n ada dan tidak dicabut di docs/deviations.md, skenario `isolation: reset`, punya langkah
+    /// ber-`deviation: DEV-n` atau `db_diff` ber-`deviation: DEV-n`, dan `reason` tidak kosong. Asersi dan dbdiff
+    /// skenario itu sendiri tidak berubah.
+    #[serde(default)]
+    pub full_dbdiff: Option<FullDbdiffSpec>,
     pub steps: Vec<Step>,
+}
+
+/// Nilai `full_dbdiff` skenario (lihat [`Scenario::full_dbdiff`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FullDbdiffSpec {
+    /// Deviasi (`DEV-n`) yang menjelaskan residu isi DB skenario ini.
+    pub isolate: String,
+    /// Alasan tertulis: selisih apa yang tertinggal dan mengapa tidak bisa dibandingkan sempit.
+    pub reason: String,
 }
 
 /// Nilai `isolation`.
@@ -123,6 +143,11 @@ impl DbDiff {
 impl Scenario {
     pub fn milestone(&self) -> &str {
         self.milestone.as_deref().unwrap_or(DEFAULT_MILESTONE)
+    }
+
+    /// DEV opt-in isolasi dbdiff penuh (`full_dbdiff.isolate`, K-M5-73 b), bila ada.
+    pub fn full_dbdiff_isolate(&self) -> Option<&str> {
+        self.full_dbdiff.as_ref().map(|f| f.isolate.as_str())
     }
 
     /// `isolation` efektif (bawaan `shared`).
@@ -669,6 +694,7 @@ fn validate_one(l: &Loaded, ctx: &ValidateCtx) -> Vec<String> {
         defined.insert(name.clone());
     }
     validate_m3_schema(l, ctx, &mut errs);
+    validate_full_dbdiff(l, ctx, &mut errs);
     validate_risks(l, &mut errs);
     for (name, value) in &sc.headers {
         check_vars(&format!("headers.{name}"), value, &defined, &mut errs);
@@ -1278,6 +1304,46 @@ fn validate_db_check_m3(at: &str, db: &DbCheck, errs: &mut Vec<String>) {
                 "{at}: db_check {table}: decrypt `{col}` tidak ada di columns"
             ));
         }
+    }
+}
+
+/// `full_dbdiff` (K-M5-73 b, review G4 G4E-2): opt-in isolasi dari dbdiff penuh hanya bila DEV-nya ada di
+/// docs/deviations.md (wajib terbaca: isolasi melonggarkan dbdiff penuh, jadi tidak boleh lolos tanpa bukti), skenario
+/// `isolation: reset` (residu yang diisolasi hanya milik skenario ini), skenario sendiri menyatakan DEV yang sama di
+/// langkah atau `db_diff`, dan alasan tertulis.
+fn validate_full_dbdiff(l: &Loaded, ctx: &ValidateCtx, errs: &mut Vec<String>) {
+    let sc = &l.scenario;
+    let Some(spec) = &sc.full_dbdiff else {
+        return;
+    };
+    let dev = spec.isolate.as_str();
+    let at = "full_dbdiff.isolate";
+    if ctx.deviations_doc.is_none() && is_dev_id(dev) {
+        errs.push(format!(
+            "{at}: `{dev}` tidak bisa dicek karena docs/deviations.md tidak terbaca (isolasi dari dbdiff penuh \
+             wajib berbukti, K-M5-73 b)"
+        ));
+    }
+    check_dev_ref(at, dev, ctx, errs);
+    if spec.reason.trim().is_empty() {
+        errs.push("full_dbdiff.reason wajib (tidak kosong)".to_owned());
+    }
+    if sc.isolation() != Isolation::Reset {
+        errs.push(format!(
+            "{at}: `{dev}` hanya untuk skenario isolation: reset (residu yang diisolasi harus milik skenario ini)"
+        ));
+    }
+    let in_db_diff =
+        matches!(&sc.db_diff, Some(DbDiff::Spec(s)) if s.deviation.as_deref() == Some(dev));
+    let in_step = sc
+        .steps
+        .iter()
+        .any(|st| st.deviation.as_deref() == Some(dev));
+    if !in_db_diff && !in_step {
+        errs.push(format!(
+            "{at}: `{dev}` tidak dinyatakan skenario ini (wajib langkah ber-`deviation: {dev}` atau \
+             `db_diff: {{ mode: off, deviation: {dev} }}`)"
+        ));
     }
 }
 
@@ -1957,6 +2023,115 @@ mod tests {
 | DEV-3 | **Dicabut di M1.** Semula: x | y | M0 |\n\
 | DEV-9 | Flow launcher | D-9 | M1 |\n\
 | DEV-23 | Teks Tier B ADR 0002; langkah wajib memuat `error_shape` | biaya | M2 |\n";
+
+    /// K-M5-73 (b), review G4 G4E-2: isolasi dbdiff penuh hanya opt-in eksplisit yang divalidasi loader. DEV tidak
+    /// dikenal, dicabut, tidak dinyatakan skenario, skenario `shared`, alasan kosong, atau docs/deviations.md tidak
+    /// terbaca = galat harness (`--check` dan setiap run).
+    #[test]
+    fn full_dbdiff_isolate_divalidasi_loader() {
+        let sc = |iso: &str, full: &str, step_dev: &str, db_diff: &str| {
+            format!(
+                "name: write/x\nmilestone: M5\nisolation: {iso}\nas: Administrator\n{db_diff}full_dbdiff: {full}\n\
+                 steps:\n  - name: a\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n{step_dev}"
+            )
+        };
+        let dev_step = "    deviation: DEV-9\n";
+        let ok = sc(
+            "reset",
+            "{ isolate: DEV-9, reason: residu DEV-9 }",
+            dev_step,
+            "",
+        );
+        assert_eq!(errors_of("write/x", &ok, DEVS), "");
+        let l = loaded("write/x", &ok);
+        assert_eq!(l.scenario.full_dbdiff_isolate(), Some("DEV-9"));
+        // Lewat db_diff ber-deviation yang sama (pola login_fail_cold_cache, remove_attach_non_str).
+        let via_db_diff = sc(
+            "reset",
+            "{ isolate: DEV-9, reason: residu }",
+            "",
+            "db_diff: { mode: off, deviation: DEV-9 }\n",
+        );
+        assert_eq!(errors_of("write/x", &via_db_diff, DEVS), "");
+        // DEV tidak ada di tabel.
+        let e = errors_of(
+            "write/x",
+            &sc(
+                "reset",
+                "{ isolate: DEV-99, reason: r }",
+                "    deviation: DEV-99\n",
+                "",
+            ),
+            DEVS,
+        );
+        assert!(
+            e.contains("full_dbdiff.isolate: deviation `DEV-99` tidak ada di docs/deviations.md"),
+            "{e}"
+        );
+        // Format salah.
+        let e = errors_of(
+            "write/x",
+            &sc("reset", "{ isolate: DEV-x, reason: r }", dev_step, ""),
+            DEVS,
+        );
+        assert!(e.contains("tidak valid (format DEV-<n>)"), "{e}");
+        // Dicabut.
+        let e = errors_of(
+            "write/x",
+            &sc(
+                "reset",
+                "{ isolate: DEV-3, reason: r }",
+                "    deviation: DEV-3\n",
+                "",
+            ),
+            DEVS,
+        );
+        assert!(e.contains("`DEV-3` sudah dicabut"), "{e}");
+        // Skenario punya langkah DEV lain, bukan DEV yang diisolasi.
+        let e = errors_of(
+            "write/x",
+            &sc("reset", "{ isolate: DEV-23, reason: r }", dev_step, ""),
+            DEVS,
+        );
+        assert!(e.contains("`DEV-23` tidak dinyatakan skenario ini"), "{e}");
+        // Tanpa langkah/db_diff DEV sama sekali.
+        let e = errors_of(
+            "write/x",
+            &sc("reset", "{ isolate: DEV-9, reason: r }", "", ""),
+            DEVS,
+        );
+        assert!(e.contains("`DEV-9` tidak dinyatakan skenario ini"), "{e}");
+        // Skenario shared.
+        let e = errors_of(
+            "write/x",
+            &sc("shared", "{ isolate: DEV-9, reason: r }", dev_step, ""),
+            DEVS,
+        );
+        assert!(e.contains("hanya untuk skenario isolation: reset"), "{e}");
+        // Alasan kosong.
+        let e = errors_of(
+            "write/x",
+            &sc("reset", "{ isolate: DEV-9, reason: \"  \" }", dev_step, ""),
+            DEVS,
+        );
+        assert!(e.contains("full_dbdiff.reason wajib"), "{e}");
+        // docs/deviations.md tidak terbaca: ditolak (isolasi wajib berbukti).
+        let ctx = ValidateCtx {
+            deviations_doc: None,
+        };
+        let e = validate_one(&loaded("write/x", &ok), &ctx).join("\n");
+        assert!(e.contains("docs/deviations.md tidak terbaca"), "{e}");
+        // Field tak dikenal dan bentuk pendek ditolak serde (deny_unknown_fields).
+        let bad = sc(
+            "reset",
+            "{ isolate: DEV-9, reason: r, mode: all }",
+            dev_step,
+            "",
+        );
+        assert!(serde_yaml_ng::from_str::<Scenario>(&bad).is_err());
+        let short = sc("reset", "DEV-9", dev_step, "");
+        assert!(serde_yaml_ng::from_str::<Scenario>(&short).is_err());
+    }
 
     /// `--check` dengan registri skenario palsu (docs/m5/plan.md S3, M5-D5 c, H-C3): `ddl` wajib `reset`, langkah DDL
     /// wajib `ddl: true`, langkah berisiko ditolak di `shared` M5+, warisan sebelum M5 hanya dicatat.

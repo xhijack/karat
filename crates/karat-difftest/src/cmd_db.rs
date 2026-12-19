@@ -193,7 +193,7 @@ pub fn run_schema(args: &SchemaArgs) -> anyhow::Result<bool> {
         if a.tables.is_empty() && a.objects.is_empty() {
             bail!("DB `{against}` kosong atau tidak ada");
         }
-        let d: Vec<String> = a.diff(&b).iter().map(ToString::to_string).collect();
+        let d = crate::schema::delta_lines(&a.diff(&b));
         let ok = d.is_empty();
         Ok((d, ok))
     })?;

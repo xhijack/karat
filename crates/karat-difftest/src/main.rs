@@ -965,6 +965,7 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         cfg: &opts_cfg,
         durations: DirDurations::default(),
         full_dbdiff_seconds: 0.0,
+        isolation_seconds: 0.0,
     };
     let outcome = rt.block_on(suite::drive(
         &mut exec,
@@ -976,6 +977,10 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
     ));
     println!("\n{}", outcome.summary.render());
     for l in suite::segments_summary(&outcome.segments) {
+        println!("{l}");
+    }
+    // K-M5-73 b: jumlah isolasi opt-in run ini (juga kunci TSV `full_dbdiff_isolations`).
+    for l in suite::isolations_summary(&outcome.isolations) {
         println!("{l}");
     }
     if let Some(full) = &outcome.full {
@@ -1010,13 +1015,16 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         log_barrier_seconds: harness.log_barrier_seconds,
         log_barrier_failures: harness.log_barrier_failures,
         full_dbdiff_seconds: exec.full_dbdiff_seconds,
+        isolations: outcome.isolations.len() as u64,
+        isolation_failures: outcome.isolations.iter().filter(|i| !i.ok()).count() as u64,
+        isolation_seconds: exec.isolation_seconds,
         property_seconds,
         sides_mode: exec.runner.sides_mode().key(),
         concurrent_steps: harness.concurrent_steps,
     };
     println!(
         "rincian waktu (W7): reset {} kali {:.1} dtk, END_PAUSE {:.1} dtk, penghalang log O5 {} kali {:.1} dtk ({} gagal), \
-         dbdiff penuh {:.1} dtk, property {:.1} dtk",
+         dbdiff penuh {:.1} dtk, isolasi opt-in {} kali {:.1} dtk, property {:.1} dtk",
         times.reset_count,
         times.reset_seconds,
         times.end_pause_seconds,
@@ -1024,6 +1032,8 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         times.log_barrier_seconds,
         times.log_barrier_failures,
         times.full_dbdiff_seconds,
+        times.isolations,
+        times.isolation_seconds,
         times.property_seconds
     );
     println!("{}", myisam_line(&times));
@@ -1123,6 +1133,10 @@ struct RunTimes {
     log_barrier_seconds: f64,
     log_barrier_failures: u64,
     full_dbdiff_seconds: f64,
+    /// K-M5-73 b: isolasi opt-in dbdiff penuh (jumlah, yang gagal, detik dinding skema + pemulihan).
+    isolations: u64,
+    isolation_failures: u64,
+    isolation_seconds: f64,
     property_seconds: f64,
     /// O4 (S3b): `runner::SidesMode::key` run ini dan jumlah langkah yang kedua sisinya dikirim serentak.
     sides_mode: &'static str,
@@ -1180,6 +1194,16 @@ fn summary_tsv(
             "full_dbdiff_seconds",
             format!("{:.1}", times.full_dbdiff_seconds),
         ),
+        // K-M5-73 b: isolasi opt-in dbdiff penuh (`scripts/ci.sh` mencatatnya di history.tsv).
+        ("full_dbdiff_isolations", times.isolations.to_string()),
+        (
+            "full_dbdiff_isolation_failures",
+            times.isolation_failures.to_string(),
+        ),
+        (
+            "full_dbdiff_isolation_seconds",
+            format!("{:.1}", times.isolation_seconds),
+        ),
         ("property_seconds", format!("{:.1}", times.property_seconds)),
         // W4 (S2): mode `DIFFTEST_MYISAM` run ini dan selisih tabel non-transaksional yang hanya dilaporkan (mode
         // `report`; selalu 0 di mode `gate`).
@@ -1210,6 +1234,8 @@ struct LiveExec<'a> {
     durations: DirDurations,
     /// Detik dinding dbdiff penuh (titik K17 dan segmen L7-04), W7.
     full_dbdiff_seconds: f64,
+    /// Detik dinding isolasi opt-in (skema kedua DB + pemulihan), K-M5-73 b.
+    isolation_seconds: f64,
 }
 
 impl suite::Exec for LiveExec<'_> {
@@ -1234,6 +1260,43 @@ impl suite::Exec for LiveExec<'_> {
         self.full_dbdiff_seconds += start.elapsed().as_secs_f64();
         r
     }
+
+    async fn isolate(&mut self, _l: &Loaded) -> Result<Vec<String>, String> {
+        let start = std::time::Instant::now();
+        if let Err(e) = self.runner.settle_oracle_jobs().await {
+            println!("  peringatan: antrean job oracle belum idle sebelum isolasi: {e}");
+        }
+        // Skema tidak diisolasi: beda skema kedua DB menggagalkan isolasi (K-M5-73 a/b).
+        let schema = schema_dbdiff(self.sides)
+            .await
+            .map_err(|e| format!("dbdiff skema: {e:#}"));
+        // Pemulihan tetap dijalankan walau skema tidak terbaca, supaya residu tidak terbawa.
+        let reset = self.runner.isolate_reset().await;
+        self.isolation_seconds += start.elapsed().as_secs_f64();
+        match (schema, reset) {
+            (Ok(lines), Ok(())) => Ok(lines),
+            (Err(e), Ok(())) | (Ok(_), Err(e)) => Err(e),
+            (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+        }
+    }
+}
+
+/// Beda skema DB `--oracle-db` vs DB Karat (bagian skema dbdiff penuh, `schema::delta_lines`; nama DB dinormalisasi).
+async fn schema_dbdiff(sides: &SideArgs) -> anyhow::Result<Vec<String>> {
+    use karat_difftest::schema::{SchemaDump, delta_lines};
+    let a = sides
+        .oracle_db()?
+        .context("dbdiff skema butuh --oracle-db (DIFFTEST_ORACLE_DB)")?;
+    let b = sides
+        .karat_db()?
+        .context("dbdiff skema butuh --karat-db atau config site --karat-sites")?;
+    let mut dumps = Vec::with_capacity(2);
+    for o in [&a, &b] {
+        let name = db::database_name(o).context("URL DB tanpa nama database")?;
+        let mut conn = db::connect(o).await?;
+        dumps.push(SchemaDump::load(&mut conn, &name).await?);
+    }
+    Ok(delta_lines(&dumps[0].diff(&dumps[1])))
 }
 
 /// Langkah `realtime` tanpa `require` dan tanpa `expect_none` (`<skenario>#<langkah>`): hanya dibandingkan antarsisi,
@@ -2268,6 +2331,30 @@ mod tests {
             "log_barrier_seconds\t12.3",
             "log_barrier_failures\t1",
             "end_pause_seconds\t0.0",
+            "full_dbdiff_isolations\t0",
+        ] {
+            assert!(tsv.lines().any(|l| l == want), "{want}: {tsv}");
+        }
+        // K-M5-73 b: jumlah isolasi opt-in, yang gagal, dan detiknya di ringkasan W7.
+        let iso = RunTimes {
+            isolations: 2,
+            isolation_failures: 1,
+            isolation_seconds: 1.26,
+            ..Default::default()
+        };
+        let tsv = summary_tsv(
+            &sum,
+            &DirDurations::default(),
+            &Default::default(),
+            &iso,
+            Some(5),
+            true,
+            true,
+        );
+        for want in [
+            "full_dbdiff_isolations\t2",
+            "full_dbdiff_isolation_failures\t1",
+            "full_dbdiff_isolation_seconds\t1.3",
         ] {
             assert!(tsv.lines().any(|l| l == want), "{want}: {tsv}");
         }

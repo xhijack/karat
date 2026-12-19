@@ -923,7 +923,7 @@ pub async fn full(
         SchemaDump::load(ca, &dba).await?,
         SchemaDump::load(cb, &dbb).await?,
     );
-    for d in xa.diff(&xb) {
+    for d in crate::schema::delta_lines(&xa.diff(&xb)) {
         rep.lines.push(format!(
             "dbdiff skema (A = {}, B = {}): {d}",
             labels.a, labels.b

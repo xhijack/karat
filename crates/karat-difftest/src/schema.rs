@@ -145,10 +145,22 @@ impl fmt::Display for Side {
 }
 
 /// Satu perbedaan skema antara dua DB.
+///
+/// K-M5-73 (a) (review G4 G4E-1): dbdiff skema tingkat skenario membandingkan baris delta sisi oracle dan sisi Karat
+/// terhadap DB pristine yang sama (`runner.rs:schema_report`), jadi kolom dan tabel yang hanya ada di salah satu DB
+/// wajib membawa definisinya. Tanpa itu kolom yang ditambah skenario (Custom Field, `rename_fieldname`) dengan tipe,
+/// NULL, default, atau posisi berbeda antar-sisi memberi baris yang sama ("kolom … hanya di B") dan hanya dbdiff penuh
+/// yang menangkapnya.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaDelta {
-    /// Tabel hanya ada di satu sisi.
-    TableOnly { table: String, side: Side },
+    /// Tabel hanya ada di satu sisi. `fingerprint` = [`TableSchema::fingerprint`] tabel itu (ikut baris laporan);
+    /// `lines` = [`TableSchema::lines`] untuk rincian ([`delta_lines`]).
+    TableOnly {
+        table: String,
+        side: Side,
+        fingerprint: String,
+        lines: Vec<String>,
+    },
     /// Atribut tabel (`table_type`, `engine`, `row_format`, `collation`, `create_options`, `comment`) berbeda.
     TableAttr {
         table: String,
@@ -156,11 +168,13 @@ pub enum SchemaDelta {
         a: String,
         b: String,
     },
-    /// Kolom hanya ada di satu sisi.
+    /// Kolom hanya ada di satu sisi. `detail` = posisi (`ORDINAL_POSITION`), kolom sebelumnya, dan definisi kolom di
+    /// sisi itu (`posisi 5 sesudah \`code\`: int(11) NOT NULL default=0 …`).
     ColumnOnly {
         table: String,
         column: String,
         side: Side,
+        detail: String,
     },
     /// Definisi kolom (tipe, nullable, default, charset, collation, key, extra, comment) berbeda.
     ColumnDef {
@@ -169,7 +183,8 @@ pub enum SchemaDelta {
         a: String,
         b: String,
     },
-    /// Himpunan kolom sama, urutannya beda.
+    /// Urutan kolom beda: seluruh kolom bila himpunannya sama, selain itu urutan relatif kolom yang ada di kedua sisi
+    /// (posisi kolom satu sisi ada di [`SchemaDelta::ColumnOnly`]).
     ColumnOrder {
         table: String,
         a: Vec<String>,
@@ -218,7 +233,16 @@ impl SchemaDelta {
 impl fmt::Display for SchemaDelta {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SchemaDelta::TableOnly { table, side } => write!(f, "tabel `{table}` hanya di {side}"),
+            SchemaDelta::TableOnly {
+                table,
+                side,
+                fingerprint,
+                lines,
+            } => write!(
+                f,
+                "tabel `{table}` hanya di {side} (sidik skema {fingerprint}, {} baris skema)",
+                lines.len()
+            ),
             SchemaDelta::TableAttr { table, attr, a, b } => {
                 write!(f, "tabel `{table}` {attr}: A `{a}`, B `{b}`")
             }
@@ -226,7 +250,8 @@ impl fmt::Display for SchemaDelta {
                 table,
                 column,
                 side,
-            } => write!(f, "kolom `{table}`.`{column}` hanya di {side}"),
+                detail,
+            } => write!(f, "kolom `{table}`.`{column}` hanya di {side}, {detail}"),
             SchemaDelta::ColumnDef {
                 table,
                 column,
@@ -436,14 +461,8 @@ impl SchemaDump {
         for name in names {
             match (self.tables.get(name), other.tables.get(name)) {
                 (Some(a), Some(b)) => diff_table(name, a, b, &mut out),
-                (Some(_), None) => out.push(SchemaDelta::TableOnly {
-                    table: name.clone(),
-                    side: Side::A,
-                }),
-                (None, Some(_)) => out.push(SchemaDelta::TableOnly {
-                    table: name.clone(),
-                    side: Side::B,
-                }),
+                (Some(t), None) => out.push(table_only(name, t, Side::A)),
+                (None, Some(t)) => out.push(table_only(name, t, Side::B)),
                 (None, None) => {}
             }
         }
@@ -488,11 +507,7 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
         b.columns.iter().map(|c| (c.name.as_str(), c)).collect();
     for (col, x) in &ca {
         match cb.get(col) {
-            None => out.push(SchemaDelta::ColumnOnly {
-                table: name.to_owned(),
-                column: (*col).to_owned(),
-                side: Side::A,
-            }),
+            None => out.push(column_only(name, a, x, Side::A)),
             Some(y) => {
                 let (tx, ty) = (column_def(x), column_def(y));
                 if tx != ty {
@@ -506,17 +521,28 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
             }
         }
     }
-    for col in cb.keys().filter(|c| !ca.contains_key(*c)) {
-        out.push(SchemaDelta::ColumnOnly {
-            table: name.to_owned(),
-            column: (*col).to_owned(),
-            side: Side::B,
-        });
+    for y in b
+        .columns
+        .iter()
+        .filter(|c| !ca.contains_key(c.name.as_str()))
+    {
+        out.push(column_only(name, b, y, Side::B));
     }
-    // Urutan hanya dilaporkan bila himpunan kolom sama (selain itu ColumnOnly sudah menjelaskannya).
-    let oa: Vec<String> = a.columns.iter().map(|c| c.name.clone()).collect();
-    let ob: Vec<String> = b.columns.iter().map(|c| c.name.clone()).collect();
-    if oa != ob && ca.keys().eq(cb.keys()) {
+    // Urutan kolom yang ada di kedua sisi (K-M5-73 a): dulu hanya bila himpunan kolom sama, sehingga perpindahan kolom
+    // lama di tabel yang juga mendapat kolom baru tidak terlihat. Posisi kolom satu sisi ada di ColumnOnly.
+    let oa: Vec<String> = a
+        .columns
+        .iter()
+        .filter(|c| cb.contains_key(c.name.as_str()))
+        .map(|c| c.name.clone())
+        .collect();
+    let ob: Vec<String> = b
+        .columns
+        .iter()
+        .filter(|c| ca.contains_key(c.name.as_str()))
+        .map(|c| c.name.clone())
+        .collect();
+    if oa != ob {
         out.push(SchemaDelta::ColumnOrder {
             table: name.to_owned(),
             a: oa,
@@ -564,7 +590,58 @@ fn diff_table(name: &str, a: &TableSchema, b: &TableSchema, out: &mut Vec<Schema
     }
 }
 
-/// Definisi kolom tanpa posisi (posisi dibandingkan lewat [`SchemaDelta::ColumnOrder`]).
+/// [`SchemaDelta::TableOnly`] dengan sidik dan baris skema tabel `t` di sisi `side`.
+fn table_only(name: &str, t: &TableSchema, side: Side) -> SchemaDelta {
+    SchemaDelta::TableOnly {
+        table: name.to_owned(),
+        side,
+        fingerprint: t.fingerprint(),
+        lines: t.lines(name),
+    }
+}
+
+/// [`SchemaDelta::ColumnOnly`] untuk kolom `c` tabel `t` (sisi `side`): posisi, kolom sebelumnya, dan definisi.
+fn column_only(name: &str, t: &TableSchema, c: &ColumnSchema, side: Side) -> SchemaDelta {
+    let prev = t
+        .columns
+        .iter()
+        .take_while(|x| x.name != c.name)
+        .last()
+        .map_or_else(
+            || "awal tabel".to_owned(),
+            |p| format!("sesudah `{}`", p.name),
+        );
+    SchemaDelta::ColumnOnly {
+        table: name.to_owned(),
+        column: c.name.clone(),
+        side,
+        detail: format!("posisi {} {prev}: {}", c.position, column_def(c)),
+    }
+}
+
+/// Baris laporan untuk `deltas`: satu baris per delta ([`SchemaDelta`] `Display`), ditambah baris skema tabel yang
+/// hanya ada di satu sisi (`tabel … hanya di B: C\t…`) supaya bedanya terbaca (K-M5-73 a). Dipakai dbdiff skema
+/// skenario (`runner.rs:SchemaDumpDiff`), dbdiff penuh, dan subperintah `schema --against`.
+pub fn delta_lines(deltas: &[SchemaDelta]) -> Vec<String> {
+    let mut out = Vec::with_capacity(deltas.len());
+    for d in deltas {
+        out.push(d.to_string());
+        if let SchemaDelta::TableOnly {
+            table, side, lines, ..
+        } = d
+        {
+            out.extend(
+                lines
+                    .iter()
+                    .map(|l| format!("tabel `{table}` hanya di {side}: {l}")),
+            );
+        }
+    }
+    out
+}
+
+/// Definisi kolom tanpa posisi (posisi dibandingkan lewat [`SchemaDelta::ColumnOrder`] dan detail
+/// [`SchemaDelta::ColumnOnly`]).
 fn column_def(c: &ColumnSchema) -> String {
     format!(
         "{} {} default={} charset={} collation={} key={} extra={} comment={}",
@@ -754,19 +831,35 @@ mod tests {
         c.indexes.get_mut("PRIMARY").unwrap()[0].sub_part = Some(10);
         let d = a.diff(&b);
         let text: Vec<String> = d.iter().map(ToString::to_string).collect();
+        let baru = table().fingerprint();
         assert_eq!(
             text,
             [
-                "tabel `tabKT Baru` hanya di B",
-                "index `tabKT Child`.`PRIMARY`: A `UNIQUE BTREE [1:name A]`, B `UNIQUE BTREE [1:name(10) A]`",
+                format!("tabel `tabKT Baru` hanya di B (sidik skema {baru}, 4 baris skema)"),
+                "index `tabKT Child`.`PRIMARY`: A `UNIQUE BTREE [1:name A]`, B `UNIQUE BTREE [1:name(10) A]`"
+                    .to_owned(),
                 "kolom `tabKT Simple`.`qty`: A `int(11) NULL default=NULL charset=utf8mb4 \
                  collation=utf8mb4_unicode_ci key= extra= comment=`, B `bigint(20) NULL default=NULL \
-                 charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment=`",
-                "kolom `tabKT Simple`.`custom_x` hanya di B",
-                "index `tabKT Simple`.`qty` hanya di B",
-                "objek VIEW:v hanya di B",
+                 charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment=`"
+                    .to_owned(),
+                "kolom `tabKT Simple`.`custom_x` hanya di B, posisi 3 sesudah `qty`: varchar(140) NULL \
+                 default=NULL charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
+                    .to_owned(),
+                "index `tabKT Simple`.`qty` hanya di B".to_owned(),
+                "objek VIEW:v hanya di B".to_owned(),
             ]
         );
+        // Baris laporan: tabel satu sisi ikut dirinci per baris skema.
+        let lines = delta_lines(&d);
+        assert_eq!(lines.len(), text.len() + 4);
+        assert_eq!(
+            lines[1],
+            "tabel `tabKT Baru` hanya di B: T\ttabKT Baru\tBASE TABLE\tInnoDB\tDynamic\tutf8mb4_unicode_ci\t\
+             row_format=DYNAMIC\t"
+        );
+        assert!(lines[2].starts_with(
+            "tabel `tabKT Baru` hanya di B: C\ttabKT Baru\t1\tname\tvarchar(140) NULL"
+        ));
         assert_eq!(d[0].table(), Some("tabKT Baru"));
         assert_eq!(d[5].table(), None);
         assert_ne!(
@@ -774,11 +867,102 @@ mod tests {
             b.tables["tabKT Child"].fingerprint()
         );
         // Kebalikannya: sisi tertukar.
-        assert!(
-            b.diff(&a)
-                .iter()
-                .any(|x| x.to_string() == "tabel `tabKT Baru` hanya di A")
+        assert!(b.diff(&a).iter().any(|x| {
+            x.to_string()
+                .starts_with("tabel `tabKT Baru` hanya di A (sidik")
+        }));
+    }
+
+    /// K-M5-73 (a), review G4 G4E-1, uji suite (v): dbdiff skema skenario membandingkan baris delta oracle dan Karat
+    /// terhadap pristine yang sama (`runner.rs:schema_report`). Kolom yang ditambah skenario di kedua sisi tetapi
+    /// definisinya (W7b `rename_fieldname`: `int(11) NULL default=NULL` vs `int(11) NOT NULL default=0`) atau posisinya
+    /// berbeda, dan tabel baru yang skemanya berbeda, harus memberi baris yang berbeda. Sebelumnya ketiganya memberi
+    /// baris yang sama ("kolom … hanya di B", "tabel … hanya di B"), jadi langkah `dbdiff (skema)` lulus.
+    #[test]
+    fn delta_satu_sisi_membawa_definisi_dan_posisi() {
+        let pristine = dump();
+        let lines_of = |side: &SchemaDump| delta_lines(&pristine.diff(side));
+        let with_col = |c: ColumnSchema, at: Option<usize>| {
+            let mut d = pristine.clone();
+            let cols = &mut d.tables.get_mut("tabKT Simple").unwrap().columns;
+            match at {
+                Some(i) => cols.insert(i, c),
+                None => cols.push(c),
+            }
+            for (i, c) in cols.iter_mut().enumerate() {
+                c.position = u32::try_from(i + 1).unwrap();
+            }
+            d
+        };
+        let ikut = || col(0, "custom_e2e_ikut", "int(11)");
+        let oracle = with_col(ikut(), None);
+        let mut not_null = ikut();
+        not_null.nullable = false;
+        not_null.default = Some("0".into());
+        let karat = with_col(not_null, None);
+        // Sisi sama: baris sama (skenario lulus).
+        assert_eq!(lines_of(&oracle), lines_of(&with_col(ikut(), None)));
+        // Definisi beda (NULL/default): baris beda.
+        assert_ne!(lines_of(&oracle), lines_of(&karat));
+        assert_eq!(
+            lines_of(&karat),
+            [
+                "kolom `tabKT Simple`.`custom_e2e_ikut` hanya di B, posisi 3 sesudah `qty`: int(11) NOT NULL \
+              default=0 charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
+            ]
         );
+        // Posisi beda (insert_after/AFTER vs di akhir): baris beda walau definisinya sama.
+        let middle = with_col(ikut(), Some(1));
+        assert_ne!(lines_of(&oracle), lines_of(&middle));
+        assert!(
+            lines_of(&middle)[0].contains("posisi 2 sesudah `name`"),
+            "{:?}",
+            lines_of(&middle)
+        );
+        let first = with_col(ikut(), Some(0));
+        assert!(lines_of(&first)[0].contains("posisi 1 awal tabel"));
+        // Kolom lama berpindah di tabel yang juga mendapat kolom baru: urutan kolom bersama dilaporkan.
+        let mut moved = with_col(ikut(), None);
+        moved
+            .tables
+            .get_mut("tabKT Simple")
+            .unwrap()
+            .columns
+            .swap(0, 1);
+        assert!(
+            lines_of(&moved)
+                .iter()
+                .any(|l| l == "urutan kolom `tabKT Simple`: A [name, qty], B [qty, name]"),
+            "{:?}",
+            lines_of(&moved)
+        );
+        // Kolom yang dihapus di satu sisi membawa definisi pristine-nya.
+        let mut dropped = pristine.clone();
+        dropped
+            .tables
+            .get_mut("tabKT Simple")
+            .unwrap()
+            .columns
+            .pop();
+        assert_eq!(
+            lines_of(&dropped),
+            [
+                "kolom `tabKT Simple`.`qty` hanya di A, posisi 2 sesudah `name`: int(11) NULL default=NULL \
+              charset=utf8mb4 collation=utf8mb4_unicode_ci key= extra= comment="
+            ]
+        );
+        // Tabel baru (TableOnly) dengan skema berbeda antar-sisi: sidik dan rincian beda.
+        let mut ta = pristine.clone();
+        ta.tables.insert("tabKT Baru".into(), table());
+        let mut tb = pristine.clone();
+        let mut t = table();
+        t.columns[1].nullable = false;
+        tb.tables.insert("tabKT Baru".into(), t);
+        assert_ne!(lines_of(&ta), lines_of(&tb));
+        assert_ne!(lines_of(&ta)[0], lines_of(&tb)[0], "sidik di baris utama");
+        let mut tc = pristine.clone();
+        tc.tables.insert("tabKT Baru".into(), table());
+        assert_eq!(lines_of(&ta), lines_of(&tc));
     }
 
     #[test]

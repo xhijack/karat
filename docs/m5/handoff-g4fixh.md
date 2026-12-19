@@ -27,8 +27,8 @@ Butir (urut prioritas, prompt tahap):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. G4-A | belum | |
+| 0. Kerangka handoff | selesai | `19772fb` |
+| 1. G4-A | (a)-(c) kode dan uji selesai; (d) skenario menunggu bukti OE | (a)-(c): commit ini |
 | 2. G4-B | belum | |
 | 3. G4E-4 | belum | |
 | 4. G4E-6 | belum | |
@@ -38,7 +38,22 @@ Butir (urut prioritas, prompt tahap):
 
 ## Antarmuka nyata
 
-(diisi per butir)
+- Butir 1 (a): `crates/karat-difftest/src/schema.rs` `SchemaDelta::TableOnly { table, side, fingerprint, lines }` dan
+  `SchemaDelta::ColumnOnly { table, column, side, detail }` (detail = `posisi <n> sesudah `<kolom>`: <definisi>`), plus
+  `schema::delta_lines(&[SchemaDelta]) -> Vec<String>` (baris Display, dan untuk `TableOnly` setiap baris skema
+  tabelnya). Dipakai dbdiff skema skenario (`runner.rs:SchemaDumpDiff::delta`, dibandingkan `schema_report` sebagai
+  himpunan baris), dbdiff penuh (`dbdiff.rs`), dan `karat-difftest db schema --against`. `ColumnOrder` kini juga
+  dilaporkan untuk urutan relatif kolom bersama bila himpunan kolom beda.
+- Butir 1 (b): field YAML skenario `full_dbdiff: { isolate: DEV-NN, reason: <teks> }` (`scenario.rs:FullDbdiffSpec`,
+  `deny_unknown_fields`). Loader (`validate_full_dbdiff`) menolak: DEV tidak ada di `docs/deviations.md` (atau berkas
+  tak terbaca), `reason` kosong, skenario bukan `isolation: reset`, dan DEV yang tidak dinyatakan langkah
+  (`deviation:`) atau `db_diff.deviation` skenario itu. `suite::drive` (hanya `--full-dbdiff`, skenario sampai gerbang):
+  titik dbdiff penuh tepat sebelum skenario opt-in (putaran akhir), lalu sesudahnya `Exec::isolate` (`main.rs:LiveExec`:
+  tunggu job oracle, dbdiff skema penuh oracle vs Karat, lalu `runner.rs:Runner::isolate_reset` memulihkan kedua DB)
+  di setiap putaran; segmen berikutnya mulai sesudah skenario itu. Ringkasan `isolasi dbdiff penuh opt-in (K-M5-73
+  b): N kali, X LULUS, Y GAGAL: ...`; kunci TSV `full_dbdiff_isolations`, `full_dbdiff_isolation_failures`,
+  `full_dbdiff_isolation_seconds`; baris W7 menyebut `isolasi opt-in <n> kali <s> dtk`. Isolasi yang skemanya beda
+  menggagalkan run.
 
 ## Registri
 

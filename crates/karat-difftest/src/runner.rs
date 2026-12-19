@@ -418,7 +418,8 @@ impl SchemaDiffer for SchemaDumpDiff {
                 .map_err(|e| format!("skema {target}: {e}"))?;
             let deltas = p.diff(&t);
             Ok(SchemaReport {
-                lines: deltas.iter().map(ToString::to_string).collect(),
+                // K-M5-73 (a): kolom dan tabel satu sisi membawa definisi dan posisinya (`schema::delta_lines`).
+                lines: crate::schema::delta_lines(&deltas),
                 tables: deltas
                     .iter()
                     .filter_map(|d| d.table().map(str::to_owned))
@@ -2833,6 +2834,21 @@ impl Runner {
     pub async fn settle_oracle_jobs(&mut self) -> Result<(), String> {
         self.wait_oracle_jobs(Instant::now() + self.opts.jobs_settle)
             .await
+    }
+
+    /// Isolasi opt-in dbdiff penuh (K-M5-73 b, `suite::Exec::isolate`): pulihkan kedua DB, cache, dan berkas ke
+    /// pristine sesudah skenario ber-`full_dbdiff.isolate`, dengan jalur yang sama dengan reset sebelum skenario
+    /// `isolation: reset` (H8; pagar oracle hidup M5-D18 h, tunggu antrean job). Self-check: sisi A saja (satu DB).
+    pub async fn isolate_reset(&mut self) -> Result<(), String> {
+        self.reset_ready().map_err(|e| format!("reset {e}"))?;
+        if self.cfg.self_check {
+            return self
+                .reset_side(0)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("reset {}: {e}", self.side_label(0)));
+        }
+        self.reset_pair().await
     }
 
     /// Tunggu antrean job RQ oracle dan antrean job Karat idle (masing-masing dua pembacaan nol berturut-turut) sampai

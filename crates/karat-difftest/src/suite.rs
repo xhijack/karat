@@ -13,6 +13,15 @@
 //! di kelompok bergerbang bila ada skenario yang berjalan sejak titik sebelumnya. Setiap segmen dibandingkan dengan
 //! aturan yang sama dan segmen yang berbeda menggagalkan run, jadi tulisan `auth/`, `desk/`, `read/` (tanpa dbdiff
 //! skenario) dan tulisan tertunda skenario `write/**` sebelum reset ikut dibandingkan.
+//!
+//! Isolasi opt-in (K-M5-73 b, review G4 G4E-1/G4E-2; gladi G4 W7b G4-A): skenario bergerbang yang menyatakan
+//! `full_dbdiff: { isolate: DEV-n, reason }` (divalidasi loader, `scenario.rs:validate_full_dbdiff`) meninggalkan
+//! residu isi DB yang dijelaskan DEV-n. Seperti skenario di atas gerbang (K17), residu itu tidak boleh menentukan dbdiff
+//! penuh: titik dbdiff penuh diambil tepat sebelum skenario itu (segmen L7-04; residu skenario sebelumnya tetap
+//! dibandingkan), lalu sesudahnya [`Exec::isolate`] membandingkan skema kedua DB (skema tidak diisolasi) dan memulihkan
+//! kedua DB ke pristine. Skenario lain, termasuk yang memuat langkah ber-`deviation` tanpa opt-in, tetap ikut dbdiff
+//! penuh. Isolasi berlaku di setiap putaran (residu putaran awal juga tidak boleh sampai ke titik putaran terakhir) dan
+//! dicatat per run ([`isolations_summary`], kunci TSV `full_dbdiff_isolations`).
 
 use crate::dbdiff::FullReport;
 use crate::report::{Summary, is_gating, render_timed};
@@ -25,6 +34,75 @@ pub trait Exec {
     fn scenario(&mut self, l: &Loaded) -> impl Future<Output = ScenarioReport>;
     /// dbdiff penuh (H6); `Err` = dbdiff tidak bisa dijalankan (dihitung gagal).
     fn full_dbdiff(&mut self) -> impl Future<Output = Result<FullDbdiff, String>>;
+    /// Isolasi opt-in sesudah skenario `l` (K-M5-73 b): bandingkan skema kedua DB (baris beda; kosong = sama), lalu
+    /// pulihkan kedua DB ke pristine. `Err` = skema tidak terbaca atau pemulihan gagal (dihitung gagal).
+    fn isolate(&mut self, l: &Loaded) -> impl Future<Output = Result<Vec<String>, String>>;
+}
+
+/// Hasil isolasi opt-in satu skenario (K-M5-73 b).
+#[derive(Debug)]
+pub struct IsolationOutcome {
+    pub scenario: String,
+    /// DEV yang menjelaskan residunya (`full_dbdiff.isolate`).
+    pub deviation: String,
+    /// Baris beda skema kedua DB sebelum pemulihan, atau galat skema/pemulihan.
+    pub result: Result<Vec<String>, String>,
+}
+
+impl IsolationOutcome {
+    pub fn ok(&self) -> bool {
+        self.result.as_ref().is_ok_and(Vec::is_empty)
+    }
+
+    /// Laporan di titiknya.
+    pub fn render(&self) -> String {
+        let mut s = format!(
+            "--- isolasi dbdiff penuh opt-in (K-M5-73 b): {} ({}): skema kedua DB dibandingkan, lalu kedua DB \
+             dipulihkan ke pristine; residu isi DB skenario ini tidak ikut dbdiff penuh berikutnya\n",
+            self.scenario, self.deviation
+        );
+        match &self.result {
+            Ok(lines) if lines.is_empty() => {
+                s.push_str("  skema kedua DB sama\n  => isolasi LULUS\n")
+            }
+            Ok(lines) => {
+                for l in lines {
+                    s.push_str(&format!("  dbdiff skema (A = oracle, B = karat): {l}\n"));
+                }
+                s.push_str("  => isolasi GAGAL (skema beda)\n");
+            }
+            Err(e) => s.push_str(&format!(
+                "  isolasi tidak bisa dijalankan: {e}\n  => isolasi GAGAL\n"
+            )),
+        }
+        s
+    }
+}
+
+/// Baris ringkasan isolasi opt-in (kosong bila tidak ada): jumlah, skenario, dan yang gagal.
+pub fn isolations_summary(isolations: &[IsolationOutcome]) -> Vec<String> {
+    if isolations.is_empty() {
+        return Vec::new();
+    }
+    let failed = isolations.iter().filter(|i| !i.ok()).count();
+    let mut names: Vec<String> = isolations
+        .iter()
+        .map(|i| format!("{} ({})", i.scenario, i.deviation))
+        .collect();
+    names.dedup();
+    let mut out = vec![format!(
+        "isolasi dbdiff penuh opt-in (K-M5-73 b): {} kali, {} LULUS, {failed} GAGAL: {}",
+        isolations.len(),
+        isolations.len() - failed,
+        names.join(", ")
+    )];
+    out.extend(
+        isolations
+            .iter()
+            .filter(|i| !i.ok())
+            .map(|i| format!("  isolasi GAGAL: {} ({})", i.scenario, i.deviation)),
+    );
+    out
 }
 
 /// Hasil dbdiff penuh: label kedua DB (`<db A> vs <db B>`) dan laporannya.
@@ -176,6 +254,8 @@ pub struct Outcome {
     pub full: Option<FullOutcome>,
     /// dbdiff penuh tepat sebelum setiap skenario `isolation: reset` bergerbang putaran terakhir (L7-04).
     pub segments: Vec<FullOutcome>,
+    /// Isolasi opt-in sesudah skenario ber-`full_dbdiff.isolate` (K-M5-73 b), semua putaran.
+    pub isolations: Vec<IsolationOutcome>,
 }
 
 impl Outcome {
@@ -183,6 +263,7 @@ impl Outcome {
         self.summary.ok()
             && self.full.as_ref().is_none_or(FullOutcome::ok)
             && self.segments.iter().all(FullOutcome::ok)
+            && self.isolations.iter().all(IsolationOutcome::ok)
     }
 }
 
@@ -208,8 +289,9 @@ pub fn gating_first(selected: Vec<&Loaded>, gate: Option<u32>) -> Vec<&Loaded> {
 
 /// Jalankan `selected` (`repeat` putaran, urutan [`gating_first`]) dan, bila `full`, dbdiff penuh tepat setelah
 /// kelompok bergerbang putaran terakhir (tanpa gerbang: setelah semua skenario), ditambah segmen tepat sebelum setiap
-/// skenario `isolation: reset` bergerbang putaran terakhir (L7-04). Laporan per skenario dan laporan dbdiff penuh
-/// dikirim ke `out` saat terjadi.
+/// skenario `isolation: reset` bergerbang putaran terakhir (L7-04). Skenario bergerbang ber-`full_dbdiff.isolate`
+/// (K-M5-73 b): segmen juga tepat sebelumnya, dan [`Exec::isolate`] tepat sesudahnya (setiap putaran). Laporan per
+/// skenario, dbdiff penuh, dan isolasi dikirim ke `out` saat terjadi.
 pub async fn drive<E: Exec>(
     exec: &mut E,
     selected: Vec<&Loaded>,
@@ -247,7 +329,13 @@ pub async fn drive<E: Exec>(
                 };
                 outcome.full = Some(take_full(exec, point, out).await);
             }
-            if l.scenario.isolation() == Isolation::Reset {
+            // K-M5-73 b: opt-in hanya untuk skenario bergerbang dengan dbdiff penuh; di atas gerbang residu memang
+            // tidak dibandingkan (K17).
+            let isolate = l
+                .scenario
+                .full_dbdiff_isolate()
+                .filter(|_| full && i < boundary);
+            if l.scenario.isolation() == Isolation::Reset || isolate.is_some() {
                 if full && final_round && i < boundary && executed > since_from {
                     let point = FullPoint {
                         gated: gate.is_some(),
@@ -268,6 +356,17 @@ pub async fn drive<E: Exec>(
             outcome.summary.add(&report, gating);
             executed += 1;
             last = Some(report.name);
+            if let Some(dev) = isolate {
+                let iso = IsolationOutcome {
+                    scenario: l.rel.clone(),
+                    deviation: dev.to_owned(),
+                    result: exec.isolate(l).await,
+                };
+                out(&iso.render());
+                outcome.isolations.push(iso);
+                // Kedua DB kembali pristine: titik berikutnya hanya membandingkan skenario sesudah ini.
+                since_from = executed;
+            }
         }
     }
     if full && outcome.full.is_none() {
@@ -317,10 +416,27 @@ mod tests {
         let yaml = format!(
             "name: {rel}\nmilestone: {milestone}\nisolation: {isolation}\nsteps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n"
         );
+        loaded_yaml(rel, &yaml)
+    }
+
+    /// Skenario reset dengan langkah ber-`deviation: DEV-46`; `opt_in` menambah `full_dbdiff.isolate` (K-M5-73 b).
+    fn loaded_dev(rel: &str, opt_in: bool) -> Loaded {
+        let iso = if opt_in {
+            "full_dbdiff: { isolate: DEV-46, reason: residu tabFile DEV-46 }\n"
+        } else {
+            ""
+        };
+        let yaml = format!(
+            "name: {rel}\nmilestone: M5\nisolation: reset\n{iso}steps:\n  - name: x\n    request: {{ method: GET, path: /x }}\n    expect_same: [status]\n    deviation: DEV-46\n"
+        );
+        loaded_yaml(rel, &yaml)
+    }
+
+    fn loaded_yaml(rel: &str, yaml: &str) -> Loaded {
         Loaded {
             path: PathBuf::from(format!("scenarios/{rel}.yaml")),
             rel: rel.to_owned(),
-            scenario: serde_yaml_ng::from_str(&yaml).unwrap(),
+            scenario: serde_yaml_ng::from_str(yaml).unwrap(),
             generated: false,
         }
     }
@@ -382,13 +498,18 @@ mod tests {
 
     /// Tiruan dua DB: setiap skenario menambah baris ke sisi oracle dan/atau Karat menurut namanya
     /// (`…oracle_only` hanya oracle, `…karat_only` hanya Karat, lainnya keduanya); skenario `isolation: reset`
-    /// mengosongkan kedua DB lebih dulu (pristine, `runner.rs:reset_side`). dbdiff penuh membandingkan isi.
+    /// mengosongkan kedua DB lebih dulu (pristine, `runner.rs:reset_side`). dbdiff penuh membandingkan isi. Nama yang
+    /// memuat `skema_karat` juga menambah kolom hanya di skema Karat. `isolate` (K-M5-73 b) membandingkan skema lalu
+    /// mengosongkan kedua DB.
     #[derive(Default)]
     struct Fake {
         dbs: [BTreeSet<String>; 2],
+        schemas: [BTreeSet<String>; 2],
         ran: Vec<String>,
         /// `ran.len()` saat dbdiff penuh diambil.
         full_at: Vec<usize>,
+        /// `ran.len()` saat isolasi dijalankan.
+        isolated_at: Vec<usize>,
     }
 
     impl Exec for Fake {
@@ -396,6 +517,7 @@ mod tests {
             let name = l.scenario.name.clone();
             if l.scenario.isolation() == Isolation::Reset {
                 self.dbs = Default::default();
+                self.schemas = Default::default();
             }
             let row = format!("row-{name}-{}", self.ran.len());
             if !name.ends_with("karat_only") {
@@ -403,6 +525,9 @@ mod tests {
             }
             if !name.ends_with("oracle_only") {
                 self.dbs[1].insert(row);
+            }
+            if name.contains("skema_karat") {
+                self.schemas[1].insert(format!("kolom-{name}"));
             }
             self.ran.push(name.clone());
             ScenarioReport {
@@ -435,10 +560,26 @@ mod tests {
                     report.lines.push(format!("dbdiff[tabFake]: {r}"));
                 }
             }
+            let [sa, sb] = &self.schemas;
+            for c in sa.symmetric_difference(sb) {
+                report.lines.push(format!("dbdiff skema: {c}"));
+            }
             Ok(FullDbdiff {
                 label: "oracle_db vs karat_db".into(),
                 report,
             })
+        }
+
+        async fn isolate(&mut self, _l: &Loaded) -> Result<Vec<String>, String> {
+            self.isolated_at.push(self.ran.len());
+            let [sa, sb] = &self.schemas;
+            let lines = sa
+                .symmetric_difference(sb)
+                .map(|c| format!("skema: {c}"))
+                .collect();
+            self.dbs = Default::default();
+            self.schemas = Default::default();
+            Ok(lines)
         }
     }
 
@@ -607,6 +748,7 @@ mod tests {
             summary: Summary::default(),
             full: Some(out),
             segments: Vec::new(),
+            isolations: Vec::new(),
         };
         assert!(!outcome.ok());
     }
@@ -700,5 +842,153 @@ mod tests {
         let refs: Vec<&Loaded> = all.iter().collect();
         let outcome = rt.block_on(drive(&mut fake, refs, Some(3), 1, false, &mut |_| {}));
         assert!(outcome.segments.is_empty() && fake.full_at.is_empty());
+    }
+
+    /// K-M5-73 (c), review G4 G4E-1/G4E-2, uji suite (i)-(iv): isolasi opt-in hanya membuang residu isi DB skenario
+    /// yang menyatakannya. (i) residu skenario opt-in tidak menggagalkan dbdiff penuh berikutnya; (ii) residu skenario
+    /// ber-langkah-DEV TANPA opt-in tetap menggagalkan; (iii) residu skenario tanpa DEV tetap menggagalkan; (iv) titik
+    /// sebelum skenario opt-in menangkap residu skenario sebelumnya.
+    #[test]
+    fn isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya() {
+        // (i): satu-satunya selisih berasal dari skenario opt-in (Karat saja).
+        let all = [
+            loaded("write/a", "M5"),
+            loaded_dev("write/file/remove_attach_karat_only", true),
+            loaded("write/b", "M5"),
+            loaded_reset("write/r", "M5"),
+            loaded("write/c", "M5"),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 1);
+        assert!(outcome.ok(), "{text}");
+        // Titik sebelum skenario opt-in (1 eksekusi), isolasi sesudahnya (2), segmen sebelum write/r (hanya write/b,
+        // 3), titik utama (5).
+        assert_eq!(fake.full_at, [1, 3, 5]);
+        assert_eq!(fake.isolated_at, [2]);
+        assert_eq!(outcome.segments[1].point.since, 1, "{text}");
+        assert_eq!(outcome.isolations.len(), 1);
+        assert!(
+            text.contains(
+                "--- isolasi dbdiff penuh opt-in (K-M5-73 b): write/file/remove_attach_karat_only (DEV-46)"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            isolations_summary(&outcome.isolations)[0],
+            "isolasi dbdiff penuh opt-in (K-M5-73 b): 1 kali, 1 LULUS, 0 GAGAL: \
+             write/file/remove_attach_karat_only (DEV-46)"
+        );
+
+        // (ii): skenario yang sama, langkah ber-DEV, TANPA opt-in: residunya menggagalkan segmen berikutnya.
+        let all = [
+            loaded("write/a", "M5"),
+            loaded_dev("write/file/remove_attach_karat_only", false),
+            loaded("write/b", "M5"),
+            loaded_reset("write/r", "M5"),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 1);
+        assert!(fake.isolated_at.is_empty());
+        assert!(outcome.isolations.is_empty());
+        assert!(!outcome.ok(), "{text}");
+        let failed: Vec<_> = outcome.segments.iter().filter(|f| !f.ok()).collect();
+        assert_eq!(failed.len(), 1, "{text}");
+        assert_eq!(failed[0].point.reset_next.as_deref(), Some("write/r"));
+        assert!(
+            text.contains("dbdiff[tabFake]: row-write/file/remove_attach_karat_only-1"),
+            "{text}"
+        );
+
+        // (iii): skenario tanpa DEV yang meninggalkan selisih, sesudah skenario opt-in: tetap gagal (isolasi tidak
+        // menular ke skenario berikutnya).
+        let all = [
+            loaded_dev("write/file/remove_attach_karat_only", true),
+            loaded("write/b_karat_only", "M5"),
+            loaded_reset("write/r", "M5"),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 1);
+        assert!(!outcome.ok(), "{text}");
+        assert_eq!(fake.full_at, [2, 3]);
+        assert!(!outcome.segments[0].ok());
+        assert!(text.contains("row-write/b_karat_only-1"), "{text}");
+        assert!(
+            !text.contains("row-write/file/remove_attach_karat_only-0"),
+            "residu opt-in dibuang: {text}"
+        );
+
+        // (iv): residu skenario sebelum skenario opt-in tertangkap titik tepat sebelumnya.
+        let all = [
+            loaded("desk/a_karat_only", "M5"),
+            loaded_dev("write/file/remove_attach", true),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 1);
+        assert_eq!(fake.full_at, [1, 2]);
+        assert!(!outcome.segments[0].ok(), "{text}");
+        assert_eq!(
+            outcome.segments[0].point.reset_next.as_deref(),
+            Some("write/file/remove_attach")
+        );
+        assert!(text.contains("row-desk/a_karat_only-0"), "{text}");
+        assert!(outcome.full.as_ref().unwrap().ok(), "{text}");
+        assert!(!outcome.ok());
+    }
+
+    /// K-M5-73 (b): isolasi tidak membuang skema (beda skema skenario opt-in = isolasi GAGAL); skenario opt-in di atas
+    /// gerbang atau tanpa `full` tidak diisolasi; dengan `--repeat` isolasi berjalan di setiap putaran sehingga residu
+    /// putaran awal tidak terbawa ke segmen putaran terakhir.
+    #[test]
+    fn isolasi_opt_in_skema_putaran_dan_gerbang() {
+        let all = [
+            loaded("write/a", "M5"),
+            loaded_dev("write/custom_field/skema_karat", true),
+            loaded("write/b", "M5"),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 1);
+        assert_eq!(outcome.isolations.len(), 1);
+        assert!(!outcome.isolations[0].ok(), "{text}");
+        assert!(!outcome.ok());
+        assert!(
+            text.contains(
+                "dbdiff skema (A = oracle, B = karat): skema: kolom-write/custom_field/skema_karat"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("=> isolasi GAGAL (skema beda)"), "{text}");
+        assert_eq!(isolations_summary(&outcome.isolations).len(), 2);
+
+        // Di atas gerbang (gerbang M4, skenario M5): tidak diisolasi, tidak ada dbdiff penuh atasnya.
+        let all = [
+            loaded("write/a", "M4"),
+            loaded_dev("write/file/remove_attach_karat_only", true),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, _) = run(&mut fake, &all, Some(4), 1);
+        assert!(fake.isolated_at.is_empty());
+        assert_eq!(fake.full_at, [1]);
+        assert!(outcome.ok());
+
+        // Tanpa `full` (self-check): tidak diisolasi.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut fake = Fake::default();
+        let refs: Vec<&Loaded> = all.iter().collect();
+        let outcome = rt.block_on(drive(&mut fake, refs, None, 1, false, &mut |_| {}));
+        assert!(fake.isolated_at.is_empty() && outcome.isolations.is_empty());
+
+        // --repeat 2: isolasi di kedua putaran; segmen putaran 2 sebelum skenario opt-in hanya memuat write/a.
+        let all = [
+            loaded("write/a", "M5"),
+            loaded_dev("write/file/remove_attach_karat_only", true),
+        ];
+        let mut fake = Fake::default();
+        let (outcome, text) = run(&mut fake, &all, Some(5), 2);
+        assert_eq!(fake.isolated_at, [2, 4]);
+        assert_eq!(fake.full_at, [3, 4]);
+        assert_eq!(outcome.segments[0].point.since, 1, "{text}");
+        assert!(outcome.ok(), "{text}");
     }
 }
