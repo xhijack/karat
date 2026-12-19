@@ -26,8 +26,10 @@ export default defineConfig({
   projects: [
     { name: "reach", testMatch: /reach\.spec\.ts/ },
     { name: "www", testMatch: /www-.*\.spec\.ts/ },
-    // Spec M4 bertag `@M4` (M4-D3): e2e/scripts/run-tagged.sh memisah bergerbang dan mode laporan.
-    { name: "desk", testMatch: /desk-.*\.spec\.ts/ },
+    // Spec M4 bertag `@M4` (M4-D3): e2e/scripts/run-tagged.sh memisah bergerbang dan mode laporan. Sejak M5 (S24,
+    // permintaan handoff-s09 dan handoff-wave3 bagian 9 butir 7) proyek ini juga memuat `error-log.spec.ts` (FR-JOB-2,
+    // nama berkas dari plan bagian 5.2), supaya ikut `make e2e`, `scripts/e2e-karat.sh`, dan CI tanpa proyek baru.
+    { name: "desk", testMatch: /(desk-.*|error-log)\.spec\.ts/ },
     { name: "record-har", testMatch: /record-har\.spec\.ts/ },
     // `npm run gen-data` (e2e/scripts/gen-data.sh): data ekspektasi dari oracle ke tests/data/.
     { name: "gen-data", testDir: "scripts", testMatch: /gen-data\.spec\.ts/ },
