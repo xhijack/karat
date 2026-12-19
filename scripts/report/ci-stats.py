@@ -4,7 +4,7 @@
 Pemakaian (jalankan dengan `python3 -I`):
 
   scripts/report/ci-stats.py [--history target/ci/history.tsv] [--ci-dir target/ci] [--milestone M5] [--full-only]
-                             [--since STAMP] [--until STAMP] [--last N] [--budget 2700] [--add DETIK] [--json FILE]
+                             [--since STAMP] [--until STAMP] [--last N] [--budget DTK] [--add DETIK] [--json FILE]
   scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv [--report FILE.json --target karat|oracle
                              [--mode bergerbang|laporan]] [--log FILE]... [--only N]...
   scripts/report/ci-stats.py --self-test
@@ -12,8 +12,10 @@ Pemakaian (jalankan dengan `python3 -I`):
 Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
 tahap, median/maks durasi per tahap dan per bagian tahap (`difftest:self-check`, `prepare:e2e-karat`, ...), durasi
 badan skenario per direktori (`dir` di `<stamp>/difftest-summary.tsv` oracle vs Karat dan
-`<stamp>/difftest-self-summary.tsv` self-check), dan total dinding run `full` terhadap anggaran 45 menit (K-GATE2-12,
-M5-D4: dinilai terhadap run terlama, bukan rata-rata). Total dinding diambil dari baris `total` (ci.sh sejak M5 S3);
+`<stamp>/difftest-self-summary.tsv` self-check), dan total dinding run `full` terhadap anggaran gerbang (M5-D4: dinilai
+terhadap run terlama, bukan rata-rata): 45 menit (K-GATE2-12) bawaan, 55 menit untuk gerbang M5 (K-M5-60, keputusan user
+19 Des 2026, opsi C ADR 0009). Gerbang anggaran = `--milestone` bila diberikan, selain itu milestone run `full`
+terpilih yang terakhir; `--budget` menimpanya. Total dinding diambil dari baris `total` (ci.sh sejak M5 S3);
 untuk run lama diperkirakan dari durasi tahap dengan pasangan `pair_of` ci.sh (tahap latar dihitung dari awal
 pasangan, jadi total = jumlah maks tiap kelompok). `--add` menambah detik rencana (skenario baru) ke proyeksi.
 
@@ -37,7 +39,11 @@ import statistics
 import sys
 import tempfile
 
-BUDGET = 2700  # 45 menit (K-GATE2-12, M5-D4)
+BUDGET = 2700  # 45 menit (K-GATE2-12, M5-D4): gerbang tanpa anggaran sendiri di BUDGETS
+# Anggaran per milestone gerbang. K-M5-60 (keputusan user 19 Des 2026, opsi C docs/adr/0009-oracle-kedua-self-check-o6.md):
+# setiap run gerbang M5 (gladi G4 dan tiga run penutupan S26b) 55 menit, dinilai terhadap run terlama; aturan M5-D4 lain
+# (termasuk ambang informatif WARN) tetap.
+BUDGETS = {"M5": 3300}
 WARN = 2520  # 42 menit: ambang O2b/ADR O6 (M5-D4)
 # Pasangan tahap depan -> tahap latar, sama dengan scripts/ci.sh: pair_of.
 PAIRS = {"difftest": ["e2e-karat", "backup-rt"], "rust": ["e2e-oracle"]}
@@ -160,8 +166,23 @@ def select(runs, a):
     return out
 
 
+def budget_for(milestone):
+    """Anggaran dinding run `full` (dtk) untuk milestone gerbang `M<n>` (BUDGETS, bawaan BUDGET)."""
+    return BUDGETS.get(milestone or "", BUDGET)
+
+
+def resolve_budget(a, runs):
+    """(anggaran, milestone acuan): `--budget` bila diberikan; selain itu menurut `--milestone`, atau milestone run
+    `full` terpilih yang terakhir (K-M5-60: run gerbang M5 dinilai terhadap 55 menit)."""
+    ref = a.milestone or next((r["milestone"] for r in reversed(runs) if is_full(r)), None)
+    if a.budget is not None:
+        return a.budget, ref
+    return float(budget_for(ref)), ref
+
+
 def report(a):
     runs = select(read_history(a.history), a)
+    a.budget, budget_ms = resolve_budget(a, runs)
     data = {"runs": len(runs), "per_milestone": {}, "stages": {}, "parts": {}, "dirs": {}, "totals": []}
     lines = [f"# Statistik CI ({len(runs)} run terpilih dari {a.history})", ""]
     lines += ["## Run per milestone gerbang", "", "| Milestone | Run | Full | Lulus | Gagal |", "| --- | --- | --- | --- | --- |"]
@@ -214,7 +235,8 @@ def report(a):
             om, ox, _ = med_max(v["ovk"])
             lines.append(f"| {d} | {fmt(sm)} | {fmt(sx)} | {fmt(om)} | {fmt(ox)} |")
             data["dirs"][d] = {"self_median": sm, "self_max": sx, "ovk_median": om, "ovk_max": ox}
-    lines += ["", f"## Total dinding run `full` terhadap anggaran {a.budget} dtk ({a.budget / 60:.0f} menit)", ""]
+    lines += ["", f"## Total dinding run `full` terhadap anggaran {a.budget:.0f} dtk ({a.budget / 60:.0f} menit, gerbang "
+              f"{budget_ms or '?'})", ""]
     totals = []
     for r in runs:
         if not is_full(r):
@@ -229,7 +251,7 @@ def report(a):
         md, mx, n = med_max(totals)
         proj = mx + a.add
         data["projection"] = {"median": md, "max": mx, "add": a.add, "projected": proj, "budget": a.budget,
-                              "within": proj <= a.budget}
+                              "budget_milestone": budget_ms, "within": proj <= a.budget}
         lines += ["", f"Median {md:.0f} dtk, maks {mx:.0f} dtk dari {n} run; proyeksi = maks + {a.add:.0f} = {proj:.0f} dtk "
                   f"({proj / 60:.1f} menit): {'di dalam' if proj <= a.budget else 'MELEBIHI'} anggaran, sisa "
                   f"{a.budget - proj:.0f} dtk" + (" (di atas ambang 42 menit M5-D4)" if proj > WARN else "")]
@@ -457,6 +479,28 @@ def self_test():
             "acceptance:2\tGAGAL\tkarat 1 test, 0 dilewati; spec desk-user-role.spec.ts tidak ada di laporan (laporan)",
             "acceptance:4\tok\tkarat 3 test, 1 dilewati (laporan)",
         ])
+        # K-M5-60: anggaran mengikuti gerbang (M5 55 menit, M4 45 menit); `--budget` menimpa.
+        check("anggaran M4", budget_for("M4"), 2700)
+        check("anggaran M5", budget_for("M5"), 3300)
+        check("anggaran tanpa milestone", budget_for(None), 2700)
+
+        def ns(**kw):
+            base = dict(history=hist, ci_dir=d, milestone=None, full_only=False, since=None, until=None, last=None,
+                        budget=None, add=0.0, json=None)
+            base.update(kw)
+            return argparse.Namespace(**base)
+
+        runs = read_history(hist)
+        check("acuan anggaran run full terakhir", resolve_budget(ns(), runs), (3300.0, "M5"))
+        check("acuan anggaran --milestone", resolve_budget(ns(milestone="M4"), runs), (2700.0, "M4"))
+        check("--budget menimpa", resolve_budget(ns(budget=1800.0), runs), (1800.0, "M5"))
+        check("acuan tanpa run full", resolve_budget(ns(), [r for r in runs if not is_full(r)]), (2700.0, None))
+        for kw, want in ((dict(milestone="M5"), "anggaran 3300 dtk (55 menit, gerbang M5)"),
+                         (dict(milestone="M4"), "anggaran 2700 dtk (45 menit, gerbang M4)")):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                report(ns(**kw))
+            check(f"judul anggaran {kw}", want in buf.getvalue(), True)
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
@@ -483,7 +527,7 @@ def main(argv):
     p.add_argument("--since")
     p.add_argument("--until")
     p.add_argument("--last", type=int)
-    p.add_argument("--budget", type=float, default=BUDGET)
+    p.add_argument("--budget", type=float, default=None, help="detik; bawaan menurut gerbang (BUDGETS, K-M5-60)")
     p.add_argument("--add", type=float, default=0.0)
     p.add_argument("--json")
     return report(p.parse_args(argv))
