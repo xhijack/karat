@@ -1,9 +1,9 @@
 # Temuan review L1c-41 (gelombang 6, K30; skenario end-to-end K32 di M4, fixture v4 F7; FR-DOC-7), bagian M4: field
 # kondisi Document Naming Rule dilewatkan `utils/data.py:get_filter` -> `sanitize_column` (`_sanitize_column`):
 # nama yang cocok `^.*[,'();\n`].*` ditolak `frappe.throw("Invalid field name a,b", DataError)` di setiap insert KT
-# Rule Comma (DNR `kt4-dnr-comma`, kondisi ditulis lewat db oleh seed). Bagian huruf besar (`Category`, Karat D-4
-# S-META-09) ada di `write/naming/review_dnr_sanitize_column_upper` (M5). KT Rule Comma ber-DNR masuk daftar tolak
-# `--check` (M4-D21 d), jadi `isolation: reset` walau tidak ada tulisan.
+# Rule Comma (DNR `kt4-dnr-comma`, kondisi ditulis lewat db oleh seed). Bagian huruf besar (`Category`, dulu Karat D-4
+# S-META-09, di-port M5 S23 `karat_core::sqlparse`) ada di `write/naming/review_dnr_sanitize_column_upper` (M5).
+# KT Rule Comma ber-DNR masuk daftar tolak `--check` (M4-D21 d), jadi `isolation: reset` walau tidak ada tulisan.
 name: write/naming/review_dnr_sanitize_column
 as: Administrator
 milestone: M4

@@ -174,6 +174,13 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
   `str.isnumeric` CPython 3.14.8 (data Unicode 16.0.0, Unicode License v3) di `crates/karat-core/data/unicode_tables.rs`
   (S13), dan tabel `CASEFOLD_SPECIAL` hasil `str.casefold()`/`str.lower()` CPython 3.14.8 (data Unicode 16.0.0,
   Unicode License v3) di `crates/karat-desk/src/user_admin/permission_manager.rs` (S15).
+- tambahan gelombang 4 M5 (diterapkan G4): `re/_parser.py` (`Tokenizer`, `parse`, `_parse_sub`, `_parse`, `_escape`,
+  `_class_escape`, `parse_template`, `SubPattern.getwidth`, `fix_flags`, teks `PatternError`), `re/_compiler.py:_compile`
+  (cek look-behind), dan `re/_constants.py` (`MAXREPEAT`, `MAXGROUPS`) di `crates/karat-core/src/pyre.rs` (S23);
+  `datetime.date/time/datetime.fromisoformat` (`Modules/_datetimemodule.c`) di `crates/karat-core/src/dateutil/iso.rs`
+  (S23); batas `int()` 4.300 digit (`sys.int_info.default_max_str_digits`, `Objects/longobject.c`, teks `ValueError`
+  "Exceeds the limit (4300 digits) for integer string conversion") di `crates/karat-core/src/pystr.rs`
+  (`PY_INT_MAX_STR_DIGITS`, G3-fix-j G3A-1).
 
 Ringkasan perubahan (PSF License Version 2 butir 3): perilaku di atas ditulis ulang dalam Rust; yang dipertahankan
 hanya keluaran, urutan, dan teks galat yang terlihat dari luar, dan tidak ada kode C atau Python CPython yang
@@ -602,10 +609,13 @@ Tidak butuh bagian tersendiri:
   `pyproject.toml` `filelock~=4.2.4`): hanya semantik kunci `UnixFileLock` yang teramati (`flock`, poll 0,05 detik,
   timeout 30 detik, berkas kunci tidak di-unlink) di `crates/karat-core/src/config.rs` (S5 M5); tidak ada kode yang
   diterjemahkan. Versi dan lisensi dikoreksi G1-fix-b dari catatan lama "3.x (Unlicense)" (review G1 G1C-2, K-M5-26).
-- RQ 2.6.1 (BSD-2-Clause), croniter 6.0.0 (MIT), markdown2 2.5.5 (MIT), python-dateutil 2.9.0 dan sqlparse: bagian
-  ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat bagian "Notice" handoff masing-masing. RQ dan croniter
-  diterapkan G2 (bagian di akhir berkas), bersama pytz 2025.2 (daftar nama zona S15); markdown2 diterapkan G3 (S19,
-  bagian di akhir berkas). python-dateutil dan sqlparse masih menunggu S23.
+- RQ 2.6.1 (BSD-2-Clause), croniter 6.0.0 (MIT), markdown2 2.5.5 (MIT), python-dateutil 2.9.0.post0 (Apache-2.0 dan
+  BSD-3-Clause) dan sqlparse 0.6.0 (BSD-3-Clause): bagian ditambahkan tahap yang mem-port-nya (S10, S11, S19, S23) lewat
+  bagian "Notice" handoff masing-masing. RQ dan croniter diterapkan G2 (bagian di akhir berkas), bersama pytz 2025.2
+  (daftar nama zona S15); markdown2 diterapkan G3 (S19); python-dateutil, sqlparse, dan atribusi asal Pygments 2.21.0
+  (BSD-2-Clause) diterapkan G4 (S23, bagian di akhir berkas).
+- `fancy-regex` (crate Rust, MIT) adalah dependency biasa (`docs/deps.md`), bukan pustaka yang perilakunya ditiru;
+  perilaku `re` Python di atasnya ditiru lewat `pyre.rs` (bagian CPython).
 - Kode feedback `frappe/utils/password_strength.py` yang diturunkan Frappe dari sans-serif/python-zxcvbn sudah tercakup
   notice Frappe di atas (Karat mem-port berkas Frappe itu, bukan repo sans-serif); lisensi repo sans-serif adalah MIT
   dengan pemegang hak cipta Dropbox, Inc., sama dengan zxcvbn Dropbox di bawah.
@@ -1648,3 +1658,143 @@ This implementation of Markdown is licensed under the MIT License:
 
 Sisa berkas `LICENSE.txt` hanya menyebut berkas repositori subversion markdown2 (perf/test) yang tidak ada di paket
 sumber dan tidak dipakai Karat. Tidak ada dependency Cargo baru.
+
+## python-dateutil 2.9.0.post0 (`crates/karat-core/src/dateutil/`, M5 S23)
+
+`dateutil.parser.parse` (`dateutil/parser/_parser.py`: `_timelex.split`, `parser._parse`, `_ymd.resolve_ymd`,
+`_build_naive`, `_build_tzaware`, `_parse_hms`, `_parse_min_sec`, `_assign_hms`, `_could_be_tzname`, `parserinfo`)
+yang dipanggil `frappe/utils/data.py:getdate`/`get_datetime` ditulis ulang dalam Rust di `crates/karat-core/src/dateutil/`
+(U3, K-M5-39); korpus emas dibangkitkan dari interpreter oracle. Ringkasan perubahan (Apache License 2.0 butir 4b):
+parser ditulis ulang dalam Rust, hanya keluaran dan teks galat yang terlihat dari luar yang dipertahankan; tidak ada
+berkas sumber dateutil yang disalin. Teks dari `python_dateutil-2.9.0.post0.dist-info/LICENSE` di image oracle
+`karat-oracle:v16.63.1` (lisensi ganda Apache-2.0 dan BSD-3-Clause); alamat email di baris copyright asli tidak disalin
+ke repo (K-M5-2):
+
+```text
+Copyright 2017- Paul Ganssle
+Copyright 2017- dateutil contributors (see AUTHORS file)
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+The above license applies to all contributions after 2017-12-01, as well as
+all contributions that have been re-licensed (see AUTHORS file for the list of
+contributors who have re-licensed their code).
+--------------------------------------------------------------------------------
+dateutil - Extensions to the standard Python datetime module.
+
+Copyright (c) 2003-2011 - Gustavo Niemeyer
+Copyright (c) 2012-2014 - Tomi Pieviläinen
+Copyright (c) 2014-2016 - Yaron de Leeuw
+Copyright (c) 2015-     - Paul Ganssle
+Copyright (c) 2015-     - dateutil contributors (see AUTHORS file)
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+    * Neither the name of the copyright holder nor the names of its
+      contributors may be used to endorse or promote products derived from
+      this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The above BSD License Applies to all code, even that also covered by Apache 2.0.
+```
+
+## sqlparse 0.6.0 (`crates/karat-core/src/sqlparse.rs`, M5 S23)
+
+`sqlparse.format(sql, strip_comments=True, keyword_case="lower")` yang dipanggil `frappe/utils/data.py:_sanitize_column`
+(nama field kondisi Document Naming Rule lewat `get_filter`) ditulis ulang dalam Rust di
+`crates/karat-core/src/sqlparse.rs`: lexer (`keywords.py:SQL_REGEX`, `KEYWORDS*`, `lexer.py:Lexer.get_tokens`),
+`engine/statement_splitter.py`, `engine/grouping.py:group`, dan filter (`filters/others.py:StripCommentsFilter`,
+`filters/tokens.py:KeywordCaseFilter`, `filters/output.py`). Tidak ada berkas sumber sqlparse yang disalin; pola
+`SQL_REGEX` ditulis tangan per pola dan kamus kata kunci diturunkan dari `keywords.py`. Teks dari `sqlparse-0.6.0.dist-info/licenses/LICENSE` di image oracle
+`karat-oracle:v16.63.1` (BSD-3-Clause); alamat email di baris copyright asli tidak disalin ke repo (K-M5-2):
+
+```text
+Copyright (c) 2016, Andi Albrecht
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+    * Neither the name of the authors nor the names of its contributors may be
+      used to endorse or promote products derived from this software without
+      specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Pygments 2.21.0 (atribusi asal lexer sqlparse, M5 S23)
+
+Berkas `AUTHORS` sqlparse menyatakan lexer dan mekanisme filternya berasal dari Pygments. Karat tidak memakai atau
+menyalin kode Pygments; bagian ini atribusi asal untuk port sqlparse di atas. Teks dari
+`pygments-2.21.0.dist-info/licenses/LICENSE` di image oracle `karat-oracle:v16.63.1` (BSD-2-Clause):
+
+```text
+Copyright (c) 2006-2022 by the respective authors (see AUTHORS file).
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

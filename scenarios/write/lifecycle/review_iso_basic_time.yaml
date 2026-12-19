@@ -4,8 +4,8 @@
 # `_validate_update_after_submit` (`cast_fieldtype` Datetime) dan diff Version (`version.py:get_diff` ->
 # `format_datetime`). MariaDB menyimpan teks itu sendiri (05:00), jadi nilai DB sama di kedua sisi; yang berbeda pesan
 # UpdateAfterSubmitError dan isi Version. Teks yang ditolak `fromisoformat` (pecahan jam/menit, offset >= 24 jam, jam
-# 6 digit, dst.; L1b-32/L1b-42) jatuh ke `dateutil` (D-4 S-DOC-15) dan diuji unit
-# `format::tests::datetime_fromisoformat_seperti_cpython`. KT Validate baru (hash) dihapus di akhir.
+# 6 digit, dst.; L1b-32/L1b-42) jatuh ke `dateutil` (dulu D-4 S-DOC-15, di-port M5 S23 `karat_core::dateutil`)
+# dan diuji unit `format::tests::datetime_fromisoformat_seperti_cpython`. KT Validate baru (hash) dihapus di akhir.
 name: write/lifecycle/review_iso_basic_time
 as: Administrator
 milestone: M3
