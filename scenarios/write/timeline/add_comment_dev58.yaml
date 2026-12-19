@@ -8,8 +8,11 @@
 # crates/karat-doc/src/ops.rs:add_comment_author) menolak comment_type selain Comment (PermissionError "Not permitted
 # to add a comment of type <tipe>") dan memaksa comment_email = user sesi dan comment_by = get_fullname() seperti
 # frappe/desk/form/utils.py:add_comment 27-50. Langkah kontrol tanpa deviation: klien yang jujur (comment_email dan
-# comment_by miliknya sendiri) mendapat hasil yang sama di kedua sisi. reset: menulis Comment dan `_comments` KT
-# Series/KT Timeline. dbdiff dimatikan dengan deviation: isi tabComment sengaja berbeda (baris ditolak dan penulis).
+# comment_by miliknya sendiri) mendapat hasil yang sama di kedua sisi; langkah ini sengaja sebelum langkah DEV-58,
+# karena nomor <Hn>/<TSn> normalisasi dibagi per sisi menurut urutan kemunculan dan langkah yang ditolak Karat tidak
+# membuat Comment (OE vs Karat 20 Des: kontrol di posisi 4 berbeda hanya karena nomor itu bergeser). reset: menulis
+# Comment dan `_comments` KT Series/KT Timeline. dbdiff dimatikan dengan deviation: isi tabComment sengaja berbeda
+# (baris ditolak dan penulis).
 name: write/timeline/add_comment_dev58
 as: user_limited@example.com
 milestone: M5
@@ -26,6 +29,16 @@ steps:
       path: /api/resource/KT Timeline/kt5-timeline-2
     expect_same: [status, body.data.modified]
     capture: { tm: body.data.modified }
+
+  - name: v1 KT Series Comment jujur (kontrol, sama di kedua sisi)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Series, dn: KT-SER-2026-00001, method: add_comment, args: '{"text": "g4fixu-dev58 v1 jujur", "comment_email": "user_limited@example.com", "comment_by": "User Terbatas"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 v1 jujur'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
   - name: v1 KT Series (read saja) comment_type Assigned atas nama user_sysmgr
     request:
@@ -48,16 +61,6 @@ steps:
     deviation: DEV-58
     db_check:
       - { table: tabComment, where: "content = 'g4fixu-dev58 v1 palsu'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
-
-  - name: v1 KT Series Comment jujur (kontrol, sama di kedua sisi)
-    request:
-      method: POST
-      path: /api/method/run_doc_method
-      headers: { Origin: "${origin}" }
-      form: { dt: KT Series, dn: KT-SER-2026-00001, method: add_comment, args: '{"text": "g4fixu-dev58 v1 jujur", "comment_email": "user_limited@example.com", "comment_by": "User Terbatas"}' }
-    expect_same: [status, body]
-    db_check:
-      - { table: tabComment, where: "content = 'g4fixu-dev58 v1 jujur'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
 
   - name: v2 run_doc_method KT Timeline comment_type Shared atas nama user_sysmgr
     request:

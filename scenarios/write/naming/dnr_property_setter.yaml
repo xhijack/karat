@@ -1,0 +1,81 @@
+# K-M5-63 d, K-M5-45 (b) (FR-DOC-7): Document Naming Rule menang atas `autoname` controller. Upstream
+# `model/naming.py:set_new_name` 141-197: nama dikosongkan, lalu `if not doc.name: set_naming_from_document_naming_rule(doc)`
+# (236-257, `DocumentNamingRule.apply`: kondisi `evaluate_filters`, counter `FOR UPDATE`, `parse_naming_series(prefix)`
+# + `%03d`), baru `if not doc.name: doc.run_method("autoname")`. Property Setter punya `autoname` controller
+# (`custom/doctype/property_setter/property_setter.py:PropertySetter.autoname`: `{doc_type}-{field_name}-{property}`),
+# jadi Property Setter yang cocok kondisi aturan bernama dari aturan (`<prefix>001`), yang tidak cocok tetap dari
+# `autoname`. Kondisi memakai field `value` berisi `${uniq}`, jadi hanya cocok dengan dokumen skenario ini; prefix juga
+# memuat `${uniq}` karena self-check menjalankan kedua sisi atas DB OE yang sama (counter per aturan, bukan `tabSeries`).
+# Property Setter `description` dan `label` atas field `title` KT Simple: bukan properti kolom (tanpa DDL), dan properti
+# berbeda supaya `PropertySetter.validate` (`delete_property_setter` dokumen baru) tidak menghapus yang pertama.
+#
+# Karat: controller Document Naming Rule (`validate`, `on_update`, `on_trash`) masih `Unported`, jadi insert aturan lewat
+# HTTP dijawab D-4 S-DOC-12 (controller DocType bawaan di luar tabel kelompok inti, M6 `SPEC.md:412`) dan langkah
+# sesudahnya berbeda (tanpa aturan, Property Setter pertama bernama `autoname`). milestone M6 = "Dihapus di" S-DOC-12:
+# langkah D-4 Karat dilaporkan, tidak menggerbangi (pola `write/user/change_password_outgoing`). Nilai skenario di M5:
+# self-check OE membuktikan urutan upstream; sisi Karat (aturan di-commit langsung ke DB) dibuktikan uji DB
+# `karat-doc --test g3fixu_autoname_db` (G3-fix-u `2607e3a`).
+# reset: menulis Document Naming Rule (+ Condition, counter), Property Setter, dan meta KT Simple (cache).
+name: write/naming/dnr_property_setter
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  t: "e2e-${uniq}-dnrps"
+steps:
+  - name: Administrator insert Document Naming Rule bersyarat untuk Property Setter
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc:
+          doctype: Document Naming Rule
+          document_type: Property Setter
+          prefix: "${t}-"
+          prefix_digits: 3
+          priority: 0
+          conditions:
+            - { field: value, condition: "=", value: "${t}-cocok" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: Property Setter yang cocok kondisi bernama dari aturan, bukan autoname
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc:
+          doctype: Property Setter
+          doctype_or_field: DocField
+          doc_type: KT Simple
+          field_name: title
+          property: description
+          property_type: Text
+          value: "${t}-cocok"
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'Property Setter'" }
+
+  - name: Property Setter yang tidak cocok kondisi tetap bernama dari autoname
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc:
+          doctype: Property Setter
+          doctype_or_field: DocField
+          doc_type: KT Simple
+          field_name: title
+          property: label
+          property_type: Data
+          value: "${t}-lain"
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabDocument Naming Rule, where: "document_type = 'Property Setter'" }
+      - { table: tabProperty Setter, where: "doc_type = 'KT Simple' AND field_name = 'title'" }
