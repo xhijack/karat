@@ -172,10 +172,8 @@ pub const MANIFEST: &[Entry] = &[
     ),
     // hourly_maintenance
     ported(SYNC_USER_SETTINGS),
-    m6(
-        "frappe.desk.page.backups.backups.delete_downloadable_backups",
-        DOCTYPE_M6,
-    ),
+    // M5 S22: `karat_desk::backups` (`desk/page/backups/backups.py:delete_downloadable_backups`).
+    ported("frappe.desk.page.backups.backups.delete_downloadable_backups"),
     m6(
         "frappe.desk.form.document_follow.send_hourly_updates",
         EMAIL,
@@ -406,7 +404,7 @@ pub fn register(reg: &mut Registry) {
 }
 
 /// Daftarkan handler D-4 untuk method Unported/Permanen yang belum punya handler (S-JOB-01). Dipanggil paling akhir
-/// di komposisi supaya handler nyata yang ditambah tahap lain (mis. `delete_downloadable_backups` S22) menang.
+/// di komposisi supaya handler nyata yang ditambah tahap lain menang.
 pub fn register_unported(reg: &mut Registry) {
     for e in MANIFEST.iter().filter(|e| e.status.is_skipped()) {
         if reg.get_job(e.method).is_none() {
@@ -494,7 +492,8 @@ mod tests {
             .iter()
             .filter(|e| matches!(e.status, Status::Permanent { .. }))
             .count();
-        assert_eq!((ported, noop, perm), (5, 4, 9));
+        // Ported 6 sejak S22 (`delete_downloadable_backups`).
+        assert_eq!((ported, noop, perm), (6, 4, 9));
         for e in MANIFEST {
             match e.status {
                 Status::Unported { milestone, anchor } => {
@@ -524,8 +523,11 @@ mod tests {
             Box::pin(async { Ok(None) })
         }
         let mut reg = Registry::default();
-        let backups = "frappe.desk.page.backups.backups.delete_downloadable_backups";
-        reg.job(JobSpec::new(backups, nyata));
+        // Method Unported yang diberi handler nyata oleh crate lain sebelum `register_unported` (dulu
+        // `delete_downloadable_backups`, Ported sejak S22).
+        let nyata_m6 = "frappe.desk.form.document_follow.send_hourly_updates";
+        assert!(status_of(nyata_m6).is_some_and(Status::is_skipped));
+        reg.job(JobSpec::new(nyata_m6, nyata));
         register(&mut reg);
         register_unported(&mut reg);
         let errors = reg.take_errors();

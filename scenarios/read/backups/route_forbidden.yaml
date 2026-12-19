@@ -1,0 +1,45 @@
+# Rute `/backups*` (S-HTTP-06 bagian M5, FR-CLI-9; docs/m5/cli.md 2.5 butir 1 dan 3.9): `frappe/app.py:application`
+# 136-137 meneruskan setiap path berawalan `/backups` (juga `/backupsx`, semua method) ke
+# `utils/response.py:download_backup`. `frappe.only_for(("System Manager", "Administrator"))` gagal untuk Guest dan
+# user tanpa role itu -> `werkzeug.exceptions.Forbidden` (halaman HTML Werkzeug 403 dengan pesan System Manager),
+# sebelum `split("/backups/")`, `check_path_safety`, atau Access Log. Hanya baca: tidak ada tulisan DB maupun Redis.
+name: read/backups/route_forbidden
+milestone: M5
+vars:
+  limited: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: Guest berkas backup
+    request: { method: GET, path: /backups/20990101_000000-x-database.sql.gz, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.x-accel-redirect]
+
+  - name: Guest tanpa nama berkas
+    request: { method: GET, path: /backups, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: Guest backupsx
+    request: { method: GET, path: /backupsx, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: Guest dot-dot mentah
+    request: { method: GET, path: /backups/../site_config.json, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: Guest HEAD
+    request: { method: HEAD, path: /backups/20990101_000000-x-files.tar, headers: { Cookie: "" } }
+    expect_same: [status, headers.content-type]
+
+  - name: user_limited berkas backup
+    request: { method: GET, path: /backups/20990101_000000-x-database.sql.gz, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type, headers.cache-control, headers.x-accel-redirect]
+
+  - name: user_limited tanpa nama berkas
+    request: { method: GET, path: /backups, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: user_limited dot-dot ter-encode
+    request: { method: GET, path: /backups/%2e%2e/site_config.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]
+
+  - name: user_limited config backup
+    request: { method: GET, path: /backups/20990101_000000-x-site_config_backup.json, headers: { Authorization: "${limited}" } }
+    expect_same: [status, raw, headers.content-type]

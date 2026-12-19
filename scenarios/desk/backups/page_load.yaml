@@ -1,0 +1,23 @@
+# Desk page "Download Backups" (`frappe/desk/page/backups/backups.json`, role System Manager; docs/m5/cli.md 4):
+# `frappe.desk.desk_page.getpage?name=backups` mengirim JS/HTML page dari app (`desk_page.py:getpage`,
+# `desk/form/meta.py`); `on_page_show` lalu memanggil `get_backup_files` (`desk/backups/page_admin`). user_limited
+# ditolak `Page.is_permitted`. Hanya baca.
+name: desk/backups/page_load
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: getpage backups Administrator
+    request: { method: GET, path: /api/method/frappe.desk.desk_page.getpage, query: { name: backups } }
+    expect_same: [status, body]
+
+  - name: getpage backups user_limited
+    request:
+      method: GET
+      path: /api/method/frappe.desk.desk_page.getpage
+      query: { name: backups }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, body]

@@ -1,0 +1,41 @@
+# Metode page "Download Backups" untuk user tanpa System Manager dan Guest (S-HTTP-02 method backups, FR-CLI-9;
+# docs/m5/cli.md 2.5 dan 3.9): `frappe.only_for("System Manager")` tanpa `message` -> `raise PermissionError` (403
+# JSON tanpa `_server_messages`) di `get_backup_files`, `fetch_latest_backups`, `get_backup_encryption_key` (sebelum
+# kunci dibangkitkan), dan `schedule_files_backup` (sebelum `enqueue`); Guest ditolak `frappe.handler`
+# (method tanpa `allow_guest`). Tanpa tulisan.
+name: desk/backups/page_limited
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  limited: "token ktlimitedkey001:ktlimitedsec001"
+steps:
+  - name: get_backup_files user_limited
+    request: { method: GET, path: /api/method/frappe.desk.page.backups.backups.get_backup_files, headers: { Authorization: "${limited}" } }
+    expect_same: [status, body]
+
+  - name: fetch_latest_backups user_limited
+    request: { method: GET, path: /api/method/frappe.utils.backups.fetch_latest_backups, headers: { Authorization: "${limited}" } }
+    expect_same: [status, body]
+
+  - name: get_backup_encryption_key user_limited
+    request: { method: GET, path: /api/method/frappe.utils.backups.get_backup_encryption_key, headers: { Authorization: "${limited}" } }
+    expect_same: [status, body]
+
+  - name: schedule_files_backup user_limited
+    request:
+      method: POST
+      path: /api/method/frappe.desk.page.backups.backups.schedule_files_backup
+      headers: { Authorization: "${limited}" }
+      json: { user_email: user_limited@example.com }
+    expect_same: [status, body]
+
+  - name: get_backup_files Guest
+    request: { method: GET, path: /api/method/frappe.desk.page.backups.backups.get_backup_files, headers: { Cookie: "" } }
+    expect_same: [status, body]
+
+  - name: fetch_latest_backups Guest
+    request: { method: GET, path: /api/method/frappe.utils.backups.fetch_latest_backups, headers: { Cookie: "" } }
+    expect_same: [status, body]

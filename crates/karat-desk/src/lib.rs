@@ -12,6 +12,7 @@
 //! `get_value`, `get_single_value`, `has_permission`, `get_doc_permissions`, `get_time_zone`, `is_document_amended`)
 //! dan [`rest`] (handler endpoint `/api/resource` dan `/api/v2`, didaftarkan lewat `Registry::api_endpoint`).
 
+pub mod backups;
 pub mod boot;
 pub mod bulk;
 pub mod client;
@@ -59,6 +60,8 @@ pub fn register(reg: &mut karat_http::Registry) {
     user_admin::register(reg);
     customize::register(reg);
     deferred_insert::register(reg);
+    // M5 S22: `/backups*`, method page backups, job `delete_downloadable_backups`.
+    backups::register(reg);
 }
 
 /// Route di luar siklus request Frappe.

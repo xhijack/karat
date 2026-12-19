@@ -1,0 +1,43 @@
+# Metode page "Download Backups" untuk System Manager (S-HTTP-02 method backups, FR-CLI-9; docs/m5/cli.md 2.5 dan 3.9):
+# `utils/backups.py:fetch_latest_backups(partial=False)` (`only_for("System Manager")`, `BackupGenerator.__init__`
+# membuat `private/backups` bila belum ada, `get_recent_backup(older_than=720)`) dan
+# `desk/page/backups/backups.py:get_backup_files` (`only_for`, berkas `*sql.gz` di `private/backups`, urut string
+# waktu turun, dipotong `backup_limit`). Direktori `private/backups` kosong di kedua sisi: `fetch_latest_backups`
+# dipanggil dulu supaya direktori ada walau site Karat dibuat tanpa `make_site_dirs`. Hanya baca DB.
+name: desk/backups/page_admin
+as: Administrator
+milestone: M5
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: fetch_latest_backups
+    request: { method: GET, path: /api/method/frappe.utils.backups.fetch_latest_backups }
+    expect_same: [status, body]
+
+  - name: fetch_latest_backups partial
+    request: { method: GET, path: /api/method/frappe.utils.backups.fetch_latest_backups, query: { partial: "1" } }
+    expect_same: [status, body]
+
+  - name: fetch_latest_backups POST
+    request: { method: POST, path: /api/method/frappe.utils.backups.fetch_latest_backups, json: { partial: false } }
+    expect_same: [status, body]
+
+  - name: get_backup_files kosong
+    request: { method: GET, path: /api/method/frappe.desk.page.backups.backups.get_backup_files }
+    expect_same: [status, body]
+
+  - name: get_backup_files user_sysmgr
+    request:
+      method: GET
+      path: /api/method/frappe.desk.page.backups.backups.get_backup_files
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+    expect_same: [status, body]
+
+  - name: fetch_latest_backups user_sysmgr
+    request:
+      method: GET
+      path: /api/method/frappe.utils.backups.fetch_latest_backups
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "" }
+    expect_same: [status, body]

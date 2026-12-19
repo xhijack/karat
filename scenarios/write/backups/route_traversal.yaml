@@ -1,0 +1,49 @@
+# Penelusuran jalur `/backups/..` (S-HTTP-06 bagian M5, FR-CLI-9; docs/m5/cli.md 2.5 butir 4, 6 butir 9, 3.9):
+# `utils/response.py:download_backup` -> `core/doctype/file/utils.py:check_path_safety(base_path, requested_path)`
+# membandingkan `os.path.realpath` dengan `os.path.commonpath`; di luar `private/backups` ->
+# `frappe.log_error(title="Attempted Unauthorized File Access", message="Blocked access to: <realpath>")` (Error Log
+# di-insert, tabel MyISAM sehingga bertahan walau request di-rollback) lalu `frappe.throw("Invalid backup path",
+# PermissionError)` -> 403 halaman `Error` "Not Permitted" (`app.py:handle_exception`) atau JSON. nginx menormalkan URI
+# hanya untuk pemilihan location dan meneruskan URI mentah; Werkzeug mendekode `%2e%2e`. Kolom `error` memuat jalur
+# absolut site dan dimasker aturan `scenarios/write/dbdiff.yaml` `tabError Log` (DEV-37); `metadata` (`http_request`,
+# `path` = path request terdekode) dibandingkan. `isolation: reset` karena Error Log menulis DB (insiden probe riset
+# cli.md 3.9).
+name: write/backups/route_traversal
+as: Administrator
+milestone: M5
+isolation: reset
+steps:
+  - name: dot-dot mentah ke site_config.json
+    request: { method: GET, path: /backups/../site_config.json }
+    expect_same: [status, headers.content-type, headers.x-page-name, headers.cache-control]
+    db_check:
+      - table: tabError Log
+        where: "method = 'Attempted Unauthorized File Access'"
+        columns: [method, reference_doctype, reference_name, owner, seen, metadata]
+
+  - name: dot-dot ter-encode ke site_config.json
+    request: { method: GET, path: /backups/%2e%2e/site_config.json }
+    expect_same: [status, headers.content-type, headers.x-page-name]
+    db_check:
+      - table: tabError Log
+        where: "method = 'Attempted Unauthorized File Access'"
+        columns: [method, reference_doctype, reference_name, owner, seen, metadata]
+
+  - name: dot-dot ke berkas privat dengan Accept JSON
+    request:
+      method: GET
+      path: /backups/x/../../files/kt4-private.txt
+      headers: { Accept: application/json }
+    expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
+    db_check:
+      - table: tabError Log
+        where: "method = 'Attempted Unauthorized File Access'"
+        columns: [method, reference_doctype, reference_name, owner, seen, metadata]
+
+  - name: dot-dot ganda keluar direktori site
+    request: { method: GET, path: /backups/../../../site_config.json }
+    expect_same: [status, headers.content-type, headers.x-page-name]
+    db_check:
+      - table: tabError Log
+        where: "method = 'Attempted Unauthorized File Access'"
+        columns: [method, reference_doctype, reference_name, owner, seen, metadata]

@@ -462,14 +462,12 @@ async fn run(
     if path.starts_with("/api/") {
         return api_handle(state, ctx, &path).await;
     }
-    if path.starts_with("/backups") {
-        // STUB S-HTTP-06: unduh backup (`utils/response.py:download_backup`, FR-CLI-9 M5).
-        return Err(ctx.not_implemented(format!("route {path}")).into());
-    }
-    if path.starts_with(crate::files::PRIVATE_FILES_PREFIX) {
-        // `utils/response.py:download_private_file` (FR-API-6, M4 S11) untuk semua method: handler
-        // `WebMatch::Prefix("/private/files/")` dari `karat_desk::file_read`. `Forbidden` (penanda
-        // `files::HttpException`) dijawab seperti `HTTPException` (`e.get_response`, lalu rollback).
+    if path.starts_with("/backups") || path.starts_with(crate::files::PRIVATE_FILES_PREFIX) {
+        // `utils/response.py:download_backup` (FR-CLI-9, M5 S22; `app.py:application` 136-137, `/backups` dan
+        // `/backupsx`) dan `download_private_file` (FR-API-6, M4 S11) untuk semua method: handler
+        // `WebMatch::Prefix("/backups")` dari `karat_desk::backups` dan `WebMatch::Prefix("/private/files/")` dari
+        // `karat_desk::file_read`. `Forbidden` (penanda `files::HttpException`) dijawab seperti `HTTPException`
+        // (`e.get_response`, lalu rollback).
         let Some(handler) = state.registry.web_handler(&path) else {
             return Err(FrappeError::internal(RegistryError::MissingWebRenderer).into());
         };
