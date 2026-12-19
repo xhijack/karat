@@ -185,7 +185,7 @@ fn getdoc<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let masked =
             karat_perm::fields::apply_fieldlevel_read_permissions(ctx, &mut loaded.doc).await?;
         // `doc.add_viewed()`, `get_docinfo(doc)`, `doc.add_seen()` (S-DOC-10 bagian `track_views`/`track_seen`, S7).
-        add_viewed(ctx, &loaded.doc, &meta)?;
+        add_viewed(ctx, &loaded.doc, &meta).await?;
         let info = docinfo::get_docinfo(ctx, &loaded.doc, &meta).await?;
         ctx.set_response("docinfo", info);
         add_seen(ctx, &loaded.doc, &meta)?;
@@ -220,30 +220,34 @@ where
 /// `Document.add_viewed(user=None, force=False, unique_views=False)` (`model/document.py` 2106-2132), dari
 /// `getdoc`: hanya DocType `track_views`; `frappe.get_doc({"doctype": "View Log", "viewed_by", "reference_doctype",
 /// "reference_name"})` lalu `commit_after_response(view_log.insert(ignore_permissions=True))`. Maintenance mode
-/// (`frappe.flags.read_only`) memakai `view_log.deferred_insert()` (D-4).
-fn add_viewed(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
+/// (`frappe.flags.read_only`): `view_log.deferred_insert()` (`model/document.py` 2310-2325, sejak G4-fix-u
+/// handoff-wave4 bagian 10 butir 6): `RPUSH` antrean Redis `insert_queue_for_View Log` lewat
+/// [`karat_doc::error_log::deferred_insert`] (dipindah ke DB oleh job `deferred_insert.save_to_db`), tanpa tulisan DB.
+async fn add_viewed(ctx: &mut Ctx, doc: &Document, meta: &DocMeta) -> FrappeResult<()> {
     if !meta.truthy("track_views") {
         return Ok(());
-    }
-    if ctx.flags.read_only {
-        // STUB S-DOC-10: `view_log.deferred_insert()` (antrean Redis `insert_queue_for_View Log`) di maintenance mode.
-        return Err(FrappeError::not_implemented(
-            "add_viewed: deferred_insert View Log (read_only)",
-        ));
     }
     let user = ctx.user.clone();
     let reference_doctype = doc.doctype.clone();
     let reference_name = doc.get("name").cloned().unwrap_or(Value::Null);
+    let view_log_values = move || {
+        let mut values = indexmap::IndexMap::new();
+        values.insert("viewed_by".to_owned(), Value::Str(user));
+        values.insert(
+            "reference_doctype".to_owned(),
+            Value::Str(reference_doctype),
+        );
+        values.insert("reference_name".to_owned(), reference_name);
+        values
+    };
+    if ctx.flags.read_only {
+        let mut st = karat_doc::DocState::from_values(ctx, "View Log", view_log_values()).await?;
+        return karat_doc::error_log::deferred_insert(ctx, &mut st).await;
+    }
     commit_after_response(ctx, move |ctx| {
         Box::pin(async move {
-            let mut values = indexmap::IndexMap::new();
-            values.insert("viewed_by".to_owned(), Value::Str(user));
-            values.insert(
-                "reference_doctype".to_owned(),
-                Value::Str(reference_doctype),
-            );
-            values.insert("reference_name".to_owned(), reference_name);
-            let mut st = karat_doc::DocState::from_values(ctx, "View Log", values).await?;
+            let mut st =
+                karat_doc::DocState::from_values(ctx, "View Log", view_log_values()).await?;
             st.flags.ignore_permissions = true;
             karat_doc::lifecycle::insert(ctx, &mut st).await
         })
