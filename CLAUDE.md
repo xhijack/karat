@@ -5,16 +5,24 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2: riset paralel di
-  `docs/m5/`. Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`);
-  Q1–Q5 tetap default. Pekerjaan M5 yang sudah diputuskan Gate 2: DEV-46 di awal M5 (fail-safe `delete_items` untuk
-  item yang bukan str), port `active_sessions`/My Settings (K-G2-8), dan optimasi CI dengan anggaran 45 menit (revisi
-  M4-D3).
-  Rencana [docs/m5/plan.md](docs/m5/plan.md) revisi 1 diterima (K-M5-1); keputusan [docs/m5/decisions.md](docs/m5/decisions.md);
-  kontrak [docs/m5/interfaces.md](docs/m5/interfaces.md); kepemilikan `docs/m5/owners.tsv`. Gelombang 1 (S1-S8) dan
-  Gerbang 1 (G1, 14 Des 2026: fixture v5, ADR 0008/DEV-54, [docs/m5/handoff-wave1.md](docs/m5/handoff-wave1.md))
-  selesai; deviasi baru M5 sejauh ini DEV-46 dan DEV-54. Kerja paralel M5 (M5-D6): port tahap `193NN` (proses kedua
-  `194NN`, OE `197NN`-`199NN`), gerbang `195N0`, reviewer `196NN`, DB `karat_m5sNN`/`karat_m5gN`/`karat_m5rNN`.
+- **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2; **penutupan sedang
+  berjalan** (gelombang 5). Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`); Q1–Q5 tetap default
+  kecuali Q4 (ADR 0007: open source MIT, repo publik, K-M5-2). Rencana [docs/m5/plan.md](docs/m5/plan.md) revisi 1
+  diterima (K-M5-1); keputusan [docs/m5/decisions.md](docs/m5/decisions.md) (M5-D1..D24, K-M5-1..81, U1–U9); kontrak
+  [docs/m5/interfaces.md](docs/m5/interfaces.md); kepemilikan `docs/m5/owners.tsv` (bawaan `scripts/commit-own.sh`).
+  Gelombang 1–4 (S1–S25 dan lajur perbaikan review G1-fix sampai G3-fix-*) serta Gerbang 1–3 selesai (G1 14 Des,
+  fixture v5, ADR 0008/DEV-54; G2; G3 19 Des); serah terima `docs/m5/handoff-wave1..4.md`, review
+  `docs/m5/review-g0..g4.md`. **Gerbang 4 PARTIAL** (`f351af9`, K-M5-66): gladi resik `KARAT_MILESTONE=M5
+  scripts/ci.sh full` W7b `20261219T163102Z` 2.693 dtk (44,9 menit, di dalam anggaran 55 menit K-M5-60) GAGAL di
+  oracle vs Karat (G4-A dbdiff penuh skenario ber-DEV, G4-B `telemetry_site_age` lewat tengah malam, G4-C sekali).
+  Gelombang 5 (K-M5-79): G4-fix-h (harness dan CI, `8717d0f`), G4-fix-u (akun dan Desk, `6e15d90`), G4-fix-j
+  (website, core, CLI), S26a (dokumen penutupan, draf [docs/m5/report.md](docs/m5/report.md)), gladi ulang G4, lalu
+  S26b (bawaan `KARAT_MILESTONE` M5, bench resmi, tiga run penutupan, commit stempel). **Gerbang CI bawaan masih M4**
+  sampai S26b; `scripts/check-m5-docs.sh` berjalan di tahap `rust`. Acceptance 2/3/5 ditulis "lulus menurut tafsir
+  U8 b–d, menunggu user" (M5-D23 a); acceptance 4 lewat E-22 (U8 a). FR-CLI-1 (`karat worker`, `karat schedule`)
+  ditarik ke M5 (U7). Kerja paralel M5 (M5-D6): port tahap `193NN` (proses kedua `194NN`, OE `197NN`-`199NN`),
+  gerbang `195N0`, reviewer `196NN`, DB `karat_m5sNN`/`karat_m5gN`/`karat_m5rNN`; perintah berat hanya lewat
+  `scripts/heavy.sh`, sumber daya host lewat `scripts/res-lock.sh`, paling banyak dua agen serentak (K-M5-47).
 - **M4** (Desk untuk user biasa, Gate 2) selesai 13 Desember 2026: tiga run `KARAT_MILESTONE=M4 scripts/ci.sh full`
   berturut-turut untuk HEAD kode akhir `ede91dd` lulus (`20261213T062100Z`, `20261213T070415Z`, `20261213T074624Z`),
   commit stempel `9f123c9`, `scripts/ci.sh rust` untuk commit stempel lulus (`20261213T082820Z`). Laporan
@@ -37,7 +45,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
     `docs/m4/handoff-*.md`; review `docs/m4/review-g1..g4.md`; ringkasan FR `CHANGELOG.md` bagian M4.
   - Masih terbuka sesudah Gate 2 (laporan bagian 14): pengiriman laporan GHSA ke Frappe oleh user (DEV-25, DEV-42,
     DEV-45, dan bug `delete_items` item `true`/DEV-46; draf disiapkan orchestrator di luar repo); visibilitas repo
-    GitHub (terbaca publik, padahal default Q4 repo privat; tidak ada push berikutnya sampai user mengonfirmasi);
+    GitHub (dijawab user 14 Des 2026: open source MIT, repo publik, ADR 0007/K-M5-2; push hanya oleh orchestrator di
+    titik gerbang);
     tindakan manual pembersihan (K-G4-6, laporan bagian 12); Q2 (pilot) dengan default SPEC (`SPEC.md:705`).
   - Kerja paralel M4 (M4-D5): port tahap `183NN` (proses kedua `184NN`), gerbang `185N0`, reviewer `186NN`, DB
     `karat_m4sNN`/`karat_m4gN`/`karat_m4rNN`, `KARAT_DB_MAX_CONNECTIONS=4`; commit hanya lewat `scripts/commit-own.sh`
@@ -54,15 +63,15 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   [docs/spec-errata.md](docs/spec-errata.md).
 - M1 selesai 7 Desember 2026 (`scripts/ci.sh full` lulus untuk `a769d1d`); Gate 1 diputuskan lanjut
   ([docs/gate1.md](docs/gate1.md) bagian 12). M0 selesai 7 Desember 2026.
-- Stub: [docs/stubs.md](docs/stubs.md) (67 baris: kelas D-4 57, diam 6, D-4+diam 4; M4 menghapus 28 baris dan menambah
-  13; tidak ada yang ber-"Dihapus di" M4 atau lebih awal, diperiksa `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test
-  stub_registry` dengan aturan 7–9 tegas; 13 pengecualian biaya bernama di ADR 0003, disetujui Gate 2 13 Des 2026;
-  aturan E-15/E-21).
-  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..46 dan DEV-54; DEV-47..53 dialokasikan untuk tahap M5
-  berikutnya di `docs/m5/decisions.md`; DEV-26 tidak dipakai, DEV-38 cadangan U6 yang tidak dipakai). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-21; E-14..E-21 diterima user di Gate 2,
-  E-1..E-13 menunggu user).
+- Stub: [docs/stubs.md](docs/stubs.md) (66 baris: kelas D-4 62, diam 1, D-4+diam 3; M5 menghapus 12 baris dan menambah
+  11; tidak ada yang ber-"Dihapus di" M5 atau lebih awal dan tidak ada pelanggaran aturan 7b, diperiksa
+  `KARAT_STUB_GATE=M5 cargo test -p karat-cli --test stub_registry`; pengecualian biaya bernama di ADR 0003: 10 aktif,
+  4 di-port S23 dan bertanda "baris dihapus", S-DOC-21 disetujui user K-M5-42; aturan E-15/E-21, K-M5-52/K-M5-70).
+  Deviasi: [docs/deviations.md](docs/deviations.md) (DEV-1..58, 56 baris; DEV-26 tidak dipakai, DEV-38 cadangan U6
+  yang tidak dipakai; DEV-46..58 baru di M5). Errata SPEC: [docs/spec-errata.md](docs/spec-errata.md) (E-1..E-22;
+  E-14..E-21 diterima user di Gate 2, E-22 usulan M5 menunggu putusan final user, E-1..E-13 menunggu user).
 - Keputusan dan kontrak M1: [docs/m1/decisions.md](docs/m1/decisions.md). Catatan riset per area: `docs/m1/*.md`,
-  `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`.
+  `docs/m2/*.md`, `docs/m3/*.md`, `docs/m4/*.md`, `docs/m5/*.md`.
 - Upstream dipatok: lihat [UPSTREAM.md](UPSTREAM.md). Source ada di `reference/frappe` (read-only, di-gitignore).
 
 ## Perintah
@@ -77,6 +86,8 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `KARAT_DB_MAX_CONNECTIONS=N karat serve` (atau `--db-max-connections N`) | Ukuran pool DB per site (bawaan 16, nol/bukan angka ditolak saat start). Harness difftest mengisinya dengan `workers × threads` gunicorn oracle (8, K18) |
 | `KARAT_STUB_GATE=M<n> cargo test -p karat-cli --test stub_registry` | Gerbang registri stub (E-15): gagal bila ada baris `docs/stubs.md` yang "Dihapus di"-nya memuat milestone ≤ n; sejak n ≥ 4 aturan 7–9 (jangkar atau pengecualian biaya bernama, kelas guard, tanpa "dinilai") tegas (di bawahnya hanya dicetak dengan `KARAT_STUB_REPORT=1`) |
 | `scripts/check-m4-docs.sh [--final] [--self-test]` | Pemeriksa dokumen penutupan M4 (M4-D23 b): bagian wajib dan status acceptance 3 `docs/m4/report.md`, angka registri (sesudah Gate 2 bersama status `CLAUDE.md` dibaca pada commit stempel M4 `9f123c9`, K-M5-5), putusan `docs/bench.md`, errata, `CLAUDE.md`, isian "diisi S18b" menurut baris `Status dokumen` (draf, pra-stempel, final), dan keputusan Gate 2 (bagian 14 laporan, sel bagian 11, errata, ADR 0003, `CLAUDE.md`) |
+| `scripts/check-m5-docs.sh [--mode auto\|kerangka\|draf\|pra-stempel\|final] [--final] [--self-test]` | Pemeriksa dokumen penutupan M5 (M5-D23 b, K-M5-78), dijalankan tahap `rust`: bagian wajib dan status acceptance `docs/m5/report.md` (U8 b–d), angka registri (pengecualian biaya bernama aktif saja), gerbang registri M5 dan aturan 7b, putusan M5 `docs/bench.md`, E-22, `CLAUDE.md`, `CHANGELOG.md` bagian M5, deps/notice G8, dan isian S26b berkategori (`bench`, `gelombang5`, `stempel`) menurut baris `Status dokumen`; mode final memeriksa tiga run `history.tsv` (≤ 55 menit, bukti acceptance per target, penjaga tengah malam) dan `git diff --name-only <rev_ci> HEAD` commit stempel |
+| `scripts/heavy.sh <perintah>` / `HEAVY_NOLOCK=1 scripts/heavy.sh <proses hidup lama>` | Perintah berat (cargo build/test/clippy, `make check`, `ci.sh`, difftest, Playwright) di scope systemd `--user` berbatas memori dan kunci giliran `target/locks/heavy.lock` (M5, K-M5-47); exit 137: ulangi sekali dengan `CARGO_BUILD_JOBS=1` |
 | `scripts/bench.sh` / `make bench ARGS="--points all"` | Bench NFR-2 oracle vs Karat release (`docs/bench.md`; `oha` terpatok di `target/tools/oha`, binary release di `/mnt/01DBBA1D2B3C1F60/karat-release`, penjaga beban; `--dry-run`) |
 | `make karat-env` | Siapkan `var/`: aset, source app, DB `karat_dev` dari snapshot, config site `karat.localhost` |
 | `make oracle-up` | Build image + jalankan oracle di http://oracle.localhost:8020 (Administrator/admin). Idempoten |
@@ -96,7 +107,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 | `karat-difftest counters [--out F \| --compare F]` / `karat-difftest seed-docs [--check]` | Penjaga counter dan seed oracle hidup (M4-D21 c, review G3 A-5): snapshot `tabSeries`, counter Document Naming Rule, sequence, jumlah Dashboard Settings/User Permission, dan ringkasan dokumen seed; `seed-docs` membangkitkan `crates/karat-difftest/data/seed-docs.txt` |
 | `bash -c 'source scripts/harness.sh; oracle_window_begin <nama>'` / `oracle_window_end` / `oracle_lock_shared` | Jendela eksklusif oracle (pemulihan, skenario `reset`, spec ber-seri; hanya agen yang diizinkan) dan kunci bersama (M4-D21 a) |
 | `scripts/res-lock.sh run <oe\|playwright\|release> [--label L] -- <perintah>` / `hold` + `release <token>` / `status` / `--self-test` | Semafor sumber daya host M5 (`docs/m5/plan.md` bagian 9 "Sumber daya host", M5-D24): `flock` di `target/locks/`, OE ≤ 2, Playwright ≤ 2, build release eksklusif; slot hanya diberi bila `MemAvailable` ≥ 3 GiB dan laju swap-in ≤ 512 halaman/detik (selisih `pswpin` `/proc/vmstat` dalam sampel 2 detik; swap terpakai hanya dicetak, K-M5-4), menunggu ≤ 15 menit (`RES_LOCK_WAIT`) lalu gagal kode 3 (lapor ORCH); `mem` memeriksa sekali. `hold` untuk slot lintas panggilan shell (OE `serve`..`down`) |
-| `scripts/commit-own.sh -s <tahap> -m <file-pesan> -- <path>...` | Commit kerja paralel (M4-D5): hanya path milik tahap menurut `docs/m4/owners.tsv`, CAS `update-ref`; `--patch` untuk hunk file bersama |
+| `scripts/commit-own.sh -s <tahap> -m <file-pesan> -- <path>...` | Commit kerja paralel (M4-D5, M5-D22): hanya path milik tahap menurut `docs/m5/owners.tsv` (bawaan sejak M5; `COMMIT_OWN_OWNERS` untuk tabel lama), CAS `update-ref`; `--patch` untuk hunk file bersama |
 
 Buka oracle lewat `oracle.localhost`, bukan `127.0.0.1`: socket.io menolak bila Host beda dari Origin.
 Setelan build per mesin di `oracle/local.env` (contoh: `oracle/local.env.example`). Di server ini

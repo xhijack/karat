@@ -12,6 +12,63 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
+### M5 (kustomisasi dan kolaborasi; draf penutupan S26a, belum selesai)
+
+Gelombang 1–4 (S1–S25, plus lajur perbaikan review G1-fix sampai G3-fix-*) dan gerbang G1–G3 selesai; Gerbang 4
+berstatus PARTIAL (`f351af9`, K-M5-66: gladi resik `KARAT_MILESTONE=M5 scripts/ci.sh full` W7b
+`20261219T163102Z` 2.693 dtk, di dalam anggaran 55 menit K-M5-60, tetapi oracle vs Karat GAGAL oleh G4-A/B/C).
+Gelombang 5: G4-fix-h (harness dan CI), G4-fix-u (akun dan Desk), G4-fix-j (website, core, CLI), S26a (dokumen
+penutupan), gladi ulang G4, lalu S26b (bawaan `KARAT_MILESTONE` M5, bench resmi, tiga run penutupan, commit stempel).
+Status penutupan: {{diisi S26b:stempel: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` untuk HEAD kode akhir dan commit stempel}}.
+Laporan: [docs/m5/report.md](docs/m5/report.md) (draf). Keputusan dan kontrak:
+[docs/m5/decisions.md](docs/m5/decisions.md), [docs/m5/interfaces.md](docs/m5/interfaces.md); rencana
+[docs/m5/plan.md](docs/m5/plan.md) (revisi 1 diterima, K-M5-1). Rentang commit M5: `git log 9f123c9..HEAD`. Kolom
+"Commit" berisi contoh; daftar lengkap `git log 9f123c9..HEAD --grep <FR>`.
+
+| FR | Status M5 | Commit (contoh) |
+| --- | --- | --- |
+| FR-DESK-7 | Timeline dan docinfo: DocShare, `frappe.share`, ToDo dan `assign_to` (S14), Notification Log, follow, Comment `Ported` penuh dengan mention, port markdown2 2.5.5 (tautan inline dan gambar ditambah G4-fix-j, K-M5-63 a), Tag (`add_tag`, `get_tagged_docs` tersaring izin DEV-50), Like, `get_docinfo` lengkap, `get_next` (fail-safe DEV-45 diperluas), View Log `deferred_insert` di mode baca-saja (G4-fix-u). Acceptance 4 lewat E-22 (tag di sidebar dan list view, U8 a) | `b8872f4`, `d7b0612`, `3bfafda`, `2cd08e1` |
+| FR-DESK-8 | Customize Form, Custom Field, Property Setter `Ported` dengan DDL langsung (S16), validasi DocType 31 pemeriksaan (S13), izin write Customize Form per langkah (DEV-48), `rename_fieldname` fail-safe (DEV-49); acceptance 1 (`desk-customize`, `desk-custom-field`) | `1143416`, `881234e`, `6847edc`, `1dd339d` |
+| FR-DESK-9 | User, Role, Has Role, Contact, impersonate (S17), Custom DocPerm dan Permission Manager tulis (S15), User Permission, akun dan password, `/update-password` (S18), `get_open_count`, invalidasi cache lintas proses (DEV-55); acceptance 2 (`desk-user-role`, `desk-my-settings`) | `3d84124`, `fcba1f0`, `8dcd834`, `2655311` |
+| FR-DB-8 | Schema sync: `type_map` MariaDB, `DBTable.validate`/`alter`, `describe`, `updatedb`, `trim_table`, index dan unique, golden `get_definition` dari oracle (S12); DDL hanya di `sql_ddl` (uji grep) | `163ac7a`, `0cc928b`, `d678503`, `19171ec` |
+| FR-JOB-1 | `enqueue` ke antrean Redis nyata (`short`/`default`/`long`, timeout, dedup `job_id`, `enqueue_after_commit`; kontrak J0 S5), `update_global_search` nyata, Submission Queue dan `queue_in_background`; DEV-29 menyempit ke callback `after_commit` in-process | `76d6d30`, `dd4fb9d`, `b58bda6`, `1f991d5` |
+| FR-JOB-2 | Worker at-least-once dengan lease visibility timeout (DEV-47), kegagalan ke Error Log, jembatan `jobs_bridge` `karat-http` | `3f63665`, `6745337`, `5f60e8a` |
+| FR-JOB-3 | Scheduler `scheduler_events` dan Scheduled Job Type: port croniter 6.0.0, `get_next_execution`, controller Scheduled Job Type `Ported`, Scheduled Job Log, lease pemimpin Redis per site (DEV-53), `CroniterBadDateError` (DEV-52, DEV-56); acceptance 3 (dua proses scheduler) | `fc0b2cf`, `4d645fe`, `f5bc519`, `3ad86f3` |
+| FR-AUTH-6 | Fieldtype Password: `get_password`, `frappe.client.get_password`, `update_password`, token Fernet key lain (417); kebijakan password di atas port zxcvbn-python 4.5.0 (`karat-zxcvbn`) | `1051386`, `addb6c3`, `c881f0f`, `f831a20` |
+| FR-AUTH-7 | `LoginAttemptTracker` per IP dan per user mengikuti System Settings, `@rate_limit`, `send_login_link`; request pertama sesudah cache kosong tidak sebagai Administrator (ADR 0008, DEV-54) | `225712f`, `93ee19c`, `37b811b`, `a72d6de` |
+| FR-CLI-1 | `karat worker` dan `karat schedule` ditarik ke M5 (U7): worker terpisah seperti `bench worker`, WARN `karat serve` tanpa heartbeat worker | `8764c24`, `cbaa075`, `f2f2e94` |
+| FR-CLI-5 | `karat dev`: web, worker, dan scheduler dalam satu proses; dasar uji acceptance 3 dua proses | `f2f2e94`, `471b30e`, `574830d` |
+| FR-CLI-9 | `karat backup`, `restore`, `partial-restore` dengan format dan penamaan bench (gzip dua member, biner client MariaDB, DEV-51), mode baca-saja; acceptance 5 dua arah (`scripts/acceptance5.sh`, tahap CI `backup-rt`) | `bffb207`, `4984408`, `b4b12a4`, `817266a` |
+| FR-CLI-10 | Perintah admin site `set-admin-password`, `add-system-manager`, `set-config` (DEV-57), `clear-cache`, `scheduler enable`/`disable`, `set-maintenance-mode`, `drop-site`, `version`, halaman `/backups` | `45ef2d7`, `5cd0a37`, `8ced768` |
+| Controller inti kelompok M5 (`SPEC.md:411`) | 14 controller SPEC (User, Role, Has Role, Custom DocPerm, User Permission, DocShare, Custom Field, Property Setter, Customize Form, Comment, ToDo, Tag, Error Log, Scheduled Job Type) di-port, ditambah promosi M5-D17 (antara lain Contact sempit, Notification Log, Scheduled Job Log, Submission Queue S-DOC-18, System Settings dan Website Settings bagian M5; laporan bagian 9) | lihat FR di atas |
+
+Stub M5: 12 baris dihapus (S-AUTH-03, S-AUTH-10, S-BOOT-18, S-DOC-15, S-DOC-18, S-DOC-19, S-HTTP-12, S-META-02,
+S-META-09, S-MISC-04, S-QUERY-05, S-WWW-09), 11 baris baru (S-CLI-01, S-DESK-08, S-DESK-09, S-DOC-21, S-DOC-22,
+S-HTTP-24, S-JOB-01..03, S-META-10, S-WWW-13); registri 66 baris (D-4 62, diam 1, D-4+diam 3) tanpa token ≤ M5 dan
+tanpa pelanggaran aturan 7b (`KARAT_STUB_GATE=M5`). Pengecualian biaya bernama: 10 aktif (4 di-port S23: S-DOC-15,
+S-META-09, S-QUERY-05, S-WWW-09), termasuk S-DOC-21 (hapus User, disetujui user K-M5-42). Deviasi baru: DEV-46..DEV-58;
+berubah: DEV-14, DEV-29 (menyempit, M5-D9 a), DEV-37, DEV-45 (diperluas `get_next`). Errata baru: E-22 (acceptance 4,
+U8 a; usulan, menunggu putusan final user). ADR baru: 0007 (open source MIT), 0008 (DEV-54), 0009 (oracle kedua O6,
+opsi C: anggaran gerbang M5 55 menit); ADR 0003 diperluas K-M5-52 dan K-M5-70 (D-4 sebelum commit tengah).
+{{diisi S26b:gelombang5: baris registri, DEV, dan errata akhir sesudah G4-fix-j dan gladi ulang G4}}
+
+Infrastruktur dan alat uji M5:
+- Fixture v5 (U1): 7 DocType bernama hash (KT Customize, KT Customized, KT Perm Target, KT Timeline, KT Queued Submit,
+  dan child-nya), user `user_sysmgr`, `user_follow`, `user_nonotif`, `user_lockout`, role dan Role Profile KT;
+  `fixtures/verify-v5.sql` (132 cek), manifest `fixtures/pristine-v5.sums`.
+- Harness: oracle sandbox OE (`scripts/oracle-sandbox.sh`), uji bolak-balik skema (`roundtrip.sh`), worker dan
+  tunggu job di difftest, penghalang log O5, isolasi opt-in skenario ber-DEV dari dbdiff penuh dan dbdiff skema per
+  sisi (K-M5-73), pembersih cache oracle sebelum oracle vs Karat dan penjaga tengah malam (K-M5-74).
+- CI: gerbang M5 (`KARAT_MILESTONE=M5`): tahap `rust-db` dan `backup-rt`, binary `ciopt`, optimasi O1–O5, aturan
+  registri 7b, `scripts/check-m5-docs.sh`, `scripts/res-lock.sh` (semafor host), `scripts/heavy.sh`; anggaran 55 menit
+  (K-M5-60).
+- E2E: tag `@M5`, sepuluh spec baru (acceptance 1–4, password, jobs/scheduler, error log), audit method
+  `e2e/tests/data/oracle-methods-m5.json` (64 method).
+- Dependency baru (`docs/deps.md`): `rpassword` (U6 b), `fancy-regex` (U3/U6 b), crate workspace `karat-zxcvbn`; biner
+  eksternal `mariadb-dump`/`mariadb`, `tar`, `gpg` (U6 a). Notice baru (ADR 0006): zxcvbn-python, zxcvbn Dropbox, RQ,
+  croniter, pytz, markdown2, python-dateutil, sqlparse, Pygments.
+- Repo publik berlisensi MIT (ADR 0007, K-M5-2).
+
 ### M4 (Desk untuk user biasa; selesai 13 Des 2026, Gate 2 diputuskan lanjut ke M5)
 
 Semua tahap rencana (S1–S17) dan gerbang G1–G4 selesai; penutupan S18 (S18a dokumen dan CI, S18b bench resmi dan tiga
