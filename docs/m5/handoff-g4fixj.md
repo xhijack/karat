@@ -37,7 +37,7 @@ Butir (urut prioritas, prompt tahap):
 | 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | `9a698c6` |
 | 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | selesai: `LiteralError::Unsupported` untuk int di luar i64/u64 dan float tak hingga (exit 1, berkas tidak berubah), teks DEV-57 final; komentar `config_cmd.rs` `site_cache` ttl=60 (butir 6) ikut | `e7c8eeb` |
 | 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | selesai: sandi per site (`each_site_password`), `admin::getpass::getpass` (`/dev/tty`, stdin tanpa echo, `fallback_getpass`) di `set-admin-password`, `drop-site`, `restore`; komentar `config_cmd.rs` sudah di butir 5 | `6bc831c`, `28a89a7` |
-| 7. Pemeriksaan akhir | `scripts/heavy.sh make check` lulus (exit 0, 400,5 dtk, 20 Des 2026); `KARAT_STUB_GATE=M5` `stub_registry` 15 lulus; `scripts/heavy.sh scripts/ci.sh rust` (env `KARAT_CI_*` pribadi) dicatat di commit berikutnya | commit handoff ini |
+| 7. Pemeriksaan akhir | `scripts/heavy.sh make check` lulus (exit 0, 400,5 dtk, 20 Des 2026); `KARAT_STUB_GATE=M5` `stub_registry` 15 lulus; `scripts/heavy.sh scripts/ci.sh rust` (env `KARAT_CI_DB=karat_m5g42`, `KARAT_CI_SMOKE_PORT=19547`) LULUS untuk `fd96564` (run `20261219T232042Z`, 654 dtk, `target/ci/history.tsv`) | `fd96564`, commit ini |
 
 ## Antarmuka nyata
 
@@ -249,6 +249,13 @@ jendela gerbang (bukan oracle hidup di luar jendela). Butir 3-6 tidak menambah s
    S-DESK-09, S-DOC-20, dan DEV-57 hanya diubah teksnya), jadi `CLAUDE.md`/laporan tidak perlu menghitung ulang.
    `docs/m5/handoff-s22.md:189-191` (penanda `karat:backups:files_job`) kini riwayat; K-M5-65 b ("`started_ids`
    M6") sudah dikerjakan di M5 (K-M5-76 b), bila laporan menyebutnya.
+4. **User/ORCH (pembersihan yang ditolak pemeriksa mode otomatis):** sesudah OE turun, perintah pembersihan lajur
+   ini ditolak pemeriksa mode otomatis dan TIDAK diulang dengan cara lain, jadi sisa berikut perlu dihapus user/ORCH:
+   `DROP DATABASE karat_m5g42; DROP DATABASE karat_m5g42_pristine; DROP USER 'karat_m5g42'@'%';` (MariaDB
+   127.0.0.1:3320; user `@'10.0.2.1'` tidak ada), `rm -rf var/sites-karat_m5g42` (440 KB),
+   `bash -c 'source scripts/harness.sh; flush_karat_redis karat_m5g42'`, `rm -rf target/wt-g4-fix-j-target`
+   (21 GB), dan direktori scratch lajur di luar repo (±414 MB, biner debug salinan). Tidak ada proses lajur yang
+   tersisa; OE `g4-fix-j` sudah turun dengan `--drop` (DB `karat_m5g42_oe` dan user-nya terhapus, slot OE dilepas).
 
 ## Lingkungan
 
@@ -257,8 +264,11 @@ jendela gerbang (bukan oracle hidup di luar jendela). Butir 3-6 tidak menambah s
   (container `karat-m5-g4-fix-j-oe-*` + `-redis` + `-worker`, HTTP 19792, Redis 19892, DB `karat_m5g42_oe`), slot OE
   `res-lock.sh hold` satu, penjaga detak lewat loop skrip scratch. Oracle hidup tidak disentuh (tidak ada dokumen
   `e2e-`/`research-m5-`); dua dokumen uji `KT Types` `g4fixj-cint-oe*` di OE dihapus lagi.
-- Target cargo `target/wt-g4-fix-j-target` (dihapus saat pembersihan). Disk akhir: /home ±40 GB bebas, root ±10 GB
-  bebas (90% terpakai, di atas ambang 8 GB).
+- Target cargo `target/wt-g4-fix-j-target` (21 GB, belum terhapus: Permintaan 4). Disk akhir (20 Des 2026 sesudah
+  `ci.sh rust`): /home 31 GB bebas (76%), root 11 GB bebas (90% terpakai, di atas ambang 8 GB).
+- Status pembersihan: OE turun (`oracle-sandbox.sh down --drop`), slot OE dilepas, loop detak dan proses Karat lajur
+  berhenti; DB `karat_m5g42`/`karat_m5g42_pristine`, user-nya, `var/sites-karat_m5g42`, prefix Redis, dan target
+  cargo masih ada karena perintah hapusnya ditolak pemeriksa mode otomatis (Permintaan 4).
 - **Container sisa `youthful_noyce`** (image `karat-oracle:v16.63.1`, `--rm --network none`, generator korpus
   pengulangan sre dari scratch butir 1 yang macet di backtracking eksponensial Python, 100% satu inti CPU): klien
   `docker run`-nya sudah dihentikan (TaskStop tugas latar sendiri), tetapi container tetap hidup. `kill -INT` ke
