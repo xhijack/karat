@@ -115,32 +115,55 @@ pub async fn set_admin_password(
         return Err(CliError::SiteNotSpecified.into());
     }
     let user = "Administrator";
-    let mut password = args.admin_password.clone().unwrap_or_default();
     let runner = SiteRunner::new(opts).await?;
-    for site in &sites {
-        // `frappe.init(site)` sebelum prompt: site yang tidak ada gagal lebih dulu.
-        if !opts.sites.join(site).join("site_config.json").is_file() {
+    let logout = args.logout_all_sessions;
+    each_site_password(
+        &opts.sites,
+        &sites,
+        args.admin_password.as_deref(),
+        |site| super::getpass::getpass(&format!("{user}'s password for {site}: ")),
+        |site, pwd| {
+            let runner = &runner;
+            async move {
+                let found = runner
+                    .run(&site, move |ctx| {
+                        Box::pin(async move { set_user_password(ctx, user, &pwd, logout).await })
+                    })
+                    .await?;
+                if !found {
+                    println!("User {user} does not exist");
+                    crate::backup::exit_now(1);
+                }
+                Ok(())
+            }
+        },
+    )
+    .await
+}
+
+/// Loop `set_admin_password`: untuk setiap site `set_user_password(site, "Administrator", admin_password, ...)`, yang
+/// memanggil `frappe.init(site)` (site tidak ada gagal sebelum prompt) lalu `while not password: password =
+/// getpass(...)` dengan `password` LOKAL per panggilan. Tanpa argumen sandi setiap site ditanya sendiri (G4C-3,
+/// K-M5-76; dulu sandi site pertama dipakai diam-diam untuk site berikutnya); dengan argumen semua site memakainya.
+async fn each_site_password<A>(
+    sites_dir: &std::path::Path,
+    sites: &[String],
+    given: Option<&str>,
+    mut ask: impl FnMut(&str) -> Result<String, super::getpass::GetpassError>,
+    mut apply: impl FnMut(String, String) -> A,
+) -> anyhow::Result<()>
+where
+    A: std::future::Future<Output = anyhow::Result<()>>,
+{
+    for site in sites {
+        if !sites_dir.join(site).join("site_config.json").is_file() {
             return Err(CliError::IncorrectSitePath(site.clone()).into());
         }
-        // `while not password: password = getpass(...)` (sekali terisi, site berikutnya tidak ditanya lagi).
+        let mut password = given.unwrap_or_default().to_owned();
         while password.is_empty() {
-            password = rpassword::prompt_password(format!("{user}'s password for {site}: "))
-                .map_err(|source| CliError::Io {
-                    path: "/dev/tty".into(),
-                    source,
-                })?;
+            password = ask(site).map_err(CliError::from)?;
         }
-        let pwd = password.clone();
-        let logout = args.logout_all_sessions;
-        let found = runner
-            .run(site, move |ctx| {
-                Box::pin(async move { set_user_password(ctx, user, &pwd, logout).await })
-            })
-            .await?;
-        if !found {
-            println!("User {user} does not exist");
-            crate::backup::exit_now(1);
-        }
+        apply(site.clone(), password).await?;
     }
     Ok(())
 }
@@ -233,8 +256,74 @@ pub async fn add_system_manager_cmd(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
+    use super::each_site_password;
+    use crate::admin::getpass::GetpassError;
     use crate::{Cli, Command};
     use clap::Parser;
+    use std::cell::RefCell;
+
+    /// G4C-3 (K-M5-76): tanpa argumen sandi setiap site ditanya (`set_user_password` per site dengan `password`
+    /// lokal), jawaban kosong ditanya ulang (`while not password`), site tanpa `site_config.json` gagal sebelum prompt.
+    #[tokio::test]
+    async fn sandi_ditanya_per_site() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("g4fixj-sap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for s in ["a.localhost", "b.localhost"] {
+            std::fs::create_dir_all(dir.join(s)).unwrap();
+            std::fs::write(dir.join(s).join("site_config.json"), "{}").unwrap();
+        }
+        let sites = vec!["a.localhost".to_owned(), "b.localhost".to_owned()];
+        let run = async |given: Option<&str>, answers: &[&str], sites: &[String]| {
+            let asked = RefCell::new(Vec::new());
+            let applied = RefCell::new(Vec::new());
+            let mut answers = answers.iter().map(|a| (*a).to_owned());
+            let r = each_site_password(
+                &dir,
+                sites,
+                given,
+                |site| {
+                    asked.borrow_mut().push(site.to_owned());
+                    answers.next().ok_or(GetpassError::Eof)
+                },
+                |site, pwd| {
+                    applied.borrow_mut().push((site, pwd));
+                    async { Ok(()) }
+                },
+            )
+            .await;
+            (
+                r.map_err(|e| e.to_string()),
+                asked.into_inner(),
+                applied.into_inner(),
+            )
+        };
+        let (r, asked, applied) = run(None, &["p1", "", "p2"], &sites).await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(asked, ["a.localhost", "b.localhost", "b.localhost"]);
+        let pair = |s: &str, p: &str| (s.to_owned(), p.to_owned());
+        assert_eq!(
+            applied,
+            [pair("a.localhost", "p1"), pair("b.localhost", "p2")]
+        );
+        let (r, asked, applied) = run(Some("x"), &[], &sites).await;
+        assert_eq!(r, Ok(()));
+        assert!(asked.is_empty());
+        assert_eq!(
+            applied,
+            [pair("a.localhost", "x"), pair("b.localhost", "x")]
+        );
+        // stdin habis: EOFError, site berikutnya tidak disentuh.
+        let (r, _, applied) = run(None, &["p1"], &sites).await;
+        assert_eq!(r, Err("<stdin>: EOFError".to_owned()));
+        assert_eq!(applied, [pair("a.localhost", "p1")]);
+        let bad = vec!["c.localhost".to_owned()];
+        let (r, asked, _) = run(None, &["p"], &bad).await;
+        assert_eq!(r, Err("c.localhost does not exist.".to_owned()));
+        assert!(asked.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn argumen_admin_user() {

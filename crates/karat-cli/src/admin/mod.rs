@@ -17,6 +17,7 @@
 pub mod backups_page;
 pub mod config_cmd;
 pub mod drop_site;
+pub mod getpass;
 pub mod literal;
 pub mod scheduled;
 pub mod user;

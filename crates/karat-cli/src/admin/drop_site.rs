@@ -71,12 +71,8 @@ fn root_params(
         .or_else(|| conf_str("root_password"))
     {
         Some(p) => p,
-        None => {
-            rpassword::prompt_password("MySQL root password: ").map_err(|source| CliError::Io {
-                path: "/dev/tty".into(),
-                source,
-            })?
-        }
+        // `getpass("MySQL root password: ")`: `/dev/tty`, lalu stdin (G4C-4, K-M5-76).
+        None => super::getpass::getpass("MySQL root password: ").map_err(CliError::from)?,
     };
     Ok(DbParams {
         user,

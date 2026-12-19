@@ -35,8 +35,8 @@ Butir (urut prioritas, prompt tahap):
 | 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | selesai: kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, teks S-DESK-09; OE self-check dan OE vs Karat lulus | `54d4032` |
 | 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | `38ee11a` |
 | 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | `9a698c6` |
-| 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | selesai: `LiteralError::Unsupported` untuk int di luar i64/u64 dan float tak hingga (exit 1, berkas tidak berubah), teks DEV-57 final; komentar `config_cmd.rs` `site_cache` ttl=60 (butir 6) ikut | (commit ini) |
-| 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | belum | |
+| 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | selesai: `LiteralError::Unsupported` untuk int di luar i64/u64 dan float tak hingga (exit 1, berkas tidak berubah), teks DEV-57 final; komentar `config_cmd.rs` `site_cache` ttl=60 (butir 6) ikut | `e7c8eeb` |
+| 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | selesai: sandi per site (`each_site_password`), `admin::getpass::getpass` (`/dev/tty`, stdin tanpa echo, `fallback_getpass`) di `set-admin-password`, `drop-site`, `restore`; komentar `config_cmd.rs` sudah di butir 5 | (commit ini) |
 
 ## Antarmuka nyata
 
@@ -159,6 +159,28 @@ Butir 5 (G4C-2, K-M5-76 a):
   `admin::literal::tests::di_luar_rentang_fail_closed` dan `admin::config_cmd::tests::argumen_set_config`.
 - Catatan: clap (seperti click upstream) membaca nilai berawalan `-` sebagai opsi; uji memakai `--` sebelum
   `KEY VALUE`.
+
+Butir 6 (G4C-3, G4C-4, K-M5-76):
+
+- `karat_cli::admin::getpass::{getpass, fallback, GetpassError}` (berkas baru `crates/karat-cli/src/admin/getpass.rs`,
+  baris `pub mod getpass;` di `admin/mod.rs`): `getpass.unix_getpass` Python 3.14: `/dev/tty` bisa dibuka ->
+  `rpassword::prompt_password`; selain itu stdin terminal -> `rpassword` dengan masukan `/dev/stdin` dan prompt ke
+  stderr (tanpa echo; cabang ini tidak diuji otomatis karena butuh stdin terminal tanpa terminal pengendali);
+  selain itu `fallback`: stderr `GetPassWarning: Can not control echo on the terminal.` + `Warning: Password input may
+  be echoed.` + prompt, satu baris stdin (hanya `\n` akhir dibuang), `\n` ke stderr; stdin habis -> `EOFError`
+  (`CliError::Io` path `<stdin>`, exit 1 seperti traceback). Teks peringatan `warnings.warn` upstream (path
+  `getpass.py:NN` dan baris sumber) tidak ditiru byte demi byte.
+- Dipakai `admin/user.rs` (`set-admin-password`), `admin/drop_site.rs` (`MySQL root password: `), dan `restore.rs`
+  `root_params` (hunk `restore.rs:502`, M4). Prompt "Enter encryption key" `restore.rs:324` (hanya bila stdin
+  terminal, `may_prompt`) tidak termasuk temuan dan tidak diubah.
+- `admin::user::each_site_password` (G4C-3): per site cek `site_config.json` (IncorrectSitePath sebelum prompt), lalu
+  `password` lokal = argumen atau prompt berulang sampai tidak kosong (`while not password`), lalu terapkan. Tanpa
+  argumen setiap site ditanya (`frappe/commands/site.py:set_admin_password` -> `set_user_password`).
+- Bukti: `crates/karat-cli/tests/g4fixj_getpass.rs` (biner di `setsid -w`, tanpa DB: `set-admin-password` stdin kosong
+  -> peringatan, prompt, `EOFError` exit 1; `drop-site --no-backup` sandi lewat pipa dibaca lalu klien `mariadb` gagal
+  ke port 9) gagal dengan kode lama ("/dev/tty: No such device or address"); uji unit
+  `admin::user::tests::sandi_ditanya_per_site` (dua site, jawaban kosong ditanya ulang, argumen dipakai semua site,
+  EOF menghentikan site berikutnya) dan `admin::getpass::tests::fallback_seperti_python`.
 
 ## Registri
 
