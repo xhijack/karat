@@ -816,3 +816,82 @@ DB, port, Redis, atau slot `res-lock`. Satu perintah berat (`stub_registry`) lew
 scratch `m5-orch-pascag3` (generator tabel, salinan uji, pesan commit, log; tanpa biner atau rahasia); direktori kerja
 `commit-own-test` run negatif dan run lulus terhapus sendiri atau dihapus. Berkas kunci
 `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola. `df -h /home` 61 GB bebas.
+
+## 16. Progres ORCH owners gelombang 5 (20 Des 2026)
+
+Agen "ORCH owners gelombang 5" (workflow `wf_d6bd5f78-f07` menurut `workflows.tsv`, sesudah G4 partial, paralel dengan
+reviewer G4 yang baca saja; tanpa oracle, OE, DB, port, Redis, slot `res-lock`, atau perintah berat). Keputusan yang
+diterapkan: M5-D22 c, K-M5-66 butir 6, plan bagian 3.2 S26 dan 3.3 G5.
+
+- [x] **1. `docs/m5/owners.tsv` gelombang 5** (commit yang sama dengan butir ini): baris S22..S25, G3-fix-u, G3-fix-j,
+  dan G3-fix-h dihapus (terakhir dimuat `0cfb1b0`). S26 persis dari butir "Pemilik" plan bagian 3.2 S26 (11 path,
+  `docs/bench/**` ditulis `docs/bench/*`), ditambah `docs/m5/handoff-s26.md` dan dua baris yang tabel plan bagian 9
+  berikan ke S26 di luar butir Pemilik, keduanya bercatatan "plan bagian 9": `THIRD_PARTY_NOTICES.md` (penulis S26,
+  K-GATE2-14 "periksa") dan hunk pemeriksaan akhir `docs/stubs.md` ("Akhir: S26"; plan bagian 4 "S26 memeriksa
+  keseluruhan"). S26a dan S26b commit dengan `-s S26` (pola S18a/S18b M4, K-G4-7). Alasannya: `commit-own.sh`
+  menormalkan S26a/S26b menjadi tahap tersendiri yang tidak punya baris, sehingga nama itu ditolak; plan tidak membagi
+  path antara S26a dan S26b, dan baris ganda S26a/S26b akan menjadi konflik pemilik. Baris G4 `*` dipertahankan
+  (K-M5-66 butir 6). Baris G5 `*` dari plan bagian 3.3 (tag perbaikan integrasi kecil S26b, pola G5 M4). Baris G4-fix
+  belum ditambahkan. Baris `*` tetap tujuh, dengan catatan berisi contoh gelombang 5. Jumlah baris: `*` 7, ORCH 1, S26 14,
+  G4 1, G5 1. Konflik pemilik (path dua tahap tanpa catatan hunk): tidak ada. S26 satu-satunya tahap di luar gerbang,
+  dan baris `docs/stubs.md` S26 bercatatan hunk.
+- **Konflik yang tidak terlihat pemeriksa (untuk ORCH saat rute review G4)**: karena baris G4 `*` dipertahankan,
+  `commit-own.sh` menerima G4-fix dan G4-fix-<huruf> untuk path apa pun lewat baris G4, termasuk ke-14 path S26 (mis.
+  `scripts/ci.sh`). Kasus 9 menegaskan keadaan ini apa adanya. M5-D22 c tidak memberikan path tahap gelombang aktif ke
+  G<n>-fix. Saat menambah baris G4-fix, sertakan satu pengecualian `!` per pola S26 untuk SETIAP tahap G4-fix dan
+  G4-fix-<huruf> (pola G4-fix M4). Pengecualian di baris G4-fix tidak berlaku untuk G4-fix-a, karena G4-fix-<huruf>
+  membaca barisnya sendiri ditambah baris G4, bukan baris G4-fix. Sesudah itu kasus 9 perlu diperbarui: pemeriksaan
+  "tanpa pengecualian !", "G4-fix masih diterima untuk path S26 scripts/ci.sh", dan pemeriksa konflik, yang belum
+  memahami `!` (uji suntikan `G4-fix scripts/ci.sh` tanpa `!` kini sengaja tertangkap). Satu titik temu lagi: penjaga
+  tengah malam G4-B (K-M5-66 butir 3, bentuk "tolak-mulai `ci.sh full`") menyentuh `scripts/ci.sh`, yang di gelombang 5
+  milik berkas S26. Pilihannya hunk G4-fix bercatatan hunk di kedua baris (baca-ubah-`mv` di bawah `flock`, M5-D22 f),
+  atau penjaga di `scripts/difftest.sh` (tanpa pemilik gelombang 5).
+- [x] **2. `scripts/commit-own-test.sh` kasus 9** (commit yang sama): terikat ke tabel gelombang 5. Contoh wajib: S26
+  diterima untuk `docs/m5/report.md`, S22 ditolak (tanpa baris), dan ORCH diterima untuk 84 path berbeda, begitu juga
+  G4 dan G5. Juga diuji:
+  - penolakan tanpa baris untuk S1..S25, S3b, S5a, S6b, B0, G1..G3, G1-fix, G1-fix-b, G2-fix*, G3-fix, G3-fix-a/c/d,
+    G3-fix-u/j/h (termasuk normalisasi `G03-FIX-U`), S26a, S26b (termasuk `S26A` dan `s026b`), S27, G6, dan G6-fix;
+  - normalisasi `S026`, `s26`, `G04`, `g05`, `G04-FIX`, `g4-fix-A`;
+  - G4-fix dan G4-fix-a memakai baris G4, G5-fix memakai baris G5;
+  - S26 diterima untuk 15 contoh path miliknya dan 9 file bersama `*`, serta ditolak untuk 61 path lain: berkas
+    S22..S25 dan lajur G3-fix yang sudah ditutup, path ORCH (`decisions.md`, `interfaces.md`, `handoff-keputusan.md`,
+    `workflows.tsv`, `plan.md`, `Cargo.toml`, `Cargo.lock`, `deny.toml`, `docs/deps.md`, `res-lock.sh`), handoff tahap
+    lain, `review-g4.md`, `handoff-g4fix.md`, path harness G4-fix (`suite.rs`, `runner.rs`, `difftest.sh`), dan celah
+    di bawah;
+  - `owners.tsv` ditolak untuk S26, diterima untuk ORCH, G4, G4-fix, dan G5;
+  - sidik tabel: tahap, jumlah baris per tahap, himpunan pola S26 persis, dua baris plan bagian 9 bercatatan, satu
+    handoff, G4/G5/ORCH hanya `*`, dan baris hunk `docs/stubs.md`/`docs/deviations.md` bercatatan hunk;
+  - pemeriksa konflik pemilik dengan empat uji suntikan: S25 `scripts/check-m5-docs.sh` tertangkap sebagai konflik
+    dengan pemilik berkas S26; S25 `scripts/ci.sh` bercatatan hunk bukan konflik; pola glob S25 `docs/*` tertangkap;
+    G4-fix `scripts/ci.sh` tanpa `!` tertangkap.
+  Kedua berkas ditulis ke berkas baru lalu dipasang dengan `mv` atomik di bawah `flock`
+  (`target/locks/commit-own-test.sh.lock`, `target/locks/owners.tsv.lock`). Hasil di repo: **567 lulus, 0 gagal**
+  (kasus 9 = 424 pemeriksaan; direktori kerja bawaan terhapus sendiri). Uji negatif: skrip baru terhadap tabel
+  gelombang 4 = 372 lulus, 195 gagal; skrip lama terhadap tabel baru = 219 lulus, 591 gagal.
+- [x] **3. Kesehatan**: tidak ada berkas Rust yang berubah. Selain `commit-own.sh` dan ujinya, tidak ada kode yang
+  membaca `owners.tsv`, jadi `make check` tidak terpengaruh. `bash -n` dan `git diff --check` bersih.
+- **Celah yang kemungkinan diminta lewat ORCH di gelombang 5.** Plan hanya menyebutnya di rincian tahap, syarat
+  selesai, atau keputusan, jadi sengaja tidak diberikan (pola `cb22615`):
+  - S26b:
+    - `scripts/ci-parallel-test.sh`: kasus 7 "7 bawaan MILESTONE" menegaskan `MILESTONE="${KARAT_MILESTONE:-M4}"` di
+      `scripts/ci.sh`, jadi merah begitu bawaannya M5.
+    - `scripts/ci-e2e-report-test.sh`: "uji runner" di rincian S26b. `FAKE_MILESTONE` bawaannya M4 "sama dengan
+      bawaan ci.sh", dan kasus 3 menguji `run-tagged.sh` dengan mode laporan `@M5`.
+    - `scripts/e2e-karat.sh`: punya bawaan sendiri `KARAT_MILESTONE:-M4` (baris 93). `ci.sh` mengekspor nilainya,
+      jadi bawaan ini hanya berlaku untuk pemanggilan langsung.
+    - Berkas harga bertanggal `scripts/report/prices-<tanggal>.json` untuk `cost.py --prices` (plan bagian 11 butir
+      2; preseden `prices-20261103.json`).
+    - Bagian "Helper E2E dan mode laporan `@M5`" di `docs/difftest.md` (bagian S3, baris 1413-1416): teks mode
+      laporan usang sesudah S26b. handoff-s24 butir 11 menyebut "untuk G4/S26".
+  - S26a: `docs/m5/gaps.md` (K-M5-64: celah harness langkah persiapan SQL per sisi, M6; handoff-wave4 bagian 10
+    butir 9 dan bagian 11 butir 1).
+  - Tetap ORCH: `docs/deps.md` ("diperiksa" S26a; perubahan lewat permintaan handoff, M5-D22 e) dan
+    `handoff-keputusan.md`/`workflows.tsv` (plan bagian 11 butir 1).
+
+**Lingkungan (ORCH owners gelombang 5).** Tidak memakai oracle, OE, DB, port, Redis, atau slot `res-lock`. Tidak ada
+perintah berat (`commit-own-test.sh` hanya menjalankan git dan bash di repo sintetis). Berkas sementara ada di scratch
+`m5-orch-o5`: generator tabel, potongan kasus 9, salinan uji, pesan commit, dan log (tanpa biner atau rahasia).
+Direktori kerja run lulus terhapus sendiri. Direktori kerja dua run negatif (`tmp/commit-own-test.*` di scratch itu,
+±5 MB) tertinggal karena `rm -rf` berpath absolut ditolak izin agen, untuk dihapus user atau orchestrator (bagian 7).
+Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola. Awal tahap: `df -h /` 11 GB
+dan `/home` 59 GB bebas; `MemAvailable` ±6,8 GB.
