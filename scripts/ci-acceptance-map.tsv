@@ -9,9 +9,11 @@
 #   (rust untuk acceptance 3, backup-rt untuk acceptance 5).
 # Baris S20, S22, S24 ditambah lewat commit-own.sh --patch (plan bagian 9).
 1	spec	desk-customize.spec.ts	S16: acceptance 1 a-e, dua proses
+1	spec	desk-custom-field.spec.ts	S24: acceptance 1b Custom Field lewat form (plan 5.3)
 2	spec	desk-user-role.spec.ts	S18: acceptance 2 a-f, eventually 2 detik
 2	spec	desk-my-settings.spec.ts	S18: K-G2-8
 3	log	scheduler_two_procs	S20: crates/karat-cli/tests/scheduler_two_procs.rs (I0-I4, slot I2, detik pengalihan)
+3	spec	desk-jobs-scheduler.spec.ts	S24: Execute dan indikator scheduler Desk (plan 5.3; slot tepat sekali tetap scheduler_two_procs)
 4	spec	desk-timeline.spec.ts	S19: acceptance 4 a-e
 4	spec	desk-timeline-two.spec.ts	S19: acceptance 4 dua proses
 5	log	acceptance5	S22: scripts/acceptance5.sh tahap backup-rt (durasi, dua arah)
