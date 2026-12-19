@@ -84,4 +84,31 @@ Untuk jendela G4 (oracle hidup, jendela eksklusif):
 
 ## Lingkungan
 
-(diisi sesudah butir selesai)
+Pemeriksaan penutup terhadap HEAD kode `29a1b77` (commit sesudahnya hanya handoff), di worktree terpisah
+`target/wt-g3-fix-h` (`CARGO_TARGET_DIR` sendiri), DB `karat_m5g34`, OE `g3-fix-h`:
+
+- `scripts/heavy.sh make check`: lulus (fmt, clippy `-D warnings`, `cargo test --workspace` 1.997 lulus, 0 gagal).
+- `CI_ALLOW_DIRTY=1 KARAT_CI_DB=karat_m5g34 KARAT_CI_SITES_DIR=var/sites-karat_m5g34 KARAT_CI_SMOKE_PORT=19539
+  scripts/heavy.sh scripts/ci.sh rust`: **GAGAL** (339 dtk, `20261219T075841Z`) hanya di
+  `karat-cli --test stub_registry` `aturan_7_8_9_registri`: S-DOC-15, S-META-09, S-QUERY-05 ada di tabel ADR 0003
+  tetapi barisnya sudah dihapus dari `docs/stubs.md` oleh S23 (`66ba740`, `2d166a1`) tanpa penanda "baris dihapus"
+  (menurut pesan `2d166a1` penanda itu milik S24). Bukan path G3-fix-h; gagal sejak `66ba740`, sebelum commit kode
+  pertama tahap ini. `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` gagal sama (12 lulus, 1 gagal).
+  Sisa `stage_rust` dijalankan setara dengan env uji DB ci.sh: `cargo test --workspace --no-fail-fast` 1.996 lulus,
+  1 gagal (uji registri di atas), `--check scenarios`, `gen --check`, `gen-mimetypes.sh --check`,
+  `ci-parallel-test.sh` (167 lulus), `ci-e2e-report-test.sh`, `karat-env.sh --self-test`, `check-m4-docs.sh
+  --self-test` (50 lulus) dan mode final, semua lulus; `e2e/scripts/target-kind-selftest.ts` 43/43 lulus di pohon
+  utama (worktree tanpa `e2e/node_modules`).
+- `cargo deny check`: lulus.
+- Uji `karat-difftest` (lib 288, bin 7, uji integrasi) lulus.
+- Self-check harness OE `--self-check --repeat 2 --milestone M5 --only write/customize/`: 24 run skenario lulus,
+  254 PASS, 0 FAIL (264,5 dtk).
+- OE vs Karat HEAD (penghalang aktif) `--repeat 2 --milestone M5 --only write/customize/ --only write/jobs/`:
+  36 run skenario lulus, 390 PASS, 2 DEV, 0 FAIL; penghalang 36 kali 0,1 dtk, 0 gagal, `END_PAUSE` 0,0 dtk.
+
+Pembersihan selesai: Karat serve/worker dihentikan; OE `g3-fix-h` `oracle-sandbox.sh down --drop` (slot OE
+dilepas, DB `karat_m5g34_oe` dan user-nya dihapus); DROP DATABASE `karat_m5g34`, `karat_m5g34_pristine` (DB uji
+`karat_m5g34_k45*` sudah dihapus saat probe), DROP USER `karat_m5g34`@'%' dan @'10.0.2.1'; kunci Redis
+`karat_m5g34|*` dikosongkan, kunci `karat_test_*` 0; `var/sites-karat_m5g34`, salinan biner
+`target/run-g3-fix-h`, worktree `target/wt-g3-fix-h` (symlink dilepas dulu) beserta `target/wt-g3-fix-h-target`
+dihapus. Oracle hidup tidak disentuh (tanpa dokumen `e2e-`/`research-m5-`, tanpa sesi). Disk root 11 GB bebas.
