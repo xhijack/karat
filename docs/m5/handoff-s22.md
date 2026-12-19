@@ -18,16 +18,16 @@ HEAD; bukti acceptance 5 diambil atas HEAD itu. K-M5-52: perintah admin yang men
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. Skenario `read/backups/*`, `write/backups/route_traversal`, `desk/backups/*` (self-check oracle hidup untuk `read/`, OE untuk `desk/`/`write/`; gagal di Karat HEAD) | `read/backups/*` (3 skenario, 25 langkah): self-check oracle hidup lulus; oracle hidup vs Karat HEAD `bf19bff` 23 FAIL (501), sesudah butir 2 25/25 PASS. `desk/backups/*` (14 langkah) dan `write/backups/route_traversal` (reset, 3 langkah + dbdiff): self-check OE s22 lulus. Langkah `..` yang naik melewati akar dipindah dari `write/` ke `read/backups/route_admin_missing`: nginx oracle hidup menjawab 400 sebelum Frappe (OE tanpa nginx: 403 + Error Log), bagian Skenario | selesai (8125ae6, commit ini) |
-| 2. `/backups*` (`utils/response.py:download_backup`) dan metode page backups (`desk/page/backups/backups.py`, `utils/backups.py:fetch_latest_backups`, `get_backup_encryption_key`), job `delete_downloadable_backups` Ported | `crates/karat-desk/src/backups.rs`: rute `/backups*` (hunk `pipeline.rs`: dispatch ke handler `WebMatch::Prefix("/backups")` seperti `/private/files/`), `get_backup_files`, `fetch_latest_backups`, job `delete_downloadable_backups` (manifest Ported, hunk `manifest.rs`); unit `backups::tests` 7. `get_backup_encryption_key`/`schedule_files_backup` belum (butir 4b) | (commit ini) |
-| 4b. `get_backup_encryption_key`, `schedule_files_backup` + job `backup_files_and_notify_user` (email D-4 S-JOB-03) di `crates/karat-cli/src/admin/` (butuh `BackupGenerator`/pembangkit kunci karat-cli dan antrean Redis karat-jobs) | `admin/backups_page.rs` (closure: karat-cli tanpa dependensi langsung `serde_json`). OE s22 vs Karat: `desk/backups/*` + `write/backups/route_traversal` 18/18 PASS, 0 baris D-4. Asap Karat-saja (Bagian Cara uji): kunci sama dua kali dan tertulis sekali, `schedule_files_backup` "Queued..." lalu "already queued", job membuat 4 berkas lalu gagal `OutgoingEmailError` | selesai (45ef2d7, commit ini) |
+| 0. Kerangka handoff | selesai | bf19bff |
+| 1. Skenario `read/backups/*`, `write/backups/route_traversal`, `desk/backups/*` (self-check oracle hidup untuk `read/`, OE untuk `desk/`/`write/`; gagal di Karat HEAD) | `read/backups/*` (3 skenario, 25 langkah): self-check oracle hidup lulus; oracle hidup vs Karat HEAD `bf19bff` 23 FAIL (501), sesudah butir 2 25/25 PASS. `desk/backups/*` (14 langkah) dan `write/backups/route_traversal` (reset, 3 langkah + dbdiff): self-check OE s22 lulus. Langkah `..` yang naik melewati akar dipindah dari `write/` ke `read/backups/route_admin_missing`: nginx oracle hidup menjawab 400 sebelum Frappe (OE tanpa nginx: 403 + Error Log), bagian Skenario | selesai (8125ae6, 45ef2d7) |
+| 2. `/backups*` (`utils/response.py:download_backup`) dan metode page backups (`desk/page/backups/backups.py`, `utils/backups.py:fetch_latest_backups`, `get_backup_encryption_key`), job `delete_downloadable_backups` Ported | `crates/karat-desk/src/backups.rs`: rute `/backups*` (hunk `pipeline.rs`: dispatch ke handler `WebMatch::Prefix("/backups")` seperti `/private/files/`), `get_backup_files`, `fetch_latest_backups`, job `delete_downloadable_backups` (manifest Ported, hunk `manifest.rs`); unit `backups::tests` 7. `get_backup_encryption_key`/`schedule_files_backup` belum (butir 4b) | selesai (8125ae6) |
+| 4b. `get_backup_encryption_key`, `schedule_files_backup` + job `backup_files_and_notify_user` (email D-4 S-JOB-03) di `crates/karat-cli/src/admin/` (butuh `BackupGenerator`/pembangkit kunci karat-cli dan antrean Redis karat-jobs) | `admin/backups_page.rs` (closure: karat-cli tanpa dependensi langsung `serde_json`). OE s22 vs Karat: `desk/backups/*` + `write/backups/route_traversal` 18/18 PASS, 0 baris D-4. Asap Karat-saja (Bagian Cara uji): kunci sama dua kali dan tertulis sekali, `schedule_files_backup` "Queued..." lalu "already queued", job membuat 4 berkas lalu gagal `OutgoingEmailError` | selesai (45ef2d7, 959a5e9) |
 | 3. Perintah admin `set-config`, `set-maintenance-mode`, `version`, `clear-cache` | `admin/{config_cmd,literal,version,mod}.rs` + unit (literal_eval subset, golden version 3.6) | selesai (45ef2d7) |
 | 4. Perintah admin `set-admin-password`, `add-system-manager` (K-M5-52), `drop-site` | `admin/{user,drop_site,scheduled}.rs` + unit argumen; K-M5-52 diperiksa: tidak ada D-4 di jalur `set-admin-password` (tanpa controller User), `add-system-manager` tanpa commit tengah (bagian Notice) | selesai (45ef2d7) |
 | 5. Uji `crates/karat-cli/tests/admin.rs` (golden [C] cli.md 3.4-3.6) | `golden_tanpa_db` dan `admin_db` (restore ke `karat_m5s22_a5ad`, 49 detik) lulus | selesai (959a5e9) |
 | 6. `scripts/acceptance5.sh` (dua arah, uji negatif) lulus dua kali berturut-turut | lulus dua kali berturut-turut di OE s22 atas skrip `9b54d52`: 239 detik (`target/a5/s22-lulus-a`) dan 236 detik (`target/a5/s22-lulus-b`), `acceptance:5 ok ... 344 tabel, negatif 3x2`, pembersihan lengkap (bagian Cara uji) | selesai (9b54d52) |
-| 7. Tahap `backup-rt` di `scripts/ci.sh` dan `scripts/ci-parallel-test.sh`, baris peta acceptance | `stage_backup-rt` (`acceptance5.sh --ci`), `prepare_pair backup-rt`, urutan `full` `... difftest e2e-karat backup-rt rust-db`; `ci-parallel-test.sh` kasus 11 (stage asli + `acceptance5.sh` tiruan, tahap latar berbeban CPU) dan 5f: 182 lulus. Baris peta acceptance 5 sudah ada sejak S3 (tidak diubah). Bukti `CI_PARALLEL_A5_REAL=1` belum | sebagian (commit ini) |
-| 8. Registri (S-HTTP-06, S-HTTP-05 bagian `set-maintenance-mode`, S-JOB-03), `docs/difftest.md` bagian acceptance 5 | S-HTTP-06 kini hanya `.well-known` (M7), S-HTTP-05 hanya FR-CLI-12 (M6; komentar STUB `pipeline.rs:setup_maintenance` diselaraskan), S-JOB-03 Lokasi + `admin/backups_page.rs:backup_files_and_notify_user` (memperbaiki aturan 3 `stub_registry` yang patah sejak `45ef2d7`); bagian "Acceptance 5" `docs/difftest.md` (`817266a`). S-BOOT-19 Lokasi + `admin/version.rs:app_infos` (aturan 3, commit ini) | selesai (817266a, commit ini) |
+| 7. Tahap `backup-rt` di `scripts/ci.sh` dan `scripts/ci-parallel-test.sh`, baris peta acceptance | `stage_backup-rt` (`acceptance5.sh --ci`), `prepare_pair backup-rt`, urutan `full` `... difftest e2e-karat backup-rt rust-db`; `ci-parallel-test.sh` kasus 11 (stage asli + `acceptance5.sh` tiruan, tahap latar berbeban CPU) dan 5f: 182 lulus. Baris peta acceptance 5 sudah ada sejak S3 (tidak diubah). Bukti `CI_PARALLEL_A5_REAL=1` run 1: 11r lulus, acceptance 5 223 detik di bawah beban (bagian Cara uji); run bersih tanpa `KARAT_NO_BUILD` terekspor menyusul | sebagian (817266a, commit ini) |
+| 8. Registri (S-HTTP-06, S-HTTP-05 bagian `set-maintenance-mode`, S-JOB-03), `docs/difftest.md` bagian acceptance 5 | S-HTTP-06 kini hanya `.well-known` (M7), S-HTTP-05 hanya FR-CLI-12 (M6; komentar STUB `pipeline.rs:setup_maintenance` diselaraskan), S-JOB-03 Lokasi + `admin/backups_page.rs:backup_files_and_notify_user` (memperbaiki aturan 3 `stub_registry` yang patah sejak `45ef2d7`); bagian "Acceptance 5" `docs/difftest.md` (`817266a`). S-BOOT-19 Lokasi + `admin/version.rs:app_infos` (aturan 3, cbbfc94) | selesai (817266a, cbbfc94) |
 | 9. Handoff lengkap, cek akhir, pembersihan | belum | |
 
 ## 1. Antarmuka nyata
@@ -79,9 +79,14 @@ KARAT_NO_BUILD=1 A5_STAGE=s22 A5_DB=karat_m5s22 A5_KARAT_PORT=19322 A5_OE_HTTP_P
 scripts/acceptance5.sh --ci                                # port dan DB CI (8024/8025/16398, karat_citest_a5*)
 # Tahap CI
 scripts/ci-parallel-test.sh                                # kasus 1-11, tiruan
-CI_PARALLEL_A5_REAL=1 KARAT_NO_BUILD=1 A5_STAGE=s22 A5_DB=karat_m5s22 A5_KARAT_PORT=19322 A5_OE_HTTP_PORT=19722 \
-  A5_OE_REDIS_PORT=19822 scripts/heavy.sh scripts/ci-parallel-test.sh   # kasus 11 dengan acceptance5.sh asli
+scripts/heavy.sh cargo build -q -p karat-cli -p karat-difftest  # mode asli memakai biner yang ada
+CI_PARALLEL_A5_REAL=1 A5_STAGE=s22 A5_DB=karat_m5s22 A5_KARAT_PORT=19322 A5_OE_HTTP_PORT=19722 \
+  A5_OE_REDIS_PORT=19822 scripts/heavy.sh scripts/ci-parallel-test.sh   # kasus 1-10 + 11r (acceptance5.sh asli)
 ```
+
+`KARAT_NO_BUILD=1` jangan diekspor ke `ci-parallel-test.sh`: kasus 3a dan 5 memeriksa bahwa `ci.sh` tidak menyuntik
+variabel itu ke tahap `rust`/`e2e-oracle`, jadi env yang bocor dari pemanggil membuat keduanya GAGAL;
+`stage_backup-rt` sendiri sudah memasang `KARAT_NO_BUILD=1` untuk `acceptance5.sh`.
 
 Bukti acceptance 5 (19 Des 2026, skrip `9b54d52`, OE s22): dua run berturut-turut lulus, 239 dan 236 detik:
 
@@ -103,6 +108,14 @@ kedua "Backup job is already queued. ..."; tanpa `user_email` 500; worker menjal
 Email Account` (fixture tanpa Email Account, sama dengan `frappe.sendmail` upstream); sesudah job selesai
 `schedule_files_backup` kembali "Queued..."; 0 baris `Karat M1:` di log serve/worker. Berkas backup, config, dan Redis
 dikembalikan sesudahnya.
+
+Bukti tahap `backup-rt` berbeban (`CI_PARALLEL_A5_REAL=1`, 19 Des 2026, biner dari working tree bersama sesudah `cbbfc94`): kasus 11r menjalankan
+`difftest`, `e2e-karat`, `backup-rt`, `rust-db` lewat `run_pair`/`stage_backup-rt` asli `scripts/ci.sh`; tiga tahap
+tiruan masing-masing memakai dua inti sibuk selama 150 detik (`FAKE_LOAD=1`), `backup-rt` menjalankan
+`scripts/acceptance5.sh` asli (OE s22). Run 1: semua cek 11r lulus (`failed` 0, `backup-rt` tumpang tindih dengan
+ketiga tahap lain, riwayat `difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok`, `acceptance:5 ok`), acceptance 5 lulus
+223 detik di bawah beban (dinding 253 detik); total 172 lulus, 3 gagal, ketiganya kasus 3a/5 karena run itu dipanggil
+dengan `KARAT_NO_BUILD=1` terekspor (kesalahan pemanggilan, lihat catatan di atas).
 
 ## 3. Skenario
 
@@ -188,6 +201,15 @@ skenario; diuji asap Karat-saja (bagian 2) dan acceptance 5.
 9. Waktu: restore serentak dua arah masing-masing ±75-90 detik (impor MariaDB bersaing); serial tidak lebih cepat
    (±35 + ±40 detik). Run berada di ±4 menit, di atas perkiraan ±3 menit plan; tahap latar, tidak di jalur kritis
    difftest (±20 menit).
+10. **Saran ke S24/ORCH (pemilik hunk `CI_HEAVY_DB_TESTS` `scripts/ci.sh`)**: `karat-cli:admin` (`admin_db`, ±49
+    detik: backup + restore ke `<db>_a5ad`) berjalan di tahap `rust` (jalur kritis). Kandidat dipindah ke
+    `CI_HEAVY_DB_TESTS` (tahap latar `rust-db`) seperti `karat-cli:backup_restore`; S22 tidak mengubah hunk itu.
+11. **Memori `ci.sh full`**: `backup-rt` menyalakan satu OE (gunicorn 1×2, slot `oe` `res-lock.sh`, gerbang
+    `MemAvailable` ≥ 3 GiB) dan satu `karat serve` bersamaan dengan `difftest` (oracle hidup + Karat), `e2e-karat` (dua
+    proses Karat + Playwright) dan `rust-db`. Bukti `CI_PARALLEL_A5_REAL=1` memakai beban CPU tiruan, bukan memori
+    difftest/e2e asli; bukti konkurensi penuh di gladi resik G4 (`ci.sh full`). Bila systemd-oomd bereaksi,
+    `backup-rt` bisa dikeluarkan dari `pair_of difftest` dan dijalankan serial sesudahnya (+±4 menit dinding) tanpa
+    mengubah `stage_backup-rt`.
 
 ## Upstream map
 
