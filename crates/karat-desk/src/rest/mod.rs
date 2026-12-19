@@ -563,15 +563,163 @@ pub fn getattr_whitelisted(
     method: &str,
 ) -> FrappeResult<()> {
     match doc_attr(doc, meta, method)? {
-        DocAttr::Missing => Err(FrappeError::new(
-            ExcType::AttributeError,
-            format!(
-                "'{}' object has no attribute '{method}'",
-                controller_class_name(meta)
-            ),
-        )),
+        DocAttr::Missing => Err(missing_attr_error(doc, meta, method)?),
         other => is_whitelisted_fn(ctx, other, method),
     }
+}
+
+/// `AttributeError: '<Kelas>' object has no attribute '<m>'` beserta saran CPython 3.14 yang ditambahkan
+/// `traceback.TracebackException` ke teks exception (K-M5-45 c, P2 handoff-s16): `_compute_suggestion_error` atas
+/// `sorted(obj.__dir__())`; frame terdalam adalah `run_doc_method` (tanpa `self`), jadi nama berawalan `_` disembunyikan
+/// bila nama yang dicari tidak berawalan `_`; lalu `_suggestions._generate_suggestions`
+/// ([`karat_db::query::py::suggestion`]) -> `. Did you mean: '<kandidat>'?`. Kandidat: [`dir_public_names`].
+///
+/// Nama berawalan `_` membandingkan juga atribut bergaris bawah `dir(doc)` (dunder kelas, kolom `_user_tags` dan
+/// sejenisnya, atribut instans yang dipasang jalur pemanggil seperti `_original_modified`/`_action` pada jalur `docs`):
+/// D-4 (S-HTTP-21 bagian (c)), begitu juga kelas controller yang tidak dikenal manifest `dir()`.
+fn missing_attr_error(doc: &Document, meta: &DocMeta, method: &str) -> FrappeResult<FrappeError> {
+    if method.starts_with('_') {
+        // STUB S-HTTP-21: saran `Did you mean` untuk atribut berawalan `_` (kandidat `dir(doc)` bergaris bawah
+        // bergantung jalur pemanggil).
+        return Err(FrappeError::not_implemented(format!(
+            "AttributeError {}.{method} (saran dir() bergaris bawah)",
+            meta.name
+        )));
+    }
+    let Some(names) = dir_public_names(doc, meta)? else {
+        // STUB S-HTTP-21: kelas controller di luar manifest `dir()` (app lain, `dir_error`).
+        return Err(FrappeError::not_implemented(format!(
+            "AttributeError {}.{method} (kelas controller tanpa manifest dir())",
+            meta.name
+        )));
+    };
+    let candidates: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut message = format!(
+        "'{}' object has no attribute '{method}'",
+        controller_class_name(meta)
+    );
+    if let Some(hint) = karat_db::query::py::suggestion(method, &candidates) {
+        message.push_str(&format!(". Did you mean: '{hint}'?"));
+    }
+    Ok(FrappeError::new(ExcType::AttributeError, message))
+}
+
+/// Nama `dir(doc)` yang tidak berawalan `_`, terurut (`sorted(obj.__dir__())`), untuk dokumen dari `frappe.get_doc`:
+/// atribut kelas (manifest controller inti `dir_base.Document` properti dan callable; kelas controller: `dir_delta`,
+/// `class_attrs`, `dir_init_attrs`; DocType kustom tree: delta `NestedSet`; DocType kustom lain dan app fixture: kelas
+/// `pass` atas `Document`) ditambah atribut instans (`Document.__init__`: `doctype`, `name`, `flags`; `init_from_dict`:
+/// `dont_update_if_missing`; `SELECT *`/`init_valid_columns`: kolom valid; `load_children_from_db`/`init_child_tables`:
+/// field Table; key dokumen lain dari dict klien). Atribut data kelas `Document` di luar manifest hanya dunder
+/// (`__dict__`, `__doc__`, `__firstlineno__`, `__module__`, `__static_attributes__`, `__weakref__`, diamati di image
+/// oracle Python 3.14.8), jadi tidak ikut. `None`: kelas controller tidak dikenal.
+fn dir_public_names(doc: &Document, meta: &DocMeta) -> FrappeResult<Option<Vec<String>>> {
+    let dirs = dir_manifest()?;
+    let class: Vec<&String> = if let Some(entry) = dirs.doctypes.get(&meta.name) {
+        match entry {
+            Some(names) => names.iter().collect(),
+            None => return Ok(None),
+        }
+    } else if meta.custom() {
+        if meta.truthy("is_tree") {
+            dirs.nested.iter().collect()
+        } else {
+            Vec::new()
+        }
+    } else if matches!(
+        meta.module(),
+        Some("Karat Fixtures" | "Karat Fixtures V4" | "Karat Fixtures V5")
+    ) {
+        Vec::new()
+    } else {
+        return Ok(None);
+    };
+    let mut names: std::collections::BTreeSet<String> = dirs.base.iter().cloned().collect();
+    names.extend(class.into_iter().cloned());
+    names.extend(
+        ["doctype", "name", "flags", "dont_update_if_missing"]
+            .iter()
+            .map(|s| (*s).to_owned()),
+    );
+    names.extend(meta.valid_columns());
+    names.extend(
+        meta.table_fields(true)
+            .iter()
+            .filter_map(|f| f.fieldname().map(str::to_owned)),
+    );
+    names.extend(doc.children.keys().cloned());
+    names.extend(
+        doc.fields
+            .keys()
+            .filter(|k| meta.get_field(k).is_none())
+            .cloned(),
+    );
+    Ok(Some(
+        names.into_iter().filter(|n| !n.starts_with('_')).collect(),
+    ))
+}
+
+/// Kunci `dir_*` manifest controller inti (`gen_core_controllers.py:scan_dir`), hanya nama: `base` = properti dan
+/// callable `Document`; `nested` = delta dan atribut `__init__` `NestedSet`; per DocType nama delta, `class_attrs`, dan
+/// `dir_init_attrs` (`None` bila `dir_error`).
+struct DirManifest {
+    base: Vec<String>,
+    nested: Vec<String>,
+    doctypes: std::collections::HashMap<String, Option<Vec<String>>>,
+}
+
+fn dir_manifest() -> FrappeResult<&'static DirManifest> {
+    static M: std::sync::OnceLock<Result<DirManifest, String>> = std::sync::OnceLock::new();
+    M.get_or_init(|| parse_dir_manifest(karat_doc::controller::CORE_MANIFEST_JSON))
+        .as_ref()
+        .map_err(|e| FrappeError::internal(format!("manifest dir() controller rusak: {e}")))
+}
+
+fn parse_dir_manifest(raw: &str) -> Result<DirManifest, String> {
+    let root: Json = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let strs = |v: Option<&Json>| -> Vec<String> {
+        v.and_then(Json::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Json::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let keys = |v: Option<&Json>| -> Vec<String> {
+        v.and_then(Json::as_object)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let base_doc = root
+        .pointer("/dir_base/Document")
+        .ok_or("manifest tanpa dir_base.Document")?;
+    let mut base = strs(base_doc.get("properties"));
+    base.extend(strs(base_doc.get("callables")));
+    base.extend(strs(base_doc.get("unknown")));
+    let mut nested = keys(root.pointer("/dir_base/NestedSet/delta"));
+    nested.extend(strs(root.pointer("/dir_base/NestedSet/init_attrs")));
+    let dts = root
+        .get("doctypes")
+        .and_then(Json::as_object)
+        .ok_or("manifest tanpa doctypes")?;
+    let mut doctypes = std::collections::HashMap::new();
+    for (name, e) in dts {
+        let entry = if e.get("dir_error").is_some_and(|v| !v.is_null()) {
+            None
+        } else {
+            let mut names = keys(e.get("dir_delta"));
+            names.extend(keys(e.get("class_attrs")));
+            names.extend(strs(e.get("dir_init_attrs")));
+            Some(names)
+        };
+        doctypes.insert(name.clone(), entry);
+    }
+    Ok(DirManifest {
+        base,
+        nested,
+        doctypes,
+    })
 }
 
 /// `type(doc).__name__` untuk kelas `Plain` (`model/document.py:import_controller`): DocType kustom -> `Document`
@@ -661,6 +809,45 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(err.exc, ExcType::NotImplementedError);
+    }
+
+    /// K-M5-45 (c): saran CPython `Did you mean` atas `dir(doc)` tanpa nama bergaris bawah; nama berawalan `_` D-4.
+    #[test]
+    fn saran_attribute_error_dir_doc() {
+        let mut meta = DocMeta::new("Role");
+        meta.set_attr("module", Value::from("Core"));
+        let mut row = indexmap::IndexMap::new();
+        row.insert("fieldname".to_owned(), Value::from("role_name"));
+        row.insert("fieldtype".to_owned(), Value::from("Data"));
+        meta.fields.push(karat_core::MetaRow::new("DocField", row));
+        let mut doc = Document::new("Role".to_owned());
+        doc.set("name", Value::from("KT User"));
+        doc.set("role_name", Value::from("KT User"));
+        let msg = |m: &str| missing_attr_error(&doc, &meta, m).map(|e| (e.exc, e.message));
+        let attr = |m: &str, hint: Option<&str>| {
+            let base = format!("'Role' object has no attribute '{m}'");
+            let message = match hint {
+                Some(h) => format!("{base}. Did you mean: '{h}'?"),
+                None => base,
+            };
+            Ok((ExcType::AttributeError, message))
+        };
+        assert_eq!(
+            msg("replicate_rol"),
+            attr("replicate_rol", Some("replicate_role"))
+        );
+        assert_eq!(msg("role_nam"), attr("role_nam", Some("role_name")));
+        assert_eq!(msg("nope_method"), attr("nope_method", Some("run_method")));
+        assert_eq!(msg("nope"), attr("nope", None));
+        let d4 = missing_attr_error(&doc, &meta, "_nope").err().unwrap();
+        assert_eq!(d4.exc, ExcType::NotImplementedError);
+        // Kelas controller di luar manifest dan app fixture: D-4.
+        let mut other = DocMeta::new("App Lain");
+        other.set_attr("module", Value::from("App Lain"));
+        let d4 = missing_attr_error(&Document::new("App Lain".to_owned()), &other, "x")
+            .err()
+            .unwrap();
+        assert_eq!(d4.exc, ExcType::NotImplementedError);
     }
 
     #[test]

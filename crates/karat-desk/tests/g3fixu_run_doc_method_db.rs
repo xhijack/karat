@@ -127,7 +127,11 @@ async fn g3fixu_replicate_role_v1_meneruskan_argumen() {
         )
     );
     // Binding CPython: key tak dikenal sebelum argumen wajib yang hilang.
-    let res = run_doc_method(&mut ctx, role_form(json!("{\"zz\": 1, \"cur_role\": \"KT User\"}"))).await;
+    let res = run_doc_method(
+        &mut ctx,
+        role_form(json!("{\"zz\": 1, \"cur_role\": \"KT User\"}")),
+    )
+    .await;
     assert_eq!(
         err_of(res),
         (
@@ -213,6 +217,25 @@ async fn g3fixu_replicate_role_pagar_izin() {
             "'Role' object has no attribute 'nope'".into()
         )
     );
+    // K-M5-45 (c): saran CPython 3.14 atas `dir(doc)` publik (method kelas, method `Document`, field).
+    for (method, hint) in [
+        ("replicate_rol", "replicate_role"),
+        ("nope_method", "run_method"),
+        ("role_nam", "role_name"),
+    ] {
+        let res = run_doc_method(
+            &mut ctx,
+            json!({ "dt": "Role", "dn": "KT User", "method": method }),
+        )
+        .await;
+        assert_eq!(
+            err_of(res),
+            (
+                ExcType::AttributeError,
+                format!("'Role' object has no attribute '{method}'. Did you mean: '{hint}'?")
+            )
+        );
+    }
     ctx.db.rollback_and_chain().await.unwrap();
 
     // user_limited (KT User) tidak punya izin baca Role: 403 sebelum argumen diperiksa.
@@ -230,7 +253,9 @@ async fn g3fixu_replicate_role_pagar_izin() {
     limited.db.rollback_and_chain().await.unwrap();
 
     // GET: `is_valid_http_method` mengizinkan (metode bawaan), method berjalan; transaksi di-rollback pemanggil.
-    let mut get = new_ctx("Administrator", "System User", "GET").await.unwrap();
+    let mut get = new_ctx("Administrator", "System User", "GET")
+        .await
+        .unwrap();
     let out = run_doc_method(
         &mut get,
         role_form(json!(format!(
@@ -251,9 +276,7 @@ async fn g3fixu_add_comment_v1() {
         eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
         return;
     };
-    let form = |args: Json| {
-        json!({ "dt": "KT Timeline", "dn": "kt5-timeline-2", "method": "add_comment", "args": args })
-    };
+    let form = |args: Json| json!({ "dt": "KT Timeline", "dn": "kt5-timeline-2", "method": "add_comment", "args": args });
     let out = run_doc_method(
         &mut ctx,
         form(json!("{\"text\": \"g3fixu [1] C:\\\\data\"}")),

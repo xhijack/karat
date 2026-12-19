@@ -104,6 +104,33 @@ steps:
       form: { dt: Role, dn: KT User, method: nope }
     expect_same: [status, error_shape, body]
 
+  # K-M5-45 (c): saran CPython 3.14 `. Did you mean: '<kandidat>'?` (traceback._compute_suggestion_error atas
+  # sorted(dir(doc)) tanpa nama bergaris bawah, lalu _suggestions._generate_suggestions) untuk method kelas, method
+  # Document, dan field.
+  - name: v1 atribut mirip method Role (Did you mean replicate_role)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_rol }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 atribut mirip method Document (Did you mean run_method)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: nope_method }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 atribut mirip field (Did you mean role_name)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: role_nam }
+    expect_same: [status, error_shape, body]
+
   - name: v1 PATCH ditolak is_valid_http_method (403)
     request:
       method: PATCH
@@ -163,6 +190,15 @@ steps:
         document: { doctype: Role, name: KT User, role_name: KT User, modified: "${rm}" }
         kwargs: { cur_role: KT User, new_role: S17 KT Newargs, zz: 1, flags: { a: 1 } }
     expect_same: [status, body]
+
+  - name: v2 run_doc_method atribut mirip method Role (dokumen dari dict, Did you mean replicate_role)
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: replicate_rol
+        document: { doctype: Role, name: KT User, role_name: KT User, modified: "${rm}" }
+    expect_same: [status, error_shape, body]
     db_check:
       - { table: tabRole, where: "name = 'S17 KT Newargs'", columns: [name, role_name, desk_access, disabled, is_custom] }
 
