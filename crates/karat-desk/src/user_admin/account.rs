@@ -185,6 +185,35 @@ async fn password_reset_mail_d4(ctx: &mut Ctx) -> FrappeResult<()> {
     Ok(())
 }
 
+/// G4B-1 (K-M5-69, K-M5-70, review G4): semua D-4 yang bisa dijawab badan `try` `reset_password` hanya untuk user
+/// aktif selain Administrator, diperiksa di awal tanpa bergantung pada user yang dituju, dengan urutan jalur nyata:
+/// pagar S-DOC-08 `db_set` User (`_reset_password` -> `db_set("reset_password_key")`: Notification, Webhook, Server
+/// Script, Automation Flow atas User, Milestone Tracker; `dispatch::precheck_db_set`), syarat email S-AUTH-13
+/// ([`password_reset_mail_d4`]), lalu pagar insert Error Log (`frappe.log_error` sesudah `OutgoingEmailError`:
+/// semua sumber `GUARD_SQL`, termasuk Notification standar "Error Log" yang di-enable dan User Type non-standar
+/// global; `guard::precheck_save`). Insert Error Log di mode baca-saja lewat `deferred_insert` (tanpa pagar). Upstream
+/// (`user.py:reset_password` 1415-1442) selalu menjawab msgprint generik (CWE-204), jadi D-4 tidak boleh hanya
+/// muncul untuk user yang ada dan aktif.
+async fn reset_password_d4_precheck(ctx: &mut Ctx) -> FrappeResult<()> {
+    let user_meta = karat_meta::get_meta(ctx, "User")
+        .await
+        .map_err(FrappeError::from)?;
+    karat_doc::dispatch::precheck_db_set(ctx, &user_meta).await?;
+    password_reset_mail_d4(ctx).await?;
+    if !ctx.flags.read_only {
+        let error_log = karat_meta::get_meta(ctx, karat_doc::error_log::DOCTYPE)
+            .await
+            .map_err(FrappeError::from)?;
+        karat_doc::guard::precheck_save(
+            ctx,
+            &error_log,
+            karat_doc::controller::Use::InternalInsert,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// `User.password_reset_mail(link)` (550-563) sampai `frappe.sendmail(..., now=True)`: syarat D-4
 /// [`password_reset_mail_d4`] sudah ditolak di awal `reset_password`; tanpa Email Account keluar
 /// `OutgoingEmailError` (`EmailAccount.find_outgoing(_raise_error=True)`).
@@ -213,11 +242,12 @@ async fn reset_password_try(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
 /// `DoesNotExistError` -> `clear_messages()`; `OutgoingEmailError` -> `clear_messages()` dan Error Log "Password
 /// reset email could not be sent"; galat lain -> `clear_messages()` dan Error Log "Password reset failed
 /// unexpectedly". D-4 Karat (`NotImplementedError`) tidak ditelan supaya tetap terlihat 501; syaratnya diperiksa
-/// sebelum `get_user_doc` (G3B-1, K-M5-52: tanpa enumerasi user).
+/// sebelum `get_user_doc` (G3B-1, K-M5-52; G4B-1, K-M5-69, K-M5-70: tanpa enumerasi user, termasuk pagar S-DOC-08
+/// berbasis konfigurasi, [`reset_password_d4_precheck`]).
 fn reset_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let user = args.str("user").unwrap_or_default().to_owned();
-        password_reset_mail_d4(ctx).await?;
+        reset_password_d4_precheck(ctx).await?;
         match reset_password_try(ctx, &user).await {
             Ok(()) => {}
             Err(e) if e.exc == ExcType::NotImplementedError || e.uncaught => return Err(e),

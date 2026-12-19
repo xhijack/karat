@@ -221,6 +221,16 @@ pub async fn check_delete(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<()> {
     check_config(ctx, meta).await
 }
 
+/// Prapemeriksaan [`check_save`] tanpa dokumen (K-M5-69, K-M5-70; review G4 G4B-1, G4B-2): status controller untuk
+/// `use_` dan konfigurasi otomasi aktif (semua sumber [`GUARD_SQL`], termasuk User Type non-standar global) untuk
+/// DocType `meta`. Dipakai jalur yang menyimpan atau meng-insert dokumen DocType itu sesudah commit tengah atau hanya
+/// untuk sebagian masukan (mis. Error Log `reset_password`, simpan User `update_password`, Activity Log
+/// `login_feed`), supaya D-4 S-DOC-08 jatuh sebelum commit pertama dan sama untuk setiap masukan.
+pub async fn precheck_save(ctx: &mut Ctx, meta: &DocMeta, use_: Use) -> FrappeResult<()> {
+    check_status(meta, use_)?;
+    check_config(ctx, meta).await
+}
+
 async fn check_config(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<()> {
     let config = active_config(ctx, &meta.name).await?;
     match config.first() {

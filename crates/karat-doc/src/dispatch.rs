@@ -172,6 +172,50 @@ async fn after_hooks(ctx: &mut Ctx, doctype: &str, ev: Event) -> FrappeResult<()
     Ok(())
 }
 
+/// Prapemeriksaan `Document.db_set` tanpa dokumen (K-M5-69, K-M5-70; review G4 G4B-1): D-4 yang dijawab
+/// [`run_method`] untuk `before_change` dan `on_change` atas DocType `meta` (`model/document.py:db_set` 1838-1897)
+/// tanpa bergantung pada dokumennya: hook controller yang belum di-port (S-DOC-12), path `doc_events` khusus DocType
+/// atau `*` tanpa handler Rust (S-DOC-12), konfigurasi [`after_hooks`] (Notification, Webhook, Server Script,
+/// Automation Flow; S-DOC-08), dan Milestone Tracker aktif untuk handler `*` `on_change`
+/// `frappe.automation.doctype.milestone_tracker.milestone_tracker.evaluate_milestone` (`log_types` dikecualikan di
+/// handler-nya; prapemeriksaan ini lebih ketat untuk DocType log, jadi tetap fail-closed). Dipakai `reset_password`
+/// sebelum `get_user_doc` supaya respons tidak bergantung pada keberadaan dan status user (CWE-204).
+pub async fn precheck_db_set(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<()> {
+    const EVALUATE_MILESTONE: &str =
+        "frappe.automation.doctype.milestone_tracker.milestone_tracker.evaluate_milestone";
+    let reg = controller::registry();
+    // Urutan sama dengan `run_method`: per event controller, handler `doc_events`, lalu `after_hooks`.
+    for ev in [Event::BeforeChange, Event::OnChange] {
+        controller_for(reg, meta, ev)?;
+        let hooks = guard::hooks(ctx).await?;
+        let doc_events = hooks.dict("doc_events");
+        let mut paths = hook_paths(doc_events, &meta.name, ev);
+        paths.extend(hook_paths(doc_events, "*", ev));
+        for path in paths {
+            if reg.doc_event_handler(&path).is_none() {
+                // STUB S-DOC-12: handler `doc_events` tanpa implementasi Rust.
+                return Err(FrappeError::not_implemented(format!(
+                    "doc_events {}.{}: {path}",
+                    meta.name,
+                    ev.as_str()
+                )));
+            }
+            if path == EVALUATE_MILESTONE
+                && guard::active_config(ctx, &meta.name)
+                    .await?
+                    .has(Source::MilestoneTracker)
+            {
+                return Err(guard::config_not_implemented(
+                    &meta.name,
+                    Source::MilestoneTracker,
+                ));
+            }
+        }
+        after_hooks(ctx, &meta.name, ev).await?;
+    }
+    Ok(())
+}
+
 /// `Document.run_method(ev)`.
 pub async fn run_method(ctx: &mut Ctx, st: &mut DocState, ev: Event) -> FrappeResult<Option<Json>> {
     shadow::reach(st, ev.as_str())?;
