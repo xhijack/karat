@@ -221,6 +221,9 @@ G3-fix-j	crates/karat-db/src/query/list.rs	hunk: pemanggil cint_str_big/cint_big
 G3-fix-j	crates/karat-desk/src/reportview.rs	hunk: pemanggil cint_str_big/cint_big bila perlu (G3A-1)
 G3-fix-j	crates/karat-desk/src/rest/v2.rs	hunk: pemanggil cint_str_big/cint_big RULE2-4 start/limit bila perlu (G3A-1)
 G3-fix-j	docs/m5/handoff-g3fixj.md
+G3-fix-j	scenarios/read/limit_digits_4301.yaml	baru, G3A-1 pemanggil cint_big (reportview start/page_length > 4.300 dan 310..4.300 digit); ditambah G3-fix-j dengan izin orchestrator
+G3-fix-j	scenarios/write/validate/int_digits_4301.yaml	baru, G3A-1 jalur kedua S-DOC-20 (insert Int > 4.300 digit), OE; ditambah G3-fix-j dengan izin orchestrator
+G3-fix-j	scenarios/write/customize/int_default_4301.yaml	baru, isolation reset, ddl, OE, G3A-1 default Custom Field Int > 4.300 digit; ditambah G3-fix-j dengan izin orchestrator
 
 # --- G3-fix-h harness dan CI (K-M5-47: G3A-2, K-M5-45 d, O5 K-M5-58, usulan G3-fix-b, E11; port 19534 (proses kedua 19539), OE g3-fix-h 19796/19896/19996, DB karat_m5g34 (OE karat_m5g34_oe)) ---
 G3-fix-h	scenarios/write/customize/validation_errors.yaml	G3A-2 opsi (a) pecah langkah (K-M5-51)
