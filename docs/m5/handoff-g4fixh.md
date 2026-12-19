@@ -29,10 +29,10 @@ Butir (urut prioritas, prompt tahap):
 | --- | --- | --- |
 | 0. Kerangka handoff | selesai | `19772fb` |
 | 1. G4-A | selesai. (a)-(c) uji unit `schema::tests::delta_satu_sisi_membawa_definisi_dan_posisi` (v), `suite::tests::isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya` (i)-(iv), `suite::tests::isolasi_opt_in_skema_putaran_dan_gerbang`, `scenario::tests::full_dbdiff_isolate_divalidasi_loader`; `cargo test -p karat-difftest` semua target lulus (lib 292 sebelum uji butir 7). (d) opt-in hanya `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str` (DEV-46); `write/custom_field/rename_fieldname` diubah supaya tanpa residu (tanpa opt-in), `write/file/optimize_file` (DEV-35) tanpa opt-in dan lulus; teks DEV-49 final. Bukti OE di bagian "Bukti" | `ae50c94` (a)-(c); (d) commit ini |
-| 2. G4-B | belum | |
+| 2. G4-B | selesai. Pembersih `oracle/scripts/oracle_cache_clear.sh` (+ `.py`) dipanggil `scripts/difftest.sh` (`oracle_cache_step`) sebelum self-check dan sebelum oracle vs Karat, hanya oracle hidup di jendela; probe OE `oracle/scripts/oracle_cache_probe.py`; penjaga tengah malam `ci-stats.py tengah-malam` + `ci.sh` `midnight_guard` (tolak-mulai `full`, cek ulang saat self-check dan oracle vs Karat mulai, status 75 dan baris `harus diulang`, override dev `KARAT_CI_MIDNIGHT_GUARD=off` = `total tidak-sah`). Uji: `ci-stats.py --self-test` (kasus `tengah-malam`, jam palsu), `scripts/ci-parallel-test.sh` kasus 12 (226 lulus; dengan `ci.sh`/`difftest.sh` HEAD berhenti "ci_now tidak ditemukan"), bukti OE di bagian "Bukti butir 2" | commit ini |
 | 3. G4E-4 | belum | |
 | 4. G4E-6 | belum | |
-| 5. G4A-5 (`ci.sh`), G4A-6 | belum | |
+| 5. G4A-5 (`ci.sh`), G4A-6 | G4A-5 selesai: `stage_e2e-karat` di gerbang >= M5 gagal (status 1, kode bukan nol e2e-karat.sh tidak ditimpa) dengan baris `e2e-karat:laporan tidak ada atau kosong` bila JSON Playwright tidak ada atau kosong, `acceptance_history karat <json> bergerbang` mencatat `acceptance:karat GAGAL ...` dan status 1 (pemanggil berbasis log dengan REPORT kosong tidak terkena); uji `ci-parallel-test.sh` 12l-12o (dengan `ci.sh` HEAD 12l GAGAL "dapat [0] harap [1]"), `ci-e2e-report-test.sh` 105 lulus. G4A-6 belum | G4A-5 commit ini |
 | 6. G4E-7, `docs/difftest.md` | belum | |
 | 7. `login_lockout` langkah 20 | selesai: penyebab masker `<CLIENT_IP>` bergantung urutan skenario; probe login Administrator sebelum reset untuk skenario Guest ber-reset yang membandingkan isi DB (`runner.rs:probe_client_ips`), uji unit `runner::tests::probe_client_ip_hanya_guest_reset_tanpa_ip`, bukti OE gagal-sebelum/lulus-sesudah | commit ini |
 
@@ -74,6 +74,32 @@ Karat, `karat serve` + `karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_
   titik, W7b 54,7 dtk/105 titik): **±3 dtk** per oracle vs Karat. Probe `<CLIENT_IP>` tidak berjalan di suite penuh bila
   IP sudah dipelajari skenario sebelumnya (satu login Administrator ±0,3 dtk bila berjalan).
 
+## Bukti butir 2 (20 Des 2026, OE `g4-fix-h`)
+
+- **Mekanisme** (dibaca dari `reference/frappe`): `frappe/cache_manager.py:clear_global_cache` ->
+  `clear_doctype_cache()` -> `frappe/utils/redis_wrapper.py:ClientCache.erase_persistent_caches(doctype=None)` menerbitkan
+  `clear_persistent_cache`; thread invalidator ClientCache tiap worker (`run_invalidator_thread`, langganan
+  `__redis__:invalidate` dan `clear_persistent_cache`) menjalankan `_handle_persistent_cache_invalidation` ->
+  `_SITE_CACHE.clear()` (`@site_cache`, mis. `frappe/utils/telemetry/__init__.py:site_age` ttl 12 jam).
+  `frappe.clear_cache()` dan `bench clear-cache` TIDAK menyiarkannya ke worker lain. Pembersih hanya membaca/menghapus
+  cache Redis, `frappe.db.rollback()` sebelum `frappe.destroy()` (tanpa commit).
+- **Verifikasi worker** di oracle hidup (probe HTTP menulis DB lewat login, jadi hanya OE): pembersih memetakan socket
+  setiap worker gunicorn (`/proc/<pid>/fd` + `/proc/net/tcp{,6}` ESTABLISHED) ke klien Redis `CLIENT LIST TYPE pubsub`;
+  worker tanpa pelanggan (thread invalidator mati) = GAGAL (exit 1), worker tanpa koneksi Redis sama sekali = `tanpa-cache`
+  (belum punya cache untuk dibasikan). Dicek sebelum siaran dan sesudah jeda (bawaan 3 dtk, `ORACLE_CACHE_CLEAR_DELAY`).
+- **Bukti kesegaran OE** (`oracle_cache_probe.py`, 2 worker pid 13/14; setiap request `HDEL <db>|bootinfo
+  Administrator` lalu `GET /desk`, worker diidentifikasi dari selisih tick `/proc`): awal `telemetry_site_age` 16 di
+  kedua worker; sesudah `UPDATE tabUser Administrator creation` -1 hari tanpa pembersih tetap 16 di kedua worker (basi;
+  pid 13 terlihat 4x, pid 14 16x); pembersih (3,87 dtk dinding, `clear_global_cache` 0,26 dtk) lalu 17 di kedua worker
+  (segar). Dengan `--delay 0` dan probe langsung: 18 di kedua worker (siaran diproses < 1 dtk). Checksum semua tabel DB
+  OE sebelum/sesudah pembersih SAMA. `--check-only --target live` di luar jendela: `TIDAK-DIJALANKAN`, exit 2.
+- **Penjaga tengah malam**, `target/ci/history.tsv` nyata (p95 2 run full M5, margin 300 dtk): mulai 23.00 WIB `ok`
+  (self-check 23:00:28-23:35:54, oracle vs Karat 23:23:49-23:49:29); mulai 23.25 WIB `harus diulang` (exit 3, kedua
+  bagian melewati 00.00). Cek ulang saat bagian mulai: self-check 23.00 -> sampai 23:29:32, oracle vs Karat 23.00 ->
+  23:20:40. Waktu hitung 0,04 dtk.
+- **Biaya ci full**: pembersih 2 kali (sebelum self-check, sebelum oracle vs Karat) ±4 dtk masing-masing (jeda 3 dtk +
+  `docker compose exec` + `frappe.connect`), penjaga 3 kali ±0,05 dtk: **±8 dtk** per `ci.sh full`.
+
 ## Antarmuka nyata
 
 - Butir 1 (a): `crates/karat-difftest/src/schema.rs` `SchemaDelta::TableOnly { table, side, fingerprint, lines }` dan
@@ -92,6 +118,19 @@ Karat, `karat serve` + `karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_
   b): N kali, X LULUS, Y GAGAL: ...`; kunci TSV `full_dbdiff_isolations`, `full_dbdiff_isolation_failures`,
   `full_dbdiff_isolation_seconds`; baris W7 menyebut `isolasi opt-in <n> kali <s> dtk`. Isolasi yang skemanya beda
   menggagalkan run.
+- Butir 2: `oracle/scripts/oracle_cache_clear.sh [--target live|oe] [--delay DTK] [--check-only]` (live:
+  `require_oracle_window`, exit 2 di luar jendela; oe: `scripts/oracle-sandbox.sh exec`), keluaran baris
+  `oracle-cache: ...`, exit 0 lulus, 1 worker tanpa pelanggan atau galat, 2 tidak dijalankan. `scripts/difftest.sh`
+  `oracle_cache_step` (env `DIFFTEST_ORACLE_CACHE_CLEAR=0` melewati dengan catatan, hanya untuk pengembangan) dengan
+  baris waktu W7 `difftest:oracle-cache`. `scripts/report/ci-stats.py tengah-malam --bagian full|self-check|oracle-vs-karat
+  --now EPOCH [--history F] [--margin 300] [--milestone M5]` -> `tengah-malam\t<ok|harus diulang>\t<rincian>`, exit 0/3
+  (2 bagian salah); offset dari baris `difftest:offset <bagian> mulai <n> selesai <n>` (baru, ditulis `stage_difftest`),
+  atau diturunkan dari durasi tahap run lama. `scripts/ci.sh`: `ci_now`, `midnight_guard BAGIAN` (baris
+  `penjaga:tengah-malam ok|harus diulang|override ...`, penanda `$logdir/harus-diulang` atau
+  `$logdir/override-tengah-malam`), tolak-mulai `full` sebelum jendela (baris `total harus diulang`, exit 75), tahap
+  `difftest`/`difftest-self` status 75 dan baris `difftest:<bagian> harus diulang (penjaga tengah malam)`,
+  `report_stage` status 75 + penanda = baris tahap `harus diulang`; baris akhir `total harus diulang` (exit 75) hanya
+  bila tidak ada GAGAL lain, override = `total tidak-sah`.
 
 ## Registri
 
@@ -112,7 +151,9 @@ Karat, `karat serve` + `karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_
 
 ## Isu terbuka
 
-(diisi per butir)
+- Permintaan ke S26 (pemilik `scripts/check-m5-docs.sh`): run gerbang yang sah wajib `total ok`; baris `total
+  harus diulang` dan `total tidak-sah` (override `KARAT_CI_MIDNIGHT_GUARD=off`) sudah tertolak karena bukan `ok`, tetapi
+  pemeriksa sebaiknya juga menolak run yang memuat `penjaga:tengah-malam override` secara eksplisit.
 
 ## Lingkungan
 

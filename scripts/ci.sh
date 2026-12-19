@@ -102,6 +102,23 @@
 #   mencatat lama build dan tunggu sesudah self-check (ciopt_history). e2e-karat tetap target/debug/karat (latar,
 #   mulai bersamaan dengan self-check sebelum build ciopt selesai, tidak di jalur kritis).
 #
+# M5 tahap G4-fix-h (K-M5-74, K-M5-77; review G4 G4E-3, G4E-5, G4A-5; docs/m5/handoff-g4fixh.md):
+# - Penjaga tengah malam bentuk TOLAK-MULAI (midnight_guard, proyeksi `scripts/report/ci-stats.py tengah-malam`):
+#   `ci.sh full` menolak mulai (sebelum jendela oracle dan tahap apa pun) bila interval proyeksi self-check atau oracle
+#   vs Karat (mulai minimum dan selesai p95 offset dari history.tsv, margin 300 dtk) memuat 00.00 WIB, dan bagian
+#   self-check serta oracle vs Karat tahap difftest (juga difftest-self) memeriksa lagi saat mulai. Ditolak = pesan
+#   `HARUS-DIULANG`, baris `penjaga:tengah-malam harus diulang ...`, baris `total harus diulang`, exit 75 (bukan lulus,
+#   bukan GAGAL biasa). Offset tiap bagian dicatat `difftest:offset <bagian> mulai <n> selesai <n>`.
+#   KARAT_CI_MIDNIGHT_GUARD=off hanya untuk pengembangan: dicatat `penjaga:tengah-malam override ...` dan baris
+#   `total` run itu `tidak-sah` (bukan `ok`), jadi tidak sah sebagai run gerbang.
+# - Pembersih cache worker oracle (oracle/scripts/oracle_cache_clear.sh) dipanggil scripts/difftest.sh sebelum
+#   self-check dan sebelum oracle vs Karat di jendela; waktunya baris W7 `difftest:oracle-cache`.
+# - G4A-5: di gerbang >= M5 stage_e2e-karat gagal bila laporan JSON Playwright Karat tidak ada atau kosong
+#   (`e2e-karat:laporan tidak ada`), dan acceptance_history target karat bergerbang gagal dengan baris
+#   `acceptance:karat GAGAL ...` alih-alih diam.
+# - Isolasi opt-in dbdiff penuh (K-M5-73 b) ikut baris `difftest:rincian` (`isolasi=<n>x/<dtk>s/<gagal>gagal`) bila
+#   ringkasan memuat kunci full_dbdiff_isolation*.
+#
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
 # var/sites) untuk smoke `karat serve`.
@@ -492,6 +509,13 @@ acceptance_history() {
   local target="$1" report="$2" mode="$3" args=() n res metric
   shift 3
   [ -f scripts/ci-acceptance-map.tsv ] || return 0
+  # G4A-5 (review G4, K-M5-77): laporan JSON Karat bergerbang yang disebut tetapi tidak ada atau kosong di gerbang >= M5
+  # bukan "tanpa baris" diam-diam (pemanggil berbasis log saja memberi REPORT kosong: tahap rust, rust-db, backup-rt).
+  if [ "$target" = karat ] && [ "$mode" = bergerbang ] && [ -n "$report" ] && [ ! -s "$report" ] &&
+    [ "$(milestone_num)" -ge 5 ]; then
+    history_line acceptance:karat "GAGAL laporan JSON Playwright tidak ada atau kosong"
+    return 1
+  fi
   [ -s "$report" ] && args+=(--report "$report" --target "$target" --mode "$mode")
   for l in "$@"; do args+=(--log "$l"); done
   for n in ${ACCEPTANCE_ONLY:-}; do args+=(--only "$n"); done
@@ -505,6 +529,10 @@ acceptance_history() {
 # Self-check memulihkan oracle dan menyiapkan DB pristine lebih dulu (DIFFTEST_RESTORE=all): skenario
 # `isolation: reset` (H8) berjalan berurutan dengan reset; tanpa pemulihan hasilnya TIDAK-DIJALANKAN (gagal).
 stage_difftest-self() {
+  # K-M5-74: penjaga tengah malam saat self-check mulai (harus diulang = status 75).
+  local mg=0
+  midnight_guard self-check || mg=$?
+  [ "$mg" = 0 ] || return "$([ "$mg" = 3 ] && echo 75 || echo 1)"
   DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES"
 }
 # history_line NAMA HASIL [DURASI]: baris tambahan target/ci/history.tsv untuk bagian tahap (uji paralel, bolak-balik,
@@ -512,6 +540,50 @@ stage_difftest-self() {
 history_line() { printf '%s\t%s\t%s\t%s\t%s\n' "$stamp" "$rev" "$1" "$2" "${3:--}" >>target/ci/history.tsv; }
 # summary_get FILE KUNCI: nilai baris `kunci<TAB>nilai` (ringkasan DIFFTEST_SUMMARY_OUT dan m4-report.txt e2e-karat).
 summary_get() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' "$1" 2>/dev/null || true; }
+# ci_now: jam penjaga tengah malam (epoch detik); uji mengganti fungsi ini (scripts/ci-parallel-test.sh kasus 12).
+ci_now() { date +%s; }
+# midnight_guard BAGIAN (K-M5-74; review G4 G4E-3, G4E-5): penjaga tengah malam bentuk tolak-mulai. BAGIAN `full` (awal
+# `ci.sh full`), `self-check`, atau `oracle-vs-karat` (saat bagian itu mulai). Proyeksi dan putusan dari
+# `scripts/report/ci-stats.py tengah-malam` (history.tsv, gerbang MILESTONE). Status 0 lolos (baris
+# `penjaga:tengah-malam ok ...`), 3 harus diulang (pesan HARUS-DIULANG, baris `penjaga:tengah-malam harus diulang ...`,
+# penanda $logdir/harus-diulang), 1 proyeksi gagal dihitung atau nilai KARAT_CI_MIDNIGHT_GUARD tidak dikenal.
+# KARAT_CI_MIDNIGHT_GUARD=off (pengembangan saja): tanpa pemeriksaan, baris `penjaga:tengah-malam override ...` dan
+# penanda $logdir/override-tengah-malam (baris `total` run menjadi `tidak-sah`). Diuji scripts/ci-parallel-test.sh kasus 12.
+midnight_guard() {
+  local part="$1" out rc=0 why
+  case "${KARAT_CI_MIDNIGHT_GUARD:-on}" in
+    on) ;;
+    off)
+      history_line penjaga:tengah-malam "override $part (KARAT_CI_MIDNIGHT_GUARD=off; run tidak sah untuk gerbang)"
+      : >"$logdir/override-tengah-malam"
+      echo "ci: PERINGATAN: penjaga tengah malam $part dimatikan (KARAT_CI_MIDNIGHT_GUARD=off): run tidak sah untuk gerbang" >&2
+      return 0
+      ;;
+    *)
+      echo "ci: KARAT_CI_MIDNIGHT_GUARD='${KARAT_CI_MIDNIGHT_GUARD}' tidak dikenal (on, off)" >&2
+      return 1
+      ;;
+  esac
+  out="$(python3 -I scripts/report/ci-stats.py tengah-malam --history target/ci/history.tsv --bagian "$part" \
+    --now "$(ci_now)" --milestone "$MILESTONE")" || rc=$?
+  why="$(cut -f3 <<<"$out")"
+  case "$rc" in
+    0)
+      echo "ci: penjaga tengah malam lolos: $why"
+      history_line penjaga:tengah-malam "ok $why"
+      ;;
+    3)
+      echo "HARUS-DIULANG: penjaga tengah malam (K-M5-74): $why" >&2
+      history_line penjaga:tengah-malam "harus diulang $why"
+      : >"$logdir/harus-diulang"
+      return 3
+      ;;
+    *)
+      echo "GAGAL: penjaga tengah malam tidak bisa menghitung proyeksi $part (rc=$rc)" >&2
+      return 1
+      ;;
+  esac
+}
 # difftest_bin ARG...: karat-difftest dari HEAD (dibangun difftest.sh atau di sini). Gagal build dicek eksplisit:
 # pemanggil memakainya dalam konteks `||` (finalize_oracle), tempat `set -e` mati, sehingga dulu build yang gagal
 # diabaikan dan biner lama dijalankan (catatan review G1 bagian 6, B8; diuji scripts/ci-parallel-test.sh).
@@ -605,6 +677,9 @@ jobs_history() {
   local barrier=""
   [ -z "$(summary_get "$sum" log_barrier_count)" ] ||
     barrier=" log_barrier=$(summary_get "$sum" log_barrier_count)x/$(summary_get "$sum" log_barrier_seconds)s/$(summary_get "$sum" log_barrier_failures)gagal"
+  # K-M5-73 b (G4-fix-h): isolasi opt-in dbdiff penuh, hanya bila ringkasan memuat kuncinya.
+  [ -z "$(summary_get "$sum" full_dbdiff_isolations)" ] ||
+    barrier="$barrier isolasi=$(summary_get "$sum" full_dbdiff_isolations)x/$(summary_get "$sum" full_dbdiff_isolation_seconds)s/$(summary_get "$sum" full_dbdiff_isolation_failures)gagal"
   history_line difftest:rincian \
     "$part reset=$(summary_get "$sum" reset_count)x/$(summary_get "$sum" reset_seconds)s end_pause=$(summary_get "$sum" end_pause_seconds)s full_dbdiff=$(summary_get "$sum" full_dbdiff_seconds)s property=$(summary_get "$sum" property_seconds)s$barrier"
 }
@@ -632,7 +707,13 @@ ciopt_history() {
   history_line difftest:profil "ciopt $([ "$rc" = 0 ] && echo ok || echo GAGAL) tunggu ${waited}s" "${secs:+${secs}s}"
 }
 stage_difftest() {
-  local rc=0 t0 sum="$logdir/difftest-summary.tsv" res prof_pid= prof_rc=0 wait_t0
+  local rc=0 t0 sum="$logdir/difftest-summary.tsv" res prof_pid= prof_rc=0 wait_t0 mg=0
+  # K-M5-74: penjaga tengah malam saat self-check mulai, sebelum build ciopt (harus diulang = tahap berhenti, status 75).
+  midnight_guard self-check || mg=$?
+  if [ "$mg" != 0 ]; then
+    history_line difftest:self-check "$([ "$mg" = 3 ] && echo 'harus diulang' || echo GAGAL) (penjaga tengah malam)"
+    return "$([ "$mg" = 3 ] && echo 75 || echo 1)"
+  fi
   ensure_karat_redis
   # O2b (G2-fix-c): binary ciopt dibangun di latar selama self-check (self-check tidak memakai Karat); process group
   # tahap ini ikut menghentikannya bila ci.sh keluar (kill_groups).
@@ -642,10 +723,12 @@ stage_difftest() {
     echo "difftest: build profil ciopt di latar (pid $prof_pid, log $logdir/ciopt-build.log)"
   fi
   t0=$SECONDS
+  local off0=$((SECONDS - ${ci_t0:-0}))
   DIFFTEST_RESTORE=all DIFFTEST_SUMMARY_OUT="$logdir/difftest-self-summary.tsv" \
     DIFFTEST_TIMING_OUT="$logdir/difftest-self-timing.tsv" \
     scripts/difftest.sh --self-check --property "$PROPERTY_SELF_CASES" || rc=1
   history_line difftest:self-check "$([ "$rc" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
+  history_line difftest:offset "self-check mulai $off0 selesai $((SECONDS - ${ci_t0:-0}))"
   timing_history "$logdir/difftest-self-timing.tsv" self-check
   jobs_history "$logdir/difftest-self-summary.tsv" self-check
   wait_t0=$SECONDS
@@ -658,7 +741,15 @@ stage_difftest() {
     fi
   fi
   ciopt_history "$prof_rc" "$((SECONDS - wait_t0))" "$logdir/ciopt-build.log"
+  # K-M5-74: penjaga tengah malam saat oracle vs Karat mulai.
+  midnight_guard oracle-vs-karat || mg=$?
+  if [ "$mg" != 0 ]; then
+    history_line difftest:oracle-vs-karat "$([ "$mg" = 3 ] && echo 'harus diulang' || echo GAGAL) (penjaga tengah malam)"
+    # Self-check atau build ciopt yang sudah gagal tetap GAGAL (status 1), tidak tertutup `harus diulang`.
+    return "$([ "$mg" = 3 ] && [ "$rc" = 0 ] && echo 75 || echo 1)"
+  fi
   t0=$SECONDS
+  off0=$((SECONDS - ${ci_t0:-0}))
   res=ok
   if [ "$(milestone_num)" -ge 3 ]; then
     local par="$logdir/parallel.tsv" r
@@ -668,6 +759,7 @@ stage_difftest() {
       scripts/difftest.sh --milestone "$MILESTONE" --property "$PROPERTY_CASES" ||
       { rc=1; res=GAGAL; }
     history_line difftest:oracle-vs-karat "$res" "$((SECONDS - t0))s"
+    history_line difftest:offset "oracle-vs-karat mulai $off0 selesai $((SECONDS - ${ci_t0:-0}))"
     timing_history "$logdir/difftest-timing.tsv" oracle-vs-karat
     jobs_history "$sum" oracle-vs-karat
     sides_history "$sum"
@@ -758,7 +850,16 @@ stage_e2e-karat() {
   rm -f "$rep" "$json" "${json%.json}.m5.json"
   ensure_karat_redis
   E2E_JSON_REPORT="$json" E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
-  acceptance_history karat "$json" bergerbang
+  # G4A-5 (review G4, K-M5-77): tanpa laporan JSON Karat tidak ada baris acceptance 1, 2, 4 sisi Karat sama sekali.
+  # Di bawah M5 tetap diam seperti dulu; kode keluar bukan nol dari e2e-karat.sh tidak ditimpa.
+  if [ ! -s "$json" ] && [ "$(milestone_num)" -ge 5 ]; then
+    history_line e2e-karat:laporan "tidak ada atau kosong"
+    echo "GAGAL: laporan JSON e2e-karat tidak ada atau kosong (G4A-5, gerbang $MILESTONE)" >&2
+    if [ "$rc" = 0 ]; then
+      rc=1
+    fi
+  fi
+  acceptance_history karat "$json" bergerbang || rc=1
   acceptance_history karat "${json%.json}.m5.json" laporan
   # H9 (ringkasan ditulis e2e-karat.sh dan run-tagged.sh). Cabang mode laporan `@M4` (`e2e-karat:m4`) dihapus S18:
   # spec `@M4` selalu bergerbang. Di gerbang >= M4 ringkasan wajib ada dan menyatakan spec bergerbang serta H9 tegas;
@@ -876,6 +977,15 @@ install_traps() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
+# K-M5-74 (G4-B): penjaga tengah malam tolak-mulai untuk `full`, sebelum jendela oracle dan tahap apa pun.
+if [ "$*" = full ]; then
+  mg=0
+  midnight_guard full || mg=$?
+  if [ "$mg" != 0 ]; then
+    history_line total "$([ "$mg" = 3 ] && echo 'harus diulang' || echo GAGAL)" 0s
+    exit "$([ "$mg" = 3 ] && echo 75 || echo 2)"
+  fi
+fi
 install_traps
 if [ "$need_window" = 1 ]; then
   if inside_oracle_window; then
@@ -891,15 +1001,22 @@ CI_FULL=0
 export CI_FULL
 
 failed=0
+hard_failed=0
 oracle_dirty=0
-# report_stage TAHAP STATUS DURASI: hasil tahap ke layar dan history.tsv, `failed`, dan penanda oracle kotor.
+# report_stage TAHAP STATUS DURASI: hasil tahap ke layar dan history.tsv, `failed`, dan penanda oracle kotor. Status 75
+# dengan penanda $logdir/harus-diulang (penjaga tengah malam K-M5-74) = `harus diulang`; selain itu `GAGAL` (juga
+# `hard_failed`, yang membuat baris total tetap GAGAL walau penanda ada).
 report_stage() {
   local s="$1" st="$2" dur="$3" result
   if [ "$st" = 0 ]; then
     result=ok
+  elif [ "$st" = 75 ] && [ -e "$logdir/harus-diulang" ]; then
+    result="harus diulang"
+    failed=1
   else
     result=GAGAL
     failed=1
+    hard_failed=1
   fi
   echo "$result (${dur}s, log $logdir/$s.log)"
   printf '%s\t%s\t%s\t%s\t%ss\n' "$stamp" "$rev" "$s" "$result" "$dur" >>target/ci/history.tsv
@@ -1059,7 +1176,21 @@ run_stages "${stages[@]}"
 close_window
 restore_history "$KARAT_RESTORE_LOG"
 # Durasi dinding run (W7, anggaran 45 menit; 55 menit untuk gerbang M5, K-M5-60; scripts/report/ci-stats.py).
-history_line total "$([ "$failed" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - ci_t0))s"
+# K-M5-74: penjaga tengah malam yang menolak bagian tahap = `harus diulang` (exit 75); override penjaga = `tidak-sah`.
+if [ -e "$logdir/harus-diulang" ] && [ "$hard_failed" = 0 ]; then
+  history_line total "harus diulang" "$((SECONDS - ci_t0))s"
+  echo "ci: HARUS-DIULANG untuk $rev (penjaga tengah malam K-M5-74; bukan lulus)"
+  exit 75
+fi
+total_res="$([ "$failed" = 0 ] && echo ok || echo GAGAL)"
+[ "$total_res" = ok ] && [ -e "$logdir/override-tengah-malam" ] && total_res=tidak-sah
+history_line total "$total_res" "$((SECONDS - ci_t0))s"
 
-if [ "$failed" = 0 ]; then echo "ci: LULUS untuk $rev"; else echo "ci: GAGAL untuk $rev"; fi
+if [ "$total_res" = tidak-sah ]; then
+  echo "ci: LULUS untuk $rev, TIDAK SAH untuk gerbang (KARAT_CI_MIDNIGHT_GUARD=off)"
+elif [ "$failed" = 0 ]; then
+  echo "ci: LULUS untuk $rev"
+else
+  echo "ci: GAGAL untuk $rev"
+fi
 exit "$failed"

@@ -43,6 +43,10 @@
 #     `acceptance:5` dari log tahap lewat scripts/ci-acceptance-map.tsv, kegagalan tidak menular, prepare_pair backup-rt
 #     membangun kedua biner. CI_PARALLEL_A5_REAL=1 menjalankan scripts/acceptance5.sh asli sebagai gantinya (bukti
 #     syarat selesai S22; dengan A5_STAGE/A5_DB/A5_*_PORT tahap, tanpa itu port dan DB CI `--ci`), hanya kasus 11.
+# 12. G4-fix-h (K-M5-74, K-M5-77, K-M5-73 b): midnight_guard asli dengan jam palsu dan ci-stats.py asli (lolos, harus
+#     diulang, override, nilai salah), kerangka tolak-mulai/total `harus diulang`/`tidak-sah` ci.sh, stage_difftest
+#     dengan penjaga tiruan (status 75, baris `harus diulang`, baris `difftest:offset`), G4A-5 stage_e2e-karat tanpa
+#     JSON di gerbang M5 gagal (M4 tetap), isolasi di `difftest:rincian`, dan oracle_cache_step scripts/difftest.sh.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -799,6 +803,7 @@ FAKE
     roundtrip_base_history() { :; }
     difftest_history() { :; }
     finalize_oracle() { :; }
+    midnight_guard() { :; }
     st=0
     ( set -euo pipefail; stage_difftest ) >"$dir/stage.log" 2>&1 || st=$?
     echo "$st"
@@ -825,6 +830,229 @@ check "10e dev: status" "$(FAKE_SELF_SLEEP=0 sd "$d" dev)" 0
 check "10e dev: tanpa build" "$(grep -c '^build-' "$d/fake.log" || true)" 0
 check "10e dev: oracle vs Karat profil dev" "$(grep -c '^ovk-mulai .* profil=dev nobuild=1$' "$d/fake.log")" 1
 check "10e dev: baris difftest:profil" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^difftest:profil')" "difftest:profil	dev"
+
+# --- 12. G4-fix-h (K-M5-74, K-M5-77, K-M5-73 b): penjaga tengah malam, G4A-5, isolasi di rincian, pembersih cache ----
+# midnight_guard asli dari scripts/ci.sh dengan jam palsu (ci_now) dan scripts/report/ci-stats.py asli atas history
+# tiruan (offset self-check 343-1800, oracle vs Karat 1763-2800 dtk): 22.00 WIB lolos, 23.20 harus diulang (status 3,
+# penanda, baris history), override `off` dicatat dan tidak memeriksa, nilai lain ditolak.
+gfn12="$(sed -n '/^history_line() {/p; /^ci_now() {/p; /^midnight_guard() {/,/^}/p' scripts/ci.sh)"
+for f in history_line ci_now midnight_guard; do
+  grep -q "^$f() {" <<<"$gfn12" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+mg12() {
+  local dir="$1" now="$2" part="$3"
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci/L" "$dir/scripts/report"
+  cp scripts/report/ci-stats.py "$dir/scripts/report/"
+  printf '%s\n' \
+    "W	r1	gerbang	M5 oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db	-" \
+    "W	r1	oracle	ok	8s" "W	r1	rust	ok	300s" "W	r1	e2e-oracle	ok	322s" "W	r1	audit	ok	3s" \
+    "W	r1	prepare:e2e-karat	ok	10s" "W	r1	difftest:self-check	ok	1400s" \
+    "W	r1	difftest:profil	ciopt ok tunggu 20s	60s" "W	r1	difftest:oracle-vs-karat	ok	940s" \
+    "X	r2	gerbang	M5 oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db	-" \
+    "X	r2	difftest:offset	self-check mulai 350 selesai 1800	-" \
+    "X	r2	difftest:offset	oracle-vs-karat mulai 1800 selesai 2800	-" >"$dir/target/ci/history.tsv"
+  (
+    cd "$dir"
+    eval "$gfn12"
+    stamp=T rev=R logdir="$dir/target/ci/L" MILESTONE=M5
+    ci_now() { TZ=Asia/Jakarta date -d "2026-12-19 $now" +%s; }
+    st=0
+    midnight_guard "$part" >"$dir/out.log" 2>&1 || st=$?
+    echo "$st $([ -e "$logdir/harus-diulang" ] && echo penanda || echo -) $([ -e "$logdir/override-tengah-malam" ] && echo override || echo -)"
+  )
+}
+h12() { awk -F'\t' '$1 == "T" { print $3 ": " $4 }' "$1/target/ci/history.tsv" | cut -c1-60; }
+d="$tmp/12a"
+check "12a full 22.00 lolos" "$(mg12 "$d" 22:00 full)" "0 - -"
+check "12a baris ok" "$(h12 "$d")" "penjaga:tengah-malam: ok full: proyeksi self-check 19 22:00:"
+d="$tmp/12b"
+check "12b full 23.20 harus diulang" "$(mg12 "$d" 23:20 full)" "3 penanda -"
+check "12b baris harus diulang" "$(h12 "$d" | cut -c1-43)" "penjaga:tengah-malam: harus diulang full: p"
+check "12b pesan HARUS-DIULANG" "$(grep -c '^HARUS-DIULANG: penjaga tengah malam' "$d/out.log")" 1
+check "12b alasan oracle-vs-karat" "$(awk -F'\t' '$4 ~ /melewati 00[.]00 WIB: oracle-vs-karat$/' "$d/target/ci/history.tsv" | wc -l)" 1
+d="$tmp/12c"
+check "12c oracle-vs-karat 23.40 saat mulai" "$(mg12 "$d" 23:40 oracle-vs-karat)" "3 penanda -"
+d="$tmp/12d"
+check "12d self-check 23.30 saat mulai lolos" "$(mg12 "$d" 23:30 self-check)" "0 - -"
+d="$tmp/12e"
+check "12e override off" "$(KARAT_CI_MIDNIGHT_GUARD=off mg12 "$d" 23:20 full)" "0 - override"
+check "12e baris override" "$(h12 "$d" | cut -c1-49)" "penjaga:tengah-malam: override full (KARAT_CI_MID"
+d="$tmp/12f"
+check "12f nilai lain ditolak" "$(KARAT_CI_MIDNIGHT_GUARD=nanti mg12 "$d" 22:00 full)" "1 - -"
+# Kerangka ci.sh: tolak-mulai `full` sebelum install_traps (jendela), total `harus diulang` exit 75, override =
+# total `tidak-sah`, dan kedua bagian stage_difftest serta stage_difftest-self memanggil penjaga.
+check "12g tolak-mulai sebelum jendela" \
+  "$(awk '/^if \[ "\$\*" = full \]; then$/ { f = NR } /^install_traps$/ { i = NR } END { print (f && i && f < i) ? 1 : 0 }' scripts/ci.sh)" 1
+check "12g blok tolak-mulai memanggil midnight_guard full dan exit 75" \
+  "$(sed -n '/^if \[ "\$\*" = full \]; then$/,/^fi$/p' scripts/ci.sh | grep -c 'midnight_guard full || mg=\$?\|exit "\$(\[ "\$mg" = 3 \] && echo 75 || echo 2)"')" 2
+check "12g total harus diulang dan tidak-sah" \
+  "$(grep -c '^  history_line total "harus diulang" \|^\[ "\$total_res" = ok \] && \[ -e "\$logdir/override-tengah-malam" \] && total_res=tidak-sah$' scripts/ci.sh)" 2
+check "12g penjaga di stage_difftest dan difftest-self" \
+  "$(sed -n '/^stage_difftest() {/,/^}/p; /^stage_difftest-self() {/,/^}/p' scripts/ci.sh | grep -c 'midnight_guard \(self-check\|oracle-vs-karat\) || mg=\$?')" 3
+# stage_difftest asli (difftest.sh tiruan seperti kasus 10) dengan midnight_guard tiruan: self-check ditolak = status
+# 75 tanpa difftest.sh; oracle vs Karat ditolak = self-check jalan, oracle vs Karat tidak; lolos = baris offset.
+sd12() {
+  local dir="$1"
+  rm -rf "$dir"
+  mkdir -p "$dir/scripts" "$dir/target/ci"
+  printf '#!/bin/sh\necho "difftest $*" >>"$FAKE_LOG"\nexit "${FAKE_DT_RC:-0}"\n' >"$dir/scripts/difftest.sh"
+  printf '#!/bin/sh\nexit 0\n' >"$dir/scripts/roundtrip.sh"
+  chmod +x "$dir/scripts/difftest.sh" "$dir/scripts/roundtrip.sh"
+  (
+    cd "$dir"
+    eval "$dfn"
+    stamp=T rev=R logdir="$dir/target/ci" MILESTONE=M5 PROPERTY_SELF_CASES=1 PROPERTY_CASES=1 CI_PROFILE=dev ci_t0=0
+    export FAKE_LOG="$dir/fake.log"
+    : >target/ci/history.tsv
+    : >"$FAKE_LOG"
+    ensure_karat_redis() { :; }
+    milestone_num() { echo 5; }
+    timing_history() { :; }
+    jobs_history() { :; }
+    sides_history() { :; }
+    roundtrip_base_history() { :; }
+    difftest_history() { :; }
+    finalize_oracle() { :; }
+    midnight_guard() {
+      echo "penjaga $1" >>"$FAKE_LOG"
+      case "$1" in self-check) return "${FAKE_MG_SELF:-0}" ;; *) return "${FAKE_MG_OVK:-0}" ;; esac
+    }
+    st=0
+    ( set -euo pipefail; stage_difftest ) >"$dir/stage.log" 2>&1 || st=$?
+    echo "$st $(grep -c '^difftest ' "$FAKE_LOG" || true)"
+  )
+}
+d="$tmp/12h"
+check "12h self-check ditolak: 75, tanpa difftest.sh" "$(FAKE_MG_SELF=3 sd12 "$d")" "75 0"
+check "12h baris self-check harus diulang" "$(cut -f3,4 "$d/target/ci/history.tsv")" \
+  "difftest:self-check	harus diulang (penjaga tengah malam)"
+d="$tmp/12i"
+check "12i oracle vs Karat ditolak: 75, self-check saja" "$(FAKE_MG_OVK=3 sd12 "$d")" "75 1"
+check "12i baris oracle-vs-karat harus diulang" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^difftest:oracle-vs-karat')" \
+  "difftest:oracle-vs-karat	harus diulang (penjaga tengah malam)"
+d="$tmp/12j"
+check "12j lolos: kedua bagian jalan" "$(sd12 "$d")" "0 2"
+check "12j urutan penjaga" "$(grep -c '^penjaga ' "$d/fake.log")" 2
+check "12j baris offset" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep -c '^difftest:offset	\(self-check\|oracle-vs-karat\) mulai [0-9]* selesai [0-9]*$')" 2
+d="$tmp/12k"
+check "12k penjaga error (status 1) = gagal biasa" "$(FAKE_MG_SELF=1 sd12 "$d")" "1 0"
+d="$tmp/12k2"
+check "12k self-check gagal lalu oracle vs Karat ditolak: tetap GAGAL (1)" "$(FAKE_DT_RC=1 FAKE_MG_OVK=3 sd12 "$d")" "1 1"
+# report_stage asli: 75 + penanda = `harus diulang` tanpa hard_failed; 75 tanpa penanda dan status lain = GAGAL keras.
+rfn12="$(sed -n '/^writes_oracle() {/p; /^report_stage() {/,/^}/p' scripts/ci.sh)"
+rs12() {
+  local dir="$tmp/12r"
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci"
+  : >"$dir/target/ci/difftest.log"
+  (
+    cd "$dir"
+    eval "$rfn12"
+    stamp=T rev=R logdir="$dir/target/ci" failed=0 hard_failed=0 oracle_dirty=0
+    [ "$2" = penanda ] && : >"$logdir/harus-diulang"
+    report_stage difftest "$1" 5 >/dev/null
+    echo "$(cut -f4 target/ci/history.tsv) $failed $hard_failed"
+  )
+}
+check "12r 75 + penanda" "$(rs12 75 penanda)" "harus diulang 1 0"
+check "12r 75 tanpa penanda" "$(rs12 75 -)" "GAGAL 1 1"
+check "12r 1 + penanda" "$(rs12 1 penanda)" "GAGAL 1 1"
+check "12r 0" "$(rs12 0 -)" "ok 0 0"
+check "12g total harus diulang hanya tanpa GAGAL keras" \
+  "$(grep -c '^if \[ -e "\$logdir/harus-diulang" \] && \[ "\$hard_failed" = 0 \]; then$' scripts/ci.sh)" 1
+# G4A-5: stage_e2e-karat asli dengan e2e-karat.sh tiruan. Gerbang M5 tanpa JSON = gagal + baris; dengan JSON lolos;
+# M4 tanpa JSON tetap seperti dulu (ci-e2e-report-test.sh). acceptance_history karat berbasis log (REPORT kosong) tidak
+# terkena.
+efn12="$(sed -n '/^history_line() {/p; /^summary_get() {/p; /^stage_e2e-karat() {/,/^}/p; /^acceptance_history() {/,/^}/p' scripts/ci.sh)"
+e12() {
+  local dir="$1" ms="$2" writejson="$3"
+  rm -rf "$dir"
+  mkdir -p "$dir/scripts/report" "$dir/target/ci" "$dir/lg"
+  cp scripts/report/ci-stats.py "$dir/scripts/report/"
+  cp scripts/ci-acceptance-map.tsv "$dir/scripts/"
+  cat >"$dir/scripts/e2e-karat.sh" <<'FAKE'
+#!/usr/bin/env bash
+mkdir -p "$E2E_KARAT_LOG_DIR"
+printf 'mode\tbergerbang\nh9_mode\ttegas\nh9_issues\t0\n' >"$E2E_KARAT_LOG_DIR/m4-report.txt"
+[ "$FAKE_JSON" = 1 ] && printf '{"suites":[]}' >"$E2E_JSON_REPORT"
+exit 0
+FAKE
+  chmod +x "$dir/scripts/e2e-karat.sh"
+  (
+    cd "$dir"
+    eval "$efn12"
+    stamp=T rev=R logdir="$dir/target/ci" MILESTONE="$ms"
+    export E2E_KARAT_LOG_DIR="$dir/lg" FAKE_JSON="$writejson"
+    : >target/ci/history.tsv
+    ensure_karat_redis() { :; }
+    milestone_num() { echo "${MILESTONE#M}"; }
+    st=0
+    ( set -euo pipefail; stage_e2e-karat ) >"$dir/stage.log" 2>&1 || st=$?
+    echo "$st"
+  )
+}
+d="$tmp/12l"
+check "12l M5 tanpa JSON: gagal" "$(e12 "$d" M5 0)" 1
+check "12l baris laporan dan acceptance:karat" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep -c '^e2e-karat:laporan	tidak ada atau kosong$\|^acceptance:karat	GAGAL laporan JSON Playwright tidak ada atau kosong$')" 2
+d="$tmp/12m"
+check "12m M5 dengan JSON: lolos" "$(e12 "$d" M5 1)" 0
+d="$tmp/12n"
+check "12n M4 tanpa JSON: tetap lolos (gerbang < M5)" "$(e12 "$d" M4 0)" 0
+check "12o acceptance_history berbasis log tidak terkena" "$(
+  cd "$tmp" && eval "$efn12" && milestone_num() { echo 5; } && history_line() { :; } &&
+    ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang /dev/null && echo ok
+)" ok
+# K-M5-73 b: kunci isolasi opt-in ikut difftest:rincian.
+w7_iso() {
+  (
+    eval "$wfn"
+    h="$tmp/12p-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    printf 'jobs_wait_count\t0\njobs_wait_seconds\t0.0\njobs_memo_hits\t0\njobs_fallback_reads\t0\n' >"$tmp/12p-sum.tsv"
+    printf 'reset_count\t3\nreset_seconds\t1.5\nend_pause_seconds\t0.0\nfull_dbdiff_seconds\t9.0\nproperty_seconds\t0.0\n' \
+      >>"$tmp/12p-sum.tsv"
+    printf 'full_dbdiff_isolations\t2\nfull_dbdiff_isolation_failures\t0\nfull_dbdiff_isolation_seconds\t1.7\n' >>"$tmp/12p-sum.tsv"
+    jobs_history "$tmp/12p-sum.tsv" oracle-vs-karat
+    grep difftest:rincian "$h" | tr '\t\n' ':|'
+  )
+}
+check "12p rincian isolasi" "$(w7_iso)" \
+  "difftest:rincian:oracle-vs-karat reset=3x/1.5s end_pause=0.0s full_dbdiff=9.0s property=0.0s isolasi=2x/1.7s/0gagal|"
+# K-M5-74: oracle_cache_step asli dari scripts/difftest.sh dengan pembersih tiruan: hanya oracle hidup di jendela,
+# bukan OE, bukan self-check Karat; DIFFTEST_ORACLE_CACHE_CLEAR=0 dan di luar jendela dilewati dengan catatan; pembersih
+# gagal = status 1.
+cfn12="$(sed -n '/^oracle_cache_step() {/,/^}/p' scripts/difftest.sh)"
+grep -q '^oracle_cache_step() {' <<<"$cfn12" || { echo "oracle_cache_step tidak ditemukan di scripts/difftest.sh" >&2; exit 1; }
+cc12() {
+  local dir="$tmp/12q"
+  rm -rf "$dir"
+  mkdir -p "$dir/oracle/scripts"
+  printf '#!/bin/sh\necho "bersih $*" >>"%s/calls"\nexit "${FAKE_CLEAR_RC:-0}"\n' "$dir" >"$dir/oracle/scripts/oracle_cache_clear.sh"
+  chmod +x "$dir/oracle/scripts/oracle_cache_clear.sh"
+  (
+    cd "$dir"
+    eval "$cfn12"
+    oe="$1" mode="$2" self_target="$3"
+    inside_oracle_window() { [ "${FAKE_WINDOW:-0}" = 1 ]; }
+    now_s() { echo 0; }
+    timing() { echo "timing $*" >>"$dir/calls"; }
+    st=0
+    oracle_cache_step >/dev/null 2>&1 || st=$?
+    echo "$st $([ -e "$dir/calls" ] && tr '\n' '|' <"$dir/calls")"
+  )
+}
+check "12q jendela, oracle vs Karat" "$(FAKE_WINDOW=1 cc12 0 karat oracle)" \
+  "0 bersih --target live|timing oracle-cache 0 clear_global_cache|"
+check "12q jendela, self-check oracle" "$(FAKE_WINDOW=1 cc12 0 self oracle)" "0 bersih --target live|timing oracle-cache 0 clear_global_cache|"
+check "12q self-check Karat" "$(FAKE_WINDOW=1 cc12 0 self karat)" "0 "
+check "12q OE" "$(FAKE_WINDOW=1 cc12 1 karat oracle)" "0 "
+check "12q di luar jendela" "$(FAKE_WINDOW=0 cc12 0 karat oracle)" "0 "
+check "12q DIFFTEST_ORACLE_CACHE_CLEAR=0" "$(DIFFTEST_ORACLE_CACHE_CLEAR=0 FAKE_WINDOW=1 cc12 0 karat oracle)" "0 "
+check "12q pembersih gagal" "$(FAKE_CLEAR_RC=1 FAKE_WINDOW=1 cc12 0 karat oracle)" "1 bersih --target live|"
+check "12q dipanggil sebelum kedua run karat-difftest" \
+  "$(grep -c '^  oracle_cache_step || exit 2$\|^oracle_cache_step || exit 2$' scripts/difftest.sh)" 2
 
 # --- 11. M5 S22: tahap backup-rt (acceptance 5) asli, tahap latar lain serentak dengan beban tiruan ------------------
 bfn="$(sed -n '/^stage_backup-rt() {/,/^}/p; /^acceptance_history() {/,/^}/p' scripts/ci.sh)"

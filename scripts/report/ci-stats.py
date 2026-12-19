@@ -9,6 +9,8 @@ Pemakaian (jalankan dengan `python3 -I`):
                              [--mode bergerbang|laporan]] [--log FILE]... [--only N]...
   scripts/report/ci-stats.py latensi-server --a KARAT_A.log --b KARAT_B.log [--write REGEX] [--probe REGEX]
                              [--batas-ms 2000] [--json FILE]
+  scripts/report/ci-stats.py tengah-malam --bagian full|self-check|oracle-vs-karat --now EPOCH [--history FILE]
+                             [--margin DTK] [--milestone Mx]
   scripts/report/ci-stats.py --self-test
 
 Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
@@ -467,6 +469,123 @@ def latency_cmd(a):
     return 1 if data["result"] == "GAGAL" else 0
 
 
+# --- Penjaga tengah malam (K-M5-74, G4-B; review G4 G4E-3, G4E-5) ----------------------------------------------------
+# `boot.telemetry_site_age` dihitung per worker oracle (`@site_cache` 12 jam) dan per proses Karat dari tanggal
+# Asia/Jakarta, jadi self-check (oracle vs oracle) dan oracle vs Karat yang melewati 00.00 WIB bisa membandingkan nilai
+# dari dua tanggal. Bentuk TOLAK-MULAI (tanpa tunggu, jadi tanpa waktu tunggu di anggaran M5-D4): `ci.sh full` menolak
+# mulai bila interval proyeksi self-check atau oracle vs Karat memuat 00.00 WIB, dan setiap bagian itu memeriksa lagi
+# saat mulai. Proyeksi dari history.tsv: offset terhadap awal run (`difftest:offset`, ditulis ci.sh sejak G4-fix-h) atau
+# diturunkan dari durasi tahap run lama (tahap sebelum difftest per kelompok pair_of + `prepare:e2e-karat`, lalu
+# `difftest:self-check`, tunggu ciopt `difftest:profil`, `difftest:oracle-vs-karat`). Mulai = minimum, selesai = p95
+# (peringkat terdekat) dari 10 run `full` terakhir gerbang yang sama (semua gerbang bila tidak ada), ditambah margin.
+WIB = datetime.timezone(datetime.timedelta(hours=7))
+MIDNIGHT_MARGIN = 300
+MIDNIGHT_RUNS = 10
+# Bawaan tanpa data history (gladi W7b 20261219T163102Z: difftest mulai ±328 dtk, self-check 1.401 dtk, oracle vs Karat
+# 940 dtk), dibulatkan ke atas.
+MIDNIGHT_DEFAULT = {"self-check": (300.0, 1800.0, 1500.0), "oracle-vs-karat": (1700.0, 2800.0, 1000.0)}
+OFFSET = re.compile(r"^(self-check|oracle-vs-karat) mulai (\d+(?:\.\d+)?) selesai (\d+(?:\.\d+)?)$")
+WAIT = re.compile(r"tunggu (\d+)s")
+
+
+def p95(vals):
+    v = sorted(vals)
+    return v[max(0, -(-len(v) * 95 // 100) - 1)]
+
+
+def run_offsets(run):
+    """{bagian: (mulai, selesai, durasi)} offset detik dari awal run, dari baris `difftest:offset` atau diturunkan."""
+    out = {}
+    for name, result, _dur in run["lines"]:
+        m = OFFSET.match(result) if name == "difftest:offset" else None
+        if m:
+            a, b = float(m.group(2)), float(m.group(3))
+            out[m.group(1)] = (a, b, b - a)
+    if len(out) == 2:
+        return out
+    st = stage_results(run)
+    stages = run["stages"] or []
+    if "difftest" not in stages:
+        return {}
+    d0 = 0.0
+    i = 0
+    while i < len(stages) and stages[i] != "difftest":
+        group = [stages[i]]
+        j = i + 1
+        for c in PAIRS.get(stages[i], []):
+            if j < len(stages) and stages[j] == c:
+                group.append(c)
+                j += 1
+        vals = [st.get(g, (None, None))[1] for g in group]
+        if any(v is None for v in vals):
+            return {}
+        d0 += max(vals)
+        i = j
+    lines = {name: (result, dur) for name, result, dur in run["lines"]}
+    d0 += secs(lines.get("prepare:e2e-karat", ("", ""))[1]) or 0.0
+    sc = secs(lines.get("difftest:self-check", ("", ""))[1])
+    ovk = secs(lines.get("difftest:oracle-vs-karat", ("", ""))[1])
+    if sc is None or ovk is None:
+        return {}
+    m = WAIT.search(lines.get("difftest:profil", ("", ""))[0])
+    wait = float(m.group(1)) if m else 0.0
+    return {
+        "self-check": (d0, d0 + sc, sc),
+        "oracle-vs-karat": (d0 + sc + wait, d0 + sc + wait + ovk, ovk),
+    }
+
+
+def midnight_projection(runs, milestone=None):
+    """{bagian: (mulai minimum, selesai p95, durasi p95)} dan jumlah run sumbernya (0 = bawaan)."""
+    full = [r for r in runs if is_full(r) and run_offsets(r)]
+    same = [r for r in full if milestone and r["milestone"] == milestone]
+    pick = (same or full)[-MIDNIGHT_RUNS:]
+    if not pick:
+        return dict(MIDNIGHT_DEFAULT), 0
+    proj = {}
+    for part in ("self-check", "oracle-vs-karat"):
+        offs = [run_offsets(r)[part] for r in pick]
+        proj[part] = (min(o[0] for o in offs), p95([o[1] for o in offs]), p95([o[2] for o in offs]))
+    return proj, len(pick)
+
+
+def wib(t):
+    return datetime.datetime.fromtimestamp(t, WIB)
+
+
+def midnight_decision(runs, part, now, margin=MIDNIGHT_MARGIN, milestone=None):
+    """(lolos, rincian). part `full`: interval kedua bagian relatif terhadap awal run (mulai minimum - margin, selesai
+    p95 + margin); part `self-check`/`oracle-vs-karat`: [now, now + durasi p95 + margin] saat bagian itu mulai."""
+    proj, n = midnight_projection(runs, milestone)
+    src = f"{n} run full" if n else "bawaan tanpa history"
+    spans = []
+    if part == "full":
+        for name in ("self-check", "oracle-vs-karat"):
+            a, b, _d = proj[name]
+            spans.append((name, now + a - margin, now + b + margin))
+    elif part in proj:
+        spans.append((part, now, now + proj[part][2] + margin))
+    else:
+        raise ValueError(f"bagian tidak dikenal: {part}")
+    bad = [s for s in spans if wib(s[1]).date() != wib(s[2]).date()]
+    desc = ", ".join(f"{name} {wib(a):%d %H:%M:%S}-{wib(b):%d %H:%M:%S} WIB" for name, a, b in spans)
+    detail = f"{part}: proyeksi {desc} (p95 {src}, margin {margin} dtk)"
+    if bad:
+        return False, detail + f"; melewati 00.00 WIB: {', '.join(s[0] for s in bad)}"
+    return True, detail
+
+
+def midnight_cmd(a):
+    runs = read_history(a.history) if os.path.exists(a.history) else []
+    try:
+        ok, detail = midnight_decision(runs, a.bagian, a.now, a.margin, a.milestone)
+    except ValueError as e:
+        print(f"tengah-malam: {e}", file=sys.stderr)
+        return 2
+    print(f"tengah-malam\t{'ok' if ok else 'harus diulang'}\t{detail}")
+    return 0 if ok else 3
+
+
 def self_test():
     fails = []
 
@@ -637,6 +756,52 @@ def self_test():
         ])
         check("latensi-server batas", server_latency(ra, rb, limit_ms=250.0)[1]["result"], "GAGAL")
         check("latensi-server probe lain", server_latency(ra, rb, probe_re=r"KT%20Simple$")[1]["result"], "belum ada")
+    # Penjaga tengah malam (K-M5-74) dengan jam palsu.
+    with tempfile.TemporaryDirectory() as d:
+        hist = os.path.join(d, "history.tsv")
+        full = "oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db"
+        rows = [
+            ("W", "r1", "gerbang", f"M5 {full}", "-"), ("W", "r1", "oracle", "ok", "8s"), ("W", "r1", "rust", "ok", "300s"),
+            ("W", "r1", "e2e-oracle", "ok", "322s"), ("W", "r1", "audit", "ok", "3s"),
+            ("W", "r1", "prepare:e2e-karat", "ok", "10s"), ("W", "r1", "difftest:self-check", "ok", "1400s"),
+            ("W", "r1", "difftest:profil", "ciopt ok tunggu 20s", "60s"),
+            ("W", "r1", "difftest:oracle-vs-karat", "GAGAL", "940s"), ("W", "r1", "difftest", "GAGAL", "2400s"),
+            ("X", "r2", "gerbang", f"M5 {full}", "-"),
+            ("X", "r2", "difftest:offset", "self-check mulai 350 selesai 1800", "-"),
+            ("X", "r2", "difftest:offset", "oracle-vs-karat mulai 1800 selesai 2800", "-"),
+        ]
+        with open(hist, "w") as f:
+            for r in rows:
+                f.write("\t".join(r) + "\n")
+        runs = read_history(hist)
+        check("offset turunan W", run_offsets(runs[0]),
+              {"self-check": (343.0, 1743.0, 1400.0), "oracle-vs-karat": (1763.0, 2703.0, 940.0)})
+        check("offset baris X", run_offsets(runs[1])["oracle-vs-karat"], (1800.0, 2800.0, 1000.0))
+        proj, n = midnight_projection(runs, "M5")
+        check("proyeksi", (n, proj["self-check"][0], proj["oracle-vs-karat"][1]), (2, 343.0, 2800.0))
+
+        def at(hms, day=19):
+            h, m = map(int, hms.split(":"))
+            return datetime.datetime(2026, 12, day, h, m, tzinfo=WIB).timestamp()
+
+        # Proyeksi M5: self-check mulai >= 343 dtk, selesai p95 1800; oracle vs Karat mulai >= 1763, selesai p95 2800;
+        # margin 300 di kedua ujung. 23.00: oracle vs Karat sampai 23.51.40 -> lolos.
+        check("full 22.00", midnight_decision(runs, "full", at("22:00"), milestone="M5")[0], True)
+        check("full 23.00", midnight_decision(runs, "full", at("23:00"), milestone="M5")[0], True)
+        ok, det = midnight_decision(runs, "full", at("23:20"), milestone="M5")
+        check("full 23.20", (ok, det.endswith("melewati 00.00 WIB: oracle-vs-karat")), (False, True))
+        # 23.40: self-check 23.40.43-00.15 melewati; oracle vs Karat 00.04.23-00.31.40 seluruhnya sesudah tengah malam.
+        ok, det = midnight_decision(runs, "full", at("23:40"), milestone="M5")
+        check("full 23.40", (ok, det.endswith("melewati 00.00 WIB: self-check")), (False, True))
+        check("full 00.10", midnight_decision(runs, "full", at("00:10", 20), milestone="M5")[0], True)
+        # Pemeriksaan saat bagian mulai: [now, now + durasi p95 + 300].
+        check("ovk 23.40", midnight_decision(runs, "oracle-vs-karat", at("23:40"))[0], False)
+        check("ovk 23.30", midnight_decision(runs, "oracle-vs-karat", at("23:30"))[0], True)
+        check("self 23.35", midnight_decision(runs, "self-check", at("23:35"))[0], False)
+        check("self 23.30", midnight_decision(runs, "self-check", at("23:30"))[0], True)
+        check("bawaan tanpa history", midnight_projection([], "M5"), (MIDNIGHT_DEFAULT, 0))
+        check("bagian salah", midnight_cmd(argparse.Namespace(history=hist, bagian="x", now=0.0, margin=1.0,
+                                                               milestone=None)), 2)
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
@@ -655,6 +820,14 @@ def main(argv):
         p.add_argument("--batas-ms", dest="batas_ms", type=float, default=2000.0)
         p.add_argument("--json")
         return latency_cmd(p.parse_args(argv[1:]))
+    if argv[:1] == ["tengah-malam"]:
+        p = argparse.ArgumentParser(prog="ci-stats.py tengah-malam")
+        p.add_argument("--history", default="target/ci/history.tsv")
+        p.add_argument("--bagian", required=True, choices=["full", "self-check", "oracle-vs-karat"])
+        p.add_argument("--now", type=float, required=True, help="epoch detik (jam palsu untuk uji)")
+        p.add_argument("--margin", type=float, default=MIDNIGHT_MARGIN)
+        p.add_argument("--milestone")
+        return midnight_cmd(p.parse_args(argv[1:]))
     if argv[:1] == ["acceptance"]:
         p = argparse.ArgumentParser(prog="ci-stats.py acceptance")
         p.add_argument("--map", required=True)

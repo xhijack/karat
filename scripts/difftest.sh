@@ -65,6 +65,12 @@
 #                          sesudah commit di proses request, DEV-29); `redis` = antrean Redis + `karat worker` untuk DB dan
 #                          direktori sites yang sama (ALLOW_KARAT_DEV=1), log worker ditambahkan ke log serve (O_APPEND,
 #                          atribusi H5 `--karat-log`), karat-difftest menunggu `<db>|karat:jobs:*` idle (W5)
+#   DIFFTEST_ORACLE_CACHE_CLEAR  K-M5-74 (G4-B, review G4 G4E-3): `0` melewati pembersih cache worker oracle sebelum
+#                          self-check oracle dan oracle vs Karat (bawaan jalan bila oracle hidup dan jendela dipegang
+#                          shell ini; di luar jendela dilewati dengan catatan, OE tidak). Pembersih:
+#                          oracle/scripts/oracle_cache_clear.sh (`clear_global_cache` menyiarkan clear_persistent_cache
+#                          ke semua worker gunicorn, jeda terukur, pelanggan pubsub per worker diperiksa; tanpa tulisan
+#                          DB); waktunya baris W7 `oracle-cache` (DIFFTEST_TIMING_OUT)
 #   DIFFTEST_SERIAL_SIDES  O4 (docs/m5/plan.md tahap S3b, docs/m5/ci.md 7.5): oracle vs Karat menjalankan request, login,
 #                          reset, snapshot dbdiff, langkah realtime, dan logout kedua sisi serentak (bawaan); 1 = berurutan
 #                          seperti sebelum O4 (jalan kembali; dibaca karat-difftest `--serial-sides`, mode tercatat
@@ -361,8 +367,33 @@ check_counters() {
   echo "GAGAL: counter/seed oracle bergeser selama difftest tanpa pemulihan oracle (M4-D4 b, M4-D21 c, review G3 A-5)" >&2
   return 1
 }
+# oracle_cache_step (K-M5-74, G4-B; review G4 G4E-3): `boot.telemetry_site_age` dan cache `@site_cache` lain hidup per
+# worker gunicorn oracle sampai 12 jam, jadi worker yang hangat dari hari sebelumnya memberi nilai basi sesudah tengah
+# malam. Sebelum self-check oracle dan oracle vs Karat, pembersih menyiarkan `clear_global_cache` ke semua worker (hanya
+# di jendela oracle shell ini; `frappe.clear_cache()` dan `bench clear-cache` tidak menyiarkan). Penjaga tengah malam
+# scripts/ci.sh memastikan self-check dan oracle vs Karat tidak melewati 00.00 WIB sesudah pembersihan.
+oracle_cache_step() {
+  local t0
+  [ "$oe" = 0 ] || return 0
+  [ "$mode" = karat ] || [ "$self_target" = oracle ] || return 0
+  if [ "${DIFFTEST_ORACLE_CACHE_CLEAR:-1}" = 0 ]; then
+    echo "difftest: DIFFTEST_ORACLE_CACHE_CLEAR=0: cache worker oracle TIDAK dibersihkan (K-M5-74)"
+    return 0
+  fi
+  if ! inside_oracle_window; then
+    echo "difftest: pembersih cache worker oracle dilewati: di luar jendela oracle (K-M5-74 hanya di jendela)"
+    return 0
+  fi
+  t0="$(now_s)"
+  oracle/scripts/oracle_cache_clear.sh --target live || {
+    echo "GAGAL: pembersih cache worker oracle (K-M5-74, oracle/scripts/oracle_cache_clear.sh)" >&2
+    return 1
+  }
+  timing oracle-cache "$t0" clear_global_cache
+}
 if [ "$need_karat" = 0 ]; then
   rc=0
+  oracle_cache_step || exit 2
   "$bin" "$@" || rc=$?
   check_counters || rc=1
   exit "$rc"
@@ -425,6 +456,7 @@ if [ "$mode" = karat ] && [ -n "${DIFFTEST_SERIAL_SIDES:-}" ]; then
   export DIFFTEST_SERIAL_SIDES
   echo "difftest: DIFFTEST_SERIAL_SIDES=$DIFFTEST_SERIAL_SIDES (O4: 1 = sisi oracle dan Karat berurutan)"
 fi
+oracle_cache_step || exit 2
 "$bin" "${karat_args[@]}" "${full_args[@]}" "$@" || rc=$?
 if [ "$mode" = karat ] && [ -n "${DIFFTEST_PARALLEL:-}" ]; then
   # Setelah dbdiff penuh: dokumen uji paralel tidak ikut dibandingkan, tetapi ikut uji bolak-balik.
