@@ -244,6 +244,12 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-58**: O5 dikerjakan G3-fix-h; opsi B/C tetap menunggu user; U3 dibawa lagi hanya bila S23 > 1,5x perkiraan.
   - **K-M5-59**: `scripts/heavy.sh` wajib untuk perintah berat (scope systemd dan kunci giliran bersama).
   - **K-M5-60** (keputusan user 19 Des): anggaran CI gerbang M5 (M5-D4) 55 menit, opsi C ADR 0009; O6 tidak diambil.
+  - **K-M5-61**: S22 dan S24 selesai; sisa integrasi (patch `admin_db`, teks 10 baris registri M5, uji
+    `perm_two_appstate`, Notice) ke G4; `ee76b51` diterima.
+  - **K-M5-62**: S23 > 2x perkiraan (< 3x), dilaporkan ke user sebagai informasi; port tidak dibatalkan.
+  - **K-M5-63**: tautan/gambar markdown S-DESK-09, dua sisa D-4 K-M5-52, `cint` panjang (S-DOC-20) ke G4-fix gelombang 5.
+  - **K-M5-64**: tanpa fixture v6; persiapan per sisi di difftest menjadi celah harness M6.
+  - **K-M5-65**: DEV-57 untuk `set-config -p`; `started_ids` M6; refaktor penjaga A9 M7.
 
 ## 0. Ringkasan
 
