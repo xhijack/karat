@@ -499,7 +499,8 @@ fn root_params(sc: &SiteCtx<'_>, args: &RestoreArgs) -> Result<DbParams, Stop> {
         .or_else(|| conf_str("root_password"))
     {
         Some(p) => p,
-        None => rpassword::prompt_password("MySQL root password: ")
+        // `getpass("MySQL root password: ")`: `/dev/tty`, lalu stdin (G4C-4, K-M5-76).
+        None => crate::admin::getpass::getpass("MySQL root password: ")
             .map_err(|e| Stop::Err(format!("MySQL root password: {e}")))?,
     };
     Ok(DbParams {
