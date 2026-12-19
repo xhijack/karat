@@ -353,6 +353,14 @@ async fn admin_db() {
     let logouts = "select count(*) from `tabActivity Log` where operation = 'Logout' and subject = \
                    'Administrator logged out: <strong>Force Logged out by the user</strong>';\n";
     let before: u64 = env.one(logouts).parse().unwrap();
+    // Sesi Administrator lain di DB sumber (mis. uji `karat-auth` auth_db yang berjalan lebih dulu di `cargo test
+    // --workspace` tahap rust) ikut ter-backup dan ikut dikeluarkan `clear_sessions`
+    // (frappe/sessions.py:clear_sessions, handoff-s24 Isu terbuka 1, K-M5-61 a).
+    let admin_sessions: u64 = env
+        .one("select count(*) from tabSessions where user = 'Administrator';\n")
+        .parse()
+        .unwrap();
+    assert!(admin_sessions >= 2, "{admin_sessions}");
     let o = karat(
         &sites,
         Some(site),
@@ -364,7 +372,11 @@ async fn admin_db() {
         "user_limited@example.com"
     );
     let after: u64 = env.one(logouts).parse().unwrap();
-    assert_eq!(after - before, 2);
+    assert_eq!(after - before, admin_sessions);
+    assert_eq!(
+        env.one("select count(*) from tabSessions where user = 'Administrator';\n"),
+        "0"
+    );
     let auth = env.one(
         "select concat(left(password, 21), ' ', encrypted) from __Auth where doctype = 'User' and name = \
          'Administrator' and fieldname = 'password';\n",

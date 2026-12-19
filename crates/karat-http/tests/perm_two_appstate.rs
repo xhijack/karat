@@ -166,6 +166,15 @@ async fn delete_user(ctx: &mut Ctx, user: &str) {
     commit(ctx).await;
 }
 
+/// Nama list sebagai himpunan terurut: `/api/resource/<dt>?limit_page_length=0` tanpa `order_by` memakai SQL tanpa
+/// ORDER BY (sama dengan oracle, `frappe/model/db_query.py:DatabaseQuery.execute` dengan `order_by` kosong dari
+/// `frappe/api/v1.py:get_list`), jadi urutan baris tidak ditentukan MariaDB (K-M5-61 c, handoff-g3fixj).
+fn name_set(body: &Json) -> Vec<String> {
+    let mut v = names(body);
+    v.sort();
+    v
+}
+
 fn names(body: &Json) -> Vec<String> {
     body["data"]
         .as_array()
@@ -209,7 +218,7 @@ async fn role_user_permission_dan_meta_lintas_proses() {
     // --- Role: B menghangatkan hash `roles`, A mencabut Has Role, request pertama B sudah 403.
     let (status, body) = get(&b, list, &token).await;
     assert_eq!(status, 200, "{body}");
-    let all = names(&body);
+    let all = name_set(&body);
     assert!(all.len() > 1, "{body}");
     exec(
         &mut ctx,
@@ -230,7 +239,7 @@ async fn role_user_permission_dan_meta_lintas_proses() {
     commit(&mut ctx).await;
     let (status, body) = get(&b, list, &token).await;
     assert_eq!(status, 200, "role kembali: {body}");
-    assert_eq!(names(&body), all);
+    assert_eq!(name_set(&body), all);
 
     // --- User Permission: dibatasi ke kt-simple-seed-1, lalu dicabut.
     exec(
@@ -259,7 +268,7 @@ async fn role_user_permission_dan_meta_lintas_proses() {
     commit(&mut ctx).await;
     let (status, body) = get(&b, list, &token).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(names(&body), all, "User Permission dicabut");
+    assert_eq!(name_set(&body), all, "User Permission dicabut");
 
     // --- Meta: L1 form meta B segar sesudah pesan invalidasi (`clear_doctype_cache` di A).
     let meta_path = "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Simple";
