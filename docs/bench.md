@@ -495,3 +495,16 @@ profil baru, jadi kandidat itu tetap M7.
   throughput**`, karena `scripts/check-m4-docs.sh` membaca baris pertama yang berawalan `- **Putusan throughput**`.
 - **Jendela G4**: tidak ada yang dipindah. Gladi sisi oracle sudah dijalankan di bawah kunci bersama dalam anggaran
   (11.3). Sisi oracle penuh (c = 32, T6 oracle, durasi 10 detik) hanya bagian bench resmi S26b.
+
+### 11.8 Putusan NFR-2 M5 (diisi S26b)
+
+Kerangka putusan ditulis S26a (20 Desember 2026) supaya `scripts/check-m5-docs.sh` mode draf menandainya sebagai isian
+S26b, bukan baris yang hilang. Angka dan putusan hanya dari bench resmi S26b (bagian 11.7, slot tanpa agen lain);
+angka gladi S25 (11.3-11.5) tetap indikatif. Kriteria E-20 tetap; titik memori M5a-M5d dinilai terhadap "< 150 MB per
+proses" (`SPEC.md:461`), dan M5d hanya "ya" bila siklusnya sah (`m5d_non2xx` = 0, G4E-6, K-M5-77). Setiap baris wajib
+menyebut stempel `target/bench/<stempel>/` yang ringkasannya ada di `docs/bench/<stempel>.tsv` (mode pra-stempel dan
+final).
+
+- **Putusan M5 throughput**: {{diisi S26b:bench: putusan throughput T1-T6, T12 terhadap kriteria E-20 dengan stempel target/bench/<stempel>/}}
+- **Putusan M5 p99 getdoc**: {{diisi S26b:bench: putusan p99 T7-T9, T11 dengan stempel target/bench/<stempel>/}}
+- **Putusan M5 memori**: {{diisi S26b:bench: putusan memori idle, M5a-M5d (keabsahan siklus M5d) dengan stempel target/bench/<stempel>/}}

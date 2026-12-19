@@ -349,3 +349,47 @@ Teks asli dibiarkan supaya jejak kritik tetap terbaca.
   `@frappe.read_only()` dan `execution_timeout(1)`: timeout seluruhnya menghasilkan `{"count": []}`, timeout satu
   hitungan menghasilkan `"?"`. Reviewer mengonfirmasi di oracle: token `user_limited` atas User miliknya mendapat
   Activity Log `count` 45, sedangkan `reportview.get_count` Activity Log ditolak. Rencana: S7 dan U5 K11.
+
+## Celah penutupan M5 (S26a, 20 Des 2026)
+
+Ditambah tahap S26a (penutupan M5, gelombang 5) atas keputusan K-M5-64 dan K-M5-78 ([decisions.md](decisions.md)),
+dari [handoff-wave4.md](handoff-wave4.md) bagian 10-11, [review-g4.md](review-g4.md) bagian 4.4-4.5, dan handoff lajur
+G4-fix. Bagian ini hanya mencatat celah yang dibawa ke M6/M7; teks di atas tidak diubah. Laporan
+[report.md](report.md) bagian 10 merujuk daftar ini.
+
+### C-M5-1 Langkah persiapan per sisi di difftest (K-M5-64, M6)
+
+- **Celah.** `karat-difftest` tidak punya langkah persiapan yang berbeda per sisi (SQL atau `site_config` yang hanya
+  dijalankan ke satu DB, lalu dipulihkan reset skenario). Konfigurasi yang di oracle dibuat lewat HTTP tetapi di Karat
+  baru bisa dibuat sesudah controller M6 (Email Account keluar, Notification, Document Naming Rule; D-4 S-DOC-12), atau
+  yang hidup di `site_config.json` (mode baca-saja `maintenance_mode`/`read_only`, S-HTTP-05), tidak bisa disiapkan
+  sama di kedua sisi. Fixture v6 sengaja tidak dibuat (K-M5-52, K-M5-64).
+- **Akibat di M5.** Bukti dipecah: sisi Karat lewat uji DB yang menulis konfigurasi langsung ke DB uji
+  (`g3fixu_*`, `g4fixu_*`: `karat-desk --test g4fixu_account_db`, `g4fixu_login_activity_log_db`, `g4fixu_view_log_db`;
+  `karat-doc --test g3fixu_autoname_db`), sisi oracle lewat skenario OE ber-`milestone: M6` yang gagal di luar gerbang
+  terhadap Karat di langkah pembuatan konfigurasi: `write/user/change_password_outgoing`,
+  `write/user/reset_password_outgoing`, `write/user/reset_password_guard_s_doc_08`,
+  `write/user/update_password_guard_s_doc_08`, `write/naming/dnr_property_setter`. Mode baca-saja `getdoc`
+  `deferred_insert` View Log (S-DOC-10, G4-fix-u butir 6) tanpa skenario sama sekali.
+- **Usulan M6.** Field skenario `prepare` per sisi (mis. `prepare: [{ side: karat, sql: ... }]` atau
+  `site_config: { side: both, set: {...} }`) yang hanya sah untuk `isolation: reset`, dicatat di log dan TSV seperti
+  isolasi opt-in K-M5-73, dan ditolak loader bila menyentuh tabel yang dibandingkan skenario itu tanpa `deviation`.
+  Begitu controller Email Account/Notification/Document Naming Rule di-port (M6 `SPEC.md:412`), kelima skenario di atas
+  dinaikkan ke gerbang M6 tanpa langkah persiapan.
+
+### C-M5-2 Celah harness dan CI lain yang diketahui
+
+| # | Celah | Asal | Rute |
+| --- | --- | --- | --- |
+| 1 | `DdlSnapshot`: tabel yang tidak pristine saat begin lalu dibangun ulang `ALGORITHM=COPY` masih lewat snapshot (probe G3-fix-h 1/6 diam); tidak terjangkau skenario saat ini | review-g4 4.5 E4 | M6 |
+| 2 | Penjaga A9 terduplikasi di 7 crate (uji DB yang menyentuh cache bersama) | K-M5-65 c | M7 (refaktor tanpa perubahan perilaku) |
+| 3 | `DIFFTEST_ORACLE_CACHE_CLEAR=0` (pengembangan) hanya tercatat di log tahap, tidak di `target/ci/history.tsv`, jadi `check-m5-docs.sh --final` tidak bisa menolaknya; `ci.sh` tidak pernah mengisinya | handoff-g4fixh "Isu terbuka" | M6 (baris history oleh lajur CI) |
+| 4 | Pembersih cache oracle `oracle/scripts/oracle_cache_clear.sh --target live` baru dibuktikan di OE; run pertama ke oracle hidup di gladi ulang G4 (fail-closed: worker tanpa pelanggan = tahap `difftest` GAGAL) | handoff-g4fixh "Isu terbuka" | gladi ulang G4, S26b |
+| 5 | Rekaman method `@M5` campuran: dua entri (`execute_event`, `activate_scheduler`) dari OE S24 karena test tulis `desk-jobs-scheduler` dilewati di oracle hidup | handoff-wave4 bagian 10 butir 10 | rekam ulang di OE berproksi bila spec berubah |
+| 6 | `heavy.sh`: proses anak yatim ikut memegang kunci giliran; sesudah `HEAVY_LOCK_WAIT` perintah berjalan tanpa giliran (dengan peringatan) | review-g4 4.5 E11 | catatan operasional ORCH |
+| 7 | Sidik `ciopt` tidak mencakup config Cargo di direktori induk, `$CARGO_HOME`, atau `RUSTFLAGS` (kini tidak ada; toolchain dipin) | review-g4 4.5 E6 | M7 bila lingkungan berubah |
+| 8 | Bukti difftest DEV-48 (Customize Form `write` sebelum langkah pertama): fixture tanpa role ber-read tanpa write Customize Form | review-g4 4.5 B3 | M6 (skenario OE `isolation: reset` dengan Custom DocPerm read), bukan syarat M5 |
+| 9 | Runtime Submission Queue (`queue_in_background`) tidak masuk daftar periksa review G3/G4 | review-g3 4.5 lensa D, review-g4 4.4 | M7 hardening |
+| 10 | Controller Document Naming Rule (`validate_fields_in_conditions`, `validate_duplicate`, `on_update`/`on_trash` `clear_doctype_map`) masih `Unported`, jadi `write/naming/dnr_property_setter` (K-M5-63 d) ber-`milestone: M6` | handoff-g4fixu "Permintaan" 2 | M6 `SPEC.md:412` |
+| 11 | `get_tagged_docs` DEV-50 menyaring per baris (biaya ±1-2 query per dokumen ber-tag, tidak ada di upstream) | `docs/bench.md` 11.6, K-M5-56 | M7 (satu query berkondisi izin, semantik DEV-50 tetap) |
+| 12 | `check_path_safety` (`crates/karat-desk/src/backups.rs`; review menyebut `file/store.rs:68`) realpath gaya abspath-dulu berbeda dari `posixpath.realpath` hanya bila ada symlink di `private/backups` yang diikuti `..` | review-g4 4.5 C | M7 hardening (kasus dibuat-buat) |
