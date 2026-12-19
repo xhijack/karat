@@ -246,6 +246,96 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// Lua: hapus semua kunci `ARGV[1]` (pola glob), jumlahnya sebagai balasan integer.
+    const DEL_LUA: &str = "local k = redis.call('KEYS', ARGV[1]) for i = 1, #k do redis.call('DEL', k[i]) end return #k";
+    /// Lua: jumlah kunci `ARGV[1]`.
+    const COUNT_LUA: &str = "return #redis.call('KEYS', ARGV[1])";
+
+    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
+    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<db>|*` di Redis `addr` (pola penjaga `Work` di
+    /// `karat-cli/tests/backup_restore.rs`), lewat koneksi baru di thread dan runtime sendiri (runtime uji
+    /// `current_thread` tertahan sampai drop ini selesai).
+    struct A9Keys {
+        addr: String,
+        db: String,
+    }
+
+    impl A9Keys {
+        fn new(addr: &str, db: &str) -> Self {
+            Self {
+                addr: addr.to_owned(),
+                db: db.to_owned(),
+            }
+        }
+    }
+
+    /// Jalankan satu skrip `lua` atas pola `pattern` di Redis `addr` dari thread dan runtime sendiri.
+    fn eval_on_own_runtime(addr: &str, lua: &'static str, pattern: String) -> Result<i64, String> {
+        let addr = addr.to_owned();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            rt.block_on(async {
+                let mut c = resp::Conn::connect(&addr).await?;
+                c.int(&["EVAL", lua, "0", &pattern]).await
+            })
+        })
+        .join()
+        .map_err(|_| "thread pembersih A9 panik".to_owned())?
+    }
+
+    impl Drop for A9Keys {
+        fn drop(&mut self) {
+            if let Err(e) = eval_on_own_runtime(&self.addr, DEL_LUA, format!("{}|*", self.db)) {
+                eprintln!("A9: kunci Redis {}|* tidak terhapus: {e}", self.db);
+            }
+        }
+    }
+
+    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
+    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
+    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    #[test]
+    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+        let Ok(url) = std::env::var("KARAT_TEST_REDIS") else {
+            eprintln!("KARAT_TEST_REDIS tidak diset, dilewati");
+            return;
+        };
+        let addr = karat_redis_addr(&url).unwrap();
+        for guarded in [true, false] {
+            let db = format!(
+                "karat_test_a9_difftest_{}_{}",
+                std::process::id(),
+                u8::from(guarded)
+            );
+            let (a, d) = (addr.clone(), db.clone());
+            let died = std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let _a9 = guarded.then(|| A9Keys::new(&a, &d));
+                    let mut c = resp::Conn::connect(&a).await.unwrap();
+                    let q = format!("{d}|karat:jobs:q:default");
+                    c.int(&["RPUSH", &q, "a9"]).await.unwrap();
+                    panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                })
+            })
+            .join();
+            assert!(died.is_err(), "uji tiruan harus panik");
+            let left = eval_on_own_runtime(&addr, COUNT_LUA, format!("{db}|*")).unwrap();
+            assert_eq!(left, i64::from(!guarded), "guarded={guarded}");
+            drop(A9Keys::new(&addr, &db));
+            assert_eq!(
+                eval_on_own_runtime(&addr, COUNT_LUA, format!("{db}|*")).unwrap(),
+                0
+            );
+        }
+    }
+
     #[tokio::test]
     async fn bawaan_dan_inline_tanpa_antrean() {
         let t = KaratJobsTarget {
@@ -318,6 +408,8 @@ mod tests {
         };
         let addr = karat_redis_addr(&url).unwrap();
         let db = format!("karat_test_probe_{}", std::process::id());
+        let _a9 = A9Keys::new(&addr, &db);
+        let _a9x = A9Keys::new(&addr, &format!("{db}x"));
         let p = RedisKaratJobs {
             addr: addr.clone(),
             db: db.clone(),

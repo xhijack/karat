@@ -673,6 +673,8 @@ mod tests {
                 .ok()?
                 .as_nanos()
         );
+        // A9 di jalur gagal (G3-fix-b): kunci prefix dibuang saat `Ctx` di-drop, juga bila uji panik.
+        let a9 = crate::error_log::tests::A9Keys::for_site(&site.config, &prefix);
         let cache = karat_core::cache::SiteCache::new(site.cache.backend().clone(), &prefix);
         let mut config = site.config.clone();
         for (k, v) in config_extra {
@@ -695,6 +697,7 @@ mod tests {
             ss,
         );
         ctx.set_user("Administrator", Some("System User".into()));
+        ctx.ext.insert(a9);
         Some(ctx)
     }
 

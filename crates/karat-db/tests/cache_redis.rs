@@ -2,7 +2,7 @@
 //!
 //! Butuh `KARAT_TEST_REDIS` (Redis Karat `redis://127.0.0.1:6320`, diekspor `scripts/ci.sh` tahap rust); tanpa itu
 //! uji yang butuh Redis dilewati dengan pesan. Setiap uji memakai DB/prefix acak `karat_test_<pid>_<n>|` dan
-//! menghapus kuncinya sendiri sesudahnya. Redis tidak pernah di-FLUSHALL, dan koneksi yang diputus uji hanya
+//! menghapus kuncinya sendiri sesudahnya, juga di jalur gagal lewat penjaga `A9Keys` (aturan A9, G3-fix-b). Redis tidak pernah di-FLUSHALL, dan koneksi yang diputus uji hanya
 //! koneksi bus milik uji itu (dikenali dari `lib-ver` di `CLIENT LIST`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -40,6 +40,100 @@ async fn cleanup(cache: &SiteCache) {
     cache.delete_pattern("*").await.unwrap();
 }
 
+/// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
+/// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
+/// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
+/// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+pub(crate) struct A9Keys {
+    url: String,
+    prefix: String,
+}
+
+impl A9Keys {
+    pub(crate) fn new(url: &str, prefix: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            prefix: prefix.to_owned(),
+        }
+    }
+}
+
+impl Drop for A9Keys {
+    fn drop(&mut self) {
+        let (url, prefix) = (self.url.clone(), self.prefix.clone());
+        let done = std::thread::spawn(move || -> Result<u64, String> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            rt.block_on(async {
+                let backend: std::sync::Arc<dyn karat_core::cache::CacheBackend> =
+                    std::sync::Arc::new(karat_db::cache::RedisBackend::new(&url));
+                karat_core::cache::SiteCache::new(backend, &prefix)
+                    .delete_pattern("*")
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        })
+        .join();
+        if !matches!(done, Ok(Ok(_))) {
+            eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+        }
+    }
+}
+
+/// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
+/// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
+/// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+#[test]
+fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+    let Some(url) = std::env::var("KARAT_TEST_REDIS")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
+        eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+        return;
+    };
+    let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let _a9 = guarded.then(|| A9Keys::new(&url, &prefix));
+                let backend: std::sync::Arc<dyn karat_core::cache::CacheBackend> =
+                    std::sync::Arc::new(karat_db::cache::RedisBackend::new(&url));
+                let cache = karat_core::cache::SiteCache::new(backend, &prefix);
+                if panic {
+                    assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
+                    panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                }
+                cache
+                    .backend()
+                    .keys(&format!("{prefix}|*"))
+                    .await
+                    .unwrap()
+                    .len()
+            })
+        })
+        .join()
+    };
+    for guarded in [true, false] {
+        let prefix = format!(
+            "karat_test_a9_db_{}_{}",
+            std::process::id(),
+            u8::from(guarded)
+        );
+        let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
+        assert!(died.is_err(), "uji tiruan harus panik");
+        let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
+        assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
+        drop(A9Keys::new(&url, &prefix));
+        assert_eq!(on_runtime(url.clone(), prefix, false, false).unwrap(), 0);
+    }
+}
+
 /// Tunggu sampai `cond` benar (maks 10 detik).
 async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -66,6 +160,7 @@ async fn perintah_dasar_redis_nyata() {
     assert!(ping_url(&url).await.is_ok());
     let hub = CacheHub::new(&url);
     let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
     let c = hub.site_cache(&db);
 
     // Nilai JSON: urutan key dan int vs float dipertahankan.
@@ -173,8 +268,10 @@ async fn hapus_per_prefix_tidak_menyentuh_prefix_lain() {
     let Some(url) = redis_url() else { return };
     let hub = CacheHub::new(&url);
     let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
     let a = hub.site_cache(&db);
     let a_more = hub.site_cache(&format!("{db}9"));
+    let _a9m = A9Keys::new(&url, &format!("{db}9"));
     for c in [&a, &a_more] {
         c.hset("session", "x", &1).await.unwrap();
         c.set("metadata_version", "abc", None).await.unwrap();
@@ -204,7 +301,9 @@ async fn invalidasi_lintas_proses() {
     let a = CacheHub::new(&url);
     let b = CacheHub::new(&url);
     let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
     let other = test_db();
+    let _a9o = A9Keys::new(&url, &other);
     let (ea, eb, e_other) = (a.epochs(&db), b.epochs(&db), b.epochs(&other));
     wait_until("kedua bus tersambung", || {
         a.stats().connects.load(Ordering::Relaxed) >= 1
@@ -242,6 +341,7 @@ async fn sambung_ulang_bus_menaikkan_all() {
     let Some(url) = redis_url() else { return };
     let hub = CacheHub::new(&url);
     let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
     let e = hub.epochs(&db);
     wait_until("bus tersambung", || {
         hub.stats().connects.load(Ordering::Relaxed) >= 1
@@ -374,6 +474,7 @@ async fn koneksi_putus_redis_sehat_perintah_tetap_sampai() {
     let proxy = DropProxy::start(&url);
     let hub = CacheHub::new(&proxy.url);
     let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
     let c = hub.site_cache(&db);
     let mut direct = raw(&url).await;
     let key = format!("{db}|session");
@@ -495,7 +596,9 @@ async fn set_nx_penulis_pertama_menang() {
     use karat_core::cache::CacheBackend;
     let Some(url) = redis_url() else { return };
     let backend = karat_db::cache::RedisBackend::new(&url);
-    let key = format!("{}|socketio_auth_secret", test_db());
+    let db = test_db();
+    let _a9 = A9Keys::new(&url, &db);
+    let key = format!("{db}|socketio_auth_secret");
     assert!(backend.set_nx(&key, b"a".to_vec()).await.unwrap());
     assert!(!backend.set_nx(&key, b"b".to_vec()).await.unwrap());
     assert_eq!(backend.get(&key).await.unwrap(), Some(b"a".to_vec()));

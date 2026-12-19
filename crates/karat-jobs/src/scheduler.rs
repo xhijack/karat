@@ -1464,6 +1464,8 @@ mod tests {
             enqueues: Vec<(String, PrimitiveDateTime, String)>,
             /// `(sjt, mulai)` per eksekusi worker tiruan.
             executions: Vec<(String, PrimitiveDateTime)>,
+            /// A9 di jalur gagal (G3-fix-b): kunci `<db>|*` dibuang saat `Sim` di-drop, juga bila uji panik.
+            _a9: crate::queue::tests::A9Keys,
         }
 
         const SITE: &str = "sched.localhost";
@@ -1484,6 +1486,7 @@ mod tests {
                     rows,
                     enqueues: Vec::new(),
                     executions: Vec::new(),
+                    _a9: crate::queue::tests::A9Keys::new(url, &db),
                 }
             }
 

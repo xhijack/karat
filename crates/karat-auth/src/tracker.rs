@@ -222,6 +222,100 @@ mod tests {
     use std::sync::Arc;
     use time::macros::datetime;
 
+    /// Aturan A9 (K-M5-9) di jalur gagal (usulan G3-fix-b, review G3 bagian 4.5): saat di-drop, juga ketika uji panik
+    /// sebelum pembersihan biasanya, penjaga menghapus semua kunci `<prefix>|*` di Redis `url` (pola penjaga `Work`
+    /// di `karat-cli/tests/backup_restore.rs`). Klien Redis baru di thread dan runtime sendiri: klien uji terikat ke
+    /// runtime uji, dan runtime `current_thread` itu tertahan sampai drop ini selesai.
+    pub(crate) struct A9Keys {
+        url: String,
+        prefix: String,
+    }
+
+    impl A9Keys {
+        pub(crate) fn new(url: &str, prefix: &str) -> Self {
+            Self {
+                url: url.to_owned(),
+                prefix: prefix.to_owned(),
+            }
+        }
+    }
+
+    impl Drop for A9Keys {
+        fn drop(&mut self) {
+            let (url, prefix) = (self.url.clone(), self.prefix.clone());
+            let done = std::thread::spawn(move || -> Result<u64, String> {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                rt.block_on(async {
+                    let backend: std::sync::Arc<dyn karat_core::cache::CacheBackend> =
+                        std::sync::Arc::new(karat_db::cache::RedisBackend::new(&url));
+                    karat_core::cache::SiteCache::new(backend, &prefix)
+                        .delete_pattern("*")
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+            })
+            .join();
+            if !matches!(done, Ok(Ok(_))) {
+                eprintln!("A9: kunci Redis {}|* tidak terhapus: {done:?}", self.prefix);
+            }
+        }
+    }
+
+    /// Uji negatif A9 (usulan G3-fix-b): uji yang panik sesudah menulis kunci berprefiks acak tidak meninggalkan
+    /// kuncinya di Redis Karat bersama bila memegang [`A9Keys`]; tanpa penjaga kuncinya tertinggal (bukti uji ini
+    /// menangkap jalur gagal). Panik terjadi di dalam runtime `current_thread`, sama dengan `#[tokio::test]`.
+    #[test]
+    fn a9_penjaga_membuang_kunci_saat_uji_panik() {
+        let Some(url) = std::env::var("KARAT_TEST_REDIS")
+            .ok()
+            .filter(|u| !u.is_empty())
+        else {
+            eprintln!("KARAT_TEST_REDIS tidak diset, uji A9 dilewati");
+            return;
+        };
+        let on_runtime = |url: String, prefix: String, guarded: bool, panic: bool| {
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let _a9 = guarded.then(|| A9Keys::new(&url, &prefix));
+                    let backend: std::sync::Arc<dyn karat_core::cache::CacheBackend> =
+                        std::sync::Arc::new(karat_db::cache::RedisBackend::new(&url));
+                    let cache = karat_core::cache::SiteCache::new(backend, &prefix);
+                    if panic {
+                        assert!(cache.raw_set_nx_ex("a9", "1", 300).await.unwrap());
+                        panic!("panik sengaja sebelum pembersihan biasa (uji A9)");
+                    }
+                    cache
+                        .backend()
+                        .keys(&format!("{prefix}|*"))
+                        .await
+                        .unwrap()
+                        .len()
+                })
+            })
+            .join()
+        };
+        for guarded in [true, false] {
+            let prefix = format!(
+                "karat_test_a9_auth_{}_{}",
+                std::process::id(),
+                u8::from(guarded)
+            );
+            let died = on_runtime(url.clone(), prefix.clone(), guarded, true);
+            assert!(died.is_err(), "uji tiruan harus panik");
+            let left = on_runtime(url.clone(), prefix.clone(), false, false).unwrap();
+            assert_eq!(left, usize::from(!guarded), "guarded={guarded}");
+            drop(A9Keys::new(&url, &prefix));
+            assert_eq!(on_runtime(url.clone(), prefix, false, false).unwrap(), 0);
+        }
+    }
+
     const S: i64 = 1_000_000;
 
     fn ctx_with(
@@ -452,6 +546,7 @@ mod tests {
             return;
         };
         let db = format!("karat_test_tracker_{}", std::process::id());
+        let _a9 = A9Keys::new(&url, &db);
         let mk = || {
             let backend: Arc<dyn karat_core::cache::CacheBackend> =
                 Arc::new(karat_db::cache::RedisBackend::new(&url));
