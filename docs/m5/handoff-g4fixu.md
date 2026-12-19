@@ -27,7 +27,8 @@ Butir (urut prioritas, prompt tahap; keamanan dulu):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
+| 0. Kerangka handoff | selesai | `8e2933d` |
+| 1. G4B-3 `get_next` ejaan identifier (K-M5-69) | selesai. `form_utils.rs:readable_sort_field`: kolom standar persis -> jalur upstream; field meta persis -> aturan K-M5-49; selain itu `hidden_identifier_match` membiarkan MariaDB sendiri menyelesaikan identifier `sort_field` terhadap tabel turunan berkolom nama field yang tersembunyi bagi session user (`SELECT <sf> FROM (SELECT 1 AS <f1>, ...) t LIMIT 0`; 1054 = tidak cocok, galat lain diteruskan), lalu `creation` bila cocok. Bukti pencocokan MariaDB 11.8.9 di DB `karat_m5g41` (`SELECT <ident> FROM tabKT Types`): `MASKED_NOTE`, `maſked_note`, `HIDDEN_AMOUNT`, `hıdden_amount` diterima; `másked_note`, Kelvin U+212A, `hİdden_amount` (U+0130), dan spasi di akhir 1054, sama dengan kolasi `utf8mb3_general1400_as_ci` (bukan `general_ci` `information_schema`, yang juga mencocokkan `másked_note` dan spasi di akhir, jadi tidak dipakai). Uji `karat-desk --test g3fixu_get_next_db` `g4fixu_get_next_ejaan_identifier_mariadb` (user_limited lima ejaan -> `creation`, `TITLE` = `title`, `másked_note`/spasi akhir 1054, user_sysmgr ejaan lain = urutan asli) GAGAL dengan kode lama (`MASKED_NOTE` -> `ktt-006`, hunk sumber dibalik `git apply -R`) dan LULUS. Skenario `read/timeline/get_next` +6 langkah (4 ber-`deviation: DEV-45`, 2 kontrol user_sysmgr): self-check oracle hidup 30/30 PASS (kunci bersama, baca saja), oracle hidup vs Karat 19541 24 PASS + 6 DEV. Baris DEV-45 diperbarui (catatan rencana diganti keterangan perbaikan) | (commit ini) |
 
 ## Sapuan D-4 sesudah commit tengah (K-M5-52, diperluas K-M5-70)
 

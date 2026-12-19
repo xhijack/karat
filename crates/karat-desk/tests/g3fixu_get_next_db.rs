@@ -79,3 +79,75 @@ async fn g3fixu_get_next_sort_field_tak_terbaca_diganti_creation() {
         Some(json!("ktt-008"))
     );
 }
+
+/// G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB mencocokkan identifier kolom tanpa peka huruf menurut lipatan
+/// Unicode-nya (`utf8mb3_general1400_as_ci` di 11.8), jadi ejaan lain nama field tersembunyi tidak boleh melewati
+/// fail-safe: `MASKED_NOTE`, `Masked_Note`, `maſked_note` (U+017F), `HIDDEN_AMOUNT`, `hıdden_amount` (U+0131)
+/// semuanya diganti `creation` untuk `user_limited`; `user_sysmgr` tetap memakai urutan field asli. Ejaan yang tidak
+/// dicocokkan MariaDB (`másked_note`, spasi di akhir) tetap jalur upstream: galat kolom tak dikenal.
+#[tokio::test]
+async fn g4fixu_get_next_ejaan_identifier_mariadb() {
+    let Some(mut ctx) = new_ctx("user_limited@example.com").await else {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    };
+    for sf in ["MASKED_NOTE", "Masked_Note", "maſked_note"] {
+        assert_eq!(
+            get_next(&mut ctx, "ktt-004", sf).await,
+            Some(json!("ktt-005")),
+            "user_limited sort_field {sf:?}"
+        );
+    }
+    for sf in ["HIDDEN_AMOUNT", "hıdden_amount"] {
+        assert_eq!(
+            get_next(&mut ctx, "ktt-001", sf).await,
+            Some(json!("ktt-002")),
+            "user_limited sort_field {sf:?}"
+        );
+        assert_eq!(
+            get_next(&mut ctx, "ktt-004", sf).await,
+            Some(json!("ktt-005")),
+            "user_limited sort_field {sf:?} dari ktt-004"
+        );
+    }
+    // Field biasa berhuruf besar: bukan field tersembunyi, tetap jalur upstream (MariaDB memakai kolom `title`).
+    let title_lower = get_next(&mut ctx, "ktt-004", "title").await;
+    assert_eq!(get_next(&mut ctx, "ktt-004", "TITLE").await, title_lower);
+
+    // Ejaan yang tidak dicocokkan MariaDB: kolom tak dikenal seperti upstream (bukan `creation`).
+    let mut reg = Registry::new();
+    karat_desk::register(&mut reg);
+    let spec = reg.get("frappe.desk.form.utils.get_next").unwrap().clone();
+    for sf in ["másked_note", "masked_note "] {
+        let form = json!({
+            "doctype": "KT Types", "value": "ktt-004", "prev": "0", "sort_order": "asc", "sort_field": sf
+        });
+        let Json::Object(form) = form else {
+            panic!("form harus objek")
+        };
+        let args = spec.bind(&form).unwrap();
+        let err = (spec.handler)(&mut ctx, args).await.unwrap_err();
+        ctx.db.rollback_and_chain().await.unwrap();
+        assert!(
+            err.message.contains("1054"),
+            "sort_field {sf:?}: {}",
+            err.message
+        );
+    }
+
+    let mut sysmgr = new_ctx("user_sysmgr@example.com").await.unwrap();
+    for sf in ["MASKED_NOTE", "maſked_note"] {
+        assert_eq!(
+            get_next(&mut sysmgr, "ktt-004", sf).await,
+            Some(json!("ktt-006")),
+            "user_sysmgr sort_field {sf:?}"
+        );
+    }
+    for sf in ["HIDDEN_AMOUNT", "hıdden_amount"] {
+        assert_eq!(
+            get_next(&mut sysmgr, "ktt-001", sf).await,
+            Some(json!("ktt-008")),
+            "user_sysmgr sort_field {sf:?}"
+        );
+    }
+}

@@ -8,7 +8,9 @@
 # unmask (KT Types `masked_note`) atau permlevel tak terbaca (`hidden_amount`, permlevel 2) bagi user_limited diganti
 # diam-diam dengan `creation` di Karat; oracle mengurutkan menurut nilai asli (`table[sort_field]` tanpa cek izin
 # field), jadi langkah itu ber-`deviation: DEV-45`. Kontrol: user_sysmgr (izin mask, System Manager) dan sort
-# `creation` user_limited identik. KT Types seed ktt-001.. (creation berurutan); arah naik dari dokumen awal saja.
+# `creation` user_limited identik. G4B-3 (G4-fix-u, K-M5-69): ejaan lain menurut pencocokan identifier MariaDB
+# (`MASKED_NOTE`, `maſked_note`, `HIDDEN_AMOUNT`, `hıdden_amount`) juga ber-`deviation: DEV-45`, kontrol user_sysmgr
+# identik. KT Types seed ktt-001.. (creation berurutan); arah naik dari dokumen awal saja.
 # Baca saja.
 name: read/timeline/get_next
 as: Administrator
@@ -165,6 +167,46 @@ steps:
     expect_same: [status, body]
     deviation: DEV-45
 
+  # G4B-3 (G4-fix-u, K-M5-69, review G4): MariaDB mencocokkan identifier kolom tanpa peka huruf menurut lipatan
+  # Unicode-nya (11.8: utf8mb3_general1400_as_ci), jadi ejaan lain nama field tersembunyi (huruf besar, U+017F
+  # `ſ`, U+0131 `ı`) memakai kolom yang sama di oracle; Karat mengkanonikalisasinya lewat pencocokan identifier
+  # MariaDB lalu menggantinya dengan `creation` (DEV-45).
+  - name: user_limited sort MASKED_NOTE asc (DEV-45, ejaan huruf besar)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: MASKED_NOTE }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort maſked_note asc (DEV-45, lipatan U+017F)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: "maſked_note" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort HIDDEN_AMOUNT asc (DEV-45, ejaan huruf besar)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: HIDDEN_AMOUNT }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort hıdden_amount asc (DEV-45, lipatan U+0131)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: "hıdden_amount" }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
   - name: user_limited sort creation asc KT Types (kontrol pengganti)
     request:
       method: GET
@@ -194,5 +236,21 @@ steps:
       method: GET
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: hidden_amount }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_sysmgr sort maſked_note asc (kontrol izin mask, lipatan U+017F)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: "maſked_note" }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_sysmgr sort HIDDEN_AMOUNT asc (kontrol permlevel 2, huruf besar)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: HIDDEN_AMOUNT }
       headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
     expect_same: [status, body]

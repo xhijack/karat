@@ -258,21 +258,48 @@ fn get_next_filters(v: Option<&Json>) -> FrappeResult<Json> {
     }
 }
 
+/// Kolom standar tabel DocType (`model/base_document.py`/`DEFAULT_FIELDS`, `_comments`/`_assign`/`_liked_by`/
+/// `_user_tags`, kolom child): bukan field meta, tidak pernah ber-mask/permlevel.
+const STANDARD_COLUMNS: [&str; 14] = [
+    "name",
+    "owner",
+    "creation",
+    "modified",
+    "modified_by",
+    "docstatus",
+    "idx",
+    "_user_tags",
+    "_comments",
+    "_assign",
+    "_liked_by",
+    "parent",
+    "parentfield",
+    "parenttype",
+];
+
 /// G3C-1 (K-M5-49, DEV-45 diperluas; review G3 C8): `sort_field` yang tidak boleh dibaca utuh oleh session user,
 /// yaitu field ber-mask tanpa izin unmask (`meta.get_masked_fields`) atau field yang tidak ada di
 /// `Engine._get_filterable_fields` (permlevel tak terbaca), diganti diam-diam dengan `creation` (arah `sort_order`
 /// tetap), selaras dengan ORDER BY ber-mask list view (K-M5-33). Upstream (`desk/form/utils.py:get_next` 95-146)
-/// memakai `table[sort_field]` tanpa cek izin field, sehingga urutan nilai asli bocor lewat navigasi prev/next. Hanya
-/// field meta: kolom standar dan nama yang bukan field tetap jalur upstream (tidak pernah ber-mask/permlevel).
+/// memakai `table[sort_field]` tanpa cek izin field, sehingga urutan nilai asli bocor lewat navigasi prev/next. Kolom
+/// standar tetap jalur upstream (tidak pernah ber-mask/permlevel).
+///
+/// G4B-3 (K-M5-69, review G4): `table[sort_field]` dikirim ke MariaDB sebagai identifier, dan MariaDB mencocokkan
+/// identifier kolom tanpa peka huruf menurut lipatan Unicode-nya sendiri (11.8: `utf8mb3_general1400_as_ci`;
+/// `MASKED_NOTE`, `maſked_note` U+017F, dan `hıdden_amount` U+0131 jatuh ke `masked_note`/`hidden_amount`, sedangkan
+/// `másked_note`, Kelvin U+212A, dan spasi di akhir tidak). Jadi `sort_field` dikanonikalisasi ke field meta lewat
+/// pencocokan identifier MariaDB itu sendiri ([`hidden_identifier_match`]) sebelum aturan di atas, bukan lewat
+/// perbandingan persis atau lipatan ASCII.
 async fn readable_sort_field(
     ctx: &mut Ctx,
     meta: &karat_core::DocMeta,
     doctype: &str,
     sort_field: String,
 ) -> FrappeResult<String> {
-    if meta.get_field(&sort_field).is_none() {
+    if STANDARD_COLUMNS.contains(&sort_field.as_str()) {
         return Ok(sort_field);
     }
+    let exact = meta.get_field(&sort_field).is_some();
     let user = ctx.user.clone();
     let plan = karat_perm::query::doc_plan(
         ctx,
@@ -284,13 +311,49 @@ async fn readable_sort_field(
         },
     )
     .await?;
-    let hidden =
-        plan.is_masked(&sort_field) || (plan.has_permissions && !plan.is_filterable(&sort_field));
+    let is_hidden = |f: &str| plan.is_masked(f) || (plan.has_permissions && !plan.is_filterable(f));
+    let hidden = if exact {
+        is_hidden(&sort_field)
+    } else {
+        // Nama yang tidak sama persis: field meta tersembunyi yang identifier-nya sama menurut MariaDB.
+        let mut names: Vec<&str> = Vec::new();
+        for f in meta.fields.iter().filter_map(|f| f.fieldname()) {
+            if is_hidden(f) && !names.contains(&f) {
+                names.push(f);
+            }
+        }
+        hidden_identifier_match(ctx, &sort_field, &names).await?
+    };
     Ok(if hidden {
         "creation".to_owned()
     } else {
         sort_field
     })
+}
+
+/// Apakah identifier `ident` menunjuk salah satu nama di `names` menurut pencocokan identifier kolom MariaDB (G4B-3):
+/// MariaDB sendiri yang menyelesaikan `ident` terhadap tabel turunan yang kolomnya bernama `names`
+/// (`SELECT <ident> FROM (SELECT 1 AS <n1>, ...) t LIMIT 0`), tanpa membaca tabel. Kolom tak dikenal (1054; 1146 tidak
+/// mungkin karena tanpa tabel) berarti tidak cocok; galat lain diteruskan (identifier yang sama juga gagal di query
+/// upstream).
+async fn hidden_identifier_match(ctx: &mut Ctx, ident: &str, names: &[&str]) -> FrappeResult<bool> {
+    if names.is_empty() {
+        return Ok(false);
+    }
+    let cols: Vec<String> = names
+        .iter()
+        .map(|n| format!("1 AS {}", karat_db::quote_ident(n)))
+        .collect();
+    let sql = format!(
+        "SELECT {} FROM (SELECT {}) AS `t` LIMIT 0",
+        karat_db::quote_ident(ident),
+        cols.join(", ")
+    );
+    match karat_db::sql(&mut ctx.db, &sql, &[]).await {
+        Ok(_) => Ok(true),
+        Err(e) if e.is_missing_table_or_column() => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `get_next(doctype, value, prev, filters=None, sort_order="desc", sort_field="creation")` (83-146): nilai sort
