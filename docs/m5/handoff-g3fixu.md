@@ -158,4 +158,36 @@ lihat permintaan 5).
 
 ## Lingkungan
 
-(diisi)
+Lanjutan 19 Des 2026 (sesudah `6bf6d31`), angka dari run nyata:
+
+- Port/DB: Karat 19532 (biner debug salinan scratch, `KARAT_DB_MAX_CONNECTIONS=4`, worker Redis), port kedua 19537
+  hanya sebagai `KARAT_CI_SMOKE_PORT`; DB `karat_m5g32`, `karat_m5g32_pristine`, OE `karat_m5g32_oe`; Redis Karat
+  127.0.0.1:6320 awalan `karat_m5g32|` saja. Oracle hidup TIDAK dipakai di lanjutan ini (tanpa kunci, tanpa tulisan);
+  satu-satunya pemakaian oracle hidup tahap ini adalah self-check baca saja `read/timeline/get_next` (butir 4, kunci
+  bersama).
+- Build: `scripts/heavy.sh cargo build -p karat-cli -p karat-difftest` 52 dtk (tanpa exit 137).
+- OE `g3-fix-u` 12.34-12.45 WIB: `serve` 41 dtk (impor snapshot), slot `oe` 1 dipegang lalu dilepas `down --drop`;
+  `worker`, `socketio` (untuk `write/file/upload_admin`), `heartbeat` tiap 3 menit selama batch. Self-check 5
+  skenario 47 dtk; OE vs Karat 5 skenario ±50 dtk; regresi 111 skenario ±8 menit (hasil di bagian "Skenario untuk
+  jendela G4").
+- `scripts/heavy.sh make check`: worktree `target/wt-g3-fix-u` di `6e95aef` (working tree bersama memuat WIP tahap
+  lain), direktori target di disk `/mnt/01DBBA1D2B3C1F60` (disk `/` sisa 11 GB). Run 1 merah hanya di
+  `karat-cli --test g3fixj_signals` `restore_terenkripsi_sinyal` (mode direktori 0o777 vs 0o700): `CARGO_TARGET_TMPDIR`
+  di fuseblk (NTFS) selalu 0777, bukan cacat kode. Dengan `target/tmp` di-symlink ke direktori POSIX: fmt, clippy
+  `-D warnings` (hanya peringatan manifest `fancy-regex` karat-desk milik S23), dan uji LULUS 1.974 lulus, 0 gagal,
+  4 diabaikan (106 biner), ±4,5 menit.
+- `KARAT_CI_DB=karat_m5g32 KARAT_CI_SITES_DIR=var/sites-karat_m5g32 KARAT_CI_SMOKE_PORT=19537 scripts/heavy.sh
+  scripts/ci.sh rust` di worktree yang sama: run `20261219T060124Z` merah di self-test `e2e/scripts/target-kind-selftest.ts`
+  (symlink `e2e/node_modules` belum dibuat di worktree; semua uji Rust sudah lulus); **run `20261219T061236Z` LULUS 533
+  dtk untuk `6e95aef`**: 1.974 uji lulus, 0 gagal, gerbang registri stub M4 13/13, `--check` skenario, `gen --check`,
+  mimetypes, `check-m4-docs` final LULUS, acceptance 3 `ok` (I0 9,2 dtk, 13/13 slot grid, enqueue 16 = SJL 16,
+  percobaan 1). Tanpa `CI_ALLOW_DIRTY`.
+- Disk `/` sisa 11 GB sepanjang lanjutan (>= 8 GB).
+- Pembersihan 19 Des ±13.25: Karat 19532 dan worker dihentikan; OE `down --drop` (DB `karat_m5g32_oe` dan user-nya);
+  `DROP DATABASE` `karat_m5g32`, `karat_m5g32_pristine` + `DROP USER` `@'%'`/`@'10.0.2.1'` (dicek kosong); berkas kunci
+  pristine; `var/sites-karat_m5g32`; `flush_karat_redis karat_m5g32` (13 kunci); worktree `target/wt-g3-fix-u` (symlink
+  `var`, `reference`, `target`, `e2e/node_modules` di-unlink dulu) dan `git worktree prune`; tidak ada slot res-lock,
+  container OE, atau proses tahap tersisa. **Belum terhapus** (perintah `rm -rf` ditolak pemeriksa izin sesi):
+  direktori target `/mnt/01DBBA1D2B3C1F60/karat-g3fixu-target` (12 GB, disk `/mnt`) dan salinan biner di scratch sesi
+  (180 MB); keduanya di luar repo, aman dihapus user/ORCH.
+
