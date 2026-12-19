@@ -59,24 +59,131 @@ non-standar; Activity Log). Titik commit tengah produksi diperiksa ulang 20 Des 
 
 ## Antarmuka nyata
 
-Diisi per butir.
+| Antarmuka | Path | Butir |
+| --- | --- | --- |
+| `async fn readable_sort_field(..)` (kini kanonik menurut identifier MariaDB) + `async fn hidden_identifier_match(ctx, ident, names) -> FrappeResult<bool>` (privat) | `crates/karat-desk/src/timeline/form_utils.rs` | 1 |
+| `pub async fn precheck_save(ctx, meta: &DocMeta, use_: Use) -> FrappeResult<()>` (status controller + semua sumber `GUARD_SQL`, tanpa dokumen) | `crates/karat-doc/src/guard.rs` | 2 |
+| `pub async fn precheck_db_set(ctx, meta: &DocMeta) -> FrappeResult<()>` (`before_change`/`on_change` urutan `run_method`) | `crates/karat-doc/src/dispatch.rs` | 2 |
+| `reset_password_d4_precheck`, `update_password_d4_precheck(ctx, user, login_as)` (privat) | `crates/karat-desk/src/user_admin/account.rs` | 2, 3 |
+| `pub async fn trigger_d4_precheck(ctx, event, lm_user)` | `crates/karat-auth/src/hooks.rs` | 3, 8 |
+| `pub async fn hooks_d4_precheck(ctx)` (dua: `get_apps`/`get_default_path` dan `get_home_page`) | `crates/karat-auth/src/apps.rs`, `crates/karat-auth/src/home.rs` | 3 |
+| `pub async fn session_creation_d4_precheck(ctx, user)`, `pub async fn login_as_d4_precheck(ctx, user)` | `crates/karat-auth/src/login.rs` | 3 |
+| `pub fn onload_commits(ctx: &Ctx, doc: &Document) -> bool` | `crates/karat-doc/src/error_log.rs` | 3 |
+| `pub async fn get_docinfo_d4_precheck(ctx, doc: &Document) -> FrappeResult<()>` | `crates/karat-desk/src/form/docinfo.rs` | 3 |
+| `pub fn add_comment_type_denied(comment_type: &str) -> String` ("Not permitted to add a comment of type {t}"), `async fn add_comment_author(..)` (privat) | `crates/karat-doc/src/ops.rs` | 4 |
+| method `frappe.core.doctype.user.user.sign_up` (`allow_guest`, tiga argumen wajib `str`) | `crates/karat-desk/src/user_admin/account.rs` | 5 |
+| `async fn add_viewed(ctx, doc, meta)` (kini `async`, mode baca-saja -> `karat_doc::error_log::deferred_insert`) | `crates/karat-desk/src/form/load.rs` | 6 |
+| `AuthEvents::precheck_authentication_log(&self, ctx) -> BoxFuture<FrappeResult<()>>` (method bawaan, Ok) | `crates/karat-http/src/bridge.rs` | 8 |
+| `pub async fn precheck_authentication_log(ctx)` (+ impl untuk `ActivityLogEvents`) | `crates/karat-doc/src/activity_log.rs` | 8 |
+| `pub async fn login_feed_d4_precheck(ctx, user)` | `crates/karat-auth/src/feed.rs` | 8 |
 
 ## Registri
 
-Diisi per butir.
+Baris `docs/stubs.md` (hunk lajur, `--patch`): S-AUTH-13 (`ce6bc47`, kalimat review-g4 4.5 dan prapemeriksaan G4B-1),
+S-AUTH-14 (`3416072`, fungsi syarat murni dan prapemeriksaan sebelum commit `Session.start`/`delete_session`), S-HTTP-21
+(`f712fef`, catatan DEV-58), S-HTTP-02 (`c559942`, `sign_up` cabang `disable_signup` nyata; signup aktif D-4 berjangkar M6
+`SPEC.md:412`), S-DOC-10 (`2cd08e1`, `view_log.deferred_insert()` nyata, prapemeriksaan Error Log), S-DOC-08 (`3bf847b`,
+prapemeriksaan G4B-1/G4B-2/K-M5-75). Tidak ada baris baru atau baris yang dihapus; jumlah baris registri tetap.
+`KARAT_STUB_GATE=M5` dan `M4` `cargo test -p karat-cli --test stub_registry`: 15/15 sesudah setiap commit registri
+(termasuk `registri_dan_kode_sinkron_dua_arah`; komentar `// STUB S-DOC-10` yang tersisa di `load.rs` tetap untuk
+`link_titles` dan `_seen`).
+
+Baris `docs/deviations.md`: DEV-45 (`c1b28b1`, catatan G4B-3 menggantikan catatan rencana) dan DEV-58 (`f712fef`, dari
+"rencana G4-fix-u" ke terisi: lokasi `ops.rs:add_comment_author`, teks pesan, uji, skenario). `docs/m5/users.md`:
+bagian 2.2 (catatan `add_comment` DEV-58) dan 5.2 (baris `sign_up` dipisah, jangkar M6 `SPEC.md:412`).
 
 ## Upstream map
 
-Diisi per butir.
+`docs/upstream-map.md` milik S26 (K-M5-79); entri berikut untuk digabung S26a/S26b:
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/desk/form/utils.py:get_next` (`sort_field` dari klien) | `crates/karat-desk/src/timeline/form_utils.rs:readable_sort_field`, `hidden_identifier_match` (DEV-45) |
+| `frappe/core/doctype/user/user.py:reset_password` 1415-1442 | `crates/karat-desk/src/user_admin/account.rs:reset_password_d4_precheck` (prapemeriksaan tanpa enumerasi) |
+| `frappe/core/doctype/user/user.py:update_password` 1130-1181 | `account.rs:update_password_d4_precheck` |
+| `frappe/core/doctype/user/user.py:sign_up` 1321-1366 (cabang `is_signup_disabled`) | `account.rs:sign_up` |
+| `frappe/model/document.py:Document.add_comment` 2066-2087 | `crates/karat-doc/src/ops.rs:add_comment_method`, `add_comment_author` (DEV-58) |
+| `frappe/model/document.py:Document.add_viewed` 2106-2132 (`view_log.deferred_insert()`), `Document.deferred_insert` 2310-2325 | `crates/karat-desk/src/form/load.rs:add_viewed`, `karat_doc::error_log::deferred_insert` |
+| `frappe/core/doctype/error_log/error_log.py:ErrorLog.onload` (`seen` + commit) | `crates/karat-doc/src/error_log.rs:onload_commits`, `crates/karat-desk/src/form/docinfo.rs:get_docinfo_d4_precheck` |
+| `frappe/auth.py:LoginManager.run_trigger` (prapemeriksaan) | `crates/karat-auth/src/hooks.rs:trigger_d4_precheck` |
+| `frappe/core/doctype/activity_log/feed.py:login_feed` (pagar sebelum commit `Session.start`) | `crates/karat-auth/src/feed.rs:login_feed_d4_precheck`, `crates/karat-doc/src/activity_log.rs:precheck_authentication_log` |
+| `frappe/auth.py:LoginManager.post_login`/`login_as`, `frappe/apps.py:get_apps`/`get_default_path`, `frappe/website/utils.py:get_home_page` (prapemeriksaan) | `crates/karat-auth/src/login.rs:session_creation_d4_precheck`, `login_as_d4_precheck`, `apps.rs:hooks_d4_precheck`, `home.rs:hooks_d4_precheck` |
 
 ## Skenario untuk gladi ulang G4
 
-Diisi per butir.
+Diukur di OE `g4-fix-u` (DB `karat_m5g41_oe`) dan Karat 19541 (biner debug HEAD kode `3bf847b`), 20 Des 2026.
+
+| Skenario | Milestone | Hasil | Waktu (self-check / vs Karat) |
+| --- | --- | --- | --- |
+| `read/timeline/get_next` (+6 langkah, 30, baca saja, shared) | M5 | self-check oracle hidup 30/30 (kunci bersama); OE vs Karat 24 PASS + 6 DEV-45 | – / 1,6 dtk |
+| `write/timeline/add_comment_dev58` (baru, 8 langkah, reset) | M5 | self-check 8/8; vs Karat 2 PASS + 6 DEV-58 | 4,3 / 2,9 dtk |
+| `auth/sign_up_disabled` (baru, 3 langkah, Guest, tanpa tulisan) | M5 | self-check 3/3; vs Karat 3/3 | 0,8 / 0,9 dtk |
+| `write/naming/dnr_property_setter` (baru, 3 langkah, reset) | M6 | self-check 4/4; vs Karat "gagal di luar milestone gerbang" (insert Document Naming Rule D-4 S-DOC-12) | 4,1 / 2,9 dtk |
+| `write/user/reset_password_guard_s_doc_08` (baru, 5 langkah, reset) | M6 | self-check 6/6; vs Karat "gagal di luar milestone gerbang" (insert Notification D-4 S-DOC-12) | 3,8 / ±2,8 dtk |
+| `write/user/update_password_guard_s_doc_08` (baru, 2 langkah, reset) | M6 | self-check 3/3; vs Karat "gagal di luar milestone gerbang" (sama) | 5,5 / ±2,8 dtk |
+
+Perkiraan tambahan `scripts/ci.sh full`: difftest ±35 dtk (self-check ±19 dtk + oracle vs Karat ±13 dtk + reset di
+jendela; empat skenario reset baru, dua reset per skenario ±0,6 dtk per sisi di OE, bisa lebih lama di oracle hidup);
+tahap `rust` ±30-60 dtk wall (empat biner uji DB baru `karat-desk`: `g4fixu_account_db` 2,2 dtk uji,
+`g4fixu_add_comment_db`, `g4fixu_view_log_db`, `g4fixu_login_activity_log_db` masing-masing < 1 dtk uji; sisanya link
+debug, tidak diukur terpisah). Prosedur gerbang: tidak ada langkah khusus; skenario reset dipulihkan runner. Catatan
+lingkungan untuk ulang terarah di OE: worker Karat wajib hidup (reset menunggu antrean job Karat idle; tanpa worker
+"antrean job oracle belum idle ... (10 job)" 60 dtk), dan skenario realtime butuh `oracle-sandbox.sh socketio`.
+
+Regresi OE vs Karat 20 Des (`--milestone M5`, `--karat-log`), 180 skenario `write/user/`, `write/auth/`, `auth/`,
+`write/timeline/`, `read/timeline/`, `write/naming/`, `write/role/`, `read/user/`, `desk/`, `read/getdoc*`: 157 lulus,
+3 M6 di luar gerbang (`dnr_property_setter`, `reset_password_outgoing`, `change_password_outgoing`), 20 gagal dalam
+413 dtk. Ke-20 diulang sesudah kedua DB dipulihkan ke pristine (`karat-difftest reset-db`, OE `serve` ulang dengan
+`socketio`, Karat dan worker di-restart): 17 lulus; 3 (`desk/boot_fixture_v4_misc`, `desk/boot_user_limited`,
+`desk/boot_user_perm`) hanya beda `boot.socketio_port` (OE 19991 dari `SANDBOX_SOCKETIO_PORT`, Karat 9000 dari
+`common_site_config.json` tahap), konfigurasi lingkungan, bukan kode. Penyebab 17 lainnya di run pertama: 14 skenario
+realtime (socket.io OE belum dinyalakan) dan residu skenario `shared` di kedua DB (`desk/savedocs`,
+`desk/limited/submit_cancel`, `write/timeline/notification_read`). Log D-4 Karat (H5): 3 baris, semuanya skenario M6.
 
 ## Permintaan ke tahap lain
 
-Belum ada.
+1. **ORCH (owners)**: sahkan hunk `crates/karat-http/src/bridge.rs` di `3bf847b` (satu method trait bawaan
+   `AuthEvents::precheck_authentication_log`, bawaan Ok, untuk K-M5-75). Tidak ada baris lajur untuk `karat-http`; commit
+   memakai baris `G4 *` (G4-fix* ikut memakainya selama baris itu ada). Tidak ada lajur lain yang memegang berkas itu di
+   gelombang 5.
+2. **ORCH (M6 atau lajur baru)**: controller Document Naming Rule (`core/doctype/document_naming_rule/
+   document_naming_rule.py`: `validate_fields_in_conditions`, `validate_duplicate`, `on_update`/`on_trash`
+   `clear_doctype_map` = invalidasi L1 `crates/karat-doc/src/naming/rule.rs`) masih `Unported`, jadi
+   `write/naming/dnr_property_setter` (K-M5-63 d) ber-`milestone: M6` dan sisi Karat K-M5-45 b hanya uji DB
+   `g3fixu_autoname_db`. Bila ORCH ingin skenario itu menggerbangi M5, port controller itu perlu lajur dengan path
+   `naming/*` (di luar path G4-fix-u); selain itu skenario tetap M6 sesuai "Dihapus di" S-DOC-12.
+3. **S26a (ADR 0003, K-M5-70)**: penerapan aturan diperluas yang bisa dirujuk teks ADR: `karat_doc::guard::precheck_save`
+   dan `karat_doc::dispatch::precheck_db_set` (pagar tanpa dokumen), prapemeriksaan `reset_password`/`update_password`
+   (`account.rs`), `karat_auth::hooks::trigger_d4_precheck` + `feed::login_feed_d4_precheck` +
+   `login::session_creation_d4_precheck`/`login_as_d4_precheck` (sebelum commit `Session.start` dan `delete_session`),
+   `docinfo::get_docinfo_d4_precheck` (sebelum commit `seen` Error Log). Tabel sapuan ada di bagian "Sapuan D-4 sesudah
+   commit tengah". K-M5-75 dikerjakan (butir 8), jadi **tidak ada** baris `docs/m5/gaps.md` M6 untuk G4B-2 (b).
+4. **S26 (`docs/upstream-map.md`, `CHANGELOG.md`)**: gabungkan entri bagian "Upstream map"; ringkasan FR untuk CHANGELOG
+   M5: `get_next` ejaan identifier (DEV-45, FR-DESK-7), `reset_password`/`update_password`/login tanpa commit tengah
+   sebelum D-4 pagar S-DOC-08 (FR-AUTH-1, FR-AUTH-6, FR-AUTH-7, FR-DESK-9), `add_comment` DEV-58 (FR-DESK-7), `sign_up`
+   `disable_signup` (FR-DESK-9), View Log `deferred_insert` mode baca-saja (FR-DESK-7).
+5. **ORCH (catatan)**: ID FR di judul `ce6bc47` (FR-AUTH-5) kurang tepat; jalurnya `reset_password` FR-AUTH-7/FR-DESK-9.
+   Commit tidak diubah (dilarang `--amend`).
 
 ## Lingkungan
 
-Diisi saat bekerja.
+- Port/DB: Karat 19541 (salinan biner debug di scratch sesi; terakhir `karat.new3` = kode HEAD `3bf847b`,
+  `KARAT_DB_MAX_CONNECTIONS=4`) + `karat worker`; port kedua 19546 hanya sebagai `KARAT_CI_SMOKE_PORT`. DB `karat_m5g41`,
+  `karat_m5g41_pristine`, OE `karat_m5g41_oe` (tahap OE `g4-fix-u`, 19791/19891/19991). Redis Karat 127.0.0.1:6320
+  awalan `karat_m5g41|` saja (`flush_karat_redis`), tanpa FLUSHALL. Oracle hidup hanya dipakai self-check baca saja
+  `read/timeline/get_next` (butir 1, kunci bersama, penjaga counter runner); tanpa tulisan.
+- Build: `scripts/heavy.sh cargo build -p karat-cli -p karat-difftest` 1 mnt 8 dtk (tanpa exit 137).
+- OE 20 Des 03.48-04.17 WIB: `serve` pertama 42,8 dtk (impor snapshot), `worker`; `ensure_pristine_db
+  karat_m5g41_pristine` 28,9 dtk (panggilan pertama tanpa `cargo` di PATH tidak bisa memeriksa manifest, diulang dengan
+  `KARAT_DIFFTEST_BIN`: cocok `fixtures/pristine-v5.sums`). Untuk ulang regresi: kedua DB `reset-db` ke pristine
+  (4 dan 2 DML, `--verify-only` sama), `down` lalu `serve` ulang (Redis OE baru) + `worker` + `socketio`. Heartbeat
+  setiap <= 150 dtk selama batch. Slot `oe` dipegang lalu dilepas `down`/`down --drop`. Docker hanya lewat
+  `oracle-sandbox.sh` (`--rm`), tanpa galat izin.
+- `scripts/heavy.sh make check` di worktree `target/wt-g4-fix-u` (`a79eed4`; kode sama dengan `a72d6de`, yang hanya
+  menambah skenario), direktori target `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target` dengan `target/tmp` di-symlink ke
+  direktori POSIX (pola G3-fix-u), symlink `var`, `reference`, `e2e/node_modules`: fmt, clippy `-D warnings`, uji
+  LULUS 2.038 lulus, 0 gagal, 4 diabaikan (111 biner), 687 dtk dari target kosong.
+- `scripts/heavy.sh scripts/ci.sh rust` (`KARAT_CI_DB=karat_m5g41`, `KARAT_CI_SITES_DIR=var/sites-karat_m5g41`,
+  `KARAT_CI_SMOKE_PORT=19546`) di worktree yang sama untuk `a72d6de`: sedang berjalan (menunggu kunci heavy tahap lain
+  sejak 04.18), hasil di commit berikutnya.
+- Disk `/` sisa 11 GB sepanjang kerja.
