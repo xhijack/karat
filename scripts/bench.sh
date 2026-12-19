@@ -31,6 +31,8 @@
 #     sebelum, sesudah siklus pertama, dan sesudah BENCH_M5D_CYCLES siklus tambah/hapus Custom Field `bench_m5d` di KT
 #     Customized (token user_sysmgr; siklus = POST Custom Field, getdoc, DELETE Custom Field, getdoc), lalu M5c `karat
 #     dev` idle sendirian di BENCH_PORT_B sesudah worker dan scheduler dimatikan (scheduler dev tidak berebut lease);
+#     urutan: M2, idle, M5a/M5b, M5d, M5c, lalu M3 dan M4 (kasus terburuk, sesudah titik M5 supaya M5d tidak memuat
+#     beban E2E/getdoctype semua DocType);
 #   - data mentah (oha JSON, sampel /proc, log Karat, env) di target/bench/<stamp>/, ringkasan TSV di
 #     docs/bench/<stamp>.tsv, ringkasan Markdown di target/bench/<stamp>/summary.md.
 #
@@ -54,6 +56,7 @@
 #
 # Env:
 #   BENCH_BIN          binary release (bawaan /mnt/01DBBA1D2B3C1F60/karat-release/release/karat)
+#   BENCH_BIN_REV      rev git sumber binary bila bukan HEAD working tree (dicatat di env.txt dan ringkasan)
 #   BENCH_BUILD=1      bangun dulu: CARGO_TARGET_DIR=$BENCH_TARGET_DIR cargo build --release --locked -p karat-cli
 #                      (pemanggil memegang slot release, lihat di atas)
 #   BENCH_TARGET_DIR   (bawaan /mnt/01DBBA1D2B3C1F60/karat-release)
@@ -333,6 +336,8 @@ case ",$sides," in *,oracle,*) oracle_mem M1 "sebelum titik" ;; esac
   echo "git_rev: $(git rev-parse HEAD)$(git diff --quiet HEAD -- crates Cargo.lock || echo ' (+perubahan belum di-commit)')"
   echo "binary: $bin"
   echo "binary_sha256: $(sha256sum "$bin" | cut -d' ' -f1)"
+  # Binary prabangun (BENCH_BIN) bisa berasal dari rev lain daripada working tree: BENCH_BIN_REV mencatatnya.
+  [ -z "${BENCH_BIN_REV:-}" ] || echo "binary_rev: $BENCH_BIN_REV"
   echo "rustc: $(rustc --version 2>/dev/null || echo '?')"
   echo "oha: oha $OHA_VERSION sha256 $OHA_SHA256 ($OHA_URL)"
   echo "host: $(lscpu 2>/dev/null | awk -F: '/Model name/{gsub(/^ +/,"",$2); print $2}'), $(nproc) thread, RAM $(free -g | awk '/Mem:/{print $2}') GiB, kernel $(uname -r)"
@@ -500,30 +505,6 @@ if [ "$idle" = 1 ]; then
   sleep "$idle_s"
   mem_of idle karat "$KARAT_PID" "sesudah titik dan diam ${idle_s} dtk (definisi idle M4-D15 tanpa E2E)"
 fi
-if want_mem M3; then
-  # Slot playwright (M5-D24); urutan kunci release -> heavy -> playwright (handoff-s25 bagian 2).
-  if (cd e2e && ../scripts/res-lock.sh run playwright --label "bench-M3-$stamp" -- env TARGET=karat \
-    KARAT_URL="http://karat.localhost:$port" npx playwright test --project=desk tests/desk-user-limited.spec.ts) \
-    >"$out/e2e-m3.log" 2>&1; then note="E2E desk-user-limited lulus"; else
-    note="E2E desk-user-limited GAGAL (lihat e2e-m3.log)"; fi
-  sleep "$idle_s"
-  mem_of M3 karat "$KARAT_PID" "$note, lalu diam ${idle_s} dtk"
-fi
-if want_mem M4; then
-  [ -n "${SID[karat|admin]:-}" ] || login karat admin
-  codes="$out/m4-getdoctype-codes.txt"
-  : >"$codes"
-  mysql -h127.0.0.1 -P"$ORACLE_DB_PORT" -uroot -p"$ORACLE_DB_ROOT_PASSWORD" -N \
-    -e 'SELECT name FROM tabDocType WHERE istable = 0 ORDER BY name' "$db" 2>/dev/null |
-    while IFS= read -r dt; do
-      code="$(curl -s -o /dev/null -m 60 -w '%{http_code}' -G -H 'Host: karat.localhost' \
-        -H "Cookie: sid=${SID[karat|admin]}" --data-urlencode "doctype=$dt" \
-        "http://127.0.0.1:$port/api/method/frappe.desk.form.load.getdoctype")"
-      printf '%s\t%s\n' "$code" "$dt" >>"$codes"
-    done
-  mem_of M4 karat "$KARAT_PID" "sesudah getdoctype $(wc -l <"$codes") DocType non-child ($(grep -c '^200' "$codes" || true) x 200)"
-fi
-
 # --- Memori proses M5 (plan M5 bagian 3.2 S25; dinilai "< 150 MB per proses" SPEC.md:461) -------------------------
 start_bg() { # nama perintah... : proses Karat tambahan (binary release yang sama), log $out/<nama>.log
   local name="$1"
@@ -595,7 +576,16 @@ if want_mem M5D; then
   mem_of M5d-pre karat "$KARAT_PID" "serve sebelum siklus Custom Field (sesudah satu getdoc KT Customized)"
   m5d_cycle
   mem_of M5d-1 karat "$KARAT_PID" "serve sesudah siklus 1 (pemanasan jalur Custom Field)"
-  for ((i = 2; i <= m5d_cycles; i++)); do m5d_cycle; done
+  # Jejak VmRSS/RssAnon tiap 10 siklus (m5d-trace.tsv): membedakan pertumbuhan yang mendatar (cache, arena alokator)
+  # dari yang linear per siklus.
+  printf 'cycle\tvmrss_kb\trssanon_kb\n' >"$out/m5d-trace.tsv"
+  for ((i = 2; i <= m5d_cycles; i++)); do
+    m5d_cycle
+    if ((i % 10 == 0)); then
+      printf '%s\t%s\t%s\n' "$i" "$(awk '/^VmRSS/{print $2}' "/proc/$KARAT_PID/status" 2>/dev/null)" \
+        "$(awk '/^RssAnon/{print $2}' "/proc/$KARAT_PID/status" 2>/dev/null)" >>"$out/m5d-trace.tsv"
+    fi
+  done
   ok="$(grep -c '^2' "$m5d_codes" || true)"
   mem_of M5d karat "$KARAT_PID" \
     "serve sesudah $m5d_cycles siklus tambah/hapus Custom Field KT Customized-bench_m5d ($ok/$(wc -l <"$m5d_codes") respons 2xx)"
@@ -612,6 +602,32 @@ if want_mem M5C; then
   measure_idle M5c=dev
   stop_bg dev
 fi
+
+# --- Memori opsional M3/M4 (sesudah M5: kasus terburuk informasi, bukan definisi idle) ---------------------------
+if want_mem M3; then
+  # Slot playwright (M5-D24); urutan kunci release -> heavy -> playwright (handoff-s25 bagian 2).
+  if (cd e2e && ../scripts/res-lock.sh run playwright --label "bench-M3-$stamp" -- env TARGET=karat \
+    KARAT_URL="http://karat.localhost:$port" npx playwright test --project=desk tests/desk-user-limited.spec.ts) \
+    >"$out/e2e-m3.log" 2>&1; then note="E2E desk-user-limited lulus"; else
+    note="E2E desk-user-limited GAGAL (lihat e2e-m3.log)"; fi
+  sleep "$idle_s"
+  mem_of M3 karat "$KARAT_PID" "$note, lalu diam ${idle_s} dtk"
+fi
+if want_mem M4; then
+  [ -n "${SID[karat|admin]:-}" ] || login karat admin
+  codes="$out/m4-getdoctype-codes.txt"
+  : >"$codes"
+  mysql -h127.0.0.1 -P"$ORACLE_DB_PORT" -uroot -p"$ORACLE_DB_ROOT_PASSWORD" -N \
+    -e 'SELECT name FROM tabDocType WHERE istable = 0 ORDER BY name' "$db" 2>/dev/null |
+    while IFS= read -r dt; do
+      code="$(curl -s -o /dev/null -m 60 -w '%{http_code}' -G -H 'Host: karat.localhost' \
+        -H "Cookie: sid=${SID[karat|admin]}" --data-urlencode "doctype=$dt" \
+        "http://127.0.0.1:$port/api/method/frappe.desk.form.load.getdoctype")"
+      printf '%s\t%s\n' "$code" "$dt" >>"$codes"
+    done
+  mem_of M4 karat "$KARAT_PID" "sesudah getdoctype $(wc -l <"$codes") DocType non-child ($(grep -c '^200' "$codes" || true) x 200)"
+fi
+
 {
   echo "karat_5xx: $(grep -c '"status":5[0-9][0-9]' "$log" || true)"
   echo "karat_m1_log: $(grep -c 'Karat M1:' "$log" || true)"

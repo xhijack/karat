@@ -268,13 +268,15 @@ def cmd_summary(args):
         "req_per_cpu_s", "non2xx", "errors", "load1_median",
     ]
     tsv = []
-    for k in ["stamp", "git_rev", "binary_sha256", "topology", "polite", "rounds", "duration", "pool"]:
+    for k in ["stamp", "git_rev", "binary_rev", "binary_sha256", "topology", "polite", "rounds", "duration", "pool"]:
         tsv.append(f"# {k}: {env.get(k, '')}")
     tsv.append("\t".join(head))
     md = [
         f"# Bench NFR-2 {env.get('stamp', '')}",
         "",
-        f"- git `{env.get('git_rev', '')}`, binary sha256 `{env.get('binary_sha256', '')}`",
+        f"- git `{env.get('git_rev', '')}`"
+        + (f", binary dari rev `{env['binary_rev']}`" if env.get("binary_rev") else "")
+        + f", binary sha256 `{env.get('binary_sha256', '')}`",
         f"- topologi {env.get('topology', '')}; pool {env.get('pool', '')}; putaran {env.get('rounds', '')}; "
         f"durasi {env.get('duration', '')}; mode sopan {env.get('polite', '')}",
         f"- host: {env.get('host', '')}",
