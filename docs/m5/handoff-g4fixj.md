@@ -36,7 +36,8 @@ Butir (urut prioritas, prompt tahap):
 | 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | `38ee11a` |
 | 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | `9a698c6` |
 | 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | selesai: `LiteralError::Unsupported` untuk int di luar i64/u64 dan float tak hingga (exit 1, berkas tidak berubah), teks DEV-57 final; komentar `config_cmd.rs` `site_cache` ttl=60 (butir 6) ikut | `e7c8eeb` |
-| 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | selesai: sandi per site (`each_site_password`), `admin::getpass::getpass` (`/dev/tty`, stdin tanpa echo, `fallback_getpass`) di `set-admin-password`, `drop-site`, `restore`; komentar `config_cmd.rs` sudah di butir 5 | (commit ini) |
+| 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | selesai: sandi per site (`each_site_password`), `admin::getpass::getpass` (`/dev/tty`, stdin tanpa echo, `fallback_getpass`) di `set-admin-password`, `drop-site`, `restore`; komentar `config_cmd.rs` sudah di butir 5 | `6bc831c`, `28a89a7` |
+| 7. Pemeriksaan akhir | `scripts/heavy.sh make check` lulus (exit 0, 400,5 dtk, 20 Des 2026); `KARAT_STUB_GATE=M5` `stub_registry` 15 lulus; `scripts/heavy.sh scripts/ci.sh rust` (env `KARAT_CI_*` pribadi) dicatat di commit berikutnya | commit handoff ini |
 
 ## Antarmuka nyata
 
@@ -198,11 +199,32 @@ Butir 6 (G4C-3, G4C-4, K-M5-76):
 
 ## Upstream map
 
-`docs/upstream-map.md` milik S26 (K-M5-79); entri untuk digabung S26a/S26b diisi per butir.
+`docs/upstream-map.md` milik S26 (K-M5-79); entri berikut untuk digabung S26b (S26a mencatat bahwa entri G4-fix-j
+digabung S26b):
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/website/doctype/website_settings/website_settings.py:WebsiteSettings.validate_redirects` (`re.compile`), `frappe/website/path_resolver.py:resolve_redirect` (`re.match`, `re.sub`, cache `website_redirects`); CPython 3.14 `re/_parser.py` (IGNORECASE, `_casefix._EXTRA_CASES`), `re/_compiler.py:_compile` (`LITERAL_UNI_IGNORE`, `IN_UNI_IGNORE`, `_optimize_charset`), `_sre.c` `MAX_UNTIL`/`MIN_UNTIL` (`last_ptr`) | `crates/karat-core/src/pyre.rs` (`Fold`, `Emit`, `check_redirect`), `pyre_regex.rs` (`PyRegex`, `compiled`, `optimize(false)`), `pyre_case.rs` (tabel lipat huruf Unicode 16 dari Python 3.14.8), `crates/karat-desk/src/www/redirect.rs` (`RuleError`, `warn_unevaluable`), `crates/karat-doc/src/website_settings.rs` (K-M5-68) |
+| markdown2 2.5.5 `Markdown._do_links` (`LinkProcessor.run`, `_find_balanced`, `_extract_url_and_title`, `_inline_link_title`, `_tail_of_reference_link_re`, `_protect_url`, `_html_escape_url`, `_xml_escape_attr`, `_hash_span`), `_unescape_special_chars`, `_unhash_html_spans`; `frappe/utils/__init__.py:markdown` (`sanitize_html` linkify) | `crates/karat-core/src/markdown/links.rs` (`Converter::links`), `crates/karat-core/src/markdown/mod.rs` (`span_gamut`, pemulihan placeholder di `convert`) (K-M5-63 a) |
+| `frappe/utils/data.py:cint` (int Python tak terbatas), `frappe/model/document.py:get_valid_dict` (`Check`: `1 if cint(value) else 0`), `frappe/utils/data.py:cast_fieldtype` (Int/Check), `frappe/database/database.py:get_single_value` | `karat_core::pystr::cint_str` (jenuh), `karat_doc::num::{cint, cint_checked}`, `karat_desk::boot::query::cast_fieldtype` (D-4 S-DOC-20) (K-M5-63 c) |
+| `frappe/desk/page/backups/backups.py:schedule_files_backup`, `frappe/utils/background_jobs.py:get_jobs` (`q.job_ids`, `get_running_jobs_in_queue`); RQ 2.6.1 `StartedJobRegistry.get_job_ids` | `karat_jobs::queue::SiteQueue::started_ids`, `karat_cli::admin::backups_page::files_backup_pending` (G4C-1, K-M5-76 b) |
+| `frappe/commands/utils.py:set_config` (`ast.literal_eval`), `frappe/installer.py:_update_config_file` (`json.dumps`), `frappe/config.py:_cached_get_site_config` (`site_cache(ttl=60)`) | `crates/karat-cli/src/admin/literal.rs` (`LiteralError::Unsupported`, `check_int_values`), `admin/config_cmd.rs` (G4C-2, DEV-57) |
+| `frappe/commands/site.py:set_admin_password`, `set_user_password` (`while not password: getpass`); CPython 3.14 `getpass.unix_getpass`, `fallback_getpass`, `_raw_input`; `frappe/database/mariadb/setup_db.py:get_root_connection` (`getpass("MySQL root password: ")`) | `karat_cli::admin::user::each_site_password`, `karat_cli::admin::getpass::{getpass, fallback}`, `admin/drop_site.rs:root_params`, `restore.rs:root_params` (G4C-3, G4C-4) |
 
 ## Skenario untuk gladi ulang G4
 
-(diisi per butir)
+Semua diverifikasi di OE g4-fix-j (Python 3.14.8, image `karat-oracle:v16.63.1`) dengan biner Karat debug HEAD lajur
+(sesudah butir 6), `DIFFTEST_RESET=all`, `--log-barrier`:
+
+| Skenario | Jenis | Self-check OE | OE vs Karat | Waktu (OE vs Karat) |
+| --- | --- | --- | --- | --- |
+| `write/website_settings/redirect_subset_g4fixj` (baru, `isolation: reset`) | tulis Single Website Settings: 7 aturan baru lolos simpan, `/KT-OLD-PAGE` 301, `/login` 200, lipatan `KS` Unicode, pengulangan kosong, slug 500 karakter, 3 pola ditolak 417 sebelum tulisan, pemulihan `route_redirects: []` | lulus | lulus, 16 PASS, 0 FAIL, 0 DEV | 3,7 dtk (4,4 dtk dengan start runner) |
+| `read/timeline/docinfo_comments` (hunk: 2 langkah `add_comment` bertautan/bergambar + header) | baca + tulis komentar | lulus (31/31 bersama skenario di atas) | lulus, 15 PASS | 1,8 dtk |
+| `write/www/redirect_regex` (tidak diubah; regresi subset lama) | tulis Website Settings | - | lulus, 33 PASS | 3,9 dtk |
+
+H5 (log D-4 Karat) 0 baris, 501 Karat 0. Kedua skenario `write/` menulis Single Website Settings, jadi hanya untuk OE atau
+jendela gerbang (bukan oracle hidup di luar jendela). Butir 3-6 tidak menambah skenario: bukti uji DB/biner di bagian
+"Antarmuka nyata" (`g4fixj_cint_check`, `g4fixj_backup_job`, `g4fixj_set_config`, `g4fixj_getpass`).
 
 ## Permintaan ke tahap lain
 
@@ -214,7 +236,42 @@ Butir 6 (G4C-3, G4C-4, K-M5-76):
    `9223372036854775807` (sebelum G4-fix-j 0). Baris S-DOC-20 sudah menyebut sisa ini; sesudah hunk mendarat kalimat
    "Sisa yang belum fail-closed" dihapus. Lajur ini tidak menyentuh `validate.rs` karena owners.tsv baris komentar
    G4-fix-j: "Temuan sapuan di luar path ini diminta lewat ORCH".
+   Juga di luar path lajur: `crates/karat-desk/src/www/settings.rs:cint_or` (cabang `Json::String`, nilai Website
+   Settings Single) memakai `f64` saja, jadi teks bilangan bulat sah 310..4.300 digit tetap jatuh ke `default`
+   (review G4 C15 menyebutnya bersama K-M5-63 c); usulan: `int(s)` lewat `karat_core::pystr::py_int_str`/
+   `cint_str_big` (jenuh seperti `cint_str`) sebelum `float`, `default` hanya bila keduanya gagal. Pembungkus lain
+   (`karat_core::meta::value_cint`, `system_settings.rs:cint`, `perm_admin.rs:cint`, `doctype_validate.rs:cint`,
+   `boot::query::cint`) sudah memanggil `pystr::cint_str`/`cint` dan ikut jenuh.
+2. **User/ORCH:** `docker stop youthful_noyce` sebelum gladi ulang G4 (bagian Lingkungan; perintah itu terlarang
+   untuk lajur).
+3. **S26b:** gabungkan baris bagian "Upstream map" di atas ke `docs/upstream-map.md` (S26a menyerahkan entri G4-fix-j
+   ke S26b). Angka registri tidak berubah oleh lajur ini (tidak ada baris stub atau DEV baru/dihapus; S-WWW-13,
+   S-DESK-09, S-DOC-20, dan DEV-57 hanya diubah teksnya), jadi `CLAUDE.md`/laporan tidak perlu menghitung ulang.
+   `docs/m5/handoff-s22.md:189-191` (penanda `karat:backups:files_job`) kini riwayat; K-M5-65 b ("`started_ids`
+   M6") sudah dikerjakan di M5 (K-M5-76 b), bila laporan menyebutnya.
 
 ## Lingkungan
 
-(diisi selama tahap)
+- Port dan DB: Karat 19542 (serve + `karat worker`, `KARAT_JOBS_BACKEND=redis`), DB `karat_m5g42` + pristine
+  `karat_m5g42_pristine`, `var/sites-karat_m5g42`, Redis 6320 prefix `karat_m5g42|`. OE `SANDBOX_STAGE=g4-fix-j`
+  (container `karat-m5-g4-fix-j-oe-*` + `-redis` + `-worker`, HTTP 19792, Redis 19892, DB `karat_m5g42_oe`), slot OE
+  `res-lock.sh hold` satu, penjaga detak lewat loop skrip scratch. Oracle hidup tidak disentuh (tidak ada dokumen
+  `e2e-`/`research-m5-`); dua dokumen uji `KT Types` `g4fixj-cint-oe*` di OE dihapus lagi.
+- Target cargo `target/wt-g4-fix-j-target` (dihapus saat pembersihan). Disk akhir: /home ±40 GB bebas, root ±10 GB
+  bebas (90% terpakai, di atas ambang 8 GB).
+- **Container sisa `youthful_noyce`** (image `karat-oracle:v16.63.1`, `--rm --network none`, generator korpus
+  pengulangan sre dari scratch butir 1 yang macet di backtracking eksponensial Python, 100% satu inti CPU): klien
+  `docker run`-nya sudah dihentikan (TaskStop tugas latar sendiri), tetapi container tetap hidup. `kill -INT` ke
+  klien docker sebelumnya ditolak pemeriksa mode otomatis, dan `docker stop/kill/rm` ada di daftar perintah terlarang
+  lajur, jadi lajur ini TIDAK bisa menghentikannya. **Perlu tindakan user/ORCH sebelum gladi ulang G4:
+  `docker stop youthful_noyce`** (container `--rm`, terhapus sendiri). Tidak menyentuh DB, jaringan, atau berkas repo.
+- Uji DB baru `crates/karat-cli/tests/g4fixj_backup_job.rs` mendorong lalu mengambil sendiri job `long` di prefix DB
+  uji; jangan jalankan selagi `karat worker` melayani DB yang sama (CI tahap `rust` tidak menjalankan worker di
+  `karat_citest`). Bila uji gagal di tengah, sisa kunci `<db>|karat:jobs:job:g4fixj-*` hilang dengan
+  `flush_karat_redis <db>`.
+- Perkiraan tambahan waktu `ci.sh full` dari lajur ini: tahap `rust` +20..30 dtk (korpus redirect desk 13,6 ->
+  21,5 dtk; uji lipat huruf `pyre` ±4 dtk; 220 kasus markdown < 1 dtk; empat biner uji baru masing-masing ±3 dtk
+  kompilasi/tautan, sebagian paralel; waktu jalan uji baru < 1 dtk); tahap difftest +±5 dtk (skenario baru 3,7 dtk,
+  dua langkah `docinfo_comments` ±0,2 dtk). Total ±25..35 dtk.
+- Korpus tidak deterministik: `markdown2_corpus.jsonl` baris 204 (autolink email acak) dan 12 baris `md5-` bergaram;
+  `redirect_regex_corpus.jsonl` deterministik (benih tetap).
