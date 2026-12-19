@@ -252,6 +252,36 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-65**: DEV-57 untuk `set-config -p`; `started_ids` M6; refaktor penjaga A9 M7.
   - **K-M5-66**: G4 partial (gladi M5 gagal oleh G4-A/G4-B, waktu 44,9 menit); review G4 jalan; G4-A isolasi dbdiff
     skenario ber-DEV dan G4-B `clear_cache` oracle plus penjaga tengah malam di G4-fix; gladi ulang G4 sebelum S26b.
+- **20 Des 2026, keputusan ORCH sesudah review G4** (dicatat agen "ORCH pasca-G4" di workflow `wf_abcae2f0-6ad`;
+  rincian dan rujukan temuan di `docs/m5/decisions.md` bagian "Keputusan ORCH sesudah review G4 (20 Des 2026)", temuan di
+  [review-g4.md](review-g4.md): 23 temuan, 0 blocker, 8 major). Isi dokumen di luar entri ini berubah hanya di bagian 1
+  rincian U5 baris K12 (K-M5-71), bagian 3.1 butir gelombang 5 (K-M5-79), dan bagian 6 (DEV-58 baru, DEV-57 diperluas,
+  catatan DEV-45 G4B-3, teks DEV-49).
+  - **K-M5-67**: semua major dan minor review G4 menjadi prasyarat gladi ulang G4; perubahan kode sesudah gladi ulang
+    memaksa gladi diulang (merevisi K-M5-66 butir 6).
+  - **K-M5-68**: S-WWW-13 dipilah ulang ke M5 (G4A-1 = G4D-1, G4D-2): pemeriksaan saat simpan dengan batas yang sama,
+    subset `(?i)`/grup dalam pengulangan kosong/batas ukuran diperluas, cache per versi, baris hasil migrasi tetap D-4
+    dengan peringatan log dan teks jujur, skenario `write/` baru.
+  - **K-M5-69**: G4B-3 kanonikalisasi `sort_field` `get_next` (identifier MariaDB), G4B-1 prapemeriksaan tanpa
+    enumerasi mencakup guard User `db_set` dan guard Error Log insert, G4B-2 (a) D-4 S-DOC-08 sebelum commit
+    `clear_sessions`.
+  - **K-M5-70**: aturan K-M5-52 mencakup pagar lifecycle S-DOC-08 berbasis konfigurasi; teks ADR 0003 oleh S26a.
+  - **K-M5-71**: U5 K12 fail-safe `add_comment` lewat `run_doc_method` (DEV-58).
+  - **K-M5-72**: cabang `disable_signup` `sign_up` di-port; cabang aktif D-4 S-HTTP-02 berjangkar M6 `SPEC.md:412`.
+  - **K-M5-73**: isolasi G4-A hanya opt-in eksplisit sesudah dbdiff skema skenario membandingkan definisi dan posisi
+    kolom (merevisi K-M5-66 butir 2).
+  - **K-M5-74**: pemicu G4-B `clear_global_cache()`/`clear_doctype_cache()` + verifikasi worker, sebelum self-check dan
+    oracle vs Karat; penjaga tengah malam tolak-mulai tanpa waktu tunggu (merevisi K-M5-66 butir 3).
+  - **K-M5-75**: G4B-2 (b) sesi yatim login User Type non-standar ke G4-fix-u bila <= ±1 jam, selebihnya M6.
+  - **K-M5-76**: penanda job backup di `karat:jobs:*` (merevisi K-M5-65 b), `set-config -p` fail-closed dan DEV-57
+    diperluas (merevisi K-M5-65 a), prompt sandi per site dan fallback stdin.
+  - **K-M5-77**: pemanasan P1 sisi Karat, putusan memori M5d, aturan 7b `SPEC.md:381`, `stage_e2e-karat` tanpa JSON,
+    `ci.md` 55 menit, `login_lockout` langkah 20.
+  - **K-M5-78**: S26a: hitungan pengecualian aktif, `--final` dengan `git diff` sungguhan, `check_history` per target,
+    teks ADR 0003, catatan 4.5 dan butir unchecked 4.4 ke laporan.
+  - **K-M5-79**: lajur G4-fix-h, G4-fix-u, G4-fix-j dan antrean gelombang 5; owners dengan pengecualian `!`.
+  - **K-M5-80**: GHSA: draf 10 dikoreksi, draf 11 untuk `Document.add_comment` (di luar repo).
+  - **K-M5-81**: jejak `tabUser` reviewer B dipulihkan pemulihan pembuka gladi ulang G4.
 
 ## 0. Ringkasan
 
@@ -355,6 +385,7 @@ Rincian U5 (usulan per butir; tahap pemilik dan bukti):
 | K9 | `get_fields_label`, `get_link_filters_from_doc_without_customisations`, dan `get_scheduler_status` membuka metadata atau status ke semua user login | Tiru | S16, S11 | customize 2.1, jobs 2.5 [O] |
 | K10 | Pembatas login: tracker IP bersama, kunci tidak terbuka oleh login sukses, pesan "account locked" juga untuk IP | Tiru (perilaku fungsional) | S8 | auth 6 |
 | K11 | `get_open_count` (`desk/notifications.py:241-438`): izin hanya diperiksa atas dokumen induk (`get_lazy_doc(check_permission=True)`); jumlah dokumen tertaut dihitung `frappe.get_all` tanpa cek izin (`get_doc_count`, batas 100), sehingga user melihat jumlah dokumen yang tidak boleh dibacanya | Tiru (metadata jumlah, bukan isi; form User, SJT, Error Log, dan ToDo memanggilnya); kandidat GHSA | S7 | review revisi 1 F1 [S]; [O] token `user_limited` atas User miliknya: Activity Log `count` 45, sedangkan `reportview.get_count` Activity Log ditolak |
+| K12 | `Document.add_comment` (`model/document.py` 2066-2087) whitelisted, dipanggil lewat `run_doc_method` dan REST `execute_doc_method` dengan izin read saja (`handler.py:run_doc_method`): pembaca memalsukan `comment_type` (mis. Shared, Assigned), `comment_email`, dan `comment_by`, karena Comment di-insert `ignore_permissions` dengan nilai dari klien (beda dengan `desk/form/utils.py:add_comment` yang memaksa user sesi); cabang ini dibuka K-M5-45 (a) sebagai tiru tanpa putusan U5 (review G4 G4B-4) | DEV-58 fail-safe (K-M5-71, ORCH pasca-G4 20 Des 2026): untuk pemanggil selain Administrator `comment_email` = user sesi, `comment_by` milik user sesi, dan `comment_type` selain "Comment" ditolak sebelum tulisan, di semua pintu (satu titik `ops.rs:add_comment_method`); kandidat GHSA (draf 11, K-M5-80) | G4-fix-u | review-g4 G4B-4 [OE `v92`: KT Series read-only `user_limited`, Comment Shared/Administrator tersimpan di kedua sisi] |
 
 ## 2. Usulan keputusan M5
 
@@ -453,7 +484,13 @@ melintasi gerbang; serah terima lewat `docs/m5/handoff-sNN.md`.
   (permintaan user 18 Des, systemd-oomd; perintah berat lewat `scripts/heavy.sh`, K-M5-59); urutan antrean G3-fix-u,
   G3-fix-j, S23, G3-fix-h, S22 (sesudah G3-fix-j selesai, karena `restore.rs`/`mariadb.rs` dipakai `acceptance5.sh`),
   S25, S24 (terakhir, sesudah semua). Semula plan menulis 5 agen (S22–S25 dan G3-fix).
-- **Gelombang 5**: S26a paralel dengan G4-fix, lalu S26b (perbaikan integrasi kecil bertag G5).
+- **Gelombang 5** (K-M5-79, ORCH pasca-G4 20 Des 2026): tiga lajur perbaikan review G4 `G4-fix-h` (harness dan CI:
+  K-M5-73, K-M5-74, K-M5-77), `G4-fix-u` (akun dan Desk: K-M5-69, K-M5-71, K-M5-72, K-M5-75, K-M5-63 b dan d,
+  `view_log.deferred_insert` S-DOC-10), dan `G4-fix-j` (website, core, CLI: K-M5-68, K-M5-76, K-M5-63 a dan c),
+  ditambah S26a (dokumen; hunk `check-m5-docs.sh` dan ADR 0003, K-M5-78). Paling banyak 2 agen serentak; G4-fix-h dan
+  G4-fix-u lebih dulu, lalu G4-fix-j dan S26a mengisi slot kosong. Semua major dan minor review G4 mendarat sebelum
+  gladi ulang G4 di jendela gerbang (K-M5-67); sesudah gladi ulang lulus, S26b (perbaikan integrasi kecil bertag G5).
+  Semula plan menulis "S26a paralel dengan G4-fix, lalu S26b".
 - **Reviewer**: 2 di review pembuka, 4–5 per gerbang G1–G4.
 
 ### 3.2 Rincian tahap
@@ -1588,6 +1625,10 @@ users; gaps C8) diganti tabel ini.
 | DEV-57 | G2-fix-b | Cadangan antrean/schema bila perbaikan G2A-*/G2B-* tidak bisa meniru upstream persis | Cadangan (K-M5-34 meniru semuanya) |
 | DEV-45 (diperluas) | G3-fix-u | `frappe.desk.form.utils.get_next` atas `sort_field` ber-mask (tanpa hak unmask) atau field permlevel yang tidak terbaca user diganti diam-diam ke `creation` dengan `sort_order` sama (lokasi `form_utils.rs:get_next`), konsisten dengan ORDER BY ber-mask K-M5-33 (G3C-1, tanpa DEV baru) | Fail-safe (K-M5-49) |
 | DEV-51 (teks) | G3-fix-j | Berkas opsi `--defaults-extra-file` meng-escape `"` (G3E-1); berkas opsi di direktori sementara pribadi 0700 dan dibersihkan saat sinyal (G3E-3, tanpa DEV baru kecuali terlihat) | Pasti (K-M5-53) |
+| DEV-58 | G4-fix-u | `Document.add_comment` lewat `run_doc_method`/`execute_doc_method` (semua pintu, satu titik `ops.rs:add_comment_method`): untuk pemanggil selain Administrator `comment_email` = user sesi, `comment_by` milik user sesi, `comment_type` selain "Comment" ditolak sebelum tulisan (G4B-4) | Fail-safe (U5 K12, K-M5-71; dialokasikan ORCH pasca-G4) |
+| DEV-57 (diperluas) | G4-fix-j | `karat set-config -p` fail-closed untuk int di luar i64/u64 dan nilai non-finite (exit bukan nol, berkas tidak berubah); upstream menulis int utuh atau `Infinity` (G4C-2) | Pasti (K-M5-76) |
+| DEV-45 (G4B-3) | G4-fix-u | `get_next`: `sort_field` dikanonikalisasi ke kolom meta menurut pencocokan identifier MariaDB sebelum fail-safe K-M5-49 (tanpa DEV baru) | Fail-safe (K-M5-69) |
+| DEV-49 (teks) | G4-fix-h | Klaim "dbdiff isi dan skema skenario tetap tegas" dikoreksi sesudah dbdiff skema skenario membandingkan definisi dan posisi kolom satu sisi (G4E-1) | Teks (K-M5-73) |
 | DEV-29 (dipersempit) | S10 | Hanya callback `frappe.db.after_commit` in-process (`File._delete_file_on_disk`) yang sinkron sebelum respons; semua `frappe.enqueue` lewat antrean | Pasti |
 | DEV-37 (diperluas) | S9 (S10, S11, S17 lewat handoff) | Isi Error Log gaya Karat juga untuk metadata `background_job`, `details` Scheduled Job Log `Failed`, Error Log email selamat datang/reset, dan 5xx (C4: tanpa DEV baru) | Pasti |
 | DEV-21 (tetap) | — | `encryption_key` tidak dibangkitkan Karat sampai `karat new-site` M6 | — |

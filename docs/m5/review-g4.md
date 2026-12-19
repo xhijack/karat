@@ -791,28 +791,28 @@ G4-B, G4-C (nama temuan gladi di handoff-wave4), supaya tidak tertukar.
 
 | Temuan | Severity | Usulan rute | Path dan kepemilikan gelombang 5 | Tanda | Catatan |
 | --- | --- | --- | --- | --- | --- |
-| G4A-1 = G4D-1 | major | Keputusan ORCH (pilah ulang S-WWW-13, K32, preseden K-M5-48; perilaku baris lama hasil migrasi), lalu G4-fix lajur produk | `crates/karat-core/src/pyre.rs`, `crates/karat-doc/src/website_settings.rs`, `crates/karat-desk/src/www/redirect.rs`, skenario `write/` baru: tanpa pemilik gel. 5; `crates/karat-desk/src/www/mod.rs`: `*` hanya baris mod; baris S-WWW-13 `docs/stubs.md`: tanpa tahap aktif (hunk G4-fix atau agen gerbang) | [K] (ketersediaan) | Dua ID untuk satu cacat. SPEC.md:74: halaman login satu-satunya halaman web Karat, dan justru itu yang mati. Pemulihan hanya lewat API atau sesi yang sudah ada |
-| G4B-1 | major | G4-fix lajur produk, satu paket dengan G4B-2 | `crates/karat-desk/src/user_admin/account.rs`, `crates/karat-doc/src/guard.rs`, `crates/karat-doc/src/user/update.rs`: tanpa pemilik gel. 5; baris S-AUTH-13/S-DOC-08: tanpa tahap aktif; ADR 0003: **S26** | [K] | Bug Karat, bukan GHSA (upstream sengaja generik, CWE-204). Prapemeriksaan mencakup guard User untuk `db_set` dan guard Error Log untuk insert (koreksi verifikator) |
-| G4B-2 | major ((b) minor, pra-M5) | G4-fix lajur produk; keputusan ORCH untuk perluasan aturan K-M5-52 dan untuk bagian (b) login | `account.rs`, `crates/karat-doc/src/user/validate.rs`, `crates/karat-auth/src/login.rs`, `guard.rs`: tanpa pemilik gel. 5; ADR 0003: **S26** | [K] | Sandi berganti dan sesi terhapus di balik 501. Pemicu bawaan fixture: `logout_on_password_reset=1` |
-| G4B-3 | major | G4-fix lajur produk; ORCH mengoreksi draf GHSA K-M5-57 | `crates/karat-desk/src/timeline/form_utils.rs`, `scenarios/read/timeline/get_next.yaml`, uji `g3fixu_get_next_db`: tanpa pemilik gel. 5; DEV-45: lewat ORCH | [K] [GHSA] | Nama kolom kanonik lewat pencocokan identifier MariaDB; pembandingan ASCII tanpa peka huruf tidak cukup (ſ, ı) |
-| G4B-4 | major | Keputusan ORCH (U5 K12: fail-safe DEV baru atau tiru + GHSA), lalu G4-fix bila DEV | `crates/karat-doc/src/ops.rs`, `crates/karat-desk/src/handler.rs`, REST v1/v2 `execute_doc_method`, `scenarios/write/role/replicate_role.yaml`: tanpa pemilik gel. 5; tabel U5 `docs/m5/plan.md`: ORCH; baris S-HTTP-21: tanpa tahap aktif; DEV baru: ORCH | [K] [GHSA bila tiru] | Paritas upstream terbukti di OE. Kriteria U5 memberi fail-safe untuk perilaku "menulis tanpa izin" (K1-K4) |
-| G4E-1 | major | Keputusan ORCH (revisi K-M5-66 butir 2), lalu G4-fix lajur harness sebelum atau bersama G4-A (a) | `crates/karat-difftest/src/schema.rs`, `runner.rs`, `suite.rs`, `scenarios/write/custom_field/rename_fieldname.yaml`: tanpa pemilik gel. 5; DEV-49: lewat ORCH | [H] | Teks DEV-49 dan komentar skenario perlu dikoreksi |
-| G4E-3 | major | Keputusan ORCH (koreksi K-M5-66 butir 3 dan handoff-wave4 10.8 a), lalu G4-fix lajur harness | `scripts/difftest.sh`: tanpa pemilik gel. 5; `scripts/ci.sh`: **S26** (bila penjaga di `ci.sh`); `docs/m5/decisions.md`: ORCH | [H] | Pemicu yang menyiarkan: `clear_doctype_cache()` tanpa argumen atau `clear_global_cache()`, + jeda ±3 dtk; self-check ikut dijaga |
-| G4A-2 | minor | Keputusan ORCH (port `sign_up` di G4-fix, atau baris registri berjangkar sah di S26a/G4-fix) | `account.rs`: tanpa pemilik gel. 5; baris S-HTTP-02: tanpa tahap aktif; `docs/m5/users.md`: tanpa pemilik gel. 5 | – | Fixture `disable_signup=1`; Desk tidak memanggilnya |
-| G4A-3 | minor | S26a (pemilik berkas) atau hunk G4-fix; S26 menulis "10 aktif (4 di-port S23)" | `scripts/check-m5-docs.sh`: **S26** | [H] | Mengubah angka yang wajib ditulis di laporan M5 |
-| G4A-4 | minor | S26a atau hunk G4-fix, sebelum mode final | `scripts/check-m5-docs.sh`: **S26** | [H] | Pengerasan M5-D23 c; `check-m4-docs` juga tidak memeriksanya |
-| G4A-5 | minor | S26a atau hunk G4-fix; bagian `ci.sh` sebelum gladi ulang | `scripts/check-m5-docs.sh`, `scripts/ci.sh`: **S26** | [H] | Celah belum terpakai di W7b |
-| G4A-6 | minor | G4-fix lajur harness | `crates/karat-cli/tests/stub_registry.rs`: tanpa pemilik gel. 5 (`check-m5-docs.sh` mengurai tabel dari berkas itu, jadi kemungkinan tanpa perubahan) | [H] | Laten |
-| G4C-1 | minor | Keputusan ORCH (revisi K-M5-65 b), lalu G4-fix lajur CLI | `crates/karat-cli/src/admin/backups_page.rs`, `crates/karat-core/src/cache.rs`, `crates/karat-meta/src/cache.rs`, karat-jobs (`SiteQueue`): tanpa pemilik gel. 5 | – | Syarat "kecuali review G4 membuktikan beda teramati" terpenuhi |
-| G4C-2 | minor | Keputusan ORCH (fail-closed + perluasan DEV-57, atau tulis literal int apa adanya), lalu G4-fix lajur CLI | `crates/karat-cli/src/admin/config_cmd.rs`, `literal.rs`: tanpa pemilik gel. 5; DEV-57: lewat ORCH | – | Nilai berubah diam-diam menjadi float; ambang f64::MAX |
-| G4C-3 | minor | G4-fix lajur CLI | `crates/karat-cli/src/admin/user.rs`: tanpa pemilik gel. 5 | – | Satu baris dipindah ke dalam loop |
-| G4C-4 | minor | G4-fix lajur CLI | `user.rs`, `crates/karat-cli/src/admin/drop_site.rs`, `crates/karat-cli/src/restore.rs`: tanpa pemilik gel. 5 | – | `restore.rs:502` pre-existing M4 |
-| G4D-2 | minor | G4-fix lajur produk, sekalian dengan G4D-1 | `redirect.rs`: tanpa pemilik gel. 5 | [K] (ringan) | Turunan G4D-1; pemicu sesudah perbaikan tinggal data hasil migrasi |
-| G4E-2 | minor | Keputusan ORCH (revisi K-M5-66 butir 2: opt-in eksplisit), lalu G4-fix lajur harness | `suite.rs` (dan loader skenario): tanpa pemilik gel. 5; `decisions.md`: ORCH | [H] | `optimize_file` (DEV-35) ikut terancam oleh kriteria tersempit |
-| G4E-4 | minor | G4-fix lajur harness | `crates/karat-difftest/src/parallel.rs`, `main.rs`: tanpa pemilik gel. 5 | [H] | Menjawab pemeriksaan K-M5-55 |
-| G4E-5 | minor | G4-fix (bentuk tolak-mulai); keputusan ORCH bila bentuk tunggu (perlakuan waktu tunggu terhadap M5-D4) | `scripts/ci.sh`, `scripts/check-m5-docs.sh`: **S26**; `scripts/report/ci-stats.py`, `scripts/difftest.sh`: tanpa pemilik gel. 5 | [H] | Titik temu `scripts/ci.sh` sudah dicatat [handoff-keputusan.md](handoff-keputusan.md) bagian 16 |
-| G4E-6 | minor | Keputusan ORCH (baris pemilik), lalu G4-fix lajur harness atau S26 | `scripts/bench_summary.py`, `scripts/bench.sh`: tanpa pemilik gel. 5 | [H] | Sebelum bench resmi S26b |
-| G4E-7 | minor | S26a, dengan baris owners `docs/m5/ci.md` dari ORCH | `docs/m5/ci.md`: tanpa pemilik gel. 5 | – | Juga baris :441 dan :735 (verifikator) |
+| G4A-1 = G4D-1 | major | Keputusan ORCH (pilah ulang S-WWW-13, K32, preseden K-M5-48; perilaku baris lama hasil migrasi), lalu G4-fix lajur produk | `crates/karat-core/src/pyre.rs`, `crates/karat-doc/src/website_settings.rs`, `crates/karat-desk/src/www/redirect.rs`, skenario `write/` baru: tanpa pemilik gel. 5; `crates/karat-desk/src/www/mod.rs`: `*` hanya baris mod; baris S-WWW-13 `docs/stubs.md`: tanpa tahap aktif (hunk G4-fix atau agen gerbang) | [K] (ketersediaan) | Dua ID untuk satu cacat. SPEC.md:74: halaman login satu-satunya halaman web Karat, dan justru itu yang mati. Pemulihan hanya lewat API atau sesi yang sudah ada. Diputuskan K-M5-68 |
+| G4B-1 | major | G4-fix lajur produk, satu paket dengan G4B-2 | `crates/karat-desk/src/user_admin/account.rs`, `crates/karat-doc/src/guard.rs`, `crates/karat-doc/src/user/update.rs`: tanpa pemilik gel. 5; baris S-AUTH-13/S-DOC-08: tanpa tahap aktif; ADR 0003: **S26** | [K] | Bug Karat, bukan GHSA (upstream sengaja generik, CWE-204). Prapemeriksaan mencakup guard User untuk `db_set` dan guard Error Log untuk insert (koreksi verifikator). Diputuskan K-M5-69, K-M5-70 |
+| G4B-2 | major ((b) minor, pra-M5) | G4-fix lajur produk; keputusan ORCH untuk perluasan aturan K-M5-52 dan untuk bagian (b) login | `account.rs`, `crates/karat-doc/src/user/validate.rs`, `crates/karat-auth/src/login.rs`, `guard.rs`: tanpa pemilik gel. 5; ADR 0003: **S26** | [K] | Sandi berganti dan sesi terhapus di balik 501. Pemicu bawaan fixture: `logout_on_password_reset=1`. Diputuskan K-M5-69 (a), K-M5-70, K-M5-75 (b) |
+| G4B-3 | major | G4-fix lajur produk; ORCH mengoreksi draf GHSA K-M5-57 | `crates/karat-desk/src/timeline/form_utils.rs`, `scenarios/read/timeline/get_next.yaml`, uji `g3fixu_get_next_db`: tanpa pemilik gel. 5; DEV-45: lewat ORCH | [K] [GHSA] | Nama kolom kanonik lewat pencocokan identifier MariaDB; pembandingan ASCII tanpa peka huruf tidak cukup (ſ, ı). Diputuskan K-M5-69, K-M5-80 |
+| G4B-4 | major | Keputusan ORCH (U5 K12: fail-safe DEV baru atau tiru + GHSA), lalu G4-fix bila DEV | `crates/karat-doc/src/ops.rs`, `crates/karat-desk/src/handler.rs`, REST v1/v2 `execute_doc_method`, `scenarios/write/role/replicate_role.yaml`: tanpa pemilik gel. 5; tabel U5 `docs/m5/plan.md`: ORCH; baris S-HTTP-21: tanpa tahap aktif; DEV baru: ORCH | [K] [GHSA bila tiru] | Paritas upstream terbukti di OE. Kriteria U5 memberi fail-safe untuk perilaku "menulis tanpa izin" (K1-K4). Diputuskan K-M5-71, K-M5-80 |
+| G4E-1 | major | Keputusan ORCH (revisi K-M5-66 butir 2), lalu G4-fix lajur harness sebelum atau bersama G4-A (a) | `crates/karat-difftest/src/schema.rs`, `runner.rs`, `suite.rs`, `scenarios/write/custom_field/rename_fieldname.yaml`: tanpa pemilik gel. 5; DEV-49: lewat ORCH | [H] | Teks DEV-49 dan komentar skenario perlu dikoreksi. Diputuskan K-M5-73 |
+| G4E-3 | major | Keputusan ORCH (koreksi K-M5-66 butir 3 dan handoff-wave4 10.8 a), lalu G4-fix lajur harness | `scripts/difftest.sh`: tanpa pemilik gel. 5; `scripts/ci.sh`: **S26** (bila penjaga di `ci.sh`); `docs/m5/decisions.md`: ORCH | [H] | Pemicu yang menyiarkan: `clear_doctype_cache()` tanpa argumen atau `clear_global_cache()`, + jeda ±3 dtk; self-check ikut dijaga. Diputuskan K-M5-74 |
+| G4A-2 | minor | Keputusan ORCH (port `sign_up` di G4-fix, atau baris registri berjangkar sah di S26a/G4-fix) | `account.rs`: tanpa pemilik gel. 5; baris S-HTTP-02: tanpa tahap aktif; `docs/m5/users.md`: tanpa pemilik gel. 5 | – | Fixture `disable_signup=1`; Desk tidak memanggilnya. Diputuskan K-M5-72 |
+| G4A-3 | minor | S26a (pemilik berkas) atau hunk G4-fix; S26 menulis "10 aktif (4 di-port S23)" | `scripts/check-m5-docs.sh`: **S26** | [H] | Mengubah angka yang wajib ditulis di laporan M5. Diputuskan K-M5-78 |
+| G4A-4 | minor | S26a atau hunk G4-fix, sebelum mode final | `scripts/check-m5-docs.sh`: **S26** | [H] | Pengerasan M5-D23 c; `check-m4-docs` juga tidak memeriksanya. Diputuskan K-M5-78 |
+| G4A-5 | minor | S26a atau hunk G4-fix; bagian `ci.sh` sebelum gladi ulang | `scripts/check-m5-docs.sh`, `scripts/ci.sh`: **S26** | [H] | Celah belum terpakai di W7b. Diputuskan K-M5-77 (`ci.sh`), K-M5-78 (`check-m5-docs.sh`) |
+| G4A-6 | minor | G4-fix lajur harness | `crates/karat-cli/tests/stub_registry.rs`: tanpa pemilik gel. 5 (`check-m5-docs.sh` mengurai tabel dari berkas itu, jadi kemungkinan tanpa perubahan) | [H] | Laten. Diputuskan K-M5-77 |
+| G4C-1 | minor | Keputusan ORCH (revisi K-M5-65 b), lalu G4-fix lajur CLI | `crates/karat-cli/src/admin/backups_page.rs`, `crates/karat-core/src/cache.rs`, `crates/karat-meta/src/cache.rs`, karat-jobs (`SiteQueue`): tanpa pemilik gel. 5 | – | Syarat "kecuali review G4 membuktikan beda teramati" terpenuhi. Diputuskan K-M5-76 |
+| G4C-2 | minor | Keputusan ORCH (fail-closed + perluasan DEV-57, atau tulis literal int apa adanya), lalu G4-fix lajur CLI | `crates/karat-cli/src/admin/config_cmd.rs`, `literal.rs`: tanpa pemilik gel. 5; DEV-57: lewat ORCH | – | Nilai berubah diam-diam menjadi float; ambang f64::MAX. Diputuskan K-M5-76 |
+| G4C-3 | minor | G4-fix lajur CLI | `crates/karat-cli/src/admin/user.rs`: tanpa pemilik gel. 5 | – | Satu baris dipindah ke dalam loop. Diputuskan K-M5-76 |
+| G4C-4 | minor | G4-fix lajur CLI | `user.rs`, `crates/karat-cli/src/admin/drop_site.rs`, `crates/karat-cli/src/restore.rs`: tanpa pemilik gel. 5 | – | `restore.rs:502` pre-existing M4. Diputuskan K-M5-76 |
+| G4D-2 | minor | G4-fix lajur produk, sekalian dengan G4D-1 | `redirect.rs`: tanpa pemilik gel. 5 | [K] (ringan) | Turunan G4D-1; pemicu sesudah perbaikan tinggal data hasil migrasi. Diputuskan K-M5-68 |
+| G4E-2 | minor | Keputusan ORCH (revisi K-M5-66 butir 2: opt-in eksplisit), lalu G4-fix lajur harness | `suite.rs` (dan loader skenario): tanpa pemilik gel. 5; `decisions.md`: ORCH | [H] | `optimize_file` (DEV-35) ikut terancam oleh kriteria tersempit. Diputuskan K-M5-73 |
+| G4E-4 | minor | G4-fix lajur harness | `crates/karat-difftest/src/parallel.rs`, `main.rs`: tanpa pemilik gel. 5 | [H] | Menjawab pemeriksaan K-M5-55. Diputuskan K-M5-77 |
+| G4E-5 | minor | G4-fix (bentuk tolak-mulai); keputusan ORCH bila bentuk tunggu (perlakuan waktu tunggu terhadap M5-D4) | `scripts/ci.sh`, `scripts/check-m5-docs.sh`: **S26**; `scripts/report/ci-stats.py`, `scripts/difftest.sh`: tanpa pemilik gel. 5 | [H] | Titik temu `scripts/ci.sh` sudah dicatat [handoff-keputusan.md](handoff-keputusan.md) bagian 16. Diputuskan K-M5-74 |
+| G4E-6 | minor | Keputusan ORCH (baris pemilik), lalu G4-fix lajur harness atau S26 | `scripts/bench_summary.py`, `scripts/bench.sh`: tanpa pemilik gel. 5 | [H] | Sebelum bench resmi S26b. Diputuskan K-M5-77 |
+| G4E-7 | minor | S26a, dengan baris owners `docs/m5/ci.md` dari ORCH | `docs/m5/ci.md`: tanpa pemilik gel. 5 | – | Juga baris :441 dan :735 (verifikator). Diputuskan K-M5-77 |
 
 Tidak ada temuan yang diusulkan ke M6 atau M7. Bagian (b) G4B-2 (sesi yatim saat login dengan User Type non-standar)
 sudah ada sejak M1/M2; ORCH bisa memasukkannya ke lajur produk bersama (a) atau mencatatnya untuk M6/M7.
@@ -903,36 +903,36 @@ M5/M7.
 1. **Status blocking**. Verifikator tidak menilai satu pun temuan sebagai blocker. Ada delapan major (tujuh cacat),
    lima di antaranya kelas keamanan produk (G4A-1/G4D-1 ketersediaan, G4B-1, G4B-2, G4B-3, G4B-4) dan dua pagar
    harness (G4E-1, G4E-3) yang menyentuh rute G4-A/G4-B K-M5-66. Usulan pencatat: perlakukan major sebagai prasyarat
-   gladi ulang G4 (bagian 4.1).
+   gladi ulang G4 (bagian 4.1). **Diputuskan K-M5-67.**
 2. **G4A-1 = G4D-1**: pilah ulang S-WWW-13 (K32, preseden K-M5-48) ke M5. Cakupan yang diminta: (1) pemeriksaan saat
    simpan (translate + build fancy-regex di `validate_redirects`); (2) port `(?i)` ASCII dan/atau `size_limit`; (3) teks
    S-WWW-13 jujur, termasuk radius kegagalan untuk data hasil migrasi; (4) skenario `write/` OE vs Karat. Juga perilaku
    untuk baris lama hasil migrasi yang tetap tidak bisa dievaluasi: tetap D-4 seluruh website dengan teks jujur, atau
-   bentuk lain yang tidak mengarang respons.
+   bentuk lain yang tidak mengarang respons. **Diputuskan K-M5-68.**
 3. **G4B-4**: baris U5 K12. (1) fail-safe DEV baru (paksa `comment_email`/`comment_by`, tolak `comment_type` selain
-   Comment untuk pemanggil selain Administrator di semua pintu), atau (2) tiru dengan GHSA dan catatan risiko.
+   Comment untuk pemanggil selain Administrator di semua pintu), atau (2) tiru dengan GHSA dan catatan risiko. **Diputuskan K-M5-71.**
 4. **G4A-2**: port `sign_up` (cabang `disable_signup` dan seterusnya) atau baris registri berjangkar sah; jangkar mana
-   yang sah (SPEC.md:411 M5, SPEC.md:74 non-goal, atau lainnya).
+   yang sah (SPEC.md:411 M5, SPEC.md:74 non-goal, atau lainnya). **Diputuskan K-M5-72.**
 5. **K-M5-66 butir 2**: syarat tambahan G4-A (a) dari G4E-1 dan G4E-2, koreksi teks DEV-49 dan komentar skenario
-   `rename_fieldname`, dan perlakuan `optimize_file` (DEV-35).
+   `rename_fieldname`, dan perlakuan `optimize_file` (DEV-35). **Diputuskan K-M5-73.**
 6. **K-M5-66 butir 3**: koreksi pemicu G4-B (G4E-3), cakupan self-check, dan bentuk penjaga serta perlakuan waktu tunggu
-   terhadap anggaran M5-D4 (G4E-5).
-7. **K-M5-65 b**: `started_ids` (atau penanda di `karat:jobs:*`) ke G4-fix, bukan M6 (G4C-1).
+   terhadap anggaran M5-D4 (G4E-5). **Diputuskan K-M5-74.**
+7. **K-M5-65 b**: `started_ids` (atau penanda di `karat:jobs:*`) ke G4-fix, bukan M6 (G4C-1). **Diputuskan K-M5-76.**
 8. **K-M5-65 a dan DEV-57**: fail-closed untuk int besar dan non-finite dengan perluasan DEV-57, atau tulis literal int
-   apa adanya (G4C-2).
+   apa adanya (G4C-2). **Diputuskan K-M5-76.**
 9. **K-M5-52 dan ADR 0003**: perluasan aturan "D-4 sebelum commit tengah" dan "tanpa enumerasi" ke pagar S-DOC-08
    berbasis konfigurasi (User, Error Log, Activity Log); perlakuan bagian (b) G4B-2 (login, pra-M5); siapa yang menulis
-   ADR 0003 di gelombang 5 (S26 pemilik berkas, atau hunk G4-fix).
-10. **GHSA**: koreksi draf K-M5-57 sisi Karat (G4B-3) sebelum dikirim user; draf baru untuk G4B-4 bila tiru.
+   ADR 0003 di gelombang 5 (S26 pemilik berkas, atau hunk G4-fix). **Diputuskan K-M5-70 dan K-M5-75; ADR 0003 ditulis S26a (K-M5-78).**
+10. **GHSA**: koreksi draf K-M5-57 sisi Karat (G4B-3) sebelum dikirim user; draf baru untuk G4B-4 bila tiru. **Diputuskan K-M5-80.**
 11. **Pemilik path gelombang 5**: baris G4-fix (dan lajurnya) dengan pengecualian `!` untuk path S26 per tahap; hunk
     `check-m5-docs.sh`/`ci.sh` untuk G4A-3..G4A-5 dan penjaga G4-B (S26a atau hunk G4-fix bercatatan di kedua baris);
     `scripts/bench_summary.py` (G4E-6) dan `docs/m5/ci.md` (G4E-7) yang kini tanpa pemilik; hunk `docs/stubs.md`
     S-WWW-13, S-HTTP-02, S-AUTH-13, S-DOC-08, S-HTTP-21; hunk `docs/deviations.md` DEV-45, DEV-49, DEV-57, dan DEV baru
-    G4B-4.
+    G4B-4. **Diputuskan K-M5-79 (owners.tsv), K-M5-77, K-M5-78.**
 12. **Jumlah lajur dan urutan** G4-fix dengan batas dua agen serentak (bagian 4.1), termasuk apakah S26a mulai paralel
-    sekarang atau sesudah keputusan butir 2-11.
+    sekarang atau sesudah keputusan butir 2-11. **Diputuskan K-M5-79.**
 13. **Pemulihan oracle**: jejak `tabUser.last_active` `user_limited` (reviewer B, 20 Des 00.37) membuat
-    `reset-db --verify-only` terhadap oracle hidup gagal sampai pemulihan di jendela gladi ulang G4 (bagian 5).
+    `reset-db --verify-only` terhadap oracle hidup gagal sampai pemulihan di jendela gladi ulang G4 (bagian 5). **Diputuskan K-M5-81.**
 
 ## 5. Lingkungan, sentuhan oracle, dan sisa pembersihan (untuk ORCH)
 
