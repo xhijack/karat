@@ -39,6 +39,14 @@
 //!    rujukan `docs/m1/decisions.md:<n>` wajib n = 23. Tabel pengecualian sinkron dua arah dengan frasa "pengecualian
 //!    biaya bernama" di kolom "Dihapus di", dan setiap ID tabel itu (juga tabel "Registri yang bertahan melewati M4")
 //!    ada di registri atau bertanda dihapus (temuan review G2 A-3).
+//!
+//!    **7b. Jangkar sadar milestone** (M5-D19 a, plan M5 S24; tegas sejak gerbang >= M5). Setiap baris rentang sah
+//!    diberi milestone butir ([`MILESTONE_BUTIR`]: FR bertanda `(M5)`/`(M6)`, baris tabel controller `| M5 |`/`| M6 |`,
+//!    bagian milestone, daftar "Ditunda ke M7"; non-goal E-21 dan NFR-1 permanen; kepala bagian/tabel tanpa butir).
+//!    Di gerbang n, rujukan `SPEC.md:<a>[-<b>]` hanya sah bila setiap butir yang dicakupnya bermilestone > n atau
+//!    permanen, jadi "M6 (`SPEC.md:411`)" gagal di M5 dan rentang `SPEC.md:404-412` (memuat `| M5 |` dan `| M4 |`)
+//!    juga gagal; rujukan yang hanya mencakup kepala tanpa butir tidak sah. D-12 tidak terpengaruh. Baris
+//!    pengecualian biaya bernama tetap dibebaskan dari pemeriksaan rujukan seperti aturan 7.
 //! 8. **Kelas guard.** Kolom "Kelas" bernilai `D-4`, `diam`, atau `D-4+diam` (selalu tegas lewat
 //!    [`try_parse_registry`]); baris berkelas `diam` tidak boleh menyebut jawaban `D-4` di kolom Perilaku atau Guard
 //!    (kelas yang benar `D-4+diam`).
@@ -942,6 +950,107 @@ fn rentang_sah(n: u32) -> Option<&'static Rentang> {
     SPEC_SAH.iter().find(|r| (r.dari..=r.sampai).contains(&n))
 }
 
+/// Milestone butir satu baris `SPEC.md` (aturan 7b, M5-D19 a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Butir {
+    /// Butir yang dikerjakan di milestone ini (FR, baris tabel controller, bagian milestone).
+    Milestone(u32),
+    /// Jangkar permanen E-21 (non-goal `:73`/`:74`, NFR-1 `:460`): sah di gerbang mana pun.
+    Permanen,
+    /// Kepala bagian/tabel atau baris kosong: tidak menahan apa pun sendiri.
+    Kepala,
+}
+
+/// Milestone butir per baris rentang sah (M5-D19 a, `docs/m5/plan.md` bagian 2), ditambah `:410` (baris tabel
+/// controller M4, di luar rentang sah tetapi bisa tercakup rentang `:404-412`). Isi baris dikunci
+/// [`milestone_butir_sesuai_spec`]. Urutan: rentang tidak tumpang tindih, naik.
+const MILESTONE_BUTIR: &[(u32, u32, Butir)] = &[
+    // D9 Server Script dan Q1 runtime Server Script: spike M6 (`SPEC.md:45`).
+    (34, 34, Butir::Milestone(6)),
+    (45, 45, Butir::Milestone(6)),
+    // Non-goal Studio/Flow dan modul website (E-21).
+    (73, 74, Butir::Permanen),
+    // "Ditunda ke M7, bukan ditolak" beserta daftarnya.
+    (77, 83, Butir::Milestone(7)),
+    // FR-AUTH-6/7 (judul bagian `:320` "FR-AUTH-6 dan 7 di M5").
+    (329, 330, Butir::Milestone(5)),
+    // FR-DESK-7..9 (M5), FR-DESK-10..13 (M6).
+    (355, 357, Butir::Milestone(5)),
+    (358, 361, Butir::Milestone(6)),
+    // JOBS: judul, acuan, FR-JOB-1..3 (M5); FR-JOB-4 (M6).
+    (363, 369, Butir::Milestone(5)),
+    (370, 370, Butir::Milestone(6)),
+    // SDK dan CLI: M6, kecuali FR-CLI-1 (ditarik ke M5 lewat U7), FR-CLI-5, 9, 10 (M5).
+    (381, 387, Butir::Milestone(6)),
+    (388, 388, Butir::Milestone(5)),
+    (389, 391, Butir::Milestone(6)),
+    (392, 392, Butir::Milestone(5)),
+    (393, 395, Butir::Milestone(6)),
+    (396, 397, Butir::Milestone(5)),
+    (398, 402, Butir::Milestone(6)),
+    // Tabel controller inti: kepala, baris M4 (File), M5, M6.
+    (404, 409, Butir::Kepala),
+    (410, 410, Butir::Milestone(4)),
+    (411, 411, Butir::Milestone(5)),
+    (412, 412, Butir::Milestone(6)),
+    // NFR-1 (E-21).
+    (460, 460, Butir::Permanen),
+    // Bagian milestone M5, M6, M7.
+    (552, 563, Butir::Milestone(5)),
+    (564, 576, Butir::Milestone(6)),
+    (577, 580, Butir::Milestone(7)),
+];
+
+/// Milestone butir baris `n`; baris di luar tabel (mis. baris kosong di antara dua rentang sah yang dicakup satu
+/// rujukan rentang) dianggap kepala.
+fn butir(n: u32) -> Butir {
+    MILESTONE_BUTIR
+        .iter()
+        .find(|(a, b, _)| (*a..=*b).contains(&n))
+        .map_or(Butir::Kepala, |(_, _, m)| *m)
+}
+
+/// Milestone rujukan (aturan 7b): milestone terkecil butir yang dicakupnya; `Permanen` bila semua butirnya permanen;
+/// `Kepala` bila tidak mencakup butir apa pun.
+fn butir_rujukan(r: RujukanSpec) -> Butir {
+    let mut out = Butir::Kepala;
+    for n in r.dari..=r.sampai {
+        out = match (out, butir(n)) {
+            (Butir::Milestone(a), Butir::Milestone(b)) => Butir::Milestone(a.min(b)),
+            (_, Butir::Milestone(b)) => Butir::Milestone(b),
+            (Butir::Kepala, Butir::Permanen) => Butir::Permanen,
+            (o, _) => o,
+        };
+    }
+    out
+}
+
+/// Gerbang mulai aturan 7b (M5-D19 a: "sejak gerbang >= M5").
+const GERBANG_7B: u32 = 5;
+
+/// Pelanggaran aturan 7b untuk satu rujukan di gerbang `n`, bila ada.
+fn langgar_7b(r: RujukanSpec, gate: Option<u32>) -> Option<String> {
+    let n = gate.filter(|n| *n >= GERBANG_7B)?;
+    match butir_rujukan(r) {
+        Butir::Permanen => None,
+        Butir::Milestone(m) if m > n => None,
+        Butir::Milestone(m) => {
+            let contoh = (r.dari..=r.sampai)
+                .find(|i| butir(*i) == Butir::Milestone(m))
+                .unwrap_or(r.dari);
+            Some(format!(
+                "`{}` mencakup butir milestone M{m} (`SPEC.md:{contoh}`) <= gerbang M{n}; jangkar penahan wajib \
+                 berbutir milestone > M{n} (M5-D19 a)",
+                tampil(r)
+            ))
+        }
+        Butir::Kepala => Some(format!(
+            "`{}` hanya mencakup kepala bagian/tabel tanpa butir milestone (M5-D19 a)",
+            tampil(r)
+        )),
+    }
+}
+
 /// Satu rujukan baris SPEC di kolom "Dihapus di": `SPEC.md:<a>`, `SPEC.md:<a>-<b>`, atau lanjutan `` `:<a>` ``.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RujukanSpec {
@@ -1068,8 +1177,8 @@ fn bertanda_dihapus(line: &str) -> bool {
     line.to_lowercase().contains("baris dihapus")
 }
 
-/// Aturan 7 untuk semua baris dan kedua tabel ADR 0003: pesan per pelanggaran.
-fn check_jangkar(rows: &BTreeMap<String, Row>, adr: &Adr) -> Vec<String> {
+/// Aturan 7 (dan 7b di gerbang >= M5) untuk semua baris dan kedua tabel ADR 0003: pesan per pelanggaran.
+fn check_jangkar(rows: &BTreeMap<String, Row>, adr: &Adr, gate: Option<u32>) -> Vec<String> {
     let mut errors = Vec::new();
     for (id, row) in rows {
         let pengecualian = adr.pengecualian.contains_key(id);
@@ -1082,14 +1191,27 @@ fn check_jangkar(rows: &BTreeMap<String, Row>, adr: &Adr) -> Vec<String> {
                     tampil(r)
                 ));
             }
+            for r in spec.iter().copied().filter(|r| rujukan_sah(*r)) {
+                if let Some(e) = langgar_7b(r, gate) {
+                    errors.push(format!("{id}: aturan 7b: {e}"));
+                }
+            }
         }
         for n in d12.iter().filter(|n| **n != D12_BARIS) {
             errors.push(format!(
                 "{id}: aturan 7: `{D12}{n}` bukan jangkar D-12 (hanya `{D12}{D12_BARIS}`)"
             ));
         }
-        let berjangkar = spec.iter().copied().any(rujukan_sah) || d12.contains(&D12_BARIS);
-        if !berjangkar && !pengecualian {
+        let berjangkar = spec
+            .iter()
+            .copied()
+            .any(|r| rujukan_sah(r) && langgar_7b(r, gate).is_none())
+            || d12.contains(&D12_BARIS);
+        // Rujukan yang hanya gugur karena aturan 7b sudah dilaporkan di atas; satu pesan per sebab.
+        let gugur_7b = spec
+            .iter()
+            .any(|r| rujukan_sah(*r) && langgar_7b(*r, gate).is_some());
+        if !berjangkar && !pengecualian && !gugur_7b {
             errors.push(format!(
                 "{id}: aturan 7: kolom \"Dihapus di\" tanpa jangkar `SPEC.md:<n>` sah atau `{D12}{D12_BARIS}`, dan \
                  tidak terdaftar di tabel ADR 0003 \"{ADR_PENGECUALIAN}\" (E-15 syarat 2): {:?}",
@@ -1171,9 +1293,9 @@ fn check_dinilai(rows: &BTreeMap<String, Row>) -> Vec<String> {
     errors
 }
 
-/// Aturan 7-9 sekaligus, urut per aturan.
-fn check_e15(rows: &BTreeMap<String, Row>, adr: &Adr) -> Vec<String> {
-    let mut errors = check_jangkar(rows, adr);
+/// Aturan 7-9 sekaligus (7b bila gerbang >= M5), urut per aturan.
+fn check_e15(rows: &BTreeMap<String, Row>, adr: &Adr, gate: Option<u32>) -> Vec<String> {
+    let mut errors = check_jangkar(rows, adr, gate);
     errors.extend(check_kelas(rows));
     errors.extend(check_dinilai(rows));
     errors
@@ -1242,7 +1364,7 @@ fn aturan_7_8_9_registri() {
         Ok(a) => a,
         Err(e) => panic!("tabel ADR 0003 tidak bisa diurai:\n{}", e.join("\n")),
     };
-    let errors = check_e15(&rows, &adr);
+    let errors = check_e15(&rows, &adr, gate);
     match mode {
         ModeE15::Tegas => assert!(
             errors.is_empty(),
@@ -1299,6 +1421,181 @@ fn rentang_spec_masih_memuat_penandanya() {
         d12.contains("D-12"),
         "docs/m1/decisions.md:23 bukan D-12: {d12:?}"
     );
+}
+
+/// Tabel milestone butir aturan 7b (M5-D19 a) mencakup setiap baris rentang sah, tidak tumpang tindih, dan cocok dengan
+/// penanda milestone di `SPEC.md`: FR bertanda `(M5)`/`(M6)`, sel tabel controller `| M<n> |`, judul bagian milestone,
+/// dan pengecualian per baris bagian SDK dan CLI (FR-CLI-1 lewat U7, FR-CLI-5/9/10).
+#[test]
+fn milestone_butir_sesuai_spec() {
+    let spec = std::fs::read_to_string(root().join("SPEC.md")).unwrap();
+    let lines: Vec<&str> = spec.lines().collect();
+    let line = |n: u32| lines.get(n as usize - 1).copied().unwrap_or("");
+    for w in MILESTONE_BUTIR.windows(2) {
+        assert!(
+            w[0].0 <= w[0].1 && w[0].1 < w[1].0,
+            "tabel butir tumpang tindih: {w:?}"
+        );
+    }
+    for r in SPEC_SAH {
+        for n in r.dari..=r.sampai {
+            assert!(
+                MILESTONE_BUTIR
+                    .iter()
+                    .any(|(a, b, _)| (*a..=*b).contains(&n)),
+                "SPEC.md:{n} ({}) tanpa milestone butir aturan 7b",
+                r.alasan
+            );
+        }
+    }
+    // Penanda eksplisit per baris kunci.
+    for (n, p, m) in [
+        (34, "| D9 | Server Script", Butir::Milestone(6)),
+        (45, "Spike dilakukan di M6", Butir::Milestone(6)),
+        (73, "Studio", Butir::Permanen),
+        (74, "Modul website", Butir::Permanen),
+        (77, "Ditunda ke M7", Butir::Milestone(7)),
+        (80, "Terjemahan", Butir::Milestone(7)),
+        (329, "**FR-AUTH-6**", Butir::Milestone(5)),
+        (330, "**FR-AUTH-7**", Butir::Milestone(5)),
+        (363, "(M5, FR-JOB-4 di M6)", Butir::Milestone(5)),
+        (367, "**FR-JOB-1**", Butir::Milestone(5)),
+        (369, "**FR-JOB-3**", Butir::Milestone(5)),
+        (370, "**FR-JOB-4**", Butir::Milestone(6)),
+        (381, "FR-CLI-5, 9, dan 10 di M5", Butir::Milestone(6)),
+        (388, "**FR-CLI-1**", Butir::Milestone(5)),
+        (389, "**FR-CLI-2**", Butir::Milestone(6)),
+        (392, "**FR-CLI-5**", Butir::Milestone(5)),
+        (396, "**FR-CLI-9**", Butir::Milestone(5)),
+        (397, "**FR-CLI-10**", Butir::Milestone(5)),
+        (398, "**FR-CLI-11**", Butir::Milestone(6)),
+        (402, "**FR-CLI-15**", Butir::Milestone(6)),
+        (404, "### Controller inti yang di-port", Butir::Kepala),
+        (410, "| M4 | File |", Butir::Milestone(4)),
+        (411, "| M5 | User", Butir::Milestone(5)),
+        (412, "| M6 | DocType", Butir::Milestone(6)),
+        (460, "| NFR-1 |", Butir::Permanen),
+        (552, "### M5:", Butir::Milestone(5)),
+        (564, "### M6:", Butir::Milestone(6)),
+        (577, "### M7: hardening", Butir::Milestone(7)),
+    ] {
+        assert!(
+            line(n).contains(p),
+            "SPEC.md:{n} tidak lagi memuat {p:?}: {:?}",
+            line(n)
+        );
+        assert_eq!(butir(n), m, "SPEC.md:{n}");
+    }
+    // Setiap FR bertanda `(M<n>)` dan setiap FR bagian SDK/CLI tanpa tanda (M6 menurut judul `:381`) di rentang sah.
+    for r in SPEC_SAH {
+        for n in r.dari..=r.sampai {
+            let l = line(n);
+            for m in 5..=7 {
+                if l.contains(&format!("(M{m})")) || l.starts_with(&format!("| M{m} |")) {
+                    assert_eq!(butir(n), Butir::Milestone(m), "SPEC.md:{n}: {l:?}");
+                }
+            }
+            if (383..=402).contains(&n) && l.starts_with("- **FR-") && !l.contains("(M5)") {
+                let ditarik = n == 388 || n == 396 || n == 397;
+                let m = if ditarik { 5 } else { 6 };
+                assert_eq!(butir(n), Butir::Milestone(m), "SPEC.md:{n}: {l:?}");
+            }
+        }
+    }
+}
+
+/// Aturan 7b terhadap registri uji (M5-D19 a): rujukan sadar milestone lulus/gagal per gerbang; tidak aktif di bawah
+/// M5 sehingga gerbang M4 tidak berubah.
+#[test]
+fn aturan_7b_registri_uji() {
+    let adr = parse_adr(&adr_uji("| S-TES-50 | Phone | biaya | disetujui |\n", "")).unwrap();
+    // (baris "Dihapus di", gerbang terkecil yang menolaknya; None = tidak pernah ditolak 7b sampai M9).
+    let kasus: [(&str, Option<u32>); 16] = [
+        ("M6 (`SPEC.md:411`)", Some(5)),
+        ("M6 (`SPEC.md:412`)", Some(6)),
+        ("M6 (FR-CLI-2 `SPEC.md:389`)", Some(6)),
+        ("M6 (FR-CLI-1 `SPEC.md:388`, U7)", Some(5)),
+        ("M6 (FR-CLI-10 `SPEC.md:397`)", Some(5)),
+        ("M7 (`SPEC.md:80`)", Some(7)),
+        ("M7 hardening `SPEC.md:577`", Some(7)),
+        ("M6 (method controller `SPEC.md:404-412`)", Some(5)),
+        ("M6 (controller `SPEC.md:411-412`)", Some(5)),
+        ("M6 (FR-JOB-4 `SPEC.md:370`, `:412`)", Some(6)),
+        ("M6 (`SPEC.md:367-370`)", Some(5)),
+        ("M6 (kepala `SPEC.md:404-409`)", Some(5)),
+        ("Permanen (SPEC.md:74) (non-goal `SPEC.md:74`)", None),
+        ("Permanen (SPEC.md:460) (`SPEC.md:460`)", None),
+        ("Saat app (D-12, `docs/m1/decisions.md:23`)", None),
+        (
+            "M6 (`SPEC.md:412`); Saat app (`docs/m1/decisions.md:23`)",
+            Some(6),
+        ),
+    ];
+    for (dihapus, tolak) in kasus {
+        let rows = parse_registry(&format!(
+            "{HEADER}| S-TES-40 | `crates/x/src/a.rs` | a | g | D-4 | {dihapus} |\n"
+        ));
+        for gate in [None, Some(4), Some(5), Some(6), Some(7), Some(9)] {
+            let errs: Vec<String> = check_jangkar(&rows, &adr, gate)
+                .into_iter()
+                .filter(|e| e.starts_with("S-TES-40:"))
+                .collect();
+            let harus_gagal = matches!((gate, tolak), (Some(g), Some(t)) if g >= t);
+            if harus_gagal {
+                // Satu pesan per rujukan yang gugur, semuanya aturan 7b (tanpa pesan "tanpa jangkar" tambahan).
+                assert!(!errs.is_empty(), "{dihapus} @ {gate:?}");
+                assert!(
+                    errs.iter()
+                        .all(|e| e.contains("aturan 7b") && e.contains("M5-D19 a")),
+                    "{dihapus} @ {gate:?}: {errs:?}"
+                );
+            } else {
+                assert!(errs.is_empty(), "{dihapus} @ {gate:?}: {errs:?}");
+            }
+        }
+    }
+    // Pesan menyebut butir yang menahan: `:404-412` gagal karena `| M4 |` (`:410`), contoh `SPEC.md:410`.
+    let rows = parse_registry(&format!(
+        "{HEADER}| S-TES-41 | `x` | a | g | D-4 | M6 (`SPEC.md:404-412`) |\n"
+    ));
+    let errs = check_jangkar(&rows, &adr, Some(5));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("M4") && e.contains("`SPEC.md:410`")),
+        "{errs:?}"
+    );
+    // Rujukan M5 di samping D-12 sah tetap gagal 7b (setiap rujukan wajib sah), tanpa pesan "tanpa jangkar".
+    let rows = parse_registry(&format!(
+        "{HEADER}| S-TES-42 | `x` | a | g | D-4 | Saat app (`docs/m1/decisions.md:23`), M5 (`SPEC.md:355`) |\n"
+    ));
+    let errs: Vec<String> = check_jangkar(&rows, &adr, Some(5))
+        .into_iter()
+        .filter(|e| e.starts_with("S-TES-42:"))
+        .collect();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("aturan 7b") && errs[0].contains("SPEC.md:355"),
+        "{errs:?}"
+    );
+    // Pengecualian biaya bernama tidak diperiksa rujukannya (aturan 7), juga di 7b.
+    let rows = parse_registry(&format!(
+        "{HEADER}| S-TES-50 | `x` | a | g | D-4 | M7; label (tepi `SPEC.md:411`), pengecualian biaya bernama |\n"
+    ));
+    assert!(
+        check_jangkar(&rows, &adr, Some(5)).is_empty(),
+        "{:?}",
+        check_jangkar(&rows, &adr, Some(5))
+    );
+    // Pengurai butir: rentang campuran memakai milestone terkecil; permanen dan kepala tidak menurunkannya.
+    let r = |a, b| RujukanSpec { dari: a, sampai: b };
+    assert_eq!(butir_rujukan(r(411, 412)), Butir::Milestone(5));
+    assert_eq!(butir_rujukan(r(73, 74)), Butir::Permanen);
+    assert_eq!(butir_rujukan(r(404, 409)), Butir::Kepala);
+    assert_eq!(butir_rujukan(r(404, 411)), Butir::Milestone(4));
+    assert_eq!(butir_rujukan(r(361, 363)), Butir::Milestone(5));
+    assert_eq!(langgar_7b(r(411, 411), Some(4)), None);
+    assert_eq!(langgar_7b(r(411, 411), None), None);
+    assert!(langgar_7b(r(411, 411), Some(5)).is_some());
 }
 
 /// Pengurai rujukan aturan 7.
@@ -1360,9 +1657,9 @@ fn aturan_7_8_9_registri_uji() {
     assert_eq!(adr.pengecualian.len(), 1);
     assert_eq!(adr.bertahan.len(), 2);
     assert!(
-        check_e15(&rows, &adr).is_empty(),
+        check_e15(&rows, &adr, None).is_empty(),
         "{:?}",
-        check_e15(&rows, &adr)
+        check_e15(&rows, &adr, None)
     );
 
     // Satu pelanggaran per baris uji, pesan menyebut ID dan aturannya.
@@ -1405,7 +1702,7 @@ fn aturan_7_8_9_registri_uji() {
         ),
     ] {
         let rows = parse_registry(&format!("{HEADER}{baris}\n"));
-        let errs = check_e15(&rows, &adr);
+        let errs = check_e15(&rows, &adr, None);
         let milik: Vec<&String> = errs.iter().filter(|e| e.starts_with("S-TES-09:")).collect();
         assert_eq!(milik.len(), 1, "{baris}: {errs:?}");
         assert!(milik[0].contains(pola), "{baris}: {errs:?}");
@@ -1417,7 +1714,7 @@ fn aturan_7_8_9_registri_uji() {
 | S-TES-10 | `x` | dijawab D-4 | g | D-4+diam | M5 (`SPEC.md:367`); bukan penilaian, `xdinilaix` |
 "
     ));
-    let errs = check_e15(&lulus, &adr);
+    let errs = check_e15(&lulus, &adr, None);
     assert!(
         !errs
             .iter()
@@ -1431,7 +1728,7 @@ fn aturan_7_8_9_registri_uji() {
         "| S-TES-92 | x | D-4 | **Tanpa jangkar** |\n",
     ))
     .unwrap();
-    let errs = check_jangkar(&rows, &adr2);
+    let errs = check_jangkar(&rows, &adr2, None);
     assert!(
         errs.iter()
             .any(|e| e.starts_with("S-TES-01:") && e.contains("tidak menyebut")),

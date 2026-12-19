@@ -14,3 +14,4 @@ rekaman audit method adalah langkah jendela G4 (bagian "Jendela G4").
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka handoff; uji merah warisan: `oracle_methods` `REGISTER` memuat `admin` (patch handoff-s22 butir 12), penanda "baris dihapus" S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 di kedua tabel ADR 0003 (permintaan handoff-s23); aturan umum K-M5-52 di ADR 0003 | selesai | (commit ini) |
+| 1. Aturan 7b `stub_registry.rs` (M5-D19 a): `MILESTONE_BUTIR` per baris rentang sah, `butir_rujukan` (milestone terkecil butir yang dicakup rujukan), `langgar_7b` tegas sejak gerbang >= M5; uji `milestone_butir_sesuai_spec` (penanda SPEC per baris) dan `aturan_7b_registri_uji` (16 kasus x 6 gerbang, "M6 (`SPEC.md:411`)" gagal di M5) | selesai; `KARAT_STUB_GATE=M4` 15/15 lulus (gerbang M4 tidak berubah); `KARAT_STUB_GATE=M5` gagal di 9 baris aturan 6 dan 4 baris aturan 7b, semuanya baris tahap lain (bagian "Registri") | (commit ini) |
