@@ -300,10 +300,13 @@ fn wildcard(pattern: &str, name: &str) -> bool {
     tail.len() >= last.len() && tail.ends_with(last)
 }
 
+/// Waktu nama berkas backup (tahun, bulan, hari, jam, menit, detik), urut seperti `datetime`.
+pub type BackupStamp = (i32, u8, u8, u8, u8, u8);
+
 /// `backup_time(file_path)`: `datetime.strptime(name.split("-", 1)[0], "%Y%m%d_%H%M%S")` sebagai kunci urut
 /// (`timegm` monoton terhadap tuple). Hanya bentuk 8+6 digit yang dibangkitkan `BackupGenerator`; bentuk lain
 /// `ValueError` seperti `_strptime`.
-pub fn backup_time(file_name: &str) -> FrappeResult<(i32, u8, u8, u8, u8, u8)> {
+pub fn backup_time(file_name: &str) -> FrappeResult<BackupStamp> {
     let stamp = file_name.split('-').next().unwrap_or("");
     let err = || {
         FrappeError::new(
@@ -402,7 +405,7 @@ pub fn get_recent_backup(
     };
     let mut out: [Option<String>; 4] = Default::default();
     for (slot, pattern) in out.iter_mut().zip(patterns.iter()) {
-        let mut best: Option<(&String, (i32, u8, u8, u8, u8, u8))> = None;
+        let mut best: Option<(&String, BackupStamp)> = None;
         for n in names.iter().filter(|n| wildcard(pattern, n)) {
             let t = backup_time(n)?;
             if best.as_ref().is_none_or(|(_, bt)| t > *bt) {
@@ -498,7 +501,7 @@ pub fn delete_downloadable_backups(
         return Ok(0);
     }
     // `sorted(..., key=max ctime, reverse=True)` stabil, lalu `list(values)[-n:]`.
-    groups.sort_by(|a, b| b.1.newest_ctime.cmp(&a.1.newest_ctime));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.1.newest_ctime));
     let n = usize::try_from(to_delete)
         .unwrap_or(usize::MAX)
         .min(groups.len());

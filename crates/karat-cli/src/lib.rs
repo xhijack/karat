@@ -6,6 +6,7 @@
 //! [`registry`] yang sama untuk `karat serve` dan perintah lain. Modul perintah tahap lain (S10 worker, S20
 //! scheduler, S21/S22 backup dan admin) mendaftarkan subperintah di [`Command`].
 
+pub mod admin;
 pub mod backup;
 pub mod dev;
 pub mod mariadb;
@@ -79,6 +80,20 @@ pub enum Command {
     Restore(restore::RestoreArgs),
     /// Pulihkan backup partial ke site yang ada (`bench partial-restore`).
     PartialRestore(restore::PartialRestoreArgs),
+    /// Set password Administrator setiap site (`bench set-admin-password`).
+    SetAdminPassword(admin::user::SetAdminPasswordArgs),
+    /// Tambah System Manager baru ke setiap site (`bench add-system-manager`).
+    AddSystemManager(admin::user::AddSystemManagerArgs),
+    /// Tulis nilai ke site_config.json atau common_site_config.json (`bench set-config`).
+    SetConfig(admin::config_cmd::SetConfigArgs),
+    /// Bersihkan cache, cache DocType, dan defaults setiap site (`bench clear-cache`).
+    ClearCache,
+    /// Mode maintenance site on/off (`bench set-maintenance-mode`).
+    SetMaintenanceMode(admin::config_cmd::MaintenanceArgs),
+    /// Hapus site dari database dan sistem berkas (`bench drop-site`).
+    DropSite(admin::drop_site::DropSiteArgs),
+    /// Versi semua app terpasang (`bench version`; versi binary: `karat --version`).
+    Version(admin::version::VersionArgs),
 }
 
 /// Galat CLI bertipe. Galat pemakaian (`SiteNotSpecifiedError`, `IncorrectSitePath`, `CommandFailedError` yang
@@ -186,6 +201,9 @@ pub fn registry() -> Registry {
     karat_realtime::register(&mut reg);
     // M5 S20: job NoOp terjaga scheduler_events (S-JOB-02), lalu handler D-4 untuk method Unported/Permanen yang
     // belum punya handler (S-JOB-01; paling akhir supaya handler nyata menang).
+    // M5 S22: method page backups `get_backup_encryption_key`/`schedule_files_backup` dan job
+    // `backup_files_and_notify_user` (butuh `BackupGenerator` karat-cli; sebelum `register_unported`).
+    admin::register(&mut reg);
     karat_jobs::manifest::register(&mut reg);
     karat_jobs::manifest::register_unported(&mut reg);
     // M5 S20: LPOP/SISMEMBER redis_cache untuk `save_to_db` dan `has_app_updates` (karat-desk tanpa karat-jobs).
@@ -218,6 +236,17 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Backup(args) => backup::backup(&cli.global, args).await,
         Command::Restore(args) => restore::restore(&cli.global, args).await,
         Command::PartialRestore(args) => restore::partial_restore(&cli.global, args).await,
+        Command::SetAdminPassword(args) => admin::user::set_admin_password(&cli.global, args).await,
+        Command::AddSystemManager(args) => {
+            admin::user::add_system_manager_cmd(&cli.global, args).await
+        }
+        Command::SetConfig(args) => Ok(admin::config_cmd::set_config(&cli.global, &args)?),
+        Command::ClearCache => admin::clear_cache(&cli.global).await,
+        Command::SetMaintenanceMode(args) => {
+            Ok(admin::config_cmd::set_maintenance_mode(&cli.global, &args)?)
+        }
+        Command::DropSite(args) => admin::drop_site::drop_site(&cli.global, args).await,
+        Command::Version(args) => Ok(admin::version::version(&cli.global, &args)?),
     }
 }
 

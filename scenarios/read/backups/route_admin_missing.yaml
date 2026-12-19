@@ -4,7 +4,8 @@
 # bukan DB), `check_path_safety` (realpath di bawah `private/backups`), lalu `send_private_file` cabang X-Accel
 # (`X-Accel-Redirect: /protected/private/backups/<berkas>`, `Cache-Control` privat, `Content-Type` dari
 # `mimetypes.guess_type`). nginx oracle menjawab 404 bila berkasnya tidak ada; direktori `private/backups` kosong di
-# kedua sisi (berkas fixture tidak dipakai, cli.md 5.4). Hanya baca.
+# kedua sisi (berkas fixture tidak dipakai, cli.md 5.4). Hanya baca. Bergantung nginx oracle hidup: OE tanpa nginx
+# memakai cabang `send_private_file` tanpa `X-Use-X-Accel-Redirect` (404 Werkzeug), jadi skenario ini tidak cocok untuk OE.
 name: read/backups/route_admin_missing
 as: Administrator
 milestone: M5
@@ -30,6 +31,13 @@ steps:
   - name: Administrator dot-dot yang tetap di dalam private/backups
     request: { method: GET, path: /backups/sub/../20990101_000000-x-database.sql.gz }
     expect_same: [status, raw, headers.content-type, headers.cache-control]
+
+  # `..` yang naik melewati akar URI ditolak nginx (`ngx_http_parse_complex_uri`: 400 halaman nginx) sebelum
+  # `download_backup`, jadi tidak ada Error Log di oracle hidup. OE tanpa nginx (gunicorn langsung) menjawab 403 dan
+  # menulis Error Log; kasus yang sampai ke `check_path_safety` ada di `write/backups/route_traversal`.
+  - name: Administrator dot-dot keluar akar ditolak nginx
+    request: { method: GET, path: /backups/../../../site_config.json }
+    expect_same: [status, raw, headers.content-type]
 
   # nginx oracle `rewrite ^(.+)/$ $1 permanent;` sebelum Frappe: 301 ke `/backups`.
   - name: Administrator garis miring akhir dialihkan nginx

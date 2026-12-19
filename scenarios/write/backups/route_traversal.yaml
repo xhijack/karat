@@ -7,7 +7,8 @@
 # hanya untuk pemilihan location dan meneruskan URI mentah; Werkzeug mendekode `%2e%2e`. Kolom `error` memuat jalur
 # absolut site dan dimasker aturan `scenarios/write/dbdiff.yaml` `tabError Log` (DEV-37); `metadata` (`http_request`,
 # `path` = path request terdekode) dibandingkan. `isolation: reset` karena Error Log menulis DB (insiden probe riset
-# cli.md 3.9).
+# cli.md 3.9). `..` yang keluar dari akar (`/backups/../../../x`) ditolak nginx 400 sebelum Frappe di oracle hidup (OE
+# tanpa nginx menjawab 403 + Error Log), jadi kasus itu ada di `read/backups/route_admin_missing`.
 name: write/backups/route_traversal
 as: Administrator
 milestone: M5
@@ -35,14 +36,6 @@ steps:
       path: /backups/x/../../files/kt4-private.txt
       headers: { Accept: application/json }
     expect_same: [status, headers.content-type, body.exc_type, body.exception, body._server_messages]
-    db_check:
-      - table: tabError Log
-        where: "method = 'Attempted Unauthorized File Access'"
-        columns: [method, reference_doctype, reference_name, owner, seen, metadata]
-
-  - name: dot-dot ganda keluar direktori site
-    request: { method: GET, path: /backups/../../../site_config.json }
-    expect_same: [status, headers.content-type, headers.x-page-name]
     db_check:
       - table: tabError Log
         where: "method = 'Attempted Unauthorized File Access'"
