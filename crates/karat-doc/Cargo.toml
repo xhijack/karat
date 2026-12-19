@@ -30,6 +30,8 @@ md-5.workspace = true
 regex.workspace = true
 sea-query.workspace = true
 serde_json.workspace = true
+# K-M5-45 (e): `Document.get_signature` (sha224, `submission_queue.rs`) lewat `sha2::Sha224`.
+sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true
 # M5 S1 (DEV-46): `tracing::warn!` saat nama bukan str diabaikan `delete_doc`; dipakai juga tahap M5 berikutnya.

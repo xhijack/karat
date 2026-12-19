@@ -1429,6 +1429,7 @@ dependencies = [
  "regex",
  "sea-query",
  "serde_json",
+ "sha2",
  "sqlx",
  "time",
  "tokio",
