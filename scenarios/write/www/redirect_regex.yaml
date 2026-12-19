@@ -1,0 +1,253 @@
+# U3 (K-M5-39, rencana M5 S23): regex Python redirect Website Settings `route_redirects`, dulu D-4 S-WWW-09 (crate
+# `regex`) dan S-HTTP-24 (d). Upstream `website_settings.py:WebsiteSettings.validate_redirects` (per baris
+# `source.strip("/ ") + "$"`, `re.compile`, lalu `re.sub(source, target, "")`; galat apa pun -> "Invalid redirect regex
+# in row #<idx 0-based>: <str(e)>") dan `website/path_resolver.py:resolve_redirect` (hook `website_redirects` lalu
+# `route_redirects`; `re.match(pattern, path)` berjangkar di awal, lalu `re.sub(pattern, target, path)`;
+# `redirect_http_status or 301`, `forward_query_parameters` menambah query string; `except re.error:
+# frappe.log_error("Broken Redirect: " + pattern)` lalu aturan berikutnya). Karat: parser `re` CPython 3.14
+# `karat_core::pyre` lalu `fancy-regex` (`crates/karat-desk/src/www/redirect.rs`), korpus emas
+# `crates/karat-desk/tests/data/redirect_regex_corpus.jsonl`. Harapan oracle dicek dengan Python image oracle terpatok
+# (container sekali pakai, `--network none`, termasuk `frappe.utils.html_utils.sanitize_html`), bukan oracle hidup:
+#   kt-old/abc/def -> /kt-new/abc/def (302); kt-doc/abc-12?x=1&y=2 -> /kt-doc-baru/abc/12?x=1&y=2 (query diteruskan);
+#   kt-doc/abc-١٢ -> /kt-doc-baru/abc/١٢ (`\d` Unicode, Location di-`iri_to_uri`); kt-doc/ABC-12 tidak cocok; kt-e/q ->
+#   /kt-e-baru/kt-e-baru (307: `re.sub` mengganti juga kecocokan kosong di akhir sesudah kecocokan tak kosong); kt-opt/b
+#   -> /kt-opt-baru/[][b] (grup tak ikut = ""); kt-ver/v12/x -> /kt-ver-baru/12, kt-ver/latest/y -> /kt-ver-baru/
+#   (kondisional `(?(1)..|..)`); kt-look/tmpx tidak cocok (lookahead negatif); kt-alt/abc -> /kt-alt-baru/bc (`$`
+#   tambahan hanya mengikat alternatif terakhir, `re.match` mencocokkan awalan); kt-alt/bx tidak cocok; kt-uni/héllo٣ ->
+#   /kt-uni-baru/héllo٣ (`\w` Unicode); kt-dol/x -> /kt-dol-baru (`\Z`); kt-esc/1.2 -> /kt-esc-baru/2-1 (escape oktal
+#   template `\055`).
+# Grup bernama: `(?P<nama>\w+)` dan `\g<nama>` lolos `validate_redirects` (dijalankan sebelum `_validate`), lalu
+# `BaseDocument._sanitize_content` -> `sanitize_html` membuang `<nama>` sebagai tag, jadi tersimpan `(?P\w+)` dan `\g`.
+# Setiap request yang sampai ke aturan itu menulis Error Log "Broken Redirect: kt-named/(?P\w+)$" (`re.error` "unknown
+# extension ?P\w at position 10", MyISAM, dbdiff W4 dengan aturan DEV-37) dan lanjut ke aturan berikutnya; hasilnya
+# masuk cache Redis `website_redirects[path]`, jadi request ulang path yang sama tidak menulis Error Log lagi.
+# Galat simpan: "missing ), unterminated subpattern at position 0", "invalid group reference 2 at position 4" (baris
+# #1), "unknown group name 'nama'" (IndexError, tanpa posisi), "look-behind requires fixed-width pattern", "min repeat
+# greater than max repeat at position 2", "missing ), unterminated subpattern at position 6 (line 2, column 1)", "bad
+# escape \x at position 3", "unknown group name 'm' at position 12".
+#
+# Menulis Website Settings (Single) lewat controller S9, jadi `isolation: reset` (M4-D4): hanya di jendela gerbang, CI,
+# atau OE, tidak di oracle hidup. Path tanpa slash akhir dan `.html` (rewrite nginx oracle hidup tidak terlibat). Kelas
+# D-4 S-WWW-13 (IGNORECASE, `\N{...}`, grup di pengulangan yang bisa kosong, dan lain-lain) sengaja tidak dipakai:
+# Karat menjawab 501 untuk masukan itu, di luar subset yang di-port.
+name: write/www/redirect_regex
+milestone: M5
+isolation: reset
+as: Administrator
+headers:
+  Accept: application/json
+steps:
+  - name: simpan route_redirects regex Python
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '/kt-old/(.*)', target: '/kt-new/\1', redirect_http_status: "302" }
+          - { source: '/kt-doc/([a-z]+)-(\d+)', target: '/kt-doc-baru/\1/\2', forward_query_parameters: 1 }
+          - { source: '(?:kt-e/.*)?(?<=.)', target: '/kt-e-baru', redirect_http_status: "307" }
+          - { source: 'kt-opt/(a)?(b)', target: '/kt-opt-baru/[\1][\2]', redirect_http_status: "308" }
+          - { source: 'kt-ver/(?:v(\d+)|latest)(?(1)/x|/y)', target: '/kt-ver-baru/\1' }
+          - { source: 'kt-look/(?!tmp)(\w+)', target: '/kt-look-baru/\1' }
+          - { source: 'kt-alt/a|kt-alt/b', target: '/kt-alt-baru/', redirect_http_status: "302" }
+          - { source: 'kt-uni/(\w+)', target: '/kt-uni-baru/\1' }
+          - { source: 'kt-dol/x\Z', target: '/kt-dol-baru' }
+          - { source: '/kt-esc/(\d)\.(\d)', target: '/kt-esc-baru/\2\055\1' }
+    expect_same: [status, body.data.route_redirects]
+    db_check:
+      - table: tabWebsite Route Redirect
+        where: "parent = 'Website Settings' and source like '%kt-%'"
+        columns: [source, target, redirect_http_status, forward_query_parameters, idx]
+
+  - name: re.match lalu re.sub grup posisi (302)
+    request: { method: GET, path: /kt-old/abc/def, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.location, headers.x-page-name, headers.content-type]
+
+  - name: grup bernama dan forward_query_parameters
+    request: { method: GET, path: /kt-doc/abc-12, query: { x: "1", y: "2" }, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: digit Unicode di \d, Location iri_to_uri
+    request: { method: GET, path: /kt-doc/abc-%D9%A1%D9%A2, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: kelas [a-z] tanpa IGNORECASE tidak cocok huruf besar (404)
+    request: { method: GET, path: /kt-doc/ABC-12, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: re.sub mengganti kecocokan kosong di akhir (307)
+    request: { method: GET, path: /kt-e/q, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: look-behind menolak path tanpa awalan (404)
+    request: { method: GET, path: /kt-e, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: grup opsional yang tidak ikut menjadi kosong (308)
+    request: { method: GET, path: /kt-opt/b, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: kondisional grup cabang ya
+    request: { method: GET, path: /kt-ver/v12/x, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: kondisional grup cabang tidak, \1 kosong
+    request: { method: GET, path: /kt-ver/latest/y, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: kondisional tidak cocok (404)
+    request: { method: GET, path: /kt-ver/v1/y, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: lookahead negatif cocok
+    request: { method: GET, path: /kt-look/abc, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: lookahead negatif menolak (404)
+    request: { method: GET, path: /kt-look/tmpx, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: $ hanya mengikat alternatif terakhir, sisa path ikut (302)
+    request: { method: GET, path: /kt-alt/abc, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: alternatif terakhir berjangkar $ tidak cocok (404)
+    request: { method: GET, path: /kt-alt/bx, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: \w Unicode
+    request: { method: GET, path: /kt-uni/h%C3%A9llo%D9%A3, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: \Z
+    request: { method: GET, path: /kt-dol/x, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: escape oktal template
+    request: { method: GET, path: /kt-esc/1.2, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: hook frappe tetap didahulukan
+    request: { method: GET, path: /app/kt-simple, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: grup bernama lolos validasi, <nama> dibuang sanitize_html sebelum disimpan
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '/kt-named/(?P<nama>\w+)', target: '/kt-named-baru/\g<nama>' }
+          - { source: '/kt-named/(\w+)', target: '/kt-named-dua/\1' }
+    expect_same: [status, body.data.route_redirects]
+    db_check:
+      - table: tabWebsite Route Redirect
+        where: "parent = 'Website Settings' and source like '%kt-named%'"
+        columns: [source, target, idx]
+
+  - name: aturan rusak dicatat Broken Redirect lalu aturan berikutnya cocok
+    request: { method: GET, path: /kt-named/abc, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+    db_check:
+      - table: tabError Log
+        where: "method like 'Broken Redirect: kt-named/%'"
+        columns: [method, reference_doctype, reference_name, seen, owner, trace_id]
+
+  - name: path lain juga melewati aturan rusak (404, Error Log kedua)
+    request: { method: GET, path: /kt-lain, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+    db_check:
+      - table: tabError Log
+        where: "method like 'Broken Redirect: kt-named/%'"
+        columns: [method, reference_doctype, reference_name, seen, owner, trace_id]
+
+  - name: ulang path yang sama dari cache website_redirects (tanpa Error Log baru)
+    # `frappe.cache.hget("website_redirects", path)` berisi dict aturan yang cocok sejak request pertama, jadi loop
+    # aturan (dan `log_error`) tidak dijalankan lagi sampai `clear_cache` (simpan Website Settings).
+    request: { method: GET, path: /kt-named/abc, query: { q: "1" }, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+    db_check:
+      - table: tabError Log
+        where: "method like 'Broken Redirect: kt-named/%'"
+        columns: [method, reference_doctype, reference_name, seen, owner, trace_id]
+
+  - name: galat pola kurung tak tertutup (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(abc', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat template rujukan grup di baris kedua (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: /kt-a, target: /kt-b }
+          - { source: '/kt-a/(x)', target: '/y/\2' }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat template nama grup tidak dikenal, IndexError tanpa posisi (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '/kt-a/(x)', target: '/y/\g<nama>' }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat look-behind lebar tidak tetap (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(?<=a+)b', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat pengulangan min > max (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: 'a{2,1}', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat pola multi-baris dengan baris dan kolom (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: "(?x)a\n(", target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat escape template tidak dikenal (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '/kt-a/(x)', target: '/y/\x2d' }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat backreference nama grup tidak dikenal (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(?P<n>a)(?P=m)', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: pulihkan route_redirects ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects: []
+    expect_same: [status, body.data.route_redirects]

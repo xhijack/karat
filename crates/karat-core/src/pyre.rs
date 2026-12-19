@@ -45,8 +45,11 @@ const HEX: &str = "0123456789abcdefABCDEF";
 /// Galat `re` Python atau di luar subset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PyReError {
-    /// Python melempar pengecualian; isinya `str(e)` (`re.PatternError`, `OverflowError`, `ValueError`,
-    /// `IndexError`, `AttributeError`, `TypeError`).
+    /// Python melempar `re.PatternError` (`re.error`, satu-satunya yang ditangkap `except re.error` di
+    /// `resolve_redirect`); isinya `str(e)`.
+    Pattern(String),
+    /// Python melempar pengecualian lain; isinya `str(e)` (`OverflowError`, `ValueError`, `IndexError`,
+    /// `AttributeError`, `TypeError`).
     Raise(String),
     /// Di luar subset yang di-port (D-4); isinya uraian untuk pesan `Karat M1:`.
     Unsupported(String),
@@ -70,7 +73,7 @@ fn pattern_error(pattern: &[char], msg: &str, pos: usize) -> PyReError {
             .map_or(pos + 1, |i| pos - i);
         let _ = write!(s, " (line {line}, column {col})");
     }
-    raise(s)
+    PyReError::Pattern(s)
 }
 
 fn flag(c: char) -> Option<u32> {
@@ -1003,10 +1006,12 @@ fn check_lookbehind(nodes: &[Node], gw: &[Option<Width>]) -> R<()> {
                 if *behind {
                     let (lo, hi) = width(body, gw);
                     if lo > MAXCODE {
-                        return Err(raise("looks too much behind"));
+                        return Err(PyReError::Pattern("looks too much behind".into()));
                     }
                     if lo != hi {
-                        return Err(raise("look-behind requires fixed-width pattern"));
+                        return Err(PyReError::Pattern(
+                            "look-behind requires fixed-width pattern".into(),
+                        ));
                     }
                 }
                 check_lookbehind(body, gw)?;
@@ -1461,7 +1466,7 @@ pub fn redirect_pattern(source: &str) -> String {
 
 /// `validate_redirects` untuk satu baris: `source.strip("/ ")`, `re.compile(pattern)`, lalu `re.sub(pattern, target,
 /// "")` (template di-parse hanya bila `target` str yang memuat backslash; selain str gagal di `_compile_template`).
-/// `Err(Raise(..))` = `str(e)` yang dibungkus `frappe.throw`.
+/// `Err(Pattern(..) | Raise(..))` = `str(e)` yang dibungkus `frappe.throw` (`except Exception`).
 pub fn check_redirect(source: &Value, target: &Value) -> Result<(), PyReError> {
     let Some(source) = as_str(source) else {
         return Err(raise(format!(
@@ -1490,25 +1495,45 @@ mod tests {
 
     fn err(p: &str) -> String {
         match compile(p) {
+            Err(PyReError::Pattern(s)) => format!("PatternError: {s}"),
             Err(PyReError::Raise(s)) => s,
             other => format!("{other:?}"),
         }
     }
 
+    fn pat(s: &str) -> PyReError {
+        PyReError::Pattern(s.into())
+    }
+
     /// Teks galat dari image oracle (`re.compile`, Python 3.14.8).
     #[test]
     fn galat_seperti_python() {
-        assert_eq!(err("("), "missing ), unterminated subpattern at position 0");
+        assert_eq!(
+            err("("),
+            "PatternError: missing ), unterminated subpattern at position 0"
+        );
         assert_eq!(
             err("a\nb("),
-            "missing ), unterminated subpattern at position 3 (line 2, column 2)"
+            "PatternError: missing ), unterminated subpattern at position 3 (line 2, column 2)"
         );
+        // OverflowError dan ValueError, bukan re.error.
         assert_eq!(err("a{99999999999}"), "the repetition number is too large");
         assert_eq!(err("(?a)(?u)"), "ASCII and UNICODE flags are incompatible");
-        assert_eq!(err("(?<=a|bc)"), "look-behind requires fixed-width pattern");
-        assert_eq!(err("\\"), "bad escape (end of pattern) at position 0");
-        assert_eq!(err("a**"), "multiple repeat at position 2");
-        assert_eq!(err("^*"), "nothing to repeat at position 1");
+        assert_eq!(
+            err("(?<=a|bc)"),
+            "PatternError: look-behind requires fixed-width pattern"
+        );
+        assert_eq!(
+            err("\\"),
+            "PatternError: bad escape (end of pattern) at position 0"
+        );
+        assert_eq!(err("a**"), "PatternError: multiple repeat at position 2");
+        assert_eq!(err("^*"), "PatternError: nothing to repeat at position 1");
+        // Sisa sanitize_html atas `(?P<nama>...)` (tag `<nama>` dibuang sebelum disimpan).
+        assert_eq!(
+            err("kt-named/(?P\\w+)$"),
+            "PatternError: unknown extension ?P\\w at position 10"
+        );
     }
 
     #[test]
@@ -1530,7 +1555,7 @@ mod tests {
         );
         assert_eq!(
             p.parse_template(r"\3"),
-            Err(raise("invalid group reference 3 at position 1"))
+            Err(pat("invalid group reference 3 at position 1"))
         );
         let s = |v: &str| Value::from(v);
         assert_eq!(
@@ -1545,7 +1570,7 @@ mod tests {
         );
         assert_eq!(
             check_redirect(&s("/"), &s(r"\1")),
-            Err(raise("invalid group reference 1 at position 1"))
+            Err(pat("invalid group reference 1 at position 1"))
         );
         assert!(check_redirect(&s("/blog/(.*)"), &s(r"/news/\1")).is_ok());
     }

@@ -185,6 +185,10 @@ exc_types! {
     /// `decimal.InvalidOperation(DecimalException)`: `Decimal % 1` dengan hasil bagi bulat lebih dari 28 digit
     /// (`[<class 'decimal.DivisionImpossible'>]`, `_parser.py:_parse_min_sec`/`_assign_hms`).
     InvalidOperation => ("decimal", Some(E::DecimalException), None),
+    /// `re.PatternError(Exception)` (alias `re.error`, modul `re`, MRO diperiksa di image oracle): pola tersimpan yang
+    /// rusak di `website/path_resolver.py:resolve_redirect` (`except re.error:` lalu `frappe.log_error("Broken
+    /// Redirect: ...")`, `karat_core::pyre`, M5 S23).
+    PatternError => ("re", Some(E::Exception), None),
 
     // Builtin Python yang terlihat dari luar.
     /// Akar. Dipakai juga untuk error internal Karat (DB, IO) yang di oracle menjadi exception non-Frappe 500.

@@ -99,7 +99,7 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
         let field = |f: &str| row.get(f).cloned().unwrap_or(Value::Null);
         match karat_core::pyre::check_redirect(&field("source"), &field("target")) {
             Ok(()) => {}
-            Err(PyReError::Raise(e)) => {
+            Err(PyReError::Pattern(e) | PyReError::Raise(e)) => {
                 return Err(ctx.throw(
                     ExcType::ValidationError,
                     format!("Invalid redirect regex in row #{idx}: {e}"),

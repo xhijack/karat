@@ -2,8 +2,9 @@
 # utils/data.py:convert_type_for_between_filters -> getdate (`date.fromisoformat` gagal, `dateutil.parser.parse` gagal ->
 # frappe.throw "<strong>…</strong> is not a valid date string." 417) atau get_datetime (`datetime.fromisoformat` gagal,
 # ParserError dateutil tidak ditangkap -> 500). Karat sebelum perbaikan panik di dates.rs (pemotongan per byte) dan
-# menjawab halaman 500 HTML; sesudahnya teks non-ISO dijawab D-4 (STUB S-QUERY-05, dateutil belum di-port), jadi
-# skenario ini bermilestone M5 (milestone hapus S-QUERY-05).
+# menjawab halaman 500 HTML; sesudahnya teks non-ISO dijawab D-4 (S-QUERY-05, dateutil belum di-port), jadi skenario ini
+# bermilestone M5. M5 S23 (U3, K-M5-39) mem-port `dateutil.parser.parse` (`karat_core::dateutil`) dan menghapus baris
+# S-QUERY-05; lulus OE vs Karat 19 Des 2026.
 name: read/filter_shape/between_non_ascii
 milestone: M5
 headers:
