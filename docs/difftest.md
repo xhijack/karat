@@ -375,7 +375,11 @@ Tiga tahap, sama untuk respons dan dump tabel:
        (`sessions.py: update_user_metadata`), hanya bila skenario punya `db_check` atau dbdiff: oracle melihat gateway
        docker (mis. `10.0.2.1`), Karat `127.0.0.1` (M2-D17). Runner mengingat IP terakhir per sisi; skenario tanpa
        login setup (Guest, token API) memakai IP itu, karena `last_ip` user lain yang ditulis login skenario sebelumnya
-       ikut terlihat di dbdiff (Gerbang 3: `write/lifecycle/limited_token`). Berbatas: tetangga `[0-9A-Za-z.:]`
+       ikut terlihat di dbdiff (Gerbang 3: `write/lifecycle/limited_token`). Skenario Guest `isolation: reset` yang
+       membandingkan isi DB sebelum ada IP yang dipelajari (subset atau urutan run tanpa skenario ber-login dan dbdiff
+       sebelumnya, mis. `write/auth/login_lockout` di subset W8) memicu probe: login dan logout Administrator ke kedua
+       sisi sebelum reset skenario (`runner.rs:probe_client_ips`, K-M5-66 butir 5, G4-fix-h), lalu `last_ip`
+       dibaca; tulisan login itu dipulihkan reset skenario. Berbatas: tetangga `[0-9A-Za-z.:]`
        memblok, jadi `10.0.2.15` atau `10.0.2.1:8000` tidak tersentuh;
      - nama DB sisi (dari `--oracle-db`/config site Karat) → `<DB>`, untuk pesan MariaDB yang memuatnya (1146
        `Table '<db>.tab…'`, 1292/4025 `` `<db>`.`tab…` ``; M3-D9). Berbatas identifier SQL.
@@ -1074,6 +1078,30 @@ utama) terdeteksi segmen dan menggagalkan run; segmen hanya di putaran terakhir,
 tidak diambil bila tidak ada skenario sejak reset sebelumnya. `runner::tests::secret_masks_accumulate_until_reset`:
 masker `secret` terkumpul per sisi dan dibuang saat reset.
 
+**Isolasi opt-in dari dbdiff penuh (K-M5-73 b, review G4 G4E-2, tahap G4-fix-h)**. Skenario bergerbang yang selisih
+DB-nya adalah deviasi tercatat boleh diisolasi dari dbdiff penuh segmen, hanya dengan pernyataan eksplisit:
+
+```yaml
+isolation: reset
+full_dbdiff:
+  isolate: DEV-54          # wajib ada di docs/deviations.md dan dinyatakan langkah (`deviation:`) atau db_diff skenario
+  reason: >-
+    langkah 1 (DEV-54) menulis baris tabActivity Log login gagal ber-owner/modified_by Administrator di oracle dan Guest
+    …
+```
+
+Loader (`scenario.rs:validate_full_dbdiff`) menolak DEV yang tidak ada di `docs/deviations.md`, `reason` kosong,
+skenario bukan `isolation: reset`, dan DEV yang tidak dinyatakan skenario itu. Dengan `--full-dbdiff`, `suite::drive`
+mengambil titik dbdiff penuh tepat sebelum skenario opt-in (putaran akhir), lalu sesudahnya `Exec::isolate`: tunggu job
+oracle, dbdiff **skema** penuh oracle vs Karat (skema yang beda tetap menggagalkan run), lalu
+`Runner::isolate_reset` memulihkan kedua DB ke pristine; segmen berikutnya mulai sesudah skenario itu. Asersi dan dbdiff
+skenario opt-in sendiri tidak berubah. Skenario tanpa opt-in yang meninggalkan selisih tetap menggagalkan titik segmen
+(uji `suite::tests::isolasi_opt_in_hanya_untuk_skenario_yang_menyatakannya`; kontrol negatif OE: tanpa opt-in subset W8
+5 LULUS 2 GAGAL). Kini opt-in: `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str`
+(DEV-46). Laporan `isolasi dbdiff penuh opt-in (K-M5-73 b): N kali, X LULUS, Y GAGAL: …`, kunci ringkasan
+`full_dbdiff_isolations`, `full_dbdiff_isolation_failures`, `full_dbdiff_isolation_seconds`, baris W7 `isolasi
+opt-in <n> kali <dtk> dtk`, dan baris CI `difftest:rincian … isolasi=<n>x/<dtk>s/<gagal>gagal`.
+
 ## isolation: reset
 
 Tahap S4 (H8, docs/m3/suite.md 2.3 opsi C). Untuk skenario yang menyentuh counter seri bawaan, KT Single, atau keadaan
@@ -1156,8 +1184,13 @@ mis. sesudah skenario yang menyimpan Custom DocPerm KT Series. Request yang jatu
 sebelum `getseries … FOR UPDATE` dan dijawab 500 1020 `Record has changed since last read in table 'tabSeries'`. Dua run
 `ci.sh full` G3 gagal karena ini (P1 oracle 47/50 dan 46/50, Karat 50/50); di OE G3 `clear_cache(doctype="KT Series")`
 lalu P1 dengan satu insert pemanasan 46/50, dengan ronde serentak 50/50 lima kali (ronde 1 12-15/16, ronde 2 16/16).
-Laporan juga mencetak `rincian gagal`: `exception` dan tiga frame terdalam `exc` respons gagal (oracle mengirimnya bila
-`allow_error_traceback` dan user System User, `frappe/utils/response.py: report_error`).
+Sejak G4-fix-h (K-M5-77, review G4 G4E-4, merevisi K-M5-55) pemanasan P1 terhadap **Karat** ikut dinilai: insert
+pemanasan wajib 2xx dan setiap ronde serentak wajib N/N 2xx, selain itu kegagalan gerbang `pemanasan serentak ronde <r>
+hanya <ok>/<n> 2xx (gerbang pemanasan Karat: semua)` (baris laporan `pemanasan … (dinilai, gerbang Karat)`). Alasan
+pemanasan di atas hanya berlaku untuk worker gunicorn oracle; tanpa penilaian, Karat yang gagal di burst dingin pertama
+tersembunyi (bukti proksi 500 untuk ronde 1: dulu LULUS exit 0, kini GAGAL exit 1). Terhadap oracle pemanasan tetap
+tidak dihitung. Laporan juga mencetak `rincian gagal`: `exception` dan tiga frame terdalam `exc` respons gagal
+(oracle mengirimnya bila `allow_error_traceback` dan user System User, `frappe/utils/response.py: report_error`).
 
 Invarian semua varian (pelanggaran = exit 1): tidak ada nama ganda; nama sukses = awal+1 … awal+sukses tanpa celah;
 `tabSeries.current` = awal + sukses; baris DB berjudul `e2e-par-<uniq>-*` = nama sukses (satu baris per respons
@@ -1409,6 +1442,14 @@ statis path dan argumen request):
   (`schema::SchemaDump::diff`, A = pristine) dibaca sesudah langkah dan dibandingkan baris per baris. dbdiff isi
   skenario ddl mengambil isi "sebelum" tabel ber-DDL dari DB pristine (sisi baru di-reset), tabel lain lewat snapshot
   konsisten seperti biasa.
+- Sejak G4-fix-h (K-M5-73 a, review G4 G4E-1) kolom dan tabel yang hanya ada di satu sisi selisih membawa definisi dan
+  posisinya: `kolom `tabX`.`c` hanya di B, posisi <n> sesudah `<kolom>`: <tipe> [NOT] NULL default=<v> …` dan
+  `tabel `tabX` hanya di B` diikuti setiap baris skema tabelnya (`schema::delta_lines`), jadi kolom baru oracle dan
+  Karat yang beda tipe, NULL, default, atau posisinya tidak lagi tampak sama. Urutan relatif kolom bersama juga
+  dilaporkan bila himpunan kolom beda. Kasus nyata: `rename_column` upstream
+  (`frappe/database/mariadb/database.py:rename_column`) hanya memakai `get_column_type`, jadi NOT NULL/DEFAULT kolom
+  Int hilang di oracle (DEV-49); skenario `write/custom_field/rename_fieldname` kini memakai kolom Data sekali pakai
+  `custom_e2e_dev` supaya tanpa residu.
 
 ## Helper E2E dan mode laporan `@M5` (M5, tahap S3)
 
@@ -1696,6 +1737,15 @@ terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datan
   idle menjadi baris `GAGAL D4-LOG [sesudah langkah]: penghalang log <id>: … (O5, K-M5-58)` di langkah terakhir
   skenario bergerbang di gerbang ≥ M4 (juga langkah DEV), `D4-LOG (laporan) …` di luar itu; harness lalu jatuh ke jeda
   `END_PAUSE` sebelum membaca sisa log.
+- **Asumsi memo O3 sesudah penanda (review G4 4.5 E1)**: memo idle O3 yang masih sah melewati pembacaan antrean
+  sesudah penanda. Ini benar selama **tidak ada task after-response yang meng-enqueue job**: memo hanya dibatalkan
+  interaksi harness (`Runner::touch`), sedangkan task after-response berjalan sesudah respons terakhir, jadi job yang
+  di-enqueue-nya sesudah memo diambil tidak akan terbaca dan baris D-4 job itu jatuh ke skenario berikutnya. Di HEAD
+  G4-fix-h task after-response Karat hanya `Session.update` (`karat_http::spawn_after_response` dari
+  `pipeline::handle` dan `karat-realtime` `server.rs`), tanpa enqueue; `commit_after_response` getdoc berjalan sebelum
+  respons (`karat-desk` `form/load.rs`), dan `deferred_insert` View Log hanya `RPUSH insert_queue_for_*` di dalam
+  request, bukan job. Port yang menambah enqueue after-response (mis. M6) wajib membatalkan memo O3 di
+  `Runner::log_barrier` (atau tidak memakai memo di sana) dan menambah uji seperti `runner::tests::o5_*`.
 - **Tetap `END_PAUSE`**: skenario ber-langkah `realtime` (handler socket.io Karat tidak terdaftar di `tasks`; penanda
   tetap dikirim, lalu jeda 200 ms), dan seluruh run dengan `DIFFTEST_LOG_BARRIER=0` (jalan kembali, perilaku lama
   persis). Uji paralel dan property test tetap tanpa atribusi.
@@ -1709,6 +1759,38 @@ terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datan
   pemicu dan skenario berikutnya bersih, dengan `END_PAUSE` baris yang sama jatuh ke skenario berikutnya (bukti uji
   menangkap kelas galat ini); server tanpa penanda, `idle=false`, dan server mati gagal tegas (laporan di atas gerbang
   atau gerbang < M4), langkah DEV ikut gagal.
+
+## Cache worker oracle dan penjaga tengah malam (M5, tahap G4-fix-h)
+
+K-M5-74 (review G4 G4E-3, G4E-5; gladi G4 G4-B), serah terima `docs/m5/handoff-g4fixh.md`. `boot.telemetry_site_age`
+(`frappe/utils/telemetry/__init__.py:site_age`, `@site_cache` ttl 12 jam) dan cache `@site_cache` lain hidup per proses
+worker gunicorn oracle, jadi worker yang hangat dari hari sebelumnya memberi umur site basi sesudah 00.00 WIB.
+`frappe.clear_cache()` dan `bench clear-cache` hanya mengosongkan proses pemanggil.
+
+- **Pembersih** `oracle/scripts/oracle_cache_clear.sh [--target live|oe] [--delay DTK] [--check-only]` (+
+  `oracle_cache_clear.py`, dijalankan `env/bin/python` di container backend): `frappe.cache_manager.clear_global_cache`
+  -> `clear_doctype_cache` -> `ClientCache.erase_persistent_caches` (`frappe/utils/redis_wrapper.py`) menerbitkan
+  `clear_persistent_cache`; thread invalidator setiap worker (`run_invalidator_thread`) mengosongkan `_SITE_CACHE`.
+  Tanpa tulisan DB (`frappe.db.rollback()` sebelum `frappe.destroy()`; checksum semua tabel OE sama sebelum/sesudah).
+  Sebelum siaran dan sesudah jeda (bawaan 3 dtk, `ORACLE_CACHE_CLEAR_DELAY`) setiap worker gunicorn dipetakan (socket
+  `/proc/<pid>/fd` + `/proc/net/tcp{,6}`) ke klien `CLIENT LIST TYPE pubsub` Redis; worker tanpa pelanggan (thread
+  invalidator mati) = GAGAL exit 1, worker tanpa koneksi Redis = `tanpa-cache`. Target `live` hanya di jendela oracle
+  shell itu (`require_oracle_window`, exit 2 `TIDAK-DIJALANKAN` di luar jendela).
+- **`scripts/difftest.sh`** (`oracle_cache_step`): sebelum self-check oracle dan sebelum oracle vs Karat terhadap
+  oracle hidup di jendela; di luar jendela dilewati dengan catatan, OE dan self-check Karat tidak. Gagal = exit 2.
+  `DIFFTEST_ORACLE_CACHE_CLEAR=0` melewatinya (pengembangan). Waktunya baris W7 `oracle-cache` (±4 dtk).
+- **Probe OE** `oracle/scripts/oracle_cache_probe.py` (hanya OE, menolak tanpa `/oe-ctl/alive`; login menulis DB):
+  `telemetry_site_age` per worker lewat `GET /desk` dengan `HDEL <db>|bootinfo Administrator` per request, worker
+  diidentifikasi dari selisih tick `/proc`. Bukti OE: sesudah `creation` Administrator digeser -1 hari kedua worker
+  tetap basi (16), sesudah pembersih keduanya segar (17); dengan `--delay 0` segar < 1 dtk.
+- **Penjaga tengah malam** (`scripts/ci.sh` `midnight_guard`, `scripts/report/ci-stats.py tengah-malam`): `ci.sh full`
+  menolak mulai sebelum jendela oracle bila proyeksi self-check atau oracle vs Karat melewati 00.00 WIB. Proyeksi =
+  offset p95 (nearest rank) dari 10 run `full` terakhir milestone itu di `target/ci/history.tsv` (baris
+  `difftest:offset <bagian> mulai <n> selesai <n>`, atau diturunkan dari durasi tahap run lama), margin 300 dtk.
+  Saat self-check dan oracle vs Karat mulai, bagian itu diperiksa ulang (`[now, now + durasi p95 + margin]`).
+  Tolak = status 75, baris `penjaga:tengah-malam harus diulang …`, baris bagian/tahap `harus diulang`, baris akhir
+  `total harus diulang` (bila tidak ada GAGAL lain). `KARAT_CI_MIDNIGHT_GUARD=off` (pengembangan) mencatat `override`
+  dan baris `total tidak-sah`. Uji: `ci-stats.py --self-test` (jam palsu), `scripts/ci-parallel-test.sh` kasus 12.
 
 ## Self-check
 

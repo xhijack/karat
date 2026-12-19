@@ -368,7 +368,7 @@ menghapus, memecah, atau menambah baris stub.
 
 | # | Kebutuhan | Acuan |
 | --- | --- | --- |
-| W1 | `KARAT_MILESTONE=M5 scripts/ci.sh full` ≤ 45 menit di **ketiga** run penutupan M5 (bukan rata-rata), tanpa skenario yang dilewati atau perbandingan yang dilonggarkan | K-GATE2-12, M4-D3 (revisi), laporan M4 bagian 8 dan 14 butir 12 |
+| W1 | `KARAT_MILESTONE=M5 scripts/ci.sh full` ≤ 55 menit (K-M5-60, 19 Des 2026; semula 45 menit) di **ketiga** run penutupan M5 (bukan rata-rata; dinilai terhadap run terlama) dan di gladi G4, tanpa skenario yang dilewati atau perbandingan yang dilonggarkan | K-GATE2-12, M4-D3 (revisi), K-M5-60 (ADR 0009 opsi C), laporan M4 bagian 8 dan 14 butir 12 |
 | W2 | Tugas optimasi CI di awal M5 (O1, O2, O3, O7, penempatan tahap baru; bagian 7) dengan bukti tidak melonggarkan (uji negatif per optimasi) | K-GATE2-12 "tanpa mengurangi cakupan"; pola K29/K31 |
 | W3 | Reset sadar-skema (`reset_db` menerima tabel yang skemanya berubah: rebuild `CREATE TABLE … LIKE` pristine + `INSERT … SELECT`), satu implementasi untuk H-C1 customize dan untuk pemulihan cepat O1 | acceptance 1 (`SPEC.md:558`), FR-DB-8 (`SPEC.md:290`), NFR-7 (`SPEC.md:466`), customize.md 5.5 H-C1 |
 | W4 | Celah dbdiff MyISAM ditutup (bagian 2.4) sebelum skenario Error Log M5 masuk | FR-JOB-2 (`SPEC.md:368`), controller Error Log (`SPEC.md:411`) |
@@ -438,9 +438,9 @@ Pola M4 (plan bagian 11, handoff-keputusan.md) terbukti cukup untuk laporan Gate
 4. Keputusan kerja `K-*` dan rujukannya.
 
 **Agen gerbang, per gerbang** (masuk handoff gelombang): tabel pemantauan ambang 3× (baris produksi per tahap vs plan),
-**waktu CI per tahap dan per direktori** terhadap anggaran 45 menit (baru di M5: dihitung di setiap gerbang, bukan hanya
-penutupan, dengan alat `scripts/report/ci-stats.py`, 7.8), dan biaya sementara per gelombang (alat biaya, 7.8) supaya
-aturan 3× terlihat sebelum penutupan.
+**waktu CI per tahap dan per direktori** terhadap anggaran M5 55 menit (K-M5-60; semula 45 menit) (baru di M5:
+dihitung di setiap gerbang, bukan hanya penutupan, dengan alat `scripts/report/ci-stats.py`, 7.8), dan biaya sementara
+per gelombang (alat biaya, 7.8) supaya aturan 3× terlihat sebelum penutupan.
 
 **Tahap penutupan (S-akhir M5)**: algoritma biaya bench.md 7.7 sampai titik potong commit stempel (usage sekali per
 `message.id`, kompaksi per `requestId`, sesi orchestrator dan subagen lepas ikut, harga dibaca ulang dari skill
@@ -732,7 +732,8 @@ Perubahan saat memindah:
 - Uji `scripts/report/test-cost.sh` dengan JSONL sintetis buatan tangan (bukan transkrip): dedupe `message.id`,
   kompaksi per `requestId`, titik potong, gabungan interval jam aktif.
 - `ci-stats.py`: dari `target/ci/history.tsv` dan `target/ci/<stamp>/difftest-summary.tsv`, cetak jumlah run per
-  milestone, lulus/gagal per tahap, median/maks per tahap dan per direktori, dan proyeksi terhadap anggaran 45 menit;
+  milestone, lulus/gagal per tahap, median/maks per tahap dan per direktori, dan proyeksi terhadap anggaran (M5: 55
+  menit = 3.300 dtk, K-M5-60; semula 45 menit);
   dipakai agen gerbang (5.6) dan laporan.
 
 ### 7.9 Bench M5 (bagian c)
@@ -774,6 +775,35 @@ Perubahan saat memindah:
   `rust`. Uji DB `karat-http` `perm_two_appstate` (70 dtk) tetap di tahap `rust`: sesudah pemindahan, `rust` ±323 dtk
   setara `e2e-oracle`, jadi memindahkannya tidak lagi memendekkan jalur kritis.
 
+### 7.12 Catatan G4-fix-h (gelombang 5; K-M5-73, K-M5-74, K-M5-77)
+
+Rinci di `docs/difftest.md` (bagian dbdiff penuh, "Cache worker oracle dan penjaga tengah malam", "Uji paralel") dan
+`docs/m5/handoff-g4fixh.md`.
+
+- **Isolasi dbdiff penuh opt-in (K-M5-73 b)**: hanya skenario yang menyatakan `full_dbdiff: {isolate: DEV-NN, reason}`
+  (divalidasi loader) diisolasi dari dbdiff penuh segmen; skenario lain yang meninggalkan selisih tetap menggagalkan
+  titik segmen. Kini `write/auth/login_fail_cold_cache` (DEV-54) dan `write/file/remove_attach_non_str` (DEV-46).
+  Jumlah, kegagalan, dan detiknya masuk ringkasan (`full_dbdiff_isolations`, `full_dbdiff_isolation_failures`,
+  `full_dbdiff_isolation_seconds`) dan baris `difftest:rincian` (`isolasi=<n>x/<dtk>s/<gagal>gagal`). Biaya ±3 dtk per
+  oracle vs Karat.
+- **Pembersih cache worker oracle (K-M5-74, G4E-3)**: `scripts/difftest.sh` memanggil
+  `oracle/scripts/oracle_cache_clear.sh --target live` sebelum self-check oracle dan sebelum oracle vs Karat, hanya di
+  jendela oracle (di luar jendela dilewati dengan catatan; OE tidak). `clear_global_cache` menyiarkan
+  `clear_persistent_cache` ke semua worker gunicorn; setiap worker wajib berpelanggan pubsub Redis sebelum dan sesudah
+  jeda 3 dtk (worker tanpa pelanggan = GAGAL). Baris W7 `difftest:oracle-cache`. Biaya ±4 dtk per panggilan, ±8 dtk per
+  run `full`.
+- **Penjaga tengah malam (K-M5-74, G4E-5)**: `scripts/ci.sh full` menolak mulai (exit 75, baris `penjaga:tengah-malam
+  harus diulang` dan `total harus diulang`, sebelum jendela oracle) bila proyeksi self-check atau oracle vs Karat
+  melewati 00.00 WIB (offset p95 dari `target/ci/history.tsv` 10 run `full` terakhir milestone itu, baris baru
+  `difftest:offset`, margin 300 dtk; `ci-stats.py tengah-malam`). Saat self-check dan oracle vs Karat mulai, proyeksi
+  bagian itu diperiksa ulang; gagal = tahap berhenti dengan status 75 dan baris `harus diulang` (bukan lulus, bukan
+  GAGAL biasa, kecuali ada GAGAL lain). `KARAT_CI_MIDNIGHT_GUARD=off` hanya untuk pengembangan: baris `total` run itu
+  `tidak-sah`, jadi tidak sah untuk gerbang.
+- **Pemanasan P1 (K-M5-77, G4E-4)**: terhadap Karat, insert pemanasan dan setiap ronde pemanasan serentak P1 ikut
+  dinilai (wajib N/N 2xx); terhadap oracle tetap tidak dihitung (K-M5-55).
+- **G4A-5 (K-M5-77)**: di gerbang >= M5 `stage_e2e-karat` gagal bila laporan JSON Playwright Karat tidak ada atau
+  kosong (baris `e2e-karat:laporan` dan `acceptance:karat GAGAL ...`).
+
 ## 8. Perkiraan ukuran dan urutan kerja
 
 | Paket | Produksi (Rust/shell) | Uji | Catatan |
@@ -804,7 +834,8 @@ Urutan:
 4. **Gelombang 2-3**: O8 saat uji acceptance 3 dan 5 ada; bila proyeksi G2 > 40 menit, O4 (lalu O2b).
 5. **Gerbang berikutnya**: bila sesudah O4 proyeksi > 45 menit, draft ADR O6 (oracle kedua untuk self-check) untuk user;
    bila tidak, O5 ke M7.
-6. **Penutupan M5**: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` ≤ 45 menit masing-masing; laporan bagian
+6. **Penutupan M5**: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` ≤ 55 menit masing-masing (K-M5-60; semula 45
+   menit), tanpa baris `total harus diulang` atau `tidak-sah` (penjaga tengah malam, 7.12); laporan bagian
    "Waktu CI" dari `ci-stats.py`; biaya dari `scripts/report/cost.py` sampai titik potong commit stempel.
 
 ### 8.1 Perlu verifikasi di jendela gerbang
