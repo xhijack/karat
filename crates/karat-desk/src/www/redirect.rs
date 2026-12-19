@@ -1,20 +1,22 @@
 //! `website/path_resolver.py:resolve_redirect`: hook `website_redirects` lalu Website Settings
 //! `route_redirects` (www §2.2). Aturan regex Python: [`karat_core::pyre`] mem-parse pola (teks galat, nomor grup,
-//! template) dan menerjemahkannya ke `fancy-regex`; [`PyRegex`] meniru `re.match` (berjangkar di awal) dan `re.sub`
-//! (semua kecocokan tanpa tumpang tindih, kecocokan kosong sesudah kecocokan tak kosong ikut diganti, `must_advance`
-//! `sre` sesudah kecocokan kosong, grup yang tidak ikut menjadi teks kosong). Korpus emas
+//! template), menerjemahkannya ke `fancy-regex`, dan [`karat_core::pyre::PyRegex`] meniru `re.match` (berjangkar di
+//! awal) dan `re.sub` (semua kecocokan tanpa tumpang tindih, kecocokan kosong sesudah kecocokan tak kosong ikut
+//! diganti, `must_advance` `sre` sesudah kecocokan kosong, grup yang tidak ikut menjadi teks kosong). Build pola
+//! memakai fungsi yang sama dengan `validate_redirects` saat simpan (K-M5-68 (1)), dan hasilnya, termasuk
+//! kegagalan, di-cache per teks pola ([`karat_core::pyre::compiled`], G4D-2). Korpus emas
 //! `tests/data/redirect_regex_corpus.jsonl` (`oracle/scripts/gen_redirect_regex_corpus.py`). Cache Redis
 //! `website_redirects[path or "/"]` (dict aturan yang cocok atau `False`) ditiru: dibaca sebelum loop, ditulis
 //! sesudahnya, dibuang `clear_cache` (simpan Website Settings), jadi aturan rusak hanya dicatat sekali per path.
 
 use super::page::Page;
 use axum::http::StatusCode;
-use karat_core::pyre::{self, PyReError, TItem};
+use karat_core::pyre::{self, PyReError, compiled};
 use karat_core::{Ctx, ExcType, FrappeError, FrappeResult, Value};
 use karat_sdk::hooks::Hooks;
 use serde_json::Value as Json;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 
 /// Satu aturan redirect (`{"source", "target", "redirect_http_status", "forward_query_parameters",
 /// "match_with_query_string"}`).
@@ -26,6 +28,8 @@ pub struct RedirectRule {
     pub status: Option<u16>,
     pub forward_query_parameters: bool,
     pub match_with_query_string: bool,
+    /// `idx` baris `tabWebsite Route Redirect` (`None` untuk hook `website_redirects`).
+    pub row_idx: Option<i64>,
 }
 
 impl RedirectRule {
@@ -45,6 +49,7 @@ impl RedirectRule {
             match_with_query_string: o
                 .get("match_with_query_string")
                 .is_some_and(karat_core::pystr::truthy),
+            row_idx: None,
         })
     }
 }
@@ -103,107 +108,12 @@ pub struct Resolved {
     pub broken: Vec<(String, String)>,
 }
 
-/// Pola `re` Python yang sudah dikompilasi ke `fancy-regex`.
-#[derive(Debug)]
-pub struct PyRegex {
-    re: fancy_regex::Regex,
-    /// `(?:pola)(?!\G)` (dicari berjangkar; `\G...(?!\G)` keliru gagal di `fancy-regex` 0.21 lewat jalan pintas
-    /// `at_start`): kecocokan tidak kosong berprioritas tertinggi yang mulai tepat di posisi pencarian
-    /// (`must_advance` `sre` sesudah kecocokan kosong).
-    nonempty: fancy_regex::Regex,
-    pattern: pyre::Pattern,
-}
-
-fn runtime(e: fancy_regex::Error) -> PyReError {
-    PyReError::Unsupported(format!("batas eksekusi fancy-regex: {e}"))
-}
-
-impl PyRegex {
-    /// `re.compile(pattern)`; terjemahan yang ditolak `fancy-regex` (mis. ukuran NFA) di luar subset.
-    pub fn new(pattern: &str) -> Result<Self, PyReError> {
-        let pattern = pyre::compile(pattern)?;
-        let translated = pattern.translate()?;
-        let build = |src: &str| {
-            fancy_regex::Regex::new(src).map_err(|e| {
-                PyReError::Unsupported(format!("terjemahan regex ditolak fancy-regex: {e}"))
-            })
-        };
-        Ok(Self {
-            re: build(&translated)?,
-            nonempty: build(&format!("(?:{translated})(?!\\G)"))?,
-            pattern,
-        })
-    }
-
-    /// `re.match(pattern, text) is not None`: kecocokan paling kiri `fancy-regex` sama dengan kecocokan `sre` di
-    /// posisi itu (prioritas cabang/kuantor), jadi cukup diperiksa mulainya di 0.
-    pub fn is_match(&self, text: &str) -> Result<bool, PyReError> {
-        let found = self.re.find_from_pos(text, 0).map_err(runtime)?;
-        Ok(found.is_some_and(|m| m.start() == 0))
-    }
-
-    /// `re.sub(pattern, repl, text)` (`_sre` `pattern_subx`).
-    pub fn sub(&self, repl: &str, text: &str) -> Result<String, PyReError> {
-        let template = if repl.contains('\\') {
-            self.pattern.parse_template(repl)?
-        } else {
-            vec![TItem::Lit(repl.to_owned())]
-        };
-        let (mut out, mut last, mut pos, mut must_advance) = (String::new(), 0, 0, false);
-        while pos <= text.len() {
-            let Some(mut caps) = self.re.captures_from_pos(text, pos).map_err(runtime)? else {
-                break;
-            };
-            if must_advance
-                && caps
-                    .get(0)
-                    .is_some_and(|m| m.start() == pos && m.end() == pos)
-            {
-                // `sre` mencari kecocokan tidak kosong di `pos` dulu, baru maju satu karakter.
-                let input = fancy_regex::RegexInput::new(text)
-                    .from_pos(pos)
-                    .anchored(true);
-                match self.nonempty.captures_input(input).map_err(runtime)? {
-                    Some(c) => caps = c,
-                    None => {
-                        let Some(c) = text[pos..].chars().next() else {
-                            break;
-                        };
-                        (pos, must_advance) = (pos + c.len_utf8(), false);
-                        continue;
-                    }
-                }
-            }
-            let Some(m) = caps.get(0) else { break };
-            out.push_str(&text[last..m.start()]);
-            for item in &template {
-                match item {
-                    TItem::Lit(s) => out.push_str(s),
-                    TItem::Group(g) => out.push_str(caps.get(*g).map_or("", |g| g.as_str())),
-                }
-            }
-            (last, pos, must_advance) = (m.end(), m.end(), m.start() == m.end());
-        }
-        out.push_str(&text[last..]);
-        Ok(out)
-    }
-}
-
-/// `re._compile` memakai cache; di sini cache proses per teks pola (dikosongkan di 512 entri seperti `_MAXCACHE`).
-fn compiled(pattern: &str) -> Result<Arc<PyRegex>, PyReError> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<PyRegex>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Mutex::default);
-    if let Some(re) = cache.lock().ok().and_then(|c| c.get(pattern).cloned()) {
-        return Ok(re);
-    }
-    let re = Arc::new(PyRegex::new(pattern)?);
-    if let Ok(mut c) = cache.lock() {
-        if c.len() >= 512 {
-            c.clear();
-        }
-        c.insert(pattern.to_owned(), Arc::clone(&re));
-    }
-    Ok(re)
+/// Aturan yang evaluasinya berakhir di luar subset atau dengan pengecualian yang upstream biarkan menjadi 500.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleError {
+    /// Indeks aturan di `rules` (hook lebih dulu, lalu baris Website Settings).
+    pub index: usize,
+    pub err: PyReError,
 }
 
 /// Cocokkan `path` (sudah di-strip) dengan aturan berurutan (loop `resolve_redirect`). `Err` = pengecualian yang
@@ -212,11 +122,16 @@ pub fn match_rules(
     rules: &[RedirectRule],
     path: &str,
     query_string: &str,
-) -> Result<Resolved, PyReError> {
-    // `rule["source"].strip(...)`/`re.sub(pattern, None, ...)` pada NULL: AttributeError/TypeError (500) upstream.
-    let null = || PyReError::Unsupported("Website Route Redirect dengan source/target NULL".into());
+) -> Result<Resolved, RuleError> {
     let mut out = Resolved::default();
-    for (i, rule) in rules.iter().enumerate() {
+    for (index, rule) in rules.iter().enumerate() {
+        let at = |err: PyReError| RuleError { index, err };
+        // `rule["source"].strip(...)`/`re.sub(pattern, None, ...)` pada NULL: AttributeError/TypeError (500) upstream.
+        let null = || {
+            at(PyReError::Unsupported(
+                "Website Route Redirect dengan source/target NULL".into(),
+            ))
+        };
         let pattern = pyre::redirect_pattern(rule.source.as_deref().ok_or_else(null)?);
         let mut to_match = path.to_owned();
         if !query_string.is_empty() && rule.match_with_query_string {
@@ -227,23 +142,25 @@ pub fn match_rules(
             // `except re.error: frappe.log_error(...)`, lalu `if match:` membaca `match` iterasi sebelumnya, yang
             // selalu None (aturan yang cocok sudah raise Redirect). Di aturan pertama `match` belum terikat:
             // UnboundLocalError (500).
-            Err(PyReError::Pattern(e)) if i > 0 => {
+            Err(PyReError::Pattern(e)) if index > 0 => {
                 out.broken.push((pattern, e));
                 continue;
             }
             Err(PyReError::Pattern(e)) => {
-                return Err(PyReError::Unsupported(format!(
+                return Err(at(PyReError::Unsupported(format!(
                     "re.error di aturan redirect pertama (UnboundLocalError upstream): {e}"
-                )));
+                ))));
             }
             // OverflowError/ValueError tidak ditangkap `except re.error`.
-            Err(e) => return Err(e),
+            Err(e) => return Err(at(e)),
         };
-        if !re.is_match(&to_match)? {
+        if !re.is_match(&to_match).map_err(at)? {
             continue;
         }
         // Galat template `re.sub` di luar `try`: lolos menjadi 500.
-        let location = re.sub(rule.target.as_deref().ok_or_else(null)?, &to_match)?;
+        let location = re
+            .sub(rule.target.as_deref().ok_or_else(null)?, &to_match)
+            .map_err(at)?;
         out.matched = Some(Matched {
             location,
             status: rule.status.filter(|s| *s != 0).unwrap_or(301),
@@ -252,6 +169,45 @@ pub fn match_rules(
         return Ok(out);
     }
     Ok(out)
+}
+
+/// K-M5-68 (4): peringatan log (sekali per proses untuk setiap aturan dan galat) bila aturan yang tidak bisa
+/// dievaluasi membuat seluruh halaman web 501. Baris Website Settings seperti ini hanya bisa berasal dari data
+/// hasil migrasi (`validate_redirects` melewatkannya saat `frappe.flags.in_migrate`), karena simpan lewat Karat
+/// menolaknya sebelum tulisan.
+fn warn_unevaluable(site: &str, rule: &RedirectRule, err: &str) {
+    static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let source = rule.source.as_deref().unwrap_or("NULL");
+    let key = format!("{site}\u{0}{:?}\u{0}{source}\u{0}{err}", rule.row_idx);
+    let fresh = WARNED
+        .get_or_init(Mutex::default)
+        .lock()
+        .is_ok_and(|mut w| {
+            if w.len() >= 512 {
+                w.clear();
+            }
+            w.insert(key)
+        });
+    if !fresh {
+        return;
+    }
+    match rule.row_idx {
+        Some(idx) => tracing::warn!(
+            site,
+            idx,
+            source,
+            "S-WWW-13: aturan redirect Website Settings idx {idx} (source {source:?}) tidak bisa dievaluasi Karat \
+             ({err}); semua halaman web selain /desk dan /api menjawab 501 sampai baris itu diubah atau dihapus. \
+             Pemulihan: login lewat POST /api/method/login, lalu ubah atau hapus baris route_redirects itu lewat \
+             PUT /api/resource/Website Settings/Website Settings"
+        ),
+        None => tracing::warn!(
+            site,
+            source,
+            "S-WWW-13: aturan hook website_redirects (source {source:?}) tidak bisa dievaluasi Karat ({err}); \
+             semua halaman web selain /desk dan /api menjawab 501 sampai hook app itu diubah"
+        ),
+    }
 }
 
 /// `resolve_redirect(path, request.query_string)` -> `RedirectPage(path, status)`.
@@ -291,7 +247,7 @@ pub async fn resolve_redirect(
     }
     let rows = karat_db::sql(
         &mut ctx.db,
-        "select `source`, `target`, `redirect_http_status`, `forward_query_parameters` from `tabWebsite Route Redirect` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = 'route_redirects' order by `idx`",
+        "select `idx`, `source`, `target`, `redirect_http_status`, `forward_query_parameters` from `tabWebsite Route Redirect` where `parent` = 'Website Settings' and `parenttype` = 'Website Settings' and `parentfield` = 'route_redirects' order by `idx`",
         &[],
     )
     .await?;
@@ -312,15 +268,21 @@ pub async fn resolve_redirect(
             status: u16::try_from(int("redirect_http_status")).ok(),
             forward_query_parameters: int("forward_query_parameters") != 0,
             match_with_query_string: false,
+            row_idx: Some(int("idx")),
         });
     }
     let resolved = match match_rules(&rules, path, &query) {
         Ok(r) => r,
-        Err(PyReError::Pattern(e) | PyReError::Raise(e) | PyReError::Unsupported(e)) => {
-            // STUB S-WWW-13: pola di luar subset `pyre` (IGNORECASE, `\N{...}`, nama grup non-ASCII, sarang > 100,
-            // grup penangkap di pengulangan yang bisa kosong, terjemahan yang ditolak `fancy-regex`, batas
-            // backtrack), kolom NULL, dan pengecualian yang upstream biarkan menjadi 500 (OverflowError/ValueError
-            // `re.compile`, galat template `re.sub`, `re.error` di aturan pertama).
+        Err(RuleError { index, err }) => {
+            let (PyReError::Pattern(e) | PyReError::Raise(e) | PyReError::Unsupported(e)) = err;
+            if let Some(rule) = rules.get(index) {
+                warn_unevaluable(&ctx.site.name, rule, &e);
+            }
+            // STUB S-WWW-13: pola di luar subset `pyre` yang tersimpan lewat migrasi (`\N{...}`, nama grup non-ASCII,
+            // sarang > 100, referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong,
+            // terjemahan yang ditolak `fancy-regex`) atau batas backtrack saat request, kolom NULL, dan pengecualian
+            // yang upstream biarkan menjadi 500 (OverflowError/ValueError `re.compile`, galat template `re.sub`,
+            // `re.error` di aturan pertama).
             return Err(ctx.not_implemented(format!("regex redirect: {e}")));
         }
     };
@@ -396,6 +358,7 @@ mod tests {
             status: None,
             forward_query_parameters: false,
             match_with_query_string: false,
+            row_idx: Some(1),
         };
         let mut rules = hook_rules();
         rules.push(rule(r"/kt-named/(?P\w+)", r"/kt-named-baru/\g"));
@@ -423,18 +386,27 @@ mod tests {
         // re.error di aturan pertama: `match` belum terikat (UnboundLocalError) -> D-4.
         assert!(matches!(
             match_rules(&[rule("(", "/x")], "a", ""),
-            Err(PyReError::Unsupported(_))
+            Err(RuleError {
+                index: 0,
+                err: PyReError::Unsupported(_)
+            })
         ));
         // OverflowError tidak ditangkap `except re.error`.
         let first = hook_rules().remove(0);
         assert!(matches!(
             match_rules(&[first.clone(), rule("a{99999999999}", "/x")], "a", ""),
-            Err(PyReError::Raise(_))
+            Err(RuleError {
+                index: 1,
+                err: PyReError::Raise(_)
+            })
         ));
         // Galat template `re.sub` di luar `try`.
         assert!(matches!(
             match_rules(&[first, rule("/kt-t/(x)", r"/y/\g")], "kt-t/x", ""),
-            Err(PyReError::Pattern(_))
+            Err(RuleError {
+                index: 1,
+                err: PyReError::Pattern(_)
+            })
         ));
     }
 
@@ -501,8 +473,9 @@ mod tests {
     }
 
     /// Korpus emas `oracle/scripts/gen_redirect_regex_corpus.py` (Python 3.14.8, image oracle): `re.compile`,
-    /// `re.match` + `re.sub` seperti `resolve_redirect`, dan baris `validate_redirects`. Baris di luar subset
-    /// (`Unsupported`, D-4 S-WWW-13) hanya boleh berasal dari kelas yang terdaftar.
+    /// `re.match` + `re.sub` seperti `resolve_redirect`, `Match.span` per grup (pengulangan yang isinya bisa kosong,
+    /// IGNORECASE dengan lipatan Unicode), dan baris `validate_redirects`. Baris di luar subset (`Unsupported`, D-4
+    /// S-WWW-13) hanya boleh berasal dari kelas yang terdaftar.
     #[test]
     fn korpus_regex_python_sama_dengan_oracle() {
         let path = concat!(
@@ -523,6 +496,17 @@ mod tests {
                 }),
                 "v" => pyre::check_redirect(&value(&row["src"]), &value(&row["tgt"]))
                     .map(|()| Json::Null),
+                // `re.match(p, x).span(g)` per grup (offset karakter Python).
+                "g" => compiled(s("p")).and_then(|re| {
+                    let x = s("x");
+                    let chars = |b: usize| x[..b].chars().count();
+                    let spans = re.match_spans(x)?.map(|v| {
+                        v.into_iter()
+                            .map(|sp| sp.map(|(a, b)| [chars(a), chars(b)]))
+                            .collect::<Vec<_>>()
+                    });
+                    Ok(json!({ "g": spans }))
+                }),
                 _ => continue,
             };
             rows += 1;
@@ -542,7 +526,7 @@ mod tests {
                 diffs.push(format!("{line}\n   karat: {got}"));
             }
         }
-        assert!(rows > 17_000, "{rows}");
+        assert!(rows > 38_000, "{rows}");
         assert!(
             diffs.is_empty(),
             "{} beda:\n{}",
@@ -553,12 +537,11 @@ mod tests {
             .iter()
             .filter(|u| {
                 ![
-                    "IGNORECASE",
+                    "referensi grup dan flag IGNORECASE",
                     "\\N{",
                     "non-ASCII",
                     "bersarang",
-                    "bisa kosong",
-                    "error building NFA",
+                    "pengulangan terbatas yang bisa kosong",
                 ]
                 .iter()
                 .any(|k| u.contains(k))
@@ -573,19 +556,17 @@ mod tests {
             "korpus regex: {rows} baris, {} di luar subset (D-4)",
             unsupported.len()
         );
-    }
-
-    /// `$` Python = akhir teks atau sebelum `\n` terakhir; `re.sub` mengganti kecocokan kosong di akhir juga.
-    #[test]
-    fn semantik_sre() {
-        let re = PyRegex::new("(.*)$").unwrap();
-        assert_eq!(re.sub(r"/x/\1", "abc").unwrap(), "/x/abc/x/");
-        assert_eq!(
-            PyRegex::new("x*").unwrap().sub("-", "abxd").unwrap(),
-            "-a-b--d-"
-        );
-        assert!(PyRegex::new("app$").unwrap().is_match("app\n").unwrap());
-        assert!(!PyRegex::new("app$").unwrap().is_match("app\n\n").unwrap());
-        assert!(!PyRegex::new("b").unwrap().is_match("ab").unwrap());
+        for k in [
+            "referensi grup",
+            "\\N{",
+            "non-ASCII",
+            "bersarang",
+            "terbatas yang bisa kosong",
+        ] {
+            eprintln!(
+                "  {k}: {}",
+                unsupported.iter().filter(|u| u.contains(k)).count()
+            );
+        }
     }
 }

@@ -5,7 +5,8 @@
 //!   `validate_home_page` (`PathResolver(home_page).is_valid_path()` milik renderer website `karat-desk`: D-4 STUB
 //!   S-HTTP-24 bila `home_page` terisi), `validate_google_settings` (`enable_google_indexing` butuh Google Settings
 //!   `enable`), `validate_redirects` (`re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")` lewat
-//!   parser `re` Python [`karat_core::pyre`], M5 S23; pola di luar parser itu D-4 STUB S-WWW-13).
+//!   parser `re` Python [`karat_core::pyre`], M5 S23, lalu build `fancy-regex` yang sama dengan saat request,
+//!   G4-fix-j K-M5-68; pola yang tidak bisa dievaluasi D-4 STUB S-WWW-13 sebelum tulisan).
 //! - `on_update` -> `clear_cache()`: `frappe.clear_cache(user="Guest")`, `website.utils.clear_cache()`, lalu
 //!   `frappe.clear_cache()` penuh; yang terakhir mencakup keduanya ([`karat_meta::cache::clear_site_cache`]: semua kunci
 //!   non-persisten dan L1 semua jenis, termasuk cache halaman dan rute website).
@@ -86,8 +87,10 @@ fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()>
 }
 
 /// `validate_redirects`: per baris `re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")`
-/// ([`karat_core::pyre::check_redirect`], parser `re` Python 3.14); galat menjadi
-/// `frappe.throw("Invalid redirect regex in row #{idx}: {str(e)}")` dengan `idx` dari `enumerate` (mulai 0).
+/// ([`karat_core::pyre::check_redirect`], parser `re` Python 3.14, lalu terjemahan dan build `fancy-regex` yang sama
+/// dengan saat request); galat Python menjadi `frappe.throw("Invalid redirect regex in row #{idx}: {str(e)}")`
+/// dengan `idx` dari `enumerate` (mulai 0). Upstream melewatkan galat saat `frappe.flags.in_migrate`; Karat tidak
+/// menjalankan migrasi, jadi cabang itu tidak ada.
 fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let rows = st
         .doc
@@ -106,7 +109,10 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
                 ));
             }
             Err(PyReError::Unsupported(e)) => {
-                // STUB S-WWW-13: pola di luar parser `re` yang di-port (`\N{...}`, nama grup non-ASCII, sarang > 100).
+                // STUB S-WWW-13: pola yang tidak bisa dievaluasi Karat (`\N{...}`, nama grup non-ASCII, sarang > 100,
+                // referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong, terjemahan yang
+                // ditolak `fancy-regex`), dijawab sebelum tulisan apa pun (K-M5-68 (1)): `check_redirect` memakai
+                // fungsi build dan batas yang sama dengan `resolve_redirect` saat request.
                 return Err(FrappeError::not_implemented(format!(
                     "simpan Website Settings dengan route_redirects: {e}"
                 )));

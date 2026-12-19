@@ -17,6 +17,9 @@ getrandom.workspace = true
 http.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
+# M5 S23, G4-fix-j K-M5-68 (1): `pyre::PyRegex` (`re.match`/`re.sub` redirect website), dipindah dari karat-desk
+# supaya `validate_redirects` (karat-doc) dan `resolve_redirect` (karat-desk) membangun pola lewat fungsi yang sama.
+fancy-regex.workspace = true
 # M3-D8: `html::strip_html` (`utils/data.py:_striptags_re`), dipindah dari karat-doc.
 regex.workspace = true
 serde.workspace = true

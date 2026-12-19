@@ -8,10 +8,16 @@
 //! MULTILINE = akhir teks atau sebelum `\n` terakhir, `\Z`/`\z` = akhir teks, `.` tanpa `\n`, `\d`/`\w`/`\s`/`\b`
 //! memakai predikat `str` Python ([`py_isdecimal`], [`py_word_char`], [`is_py_space`]; ASCII dengan flag `a`),
 //! literal dan kelas ditulis `\x{..}` (tanpa operasi himpunan kelas crate `regex`), dan nomor grup sama dengan
-//! Python. Pencocokan `re.match`/`re.sub` ada di `karat-desk` (`www/redirect.rs`, dependency `fancy-regex`).
-//! Di luar subset ([`PyReError::Unsupported`], D-4 baris S-WWW-13 di pemanggil): flag IGNORECASE (lipat huruf
-//! `sre`), escape `\N{...}` (basis data nama Unicode), nama grup non-ASCII (`str.isidentifier`), dan sarang grup
-//! lebih dari [`MAX_DEPTH`] (Python sendiri `RecursionError` di sekitar 450).
+//! Python. Sejak G4-fix-j (K-M5-68 (2)): flag IGNORECASE ditulis sebagai kelas eksplisit menurut lipat huruf `sre`
+//! (`_compiler.py:_compile`/`_optimize_charset`: `_sre.unicode_tolower`, `_PyUnicode_ToUppercase` untuk
+//! `RANGE_UNI_IGNORE`, `_casefix._EXTRA_CASES`; tabel `pyre_case.rs` dari Python image oracle, Unicode 16.0, bukan
+//! `char` Rust), dan pengulangan yang isinya bisa kosong dijalankan mesin backtracking `fancy-regex`
+//! (`RepeatEpsilonGr`/`RepeatEpsilonNg`: iterasi opsional yang kosong menghentikan pengulangan beserta tangkapannya,
+//! seperti `MAX_UNTIL`/`MIN_UNTIL` `sre`). Pencocokan `re.match`/`re.sub` ada di [`PyRegex`] (`pyre_regex.rs`).
+//! Di luar subset ([`PyReError::Unsupported`], D-4 baris S-WWW-13 di pemanggil): escape `\N{...}` (basis data nama
+//! Unicode), nama grup non-ASCII (`str.isidentifier`), sarang grup lebih dari [`MAX_DEPTH`] (Python sendiri
+//! `RecursionError` di sekitar 450), referensi grup dengan IGNORECASE (`GROUPREF_UNI_IGNORE`), dan terjemahan yang
+//! ditolak `fancy-regex`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -21,6 +27,15 @@ use serde_json::Value as Json;
 
 use crate::Value;
 use crate::pystr::{is_py_space, py_isalpha, py_isdecimal, py_word_char, repr_str};
+
+#[path = "pyre_regex.rs"]
+mod regex_impl;
+pub use regex_impl::{DELEGATE_DFA_SIZE_LIMIT, DELEGATE_SIZE_LIMIT, PyRegex, Spans, compiled};
+
+/// Tabel lipat huruf `sre` yang dibangkitkan (`oracle/scripts/gen_redirect_regex_corpus.py case-table`).
+mod case {
+    include!("pyre_case.rs");
+}
 
 /// `_sre.MAXREPEAT` dan `_sre.MAXGROUPS` (diperiksa di image oracle), `_compiler.MAXCODE`, `_parser.MAXWIDTH`.
 const MAXREPEAT: u64 = 4_294_967_295;
@@ -1185,10 +1200,32 @@ impl Pattern {
 
     /// Sintaks `fancy-regex` yang setara.
     pub fn translate(&self) -> Result<String, PyReError> {
+        self.translate_with(Translate::default())
+    }
+
+    fn translate_with(&self, opts: Translate) -> Result<String, PyReError> {
         let mut out = String::new();
-        emit(&self.nodes, self.flags, &self.groupwidths, &mut out)?;
+        let em = Emit {
+            gw: &self.groupwidths,
+            opts,
+        };
+        em.emit(&self.nodes, self.flags, &mut out)?;
         Ok(out)
     }
+}
+
+/// Opsi terjemahan ([`PyRegex::new`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Translate {
+    /// Pengulangan berhitung (`{m,n}`, `n` terbatas > 1) dijalankan mesin backtracking `fancy-regex` (penanda
+    /// `(?=)` membuat isinya "hard"), bukan disalin `n` kali ke NFA delegasi `regex`: dipakai bila terjemahan
+    /// biasa melewati [`DELEGATE_SIZE_LIMIT`].
+    counted_vm: bool,
+}
+
+struct Emit<'a> {
+    gw: &'a [Option<Width>],
+    opts: Translate,
 }
 
 /// `_compiler._combine_flags`.
@@ -1218,72 +1255,120 @@ fn push_lit(out: &mut String, c: u32) {
     }
 }
 
-/// Isi kelas (tanpa kurung) untuk karakter yang memenuhi `pred`.
-fn ranges_of(pred: fn(char) -> bool) -> String {
-    fn flush(out: &mut String, r: Option<(u32, u32)>) {
-        if let Some((lo, hi)) = r {
-            push_hex(out, lo);
-            if hi > lo {
-                out.push('-');
-                push_hex(out, hi);
-            }
+/// Rentang code point inklusif, terurut dan tidak bertumpuk sesudah [`normalize`].
+type Ranges = Vec<(u32, u32)>;
+
+const MAX_CP: u32 = 0x10_FFFF;
+
+fn normalize(mut r: Ranges) -> Ranges {
+    r.sort_unstable();
+    let mut out: Ranges = Vec::with_capacity(r.len());
+    for (lo, hi) in r {
+        match out.last_mut() {
+            Some(last) if lo <= last.1.saturating_add(1) => last.1 = last.1.max(hi),
+            _ => out.push((lo, hi)),
         }
     }
-    let mut out = String::new();
-    let mut run: Option<(u32, u32)> = None;
-    for cp in 0..=0x10FFFFu32 {
-        if char::from_u32(cp).is_some_and(pred) {
-            run = match run {
-                Some((lo, hi)) if hi + 1 == cp => Some((lo, cp)),
-                other => {
-                    flush(&mut out, other);
-                    Some((cp, cp))
-                }
-            };
-        }
-    }
-    flush(&mut out, run);
     out
 }
 
-/// Kelas berkurung untuk kategori `sre` (`CATEGORY_UNI_*` atau ASCII dengan flag `a`).
+fn in_ranges(r: &[(u32, u32)], c: u32) -> bool {
+    let i = r.partition_point(|&(lo, _)| lo <= c);
+    i > 0 && r[i - 1].1 >= c
+}
+
+fn complement(r: &[(u32, u32)]) -> Ranges {
+    let mut out = Vec::with_capacity(r.len() + 1);
+    let mut next = 0u32;
+    for &(lo, hi) in r {
+        if lo > next {
+            out.push((next, lo - 1));
+        }
+        next = hi.saturating_add(1);
+    }
+    if next <= MAX_CP {
+        out.push((next, MAX_CP));
+    }
+    out
+}
+
+/// Code point yang memenuhi `pred`.
+fn pred_ranges(pred: fn(char) -> bool) -> Ranges {
+    let mut out: Ranges = Vec::new();
+    for cp in 0..=MAX_CP {
+        if char::from_u32(cp).is_some_and(pred) {
+            match out.last_mut() {
+                Some(last) if last.1 + 1 == cp => last.1 = cp,
+                _ => out.push((cp, cp)),
+            }
+        }
+    }
+    out
+}
+
+/// Isi kelas (tanpa kurung); rentang surrogat dipotong (tidak ada di teks UTF-8).
+fn push_ranges(out: &mut String, r: &[(u32, u32)]) {
+    for &(lo, hi) in r {
+        for (a, b) in [(lo, hi.min(0xD7FF)), (lo.max(0xE000), hi)] {
+            if a <= b && !is_surrogate(a) {
+                push_hex(out, a);
+                if b > a {
+                    out.push('-');
+                    push_hex(out, b);
+                }
+            }
+        }
+    }
+}
+
+/// Kelas berkurung dari rentang (`(?!)` bila kosong, `(?s:.)` bila komplemen kosong).
+fn emit_ranges(out: &mut String, neg: bool, r: &[(u32, u32)]) {
+    let mut body = String::new();
+    push_ranges(&mut body, r);
+    match (body.is_empty(), neg) {
+        (true, false) => out.push_str("(?!)"),
+        (true, true) => out.push_str("(?s:.)"),
+        (false, _) => {
+            let _ = write!(out, "[{}{body}]", if neg { "^" } else { "" });
+        }
+    }
+}
+
+/// Rentang kategori `sre` positif (`CATEGORY_UNI_*`, atau ASCII dengan flag `a`), di-cache per proses.
+fn cat_base(cat: Cat, ascii: bool) -> &'static [(u32, u32)] {
+    static WORD: OnceLock<Ranges> = OnceLock::new();
+    static DIGIT: OnceLock<Ranges> = OnceLock::new();
+    static SPACE: OnceLock<Ranges> = OnceLock::new();
+    match (cat, ascii) {
+        (Cat::Digit | Cat::NotDigit, true) => &[(0x30, 0x39)],
+        (Cat::Digit | Cat::NotDigit, false) => DIGIT.get_or_init(|| pred_ranges(py_isdecimal)),
+        (Cat::Space | Cat::NotSpace, true) => &[(0x9, 0xD), (0x20, 0x20)],
+        (Cat::Space | Cat::NotSpace, false) => SPACE.get_or_init(|| pred_ranges(is_py_space)),
+        (Cat::Word | Cat::NotWord, true) => {
+            &[(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A)]
+        }
+        (Cat::Word | Cat::NotWord, false) => WORD.get_or_init(|| pred_ranges(py_word_char)),
+    }
+}
+
+fn cat_neg(cat: Cat) -> bool {
+    matches!(cat, Cat::NotDigit | Cat::NotSpace | Cat::NotWord)
+}
+
+/// Kelas berkurung untuk kategori `sre`.
 fn cat_class(cat: Cat, flags: u32) -> String {
-    static WORD: OnceLock<String> = OnceLock::new();
-    static DIGIT: OnceLock<String> = OnceLock::new();
-    static SPACE: OnceLock<String> = OnceLock::new();
-    let ascii = flags & F_A != 0;
-    let body = match cat {
-        Cat::Digit | Cat::NotDigit if ascii => "0-9".to_owned(),
-        Cat::Digit | Cat::NotDigit => DIGIT.get_or_init(|| ranges_of(py_isdecimal)).clone(),
-        Cat::Space | Cat::NotSpace if ascii => "\\x{9}-\\x{D}\\x{20}".to_owned(),
-        Cat::Space | Cat::NotSpace => SPACE.get_or_init(|| ranges_of(is_py_space)).clone(),
-        Cat::Word | Cat::NotWord if ascii => "0-9A-Za-z_".to_owned(),
-        Cat::Word | Cat::NotWord => WORD.get_or_init(|| ranges_of(py_word_char)).clone(),
-    };
-    let neg = matches!(cat, Cat::NotDigit | Cat::NotSpace | Cat::NotWord);
-    format!("[{}{body}]", if neg { "^" } else { "" })
+    let mut body = String::new();
+    push_ranges(&mut body, cat_base(cat, flags & F_A != 0));
+    format!("[{}{body}]", if cat_neg(cat) { "^" } else { "" })
 }
 
 fn emit_set(out: &mut String, neg: bool, items: &[SetItem], flags: u32) {
     let mut body = String::new();
     for item in items {
-        let (lo, hi) = match *item {
-            SetItem::Cat(cat) => {
-                body.push_str(&cat_class(cat, flags));
-                continue;
-            }
-            SetItem::Lit(c) => (c, c),
-            SetItem::Range(lo, hi) => (lo, hi),
-        };
-        // Potong rentang surrogat (tidak ada di teks UTF-8).
-        for (a, b) in [(lo, hi.min(0xD7FF)), (lo.max(0xE000), hi)] {
-            if a <= b && !is_surrogate(a) {
-                push_hex(&mut body, a);
-                if b > a {
-                    body.push('-');
-                    push_hex(&mut body, b);
-                }
-            }
+        match *item {
+            SetItem::Cat(cat) => body.push_str(&cat_class(cat, flags)),
+            SetItem::Lit(c) => push_ranges(&mut body, &[(c, c)]),
+            SetItem::Range(lo, hi) => push_ranges(&mut body, &[(lo, hi)]),
         }
     }
     match (body.is_empty(), neg) {
@@ -1292,6 +1377,237 @@ fn emit_set(out: &mut String, neg: bool, items: &[SetItem], flags: u32) {
         (false, _) => {
             let _ = write!(out, "[{}{body}]", if neg { "^" } else { "" });
         }
+    }
+}
+
+/// Nilai tabel run (awal, akhir, langkah, delta) untuk `c`.
+fn case_get(table: &[(u32, u32, u32, i32)], c: u32) -> Option<u32> {
+    let i = table.partition_point(|r| r.0 <= c);
+    let (start, end, step, delta) = *table.get(i.checked_sub(1)?)?;
+    let on_run = match step {
+        0 => c == start,
+        step => c <= end && (c - start).is_multiple_of(step),
+    };
+    if !on_run {
+        return None;
+    }
+    u32::try_from(i64::from(c) + i64::from(delta)).ok()
+}
+
+/// Semua code point kunci tabel run, terurut.
+fn case_keys(table: &[(u32, u32, u32, i32)]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &(start, end, step, _) in table {
+        let mut c = start;
+        loop {
+            out.push(c);
+            if step == 0 || c + step > end {
+                break;
+            }
+            c += step;
+        }
+    }
+    out
+}
+
+/// Lipat huruf `sre` untuk IGNORECASE (`_compiler.py:_compile`): Unicode (`_sre.unicode_tolower`,
+/// `_sre.unicode_iscased`, `_EXTRA_CASES`) atau ASCII dengan flag `a` (`_sre.ascii_tolower`, tanpa `fixes`).
+#[derive(Clone, Copy)]
+struct Fold {
+    ascii: bool,
+}
+
+const ASCII_UPPER: [u32; 26] = {
+    let mut out = [0; 26];
+    let mut i = 0;
+    while i < 26 {
+        out[i] = 0x41 + i as u32;
+        i += 1;
+    }
+    out
+};
+
+impl Fold {
+    fn of(flags: u32) -> Self {
+        Self {
+            ascii: flags & F_A != 0,
+        }
+    }
+
+    /// `sre_lower_unicode`/`sre_lower_ascii`.
+    fn lower(self, c: u32) -> u32 {
+        if self.ascii {
+            if (0x41..=0x5A).contains(&c) {
+                c + 0x20
+            } else {
+                c
+            }
+        } else {
+            case_get(case::LOWER, c).unwrap_or(c)
+        }
+    }
+
+    /// `sre_upper_unicode` (hanya `RANGE_UNI_IGNORE`).
+    fn upper(c: u32) -> u32 {
+        case_get(case::UPPER, c).unwrap_or(c)
+    }
+
+    /// `_sre.unicode_iscased`/`_sre.ascii_iscased`.
+    fn iscased(self, c: u32) -> bool {
+        if self.ascii {
+            c < 0x80 && u8::try_from(c).is_ok_and(|b| b.is_ascii_alphabetic())
+        } else {
+            self.lower(c) != c || Self::upper(c) != c
+        }
+    }
+
+    /// `_EXTRA_CASES.get(c, ())` (kosong untuk ASCII).
+    fn fixes(self, c: u32) -> &'static [u32] {
+        if self.ascii {
+            return &[];
+        }
+        case::EXTRA_CASES
+            .binary_search_by_key(&c, |&(k, _)| k)
+            .map_or(&[], |i| case::EXTRA_CASES[i].1)
+    }
+
+    /// Code point yang huruf kecilnya berbeda dari dirinya.
+    fn keys(self) -> &'static [u32] {
+        static KEYS: OnceLock<Vec<u32>> = OnceLock::new();
+        if self.ascii {
+            &ASCII_UPPER
+        } else {
+            KEYS.get_or_init(|| case_keys(case::LOWER))
+        }
+    }
+
+    /// `any(map(iscased, range(lo, hi + 1)))`.
+    fn any_cased(self, lo: u32, hi: u32) -> bool {
+        static CASED: OnceLock<Vec<u32>> = OnceLock::new();
+        if self.ascii {
+            return [(0x41, 0x5A), (0x61, 0x7A)]
+                .iter()
+                .any(|&(a, b)| lo <= b && a <= hi);
+        }
+        let cased = CASED.get_or_init(|| {
+            let mut v = case_keys(case::LOWER);
+            v.extend(case_keys(case::UPPER));
+            v.sort_unstable();
+            v.dedup();
+            v
+        });
+        let i = cased.partition_point(|&c| c < lo);
+        cased.get(i).is_some_and(|&c| c <= hi)
+    }
+
+    /// Karakter teks yang huruf kecilnya ada di `q` (operand `*_UNI_IGNORE`/`*_IGNORE` diuji atas
+    /// `sre_lower(ch)`): `(q - keys) ∪ {k ∈ keys : lower(k) ∈ q}`.
+    fn preimage(self, q: &[(u32, u32)]) -> Ranges {
+        let keys = self.keys();
+        let mut out: Ranges = Vec::with_capacity(q.len() + 16);
+        for &(lo, hi) in q {
+            let mut next = lo;
+            let first = keys.partition_point(|&k| k < lo);
+            for &k in keys[first..].iter().take_while(|&&k| k <= hi) {
+                if k > next {
+                    out.push((next, k - 1));
+                }
+                next = k + 1;
+            }
+            if next <= hi {
+                out.push((next, hi));
+            }
+        }
+        out.extend(
+            keys.iter()
+                .filter(|&&k| in_ranges(q, self.lower(k)))
+                .map(|&k| (k, k)),
+        );
+        normalize(out)
+    }
+
+    /// Literal IGNORECASE `(N)OT_LITERAL_(UNI_)IGNORE` atau `IN_UNI_IGNORE` dengan `fixes`: karakter yang
+    /// huruf kecilnya `lower(c)` atau salah satu `fixes`-nya.
+    fn literal(self, c: u32) -> Ranges {
+        let lo = self.lower(c);
+        let q = normalize(
+            std::iter::once(lo)
+                .chain(self.fixes(lo).iter().copied())
+                .map(|k| (k, k))
+                .collect(),
+        );
+        self.preimage(&q)
+    }
+
+    /// `_optimize_charset(charset, iscased, tolower, fixes)` lalu `IN_UNI_IGNORE`/`IN_IGNORE`: `None` bila
+    /// `hascased` salah (`IN` biasa atas teks apa adanya), selain itu karakter teks yang huruf kecilnya memenuhi set
+    /// (tanpa negasi).
+    fn set(self, items: &[SetItem], flags: u32) -> Option<Ranges> {
+        let mut charmap = vec![0u64; 0x10000 / 64];
+        let mut mark = |c: u32| {
+            if let Some(w) = charmap.get_mut((c / 64) as usize) {
+                *w |= 1 << (c % 64);
+            }
+        };
+        let (mut tail, mut hascased): (Ranges, bool) = (Vec::new(), false);
+        for item in items {
+            match *item {
+                SetItem::Lit(v) => {
+                    // `av = fixup(av)`; BMP > 0xFF dan non-BMP melewati ulang `fixup` (idempoten, diperiksa
+                    // pembangkit tabel).
+                    let av = self.lower(v);
+                    if av <= 0xFFFF {
+                        mark(av);
+                        self.fixes(av).iter().for_each(|&k| mark(k));
+                    } else {
+                        tail.push((av, av));
+                    }
+                    hascased |= self.iscased(av);
+                }
+                SetItem::Range(lo, hi) => {
+                    for i in lo..=hi.min(0xFFFF) {
+                        let j = self.lower(i);
+                        mark(j);
+                        self.fixes(j).iter().for_each(|&k| mark(k));
+                    }
+                    if hi > 0xFFFF {
+                        // Non-BMP: `RANGE_UNI_IGNORE` (Unicode) atau `RANGE` (ASCII), `hascased = True`.
+                        tail.push((lo, hi));
+                        if !self.ascii {
+                            tail.extend(
+                                case_keys(case::UPPER)
+                                    .into_iter()
+                                    .filter(|&x| (lo..=hi).contains(&Self::upper(x)))
+                                    .map(|x| (x, x)),
+                            );
+                        }
+                        hascased = true;
+                    } else {
+                        hascased |= self.any_cased(lo, hi);
+                    }
+                }
+                SetItem::Cat(cat) => {
+                    let base = cat_base(cat, flags & F_A != 0);
+                    if cat_neg(cat) {
+                        tail.extend(complement(base));
+                    } else {
+                        tail.extend_from_slice(base);
+                    }
+                }
+            }
+        }
+        if !hascased {
+            return None;
+        }
+        for (w, &bits) in charmap.iter().enumerate() {
+            for b in 0..64u32 {
+                if bits & (1 << b) != 0 {
+                    let c = u32::try_from(w).unwrap_or(0) * 64 + b;
+                    tail.push((c, c));
+                }
+            }
+        }
+        Some(self.preimage(&normalize(tail)))
     }
 }
 
@@ -1328,110 +1644,128 @@ fn has_group(nodes: &[Node]) -> bool {
     })
 }
 
-fn emit(
-    nodes: &[Node],
-    flags: u32,
-    gw: &[Option<Width>],
-    out: &mut String,
-) -> Result<(), PyReError> {
-    if flags & F_I != 0 && !nodes.is_empty() {
-        return Err(PyReError::Unsupported(
-            "regex dengan flag IGNORECASE".into(),
-        ));
-    }
-    for n in nodes {
-        match n {
-            Node::Lit(c) => push_lit(out, *c),
-            Node::NotLit(c) if is_surrogate(*c) => out.push_str("(?s:.)"),
-            Node::NotLit(c) => {
-                out.push_str("[^");
-                push_hex(out, *c);
-                out.push(']');
-            }
-            Node::Any if flags & F_S != 0 => out.push_str("(?s:.)"),
-            Node::Any => out.push_str("[^\\n]"),
-            Node::In(neg, items) => emit_set(out, *neg, items, flags),
-            Node::At(at) => emit_at(out, *at, flags),
-            Node::Sub(group, add, del, body) => {
-                out.push_str(if group.is_some() { "(" } else { "(?:" });
-                emit(body, combine(flags, *add, *del), gw, out)?;
-                out.push(')');
-            }
-            Node::Atomic(body) => {
-                out.push_str("(?>");
-                emit(body, flags, gw, out)?;
-                out.push(')');
-            }
-            Node::Assert { behind, neg, body } => {
-                out.push_str(match (behind, neg) {
-                    (false, false) => "(?=",
-                    (false, true) => "(?!",
-                    (true, false) => "(?<=",
-                    (true, true) => "(?<!",
-                });
-                emit(body, flags, gw, out)?;
-                out.push(')');
-            }
-            Node::Failure => out.push_str("(?!)"),
-            Node::GroupRef(g) => {
-                let _ = write!(out, "(?:\\{g})");
-            }
-            Node::Cond(g, yes, no) => {
-                let _ = write!(out, "(?({g})");
-                emit(yes, flags, gw, out)?;
-                out.push('|');
-                emit(no.as_deref().unwrap_or_default(), flags, gw, out)?;
-                out.push(')');
-            }
-            Node::Repeat(min, max, kind, body) if width(body, gw).1 == 0 => {
-                // Isi berlebar nol (asersi, jangkar, grup kosong): `sre` menjalankannya paling banyak sekali per
-                // posisi (`last_ptr` di `MAX_UNTIL`), `fancy-regex` menolak kuantor atas isi seperti itu.
-                if *max == 0 {
-                    continue;
+impl Emit<'_> {
+    fn emit(&self, nodes: &[Node], flags: u32, out: &mut String) -> Result<(), PyReError> {
+        let ignore = flags & F_I != 0;
+        let fold = Fold::of(flags);
+        for n in nodes {
+            match n {
+                Node::Lit(c) if ignore && fold.iscased(*c) => {
+                    emit_ranges(out, false, &fold.literal(*c));
                 }
-                let mut inner = String::new();
-                emit(body, flags, gw, &mut inner)?;
-                let _ = match (*min, kind) {
-                    (0, Rep::Greedy) => write!(out, "(?:{inner}|)"),
-                    (0, Rep::Lazy) => write!(out, "(?:|{inner})"),
-                    (0, Rep::Possessive) => write!(out, "(?>{inner}|)"),
-                    _ => write!(out, "(?:{inner})"),
-                };
-            }
-            Node::Repeat(min, max, kind, body) => {
-                // `sre` menyimpan tangkapan iterasi kosong terakhir (`(a|)+` pada "a": grup 1 = ""), mesin
-                // `regex`/`fancy-regex` tidak menjalankan iterasi kosong itu.
-                if *max > 1 && width(body, gw).0 == 0 && has_group(body) {
+                Node::NotLit(c) if ignore && fold.iscased(*c) => {
+                    emit_ranges(out, true, &fold.literal(*c));
+                }
+                Node::Lit(c) => push_lit(out, *c),
+                Node::NotLit(c) if is_surrogate(*c) => out.push_str("(?s:.)"),
+                Node::NotLit(c) => {
+                    out.push_str("[^");
+                    push_hex(out, *c);
+                    out.push(']');
+                }
+                Node::Any if flags & F_S != 0 => out.push_str("(?s:.)"),
+                Node::Any => out.push_str("[^\\n]"),
+                Node::In(neg, items) => match ignore.then(|| fold.set(items, flags)).flatten() {
+                    Some(r) => emit_ranges(out, *neg, &r),
+                    None => emit_set(out, *neg, items, flags),
+                },
+                Node::At(at) => emit_at(out, *at, flags),
+                Node::Sub(group, add, del, body) => {
+                    out.push_str(if group.is_some() { "(" } else { "(?:" });
+                    self.emit(body, combine(flags, *add, *del), out)?;
+                    out.push(')');
+                }
+                Node::Atomic(body) => {
+                    out.push_str("(?>");
+                    self.emit(body, flags, out)?;
+                    out.push(')');
+                }
+                Node::Assert { behind, neg, body } => {
+                    out.push_str(match (behind, neg) {
+                        (false, false) => "(?=",
+                        (false, true) => "(?!",
+                        (true, false) => "(?<=",
+                        (true, true) => "(?<!",
+                    });
+                    self.emit(body, flags, out)?;
+                    out.push(')');
+                }
+                Node::Failure => out.push_str("(?!)"),
+                Node::GroupRef(_) if ignore => {
+                    // `GROUPREF_UNI_IGNORE` membandingkan `sre_lower` per karakter; `fancy-regex` memakai lipat
+                    // huruf sederhana Unicode.
                     return Err(PyReError::Unsupported(
-                        "regex dengan grup di dalam pengulangan yang bisa kosong".into(),
+                        "regex dengan referensi grup dan flag IGNORECASE".into(),
                     ));
                 }
-                out.push_str("(?:");
-                emit(body, flags, gw, out)?;
-                out.push(')');
-                let _ = match *max {
-                    MAXREPEAT => write!(out, "{{{min},}}"),
-                    max => write!(out, "{{{min},{max}}}"),
-                };
-                match kind {
-                    Rep::Greedy => {}
-                    Rep::Lazy => out.push('?'),
-                    Rep::Possessive => out.push('+'),
+                Node::GroupRef(g) => {
+                    let _ = write!(out, "(?:\\{g})");
                 }
-            }
-            Node::Branch(alts) => {
-                out.push_str("(?:");
-                for (i, a) in alts.iter().enumerate() {
-                    if i > 0 {
-                        out.push('|');
+                Node::Cond(g, yes, no) => {
+                    let _ = write!(out, "(?({g})");
+                    self.emit(yes, flags, out)?;
+                    out.push('|');
+                    self.emit(no.as_deref().unwrap_or_default(), flags, out)?;
+                    out.push(')');
+                }
+                Node::Repeat(min, max, kind, body) if width(body, self.gw).1 == 0 => {
+                    // Isi berlebar nol (asersi, jangkar, grup kosong): `sre` menjalankannya paling banyak sekali per
+                    // posisi (`last_ptr` di `MAX_UNTIL`), `fancy-regex` menolak kuantor atas isi seperti itu.
+                    if *max == 0 {
+                        continue;
                     }
-                    emit(a, flags, gw, out)?;
+                    let mut inner = String::new();
+                    self.emit(body, flags, &mut inner)?;
+                    let _ = match (*min, kind) {
+                        (0, Rep::Greedy) => write!(out, "(?:{inner}|)"),
+                        (0, Rep::Lazy) => write!(out, "(?:|{inner})"),
+                        (0, Rep::Possessive) => write!(out, "(?>{inner}|)"),
+                        _ => write!(out, "(?:{inner})"),
+                    };
                 }
-                out.push(')');
+                Node::Repeat(min, max, kind, body) => {
+                    let nullable = width(body, self.gw).0 == 0;
+                    let counted = *max != MAXREPEAT && *max > 1;
+                    // Isi yang bisa kosong: `sre` menghentikan pengulangan sesudah iterasi opsional yang kosong
+                    // (`last_ptr` `MAX_UNTIL`/`MIN_UNTIL`) dan menyimpan tangkapannya; mesin `regex` tidak menjalankan
+                    // iterasi kosong itu. Penanda `(?=)` membuat pengulangan dijalankan mesin backtracking
+                    // `fancy-regex` (`RepeatEpsilonGr`/`RepeatEpsilonNg` untuk batas atas tak hingga, sama dengan
+                    // `sre`). Batas atas terhingga memakai `RepeatGr` tanpa cek iterasi kosong: tangkapan bisa
+                    // berbeda, jadi isi bergrup di luar subset.
+                    if nullable && counted && has_group(body) {
+                        return Err(PyReError::Unsupported(
+                            "regex dengan grup di dalam pengulangan terbatas yang bisa kosong"
+                                .into(),
+                        ));
+                    }
+                    let vm = (nullable && *max > 1) || (self.opts.counted_vm && counted);
+                    out.push_str(if vm { "(?:(?=)" } else { "(?:" });
+                    self.emit(body, flags, out)?;
+                    out.push(')');
+                    let _ = match *max {
+                        MAXREPEAT => write!(out, "{{{min},}}"),
+                        max => write!(out, "{{{min},{max}}}"),
+                    };
+                    match kind {
+                        Rep::Greedy => {}
+                        Rep::Lazy => out.push('?'),
+                        Rep::Possessive => out.push('+'),
+                    }
+                }
+                Node::Branch(alts) => {
+                    out.push_str("(?:");
+                    for (i, a) in alts.iter().enumerate() {
+                        if i > 0 {
+                            out.push('|');
+                        }
+                        self.emit(a, flags, out)?;
+                    }
+                    out.push(')');
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Nama tipe Python nilai dokumen (`type(v).__name__`, modul untuk `datetime`).
@@ -1466,7 +1800,9 @@ pub fn redirect_pattern(source: &str) -> String {
 
 /// `validate_redirects` untuk satu baris: `source.strip("/ ")`, `re.compile(pattern)`, lalu `re.sub(pattern, target,
 /// "")` (template di-parse hanya bila `target` str yang memuat backslash; selain str gagal di `_compile_template`).
-/// `Err(Pattern(..) | Raise(..))` = `str(e)` yang dibungkus `frappe.throw` (`except Exception`).
+/// `Err(Pattern(..) | Raise(..))` = `str(e)` yang dibungkus `frappe.throw` (`except Exception`). Sesudah galat
+/// Python, pola juga diterjemahkan dan dibangun lewat [`compiled`] (fungsi dan batas yang sama dengan saat request,
+/// K-M5-68 (1)): `Err(Unsupported(..))` = pola yang tidak bisa dievaluasi Karat (D-4 S-WWW-13 sebelum tulisan).
 pub fn check_redirect(source: &Value, target: &Value) -> Result<(), PyReError> {
     let Some(source) = as_str(source) else {
         return Err(raise(format!(
@@ -1474,19 +1810,23 @@ pub fn check_redirect(source: &Value, target: &Value) -> Result<(), PyReError> {
             py_type_name(source)
         )));
     };
-    let pattern = compile(&redirect_pattern(source))?;
+    let text = redirect_pattern(source);
+    let pattern = compile(&text)?;
     match target {
-        _ if as_str(target).is_some_and(|t| !t.contains('\\')) => Ok(()),
-        Value::Json(Json::Array(_)) => Err(raise("unhashable type: 'list'")),
-        Value::Json(Json::Object(_)) => Err(raise("unhashable type: 'dict'")),
+        _ if as_str(target).is_some_and(|t| !t.contains('\\')) => {}
+        Value::Json(Json::Array(_)) => return Err(raise("unhashable type: 'list'")),
+        Value::Json(Json::Object(_)) => return Err(raise("unhashable type: 'dict'")),
         _ => match as_str(target) {
-            Some(t) => pattern.parse_template(t).map(drop),
-            None => Err(raise(format!(
-                "decoding to str: need a bytes-like object, {} found",
-                py_type_name(target)
-            ))),
+            Some(t) => drop(pattern.parse_template(t)?),
+            None => {
+                return Err(raise(format!(
+                    "decoding to str: need a bytes-like object, {} found",
+                    py_type_name(target)
+                )));
+            }
         },
     }
+    compiled(&text).map(drop)
 }
 
 #[cfg(test)]
@@ -1503,6 +1843,101 @@ mod tests {
 
     fn pat(s: &str) -> PyReError {
         PyReError::Pattern(s.into())
+    }
+
+    /// IGNORECASE per titik kode sama dengan `re.fullmatch(f + re.escape(chr(c)), chr(d))` Python 3.14.8 (baris
+    /// `ci` korpus `oracle/scripts/gen_redirect_regex_corpus.py`, K-M5-68 (2)): himpunan yang diterjemahkan untuk
+    /// setiap anggota domain, dan regex utuh (terjemahan lalu `fancy-regex`) untuk satu dari tujuh baris.
+    #[test]
+    fn lipat_huruf_sama_dengan_python() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../karat-desk/tests/data/redirect_regex_corpus.jsonl"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let cps = |v: &Json| -> Vec<u32> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| u32::try_from(x.as_u64().unwrap()).unwrap())
+                .collect()
+        };
+        let (mut domain, mut rows, mut beda) = (Vec::new(), 0, Vec::new());
+        for line in text.lines() {
+            let row: Json = serde_json::from_str(line).unwrap();
+            match row["k"].as_str() {
+                Some("ci-domain") => domain = cps(&row["d"]),
+                Some("ci") => {
+                    let flags = row["f"].as_str().unwrap();
+                    let c = u32::try_from(row["c"].as_u64().unwrap()).unwrap();
+                    let want: HashSet<u32> = cps(&row["m"]).into_iter().collect();
+                    let fold = Fold {
+                        ascii: flags == "(?ai)",
+                    };
+                    let got = if fold.iscased(c) {
+                        fold.literal(c)
+                    } else {
+                        vec![(c, c)]
+                    };
+                    for &d in &domain {
+                        if in_ranges(&got, d) != want.contains(&d) {
+                            beda.push(format!("{flags} U+{c:04X} vs U+{d:04X}"));
+                        }
+                    }
+                    if rows % 7 == 0 {
+                        let ch = char::from_u32(c).unwrap();
+                        let re = compiled(&format!("{flags}{ch}\\Z")).unwrap();
+                        for &d in &domain {
+                            let text = char::from_u32(d).unwrap().to_string();
+                            if re.match_spans(&text).unwrap().is_some() != want.contains(&d) {
+                                beda.push(format!("regex {flags} U+{c:04X} vs U+{d:04X}"));
+                            }
+                        }
+                    }
+                    rows += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            rows > 3000 && domain.len() > 2000,
+            "{rows} {}",
+            domain.len()
+        );
+        assert!(
+            beda.is_empty(),
+            "{} beda: {:?}",
+            beda.len(),
+            &beda[..beda.len().min(20)]
+        );
+    }
+
+    /// K-M5-68 (1): `check_redirect` (simpan, `validate_redirects`) membangun pola lewat [`compiled`] yang sama dengan
+    /// request (`resolve_redirect`), jadi pola yang lolos simpan selalu bisa dievaluasi dan pola yang tidak bisa
+    /// dievaluasi ditolak (D-4 S-WWW-13) sebelum tulisan. Sebelum G4-fix-j `(?i)` ditolak saat simpan, dan
+    /// `[\w.-]{1,255}` lolos simpan tetapi gagal build saat request.
+    #[test]
+    fn simpan_dan_request_memakai_build_yang_sama() {
+        let s = |v: &str| Value::from(v);
+        for src in [
+            "(?i)kt-old-page",
+            "blog/(x|)+",
+            "(a*)*foo",
+            "s/[\\w.-]{1,255}",
+            "slug/[\\w-]{1,500}",
+            "(?i)k\u{212a}\u{17f}",
+        ] {
+            assert_eq!(check_redirect(&s(src), &s("/login")), Ok(()), "{src}");
+            assert!(compiled(&redirect_pattern(src)).is_ok(), "{src}");
+        }
+        for src in ["(?i)(a)\\1", "(x|){0,3}", "\\N{LATIN SMALL LETTER A}"] {
+            let save = check_redirect(&s(src), &s("/login"));
+            assert!(
+                matches!(save, Err(PyReError::Unsupported(_))),
+                "{src}: {save:?}"
+            );
+            assert_eq!(compiled(&redirect_pattern(src)).err(), save.err(), "{src}");
+        }
     }
 
     /// Teks galat dari image oracle (`re.compile`, Python 3.14.8).

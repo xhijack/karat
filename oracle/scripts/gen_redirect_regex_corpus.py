@@ -12,13 +12,26 @@ Baris (JSON, kunci terurut):
   seperti `website/path_resolver.py:resolve_redirect`.
 - `{"k": "v", "src", "tgt", "r": null | {"exc", "str"}}`: satu baris `website_settings.py:validate_redirects`
   (`source.strip("/ ") + "$"`, `re.compile`, `re.sub(source, target, "")`).
-Deterministik (seed tetap).
+- (G4-fix-j, K-M5-68 (2)) `{"k": "g", "p", "x", "r": {"g": [[awal, akhir] | null, ...] | null} | {"err": ...}}`:
+  `re.match(p, x).span(i)` setiap grup (offset karakter), untuk pengulangan yang isinya bisa kosong dan IGNORECASE.
+- `{"k": "ci-domain", "d": [cp, ...]}` lalu `{"k": "ci", "f": "(?i)" | "(?ai)", "c": cp, "m": [cp, ...]}`: untuk
+  setiap huruf ber-case `c` (`_sre.unicode_iscased`), anggota domain (huruf ber-case, huruf kecilnya, dan
+  `_casefix._EXTRA_CASES`) yang `re.fullmatch(f + re.escape(chr(c)))`.
+Deterministik (seed tetap; bagian G4-fix-j memakai RNG sendiri sesudah baris S23, jadi baris lama tidak berubah).
+
+Mode `case-table` (argumen pertama) menulis `crates/karat-core/src/pyre_case.rs` (lipat huruf `sre`):
+
+    docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
+        karat-oracle:v16.63.1 -I - case-table < oracle/scripts/gen_redirect_regex_corpus.py \
+        > crates/karat-core/src/pyre_case.rs
 """
 
+import hashlib
 import json
 import random
 import re
 import sys
+import unicodedata
 
 SEED = 0x5E23_0909
 
@@ -182,6 +195,248 @@ def main():
 			emit({"k": "s", "p": p, "t": t, "x": "ab", "r": run(p, t, "ab")})
 	for src, tgt in VALIDATE:
 		emit({"k": "v", "src": src, "tgt": tgt, "r": validate(src, tgt)})
+	g4_rows()
 
 
-main()
+# --- G4-fix-j (K-M5-68 (2)): IGNORECASE, pengulangan yang isinya bisa kosong, pengulangan berhitung besar. ---
+# Ditambahkan sesudah baris S23 dengan RNG sendiri, jadi baris lama tidak berubah.
+SEED_G4 = 0x6A4F_1C68
+
+# Huruf yang lipatannya tidak biasa di `sre` (`_casefix`, huruf kecil satu arah, title case, non-BMP).
+CI_CHARS = (
+	"aAsSkKiIzZ\u017f\u212a\u0131\u0130\u00b5\u03bc\u039c\u03c3\u03c2\u03a3\u00df\u1e9e\u01c4\u01c5\u01c6"
+	"\ufb05\ufb06\u0390\u1fd3\u03b8\u03d1\u03f4\u0398\u2126\u03c9\u1e9b\u1e61\u0432\u1c80\u0442\u1c84\u1c85"
+	"\U00010400\U00010428\u00e9\u00c9\u0345\u03b9\u1fbe\u2160\u2170\u24b6\u24d0\u0149\u1f80\u1f88\u0587"
+)
+CI_ATOMS = [
+	"a", "S", "k", "\u017f", "\u212a", "\u0131", "\u0130", "\u00b5", "\u03c3", "\u00df", "\u01c5", "\ufb05",
+	"\u0390", "\u03b8", "\u1c84", "\U00010400", "\u2160", "[a-z]", "[A-Z]", "[^a-z]", "[\u017f]", "[\u0131-\u017f]",
+	"[\u0100-\u017f]", "[k\u212a]", "[\\w]", "[^\\W]", "[a-z\\d]", "[\U00010400-\U0001044f]", "[a-\U00010450]",
+	"[^\U00010428]", "[\u03c3\u03c2]", "[\u1c80-\u1c88]", "[\u2160-\u217f]", "[\u24b6-\u24e9]", "[^\u0130]",
+	"[\u00c0-\u00ff]", "\\w", "\\W", ".", "[^s]", "[sk]", "[\u1f80-\u1faf]",
+]
+CI_FLAGS = ["(?i)", "(?i)", "(?i)", "(?ai)", "", "(?i:", "(?a)(?i:", "(?-i:"]
+
+
+def ci_pattern(rng):
+	body = "".join(rng.choice(CI_ATOMS) + rng.choice(["", "", "+", "*", "?", "{2}"]) for _ in range(rng.randint(1, 4)))
+	if rng.random() < 0.3:
+		body = "(" + body + ")"
+	f = rng.choice(CI_FLAGS)
+	if f.endswith(":"):
+		return f + body + ")" + rng.choice(["", "x", "\\w"])
+	return f + body
+
+
+def ci_string(rng):
+	return "".join(rng.choice(CI_CHARS) for _ in range(rng.randint(0, 5)))
+
+
+def rep_node(rng, d):
+	r = rng.random()
+	if d < 3 and r < 0.35:
+		k = rng.choice(["g", "g", "n", "alt"])
+		if k == "alt":
+			body = "|".join(rep_seq(rng, d + 1) for _ in range(rng.randint(2, 3)))
+			return "(" + body + ")" if rng.random() < 0.6 else "(?:" + body + ")"
+		return ("(" if k == "g" else "(?:") + rep_seq(rng, d + 1) + ")"
+	return rng.choice(["a", "b", "x"])
+
+
+def rep_seq(rng, d):
+	out = ""
+	for _ in range(rng.randint(0 if d else 1, 3)):
+		out += rep_node(rng, d) + rng.choice(
+			["", "", "*", "+", "?", "*?", "+?", "??", "{2}", "{0,2}", "{1,3}", "{2,}", "*+", "{1,}?"]
+		)
+	return out
+
+
+def spans(p, x):
+	try:
+		m = re.match(p, x)
+	except Exception as e:  # noqa: BLE001
+		return {"err": err(e)}
+	if m is None:
+		return {"g": None}
+	return {"g": [None if m.span(i) == (-1, -1) else list(m.span(i)) for i in range(m.re.groups + 1)]}
+
+
+def safe(p, strings):
+	"""Lewati pola yang backtracking-nya meledak di `sre` (pembangkit acak)."""
+	import signal
+
+	def alarm(*_):
+		raise TimeoutError
+
+	signal.signal(signal.SIGALRM, alarm)
+	signal.setitimer(signal.ITIMER_REAL, 0.2)
+	try:
+		for x in strings:
+			re.match(p, x)
+			re.sub(p, "-", x)
+		return True
+	except TimeoutError:
+		return False
+	except Exception:  # noqa: BLE001 - galat dicatat baris korpus
+		return True
+	finally:
+		signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def g4_rows():
+	rng = random.Random(SEED_G4)
+	# Pengulangan yang isinya bisa kosong (`(a*)*foo`, `blog/(x|)+`) dan kontrolnya.
+	fixed = [
+		"(a*)*foo", "blog/(x|)+", "(x|)+", "(|x)+", "(a*)+", "(a*?)*b", "(?:|x|b)*x", "(?:x|)*", "((a)|b)*",
+		"(a|)*?c", "(?:(a)|)+?b", "(a?)*+", "(x|){0,3}", "(?:x|){2,}", "(a*){2,}b", "(b*?){1,3}a*?a+", "((x)?)*y",
+		"(?:a*b*)*c", "(a??)*b+", "(x||a)*bx*?",
+	]
+	pats = fixed + [rep_seq(rng, 0) for _ in range(900)]
+	seen = set()
+	for p in pats:
+		for q in (p, p.strip("/ ") + "$"):
+			if q in seen or compile_row(q).get("err"):
+				continue
+			strings = ["", "x", "aafoo", "blog/x", "blog/xx", "bxx", "aab"] if p in fixed else [
+				"".join(rng.choice("abx") for _ in range(rng.randint(0, 5))) for _ in range(4)
+			]
+			if not safe(q, strings):
+				continue
+			seen.add(q)
+			for x in strings:
+				emit({"k": "g", "p": q, "x": x, "r": spans(q, x)})
+				t = rng.choice(["<\\g<0>>", "/x/\\1", "-"]) if re.compile(q).groups else "<\\g<0>>"
+				emit({"k": "s", "p": q, "t": t, "x": x, "r": run(q, t, x)})
+	# IGNORECASE.
+	fixed_ci = [
+		"(?i)old-page$", "(?i)OLD-PAGE$", "(?i)blog/(.*)$", "(?i)stra\u00dfe$", "(?i)\u017f$", "(?i)s$", "(?i)k$",
+		"(?i)\u212a$", "(?i)i$", "(?i)\u0131$", "(?i)\u0130$", "(?i)[a-z]+$", "(?i)[^a-z]+$", "(?ai)k$",
+		"(?ai)[a-z]+$", "(?i:a)b$", "(?i)a(?-i:b)$", "(?i)(a)\\1$", "(?i)[\u0100-\u017f]+$",
+	]
+	for p in fixed_ci:
+		for x in ["old-page", "OLD-PAGE", "Old-Page", "login", "blog/A", "STRASSE", "stra\u00dfe", "s", "S",
+				"\u017f", "k", "K", "\u212a", "i", "I", "\u0131", "\u0130", "abc", "ABC", "\u0100\u017f", "ab", "aB",
+				"aa", "aA"]:
+			emit({"k": "s", "p": p, "t": "<\\g<0>>", "x": x, "r": run(p, "<\\g<0>>", x)})
+			emit({"k": "g", "p": p, "x": x, "r": spans(p, x)})
+	for _ in range(1500):
+		p = ci_pattern(rng)
+		c = compile_row(p)
+		emit({"k": "c", "p": p, "r": c})
+		if "ok" not in c:
+			continue
+		for _ in range(4):
+			x = ci_string(rng)
+			emit({"k": "g", "p": p, "x": x, "r": spans(p, x)})
+	# Literal IGNORECASE lengkap: setiap huruf ber-case `c`, karakter domain yang cocok dengan `(?i)c$`.
+	import _sre
+	from re import _casefix
+
+	cased = [cp for cp in range(0x110000) if _sre.unicode_iscased(cp)]
+	domain = sorted(
+		set(cased)
+		| {_sre.unicode_tolower(cp) for cp in cased}
+		| {k for v in _casefix._EXTRA_CASES.values() for k in v}
+	)
+	emit({"k": "ci-domain", "d": domain})
+	chars = [chr(d) for d in domain]
+	for cp in cased:
+		for flags in ("(?i)", "(?ai)") if cp < 0x80 else ("(?i)",):
+			r = re.compile(flags + re.escape(chr(cp)))
+			emit({"k": "ci", "f": flags, "c": cp, "m": [domain[i] for i, ch in enumerate(chars) if r.fullmatch(ch)]})
+	# Pengulangan berhitung besar (K-M5-68 (2): batas ukuran).
+	big = ["s/[\\w.-]{1,255}", "slug/[\\w-]{1,500}", "(?i)slug/[a-z0-9-]{1,500}", "x/\\w{300}", "a{4294967294}"]
+	for src in big:
+		emit({"k": "v", "src": src, "tgt": "/new", "r": validate(src, "/new")})
+		p = src.strip("/ ") + "$"
+		for x in ["s/abc-def.ghi", "s/" + "a" * 255, "s/" + "a" * 256, "slug/x-y", "slug/" + "\u00e9" * 500,
+				"slug/" + "a" * 501, "SLUG/AB-C", "x/" + "z" * 300, "a"]:
+			emit({"k": "s", "p": p, "t": "/n/\\g<0>", "x": x, "r": run(p, "/n/\\g<0>", x)})
+	# Pola yang ditulis ulang `fancy-regex` `optimize` tanpa memperhatikan kuantor malas dan prioritas `sre`.
+	opt = [
+		"(x+?)*", "(x+?)*$", "(x+?)*?$", "(x+?)+$", "(?:x+(?:,x+)?)*", "(?:x+(?:,x+)?)*$", "x+(a?)??x*", "x*a??x*",
+		"x*(a)??x*$", "(?:[a-z]+(?:-[a-z]+)?)*$", "blog/(?:[a-z]+(?:-[a-z]+)?)*/?$", "((?:ab|a)+)*c", "(x*)*?y",
+	]
+	for p in opt:
+		for x in ["xx", "x,x,x", "xbx", "xxa", "xxax", "abc-de", "blog/ab-cd-ef", "blog/ab-cd/", "abac", "xxy", ""]:
+			emit({"k": "g", "p": p, "x": x, "r": spans(p, x)})
+			t = "/x/\\1" if re.compile(p).groups else "<\\g<0>>"
+			emit({"k": "s", "p": p, "t": t, "x": x, "r": run(p, t, x)})
+
+
+def case_runs(pairs):
+	"""Pasangan (cp, nilai) terurut -> run (awal, akhir, langkah, delta): cp = awal + k*langkah, nilai = cp + delta."""
+	runs = []
+	for cp, v in pairs:
+		d = v - cp
+		if runs:
+			s, e, st, dd = runs[-1]
+			step = cp - e
+			if dd == d and ((st == 0 and step in (1, 2)) or (st and step == st)):
+				runs[-1] = (s, cp, step, dd)
+				continue
+		runs.append((cp, cp, 0, d))
+	return runs
+
+
+def case_table():
+	"""Tabel lipat huruf `sre` untuk `crates/karat-core/src/pyre_case.rs` (K-M5-68 (2), `(?i)`).
+
+	`_sre.unicode_tolower` (= `_PyUnicode_ToLowercase`), huruf besar `_PyUnicode_ToUppercase` (huruf pertama
+	`str.upper()`, diperiksa lewat `_sre.unicode_iscased`), dan `re._casefix._EXTRA_CASES`."""
+	import _sre
+	from re import _casefix
+
+	lower, upper = [], []
+	for cp in range(0x110000):
+		lo = _sre.unicode_tolower(cp)
+		up = cp if 0xD800 <= cp <= 0xDFFF else ord(chr(cp).upper()[0])
+		# Asumsi port: lipat huruf idempoten, BMP tetap BMP, `iscased` = berubah oleh lower/upper.
+		assert _sre.unicode_tolower(lo) == lo, hex(cp)
+		assert (cp > 0xFFFF) == (lo > 0xFFFF), hex(cp)
+		assert _sre.unicode_iscased(cp) == (lo != cp or up != cp), hex(cp)
+		if lo != cp:
+			lower.append((cp, lo))
+		if up != cp:
+			upper.append((cp, up))
+	digest = hashlib.sha256(json.dumps([lower, upper]).encode()).hexdigest()
+
+	def rows(name, doc, runs):
+		out = [f"/// {doc}: {len(runs)} run (awal, akhir, langkah, delta).", f"pub(super) const {name}: &[(u32, u32, u32, i32)] = &["]
+		line = "   "
+		for s, e, st, d in runs:
+			item = f" (0x{s:X}, 0x{e:X}, {st}, {d}),"
+			if len(line) + len(item) > 116:
+				out.append(line)
+				line = "   "
+			line += item
+		out.append(line)
+		out.append("];")
+		return out
+
+	extra = sorted(_casefix._EXTRA_CASES.items())
+	lines = [
+		"// @generated oracle/scripts/gen_redirect_regex_corpus.py case-table: JANGAN disunting tangan.",
+		f"// Python {sys.version.split()[0]}, Unicode {unicodedata.unidata_version} (karat-oracle:v16.63.1, container sandbox).",
+		f"// sha256 json [lower, upper] (pasangan cp, nilai): {digest}",
+		"",
+		f"/// Pasangan `_sre.unicode_tolower` yang mengubah huruf: {len(lower)} code point.",
+		*rows("LOWER", "`_PyUnicode_ToLowercase`", case_runs(lower)),
+		"",
+		f"/// Pasangan `_PyUnicode_ToUppercase` (huruf pertama `str.upper()`) yang mengubah huruf: {len(upper)} code point.",
+		*rows("UPPER", "`_PyUnicode_ToUppercase`", case_runs(upper)),
+		"",
+		f"/// `re._casefix._EXTRA_CASES`: {len(extra)} entri.",
+		"pub(super) const EXTRA_CASES: &[(u32, &[u32])] = &[",
+	]
+	for k, v in extra:
+		lines.append(f"    (0x{k:X}, &[{', '.join(f'0x{x:X}' for x in v)}]),")
+	lines.append("];")
+	sys.stdout.write("\n".join(lines) + "\n")
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "case-table":
+	case_table()
+else:
+	main()

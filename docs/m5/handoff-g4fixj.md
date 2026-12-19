@@ -30,8 +30,8 @@ Butir (urut prioritas, prompt tahap):
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff | selesai | (commit ini) |
-| 1. S-WWW-13 regex redirect (K-M5-68) | belum | |
+| 0. Kerangka handoff | selesai | `3a34979` |
+| 1. S-WWW-13 regex redirect (K-M5-68) | kode, korpus, dan uji unit selesai; skenario `write/website_settings/` dan teks S-WWW-13 menyusul | (commit ini) |
 | 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | belum | |
 | 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | belum | |
 | 4. G4C-1 penanda job backup (K-M5-76 b) | belum | |
@@ -40,7 +40,54 @@ Butir (urut prioritas, prompt tahap):
 
 ## Antarmuka nyata
 
-(diisi per butir)
+Butir 1 (K-M5-68):
+
+- `karat_core::pyre::{PyRegex, compiled, Spans, DELEGATE_SIZE_LIMIT, DELEGATE_DFA_SIZE_LIMIT}`
+  (`crates/karat-core/src/pyre_regex.rs`, dipindah dari `karat-desk` `www/redirect.rs`). `compiled(pattern)` adalah
+  satu-satunya jalan build: `check_redirect` (simpan, `website_settings.py:validate_redirects`) dan `match_rules`
+  (request, `path_resolver.py:resolve_redirect`) sama-sama memanggilnya, jadi batas dan hasilnya sama. Cache proses per
+  teks pola termasuk kegagalan (G4D-2), dikosongkan di 512 entri (`re._MAXCACHE`); versi Website Settings berbeda yang
+  memuat pola sama memakai entri yang sama, pola baru mendapat entri baru, jadi tidak perlu invalidasi.
+- `PyRegex::match_spans(text) -> Result<Option<Spans>, PyReError>` (offset byte UTF-8, `re.match(...).span(g)`).
+- `PyRegex::is_match` kini berjangkar di posisi 0 (`find_input` + `anchored(true)`), bukan pencarian tanpa jangkar
+  lalu cek `start == 0`: pencarian tanpa jangkar mencoba posisi yang tidak pernah dicoba `sre` dan bisa menghabiskan
+  batas backtracking (`(a*)*foo$` pada `s/` + 255 `a`). `is_match_input` `fancy-regex` 0.21 mengabaikan `anchored`
+  untuk pola `Wrap`, jadi tidak dipakai.
+- Build `fancy-regex` memakai `optimize(false)`: penulisan ulang pengulangan bersarang 0.21 (`optimize.rs`
+  `optimize_nested_repeats`, `optimize_ambiguous_concat_repeats`) mengubah hasil `sre`: `(x+?)*` jadi `(x+?)?`
+  (`is_self_absorbing` mengabaikan kuantor malas), `(?:x+(?:,x+)?)*` jadi `x+(?:,x+)*` (`x,x,x`: Python `(0, 3)`,
+  teroptimasi `(0, 5)`; dengan `$` Python tidak cocok, teroptimasi cocok), `x+(a?)??x*` kehilangan kemalasan tengah.
+  Dengan optimasi menyala korpus baru memberi 1.345 beda.
+- `karat_desk::www::redirect::RedirectRule.row_idx: Option<i64>` (`idx` baris `Website Route Redirect`, `None` untuk
+  hook), `RuleError { index, err }` dari `match_rules`; `resolve_redirect` menulis `tracing::warn!` sekali per proses per
+  aturan (set 512) yang menyebut idx/source dan cara pemulihan (login `POST /api/method/login`, lalu ubah atau hapus
+  baris lewat `PUT /api/resource/Website Settings/Website Settings`), lalu 501 D-4 S-WWW-13 seperti sebelumnya.
+- Subset terjemahan (`crates/karat-core/src/pyre.rs`): IGNORECASE `(?i)` dan `(?ai)` lewat kelas eksplisit hasil lipat
+  huruf `sre` (`_compiler.py:_compile` `LITERAL_UNI_IGNORE`/`IN_UNI_IGNORE`, `_optimize_charset`, `_casefix._EXTRA_CASES`;
+  tabel `crates/karat-core/src/pyre_case.rs` dibangkitkan dari Python 3.14.8 image oracle, Unicode 16.0.0, bukan dari
+  `char::to_lowercase` Rust 18.0.0); pengulangan tak terbatas yang isinya bisa kosong (bergrup maupun tidak) memakai
+  `RepeatEpsilonGr/Ng` VM `fancy-regex` lewat penanda `(?=)` (setara `last_ptr` `MAX_UNTIL`/`MIN_UNTIL` `sre`).
+  Sisa di luar subset (D-4 S-WWW-13): referensi grup dengan IGNORECASE (`GROUPREF_UNI_IGNORE`), grup di dalam
+  pengulangan TERBATAS yang bisa kosong (`(x|){0,3}`; `RepeatGr` tanpa cek iterasi kosong), `\N{...}`, nama grup
+  non-ASCII, sarang > 100, dan terjemahan yang tetap ditolak `fancy-regex`.
+
+### Tafsir yang perlu dilihat ORCH (butir 1)
+
+K-M5-68 (2) meminta batas ukuran "dinaikkan terukur" supaya `[\w.-]{1,255}` dan `slug/[\w-]{1,500}` lolos. Hasil ukur
+(build release, probe di scratch, satu regex per proses):
+
+| Pola (`+ "$"`) | Delegasi `regex-automata` | Yang dipakai (VM `fancy-regex`, `optimize(false)`) |
+| --- | --- | --- |
+| `s/[\w.-]{1,255}` | gagal di 10 MiB bawaan; lolos >= 20 MiB, RSS +22 MB, build ±80 ms | build 38 ms, RSS +1,1 MB, cocok 257 byte 5 µs |
+| `slug/[\w-]{1,500}` | butuh 32 MiB, RSS +45 MB (puncak 60 MB), build ±160 ms | build 39 ms, RSS +1,1 MB, cocok 1.005 byte 32 µs |
+| `(?i)slug/[a-z0-9-]{1,500}` | - | build 0,4 ms |
+
+Jadi batas TIDAK dinaikkan: `DELEGATE_SIZE_LIMIT` 10 MiB dan `DELEGATE_DFA_SIZE_LIMIT` 2 MiB (bawaan crate `regex`)
+ditulis eksplisit dan tetap menjadi batas. Dengan `optimize(false)` lookahead `$` akhir (`(?=\n?\z)`) tidak lagi
+diangkat keluar, jadi pengulangan berhitung dijalankan VM dengan kelas didelegasikan per iterasi; bila build tetap
+melewati batas, `PyRegex::new` membangun ulang dengan semua pengulangan berhitung di VM (`Translate { counted_vm }`).
+Biaya: pola dijalankan mesin backtracking (prioritas sama dengan `sre`), dibatasi `backtrack_limit` 1.000.000 bawaan
+`fancy-regex`; masukan yang melewatinya (Python sendiri eksponensial di situ) dijawab D-4 S-WWW-13, bukan hang.
 
 ## Registri
 

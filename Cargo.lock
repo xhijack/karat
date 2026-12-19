@@ -1323,6 +1323,7 @@ name = "karat-core"
 version = "0.0.0"
 dependencies = [
  "ammonia",
+ "fancy-regex",
  "getrandom",
  "http",
  "indexmap",
@@ -1360,7 +1361,6 @@ name = "karat-desk"
 version = "0.0.0"
 dependencies = [
  "axum",
- "fancy-regex",
  "indexmap",
  "karat-auth",
  "karat-core",
