@@ -31,12 +31,70 @@ commit-nya; bukti acceptance 5 diambil sesudah keduanya masuk.
 
 ## Antarmuka nyata
 
-(diisi sesudah butir selesai)
+Perubahan antarmuka publik (kontrak S20/S21 di [interfaces.md](interfaces.md) bagian 13; permintaan pemutakhiran
+interfaces.md ke ORCH/G4 di bawah):
+
+- `karat_jobs::scheduler` (G3D-1, `f9a9bc9`): baru `slot_pattern(db) -> String` (`<db>|karat:sched:slot:*`),
+  `ended_key(db) -> String` (`<db>|karat:sched:ended`), `SchedRedis::ended_seq() -> Result<u64, JobsError>`,
+  `SchedRedis::purge_slots() -> Result<u64, JobsError>` (hanya prefix DB sendiri), field `SiteSnapshot.ended_seq`. Kunci
+  Redis baru `<db>|karat:sched:ended` (penghitung `INCR` di `finish.lua`/`reap.lua`); nilai kunci slot kini `<slot>:<n>`;
+  hash job yang di-enqueue `ENQUEUE_SCHEDULED` memuat `sched_slot_key`/`sched_slot`/`sched_ended_key` (dibuang
+  `enqueue.lua` pada enqueue biasa). `slot_key`, `decide`, `Decision` tidak berubah.
+- `karat_cli::mariadb` (G3E-1/G3E-3, `f211c97`): `DefaultsFile::create(password)` dan `run_sql(p, db_name, sql)` tanpa
+  argumen direktori; `ClientCommand::new` tanpa `tmp_dir`. Berkas opsi DEV-51 di `<TMPDIR>/karat-my-<acak>/my.cnf`
+  (0700/0600). `karat_cli::restore::purge_site_cache` (privat) ikut membuang slot scheduler.
+- `karat_cli::signals` (baru, G3E-3, `f211c97`): `install()`, `spawn`/`spawn_in`, `output`/`output_in`, `guarded`/
+  `guarded_in`, `fire`, `sig_ignored`, `exit`, tipe `Sig`, `Registry`, `Guard`, `Tracked`. Dipakai `backup`, `restore`,
+  `partial-restore`.
+- `karat_core::pystr` (G3A-1, `ee036e2`): baru `pub const PY_INT_MAX_STR_DIGITS: usize = 4300` (dipakai juga
+  `html/json_py.rs`). Semantik `py_int_str`, `cint`, `cint_str`, `cint_big`, `cint_str_big` untuk teks > 4.300 digit:
+  `int()` gagal, jatuh ke `float` (signature tetap).
+- `karat_doc::submission_queue::sha224_hex` (K-M5-45 e, `26dabe4`): signature tetap, implementasi `sha2::Sha224`.
+
+Permintaan ke ORCH/G4: interfaces.md bagian 13 baris S20 dan S21 belum menyebut `slot_pattern`, `ended_key`,
+`SchedRedis::{ended_seq, purge_slots}`, signature baru `run_sql`/`DefaultsFile::create`, dan modul `karat_cli::signals`
+(interfaces.md milik ORCH, M5-D22 d).
 
 ## Registri
 
-(diisi sesudah butir selesai)
+- `docs/stubs.md` S-DOC-20 (`ee036e2`): kalimat G3A-1 ditambah (teks Int/Check > 4.300 digit dan default kolom
+  Int/Check kini nyata; teks sampai 4.300 digit di luar i64 tetap D-4). Kelas, "Dihapus di", dan jangkar tidak berubah;
+  `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` 13/13.
+- `docs/deviations.md` DEV-51 (`f211c97`): butir (a) berkas opsi di direktori pribadi 0700 di `TMPDIR`, escape `"`,
+  daftar uji. Tanpa DEV baru (G3E-3 pengerasan tak terlihat dari API, K-M5-53; G3D-1, G3A-1, K-M5-45 e paritas).
+- `docs/deps.md` baris sha2 (`26dabe4`) menyebut karat-doc; tanpa crate baru (`cargo deny check` ok).
+- `docs/m5/owners.tsv` (ORCH `86d805e`, `bb097bc`): empat baris G3-fix-j baru (tiga skenario G3A-1 dan hunk sha2
+  `docs/deps.md`), sidik `scripts/commit-own-test.sh` kasus 9 = 37 baris G3-fix-j (802 lulus).
+- Skenario baru (semua `milestone: M5`): `read/limit_digits_4301` (oracle hidup), `write/validate/int_digits_4301`
+  (`isolation: shared`) dan `write/customize/int_default_4301` (`isolation: reset`, `ddl: true`). **Untuk jendela G4**:
+  kedua skenario write/ belum pernah dijalankan terhadap oracle hidup (runner menolaknya di luar jendela); bukti saat ini
+  OE `karat_m5g33_oe` (self-check dan OE vs Karat lulus). Prosedur: dalam jendela G4, run berpemulihan biasa
+  (`--milestone M4` atau `KARAT_MILESTONE=M5`) memilih keduanya; perkiraan < 0,5 menit (5,4 + 1,4 dtk self-check OE,
+  ditambah dua reset).
+- Tidak ada perubahan `docs/difftest.md`, `CHANGELOG.md`, atau `docs/upstream-map.md` (bukan path tahap ini; usulan
+  baris CHANGELOG/upstream-map untuk G4: G3A-1 `frappe/utils/data.py:cint` batas `int()` 4.300 digit,
+  `frappe/model/document.py:Document.get_signature` lewat `sha2`).
 
 ## Lingkungan
 
-(diisi selama dan sesudah kerja)
+- Run pertama gelombang 4 terhenti ±05.05 WIB 19 Des (batas pemakaian akun) sesudah `f211c97`, dengan butir 3 setengah
+  jalan (perubahan belum di-commit di `pystr.rs`, `json_py.rs`, dan uji baru karat-db). Agen lanjutan (19 Des ±11.05)
+  memeriksa, melengkapi, dan meng-commit-nya; tidak ada proses, container OE, worktree, atau penahan res-lock yatim.
+- Commit `f211c97` masuk tanpa `cargo fmt` (`make check` akan gagal di `cargo fmt --check`); diperbaiki `04a1f2e`
+  (hanya format).
+- Nilai `int()`/`cint` 4.300/4.301 digit diperiksa di interpreter container backend oracle (`docker exec` baca saja,
+  Python 3.14.8, `sys.get_int_max_str_digits()` 4300) di bawah `oracle_lock_shared`, dan Python 3.10.12 host: sama.
+- Probe oracle hidup baca saja (`frappe.desk.reportview.get` sebagai Administrator, login lalu logout) menemukan selisih
+  pemanggil `cint_big` di `query/list.rs` (oracle 500 1064 untuk `page_length` 4.300 digit, Karat 200); penjaga
+  counter/seed self-check 94 entri tetap.
+- Bukti "gagal sebelum perbaikan" untuk G3A-1: biner `target/debug/karat` yang dibangun 05.00 dari kode `f211c97`
+  (sebelum hunk G3A-1) disalin ke scratch sebagai Karat HEAD awal; uji unit dijalankan dengan konstanta diset
+  `usize::MAX` sementara (dikembalikan sebelum commit).
+- OE `g3-fix-j` (`karat_m5g33_oe`, port 19795/19895, worker OE) dan DB pristine `karat_m5g33_pristine` dipakai
+  11.21-11.29 WIB, lalu `oracle-sandbox.sh down --drop` dan DROP pristine; slot `oe` dilepas.
+- Karat pribadi `karat_m5g33` :19533 (`KARAT_JOBS_BACKEND=redis` + `karat worker`) untuk OE vs Karat; dimatikan sesudah
+  dipakai.
+- Agen lain gelombang 4 (G3-fix-u) bekerja serentak di working tree yang sama; perubahannya tidak disentuh. Catatan:
+  `cargo fmt --check` di HEAD juga merah untuk berkas G3-fix-u (`karat-desk/src/handler.rs`,
+  `karat-desk/src/timeline/form_utils.rs`, `karat-desk/tests/g3fixu_run_doc_method_db.rs`, `karat-doc/src/role.rs`)
+  saat butir 4 di-commit; lihat Progres bagian syarat selesai.
