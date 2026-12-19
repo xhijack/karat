@@ -1,0 +1,107 @@
+# DEV-58 (K-M5-71, U5 K12; review G4 G4B-4): Document.add_comment (frappe/model/document.py 2066-2087,
+# @frappe.whitelist, insert ignore_permissions dengan comment_type/comment_email/comment_by dari klien) lewat semua
+# pintu whitelisted sebagai user_limited: run_doc_method v1 (frappe/handler.py:run_doc_method, cukup izin read: KT
+# Series hanya read untuk KT User lewat Custom DocPerm), v2 (frappe/api/v2.py:run_doc_method, POST menuntut write:
+# KT Timeline), REST v1 execute_doc_method (/api/resource/<dt>/<dn> run_method) dan REST v2 method dokumen
+# (/api/v2/document/<dt>/<dn>/method/<m>), keduanya POST menuntut write. Upstream menyimpan Comment atas nama user
+# lain (comment_email user_sysmgr, comment_type Assigned/Shared/Info/Like); Karat (fail-safe DEV-58,
+# crates/karat-doc/src/ops.rs:add_comment_author) menolak comment_type selain Comment (PermissionError "Not permitted
+# to add a comment of type <tipe>") dan memaksa comment_email = user sesi dan comment_by = get_fullname() seperti
+# frappe/desk/form/utils.py:add_comment 27-50. Langkah kontrol tanpa deviation: klien yang jujur (comment_email dan
+# comment_by miliknya sendiri) mendapat hasil yang sama di kedua sisi. reset: menulis Comment dan `_comments` KT
+# Series/KT Timeline. dbdiff dimatikan dengan deviation: isi tabComment sengaja berbeda (baris ditolak dan penulis).
+name: write/timeline/add_comment_dev58
+as: user_limited@example.com
+milestone: M5
+isolation: reset
+db_diff: { mode: off, deviation: DEV-58 }
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: modified KT Timeline untuk v2 check_if_latest
+    request:
+      method: GET
+      path: /api/resource/KT Timeline/kt5-timeline-2
+    expect_same: [status, body.data.modified]
+    capture: { tm: body.data.modified }
+
+  - name: v1 KT Series (read saja) comment_type Assigned atas nama user_sysmgr
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Series, dn: KT-SER-2026-00001, method: add_comment, args: '{"comment_type": "Assigned", "text": "g4fixu-dev58 v1 assigned", "comment_email": "user_sysmgr@example.com", "comment_by": "User SysMgr"}' }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 v1 assigned'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: v1 KT Series Comment dengan comment_email/comment_by palsu
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Series, dn: KT-SER-2026-00001, method: add_comment, args: '{"text": "g4fixu-dev58 v1 palsu", "comment_email": "user_sysmgr@example.com", "comment_by": "User SysMgr"}' }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 v1 palsu'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: v1 KT Series Comment jujur (kontrol, sama di kedua sisi)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Series, dn: KT-SER-2026-00001, method: add_comment, args: '{"text": "g4fixu-dev58 v1 jujur", "comment_email": "user_limited@example.com", "comment_by": "User Terbatas"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 v1 jujur'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: v2 run_doc_method KT Timeline comment_type Shared atas nama user_sysmgr
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      json:
+        method: add_comment
+        document: { doctype: KT Timeline, name: kt5-timeline-2, modified: "${tm}" }
+        kwargs: { comment_type: Shared, text: g4fixu-dev58 v2 shared, comment_email: user_sysmgr@example.com, comment_by: User SysMgr }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 v2 shared'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: REST v1 execute_doc_method KT Timeline comment_type Info
+    request:
+      method: POST
+      path: /api/resource/KT Timeline/kt5-timeline-2
+      headers: { Origin: "${origin}" }
+      json: { run_method: add_comment, comment_type: Info, text: g4fixu-dev58 rest1 info, comment_email: user_sysmgr@example.com, comment_by: User SysMgr }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 rest1 info'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: REST v2 method dokumen KT Timeline comment_type Like
+    request:
+      method: POST
+      path: /api/v2/document/KT Timeline/kt5-timeline-2/method/add_comment
+      headers: { Origin: "${origin}" }
+      json: { comment_type: Like, text: g4fixu-dev58 rest2 like, comment_email: user_sysmgr@example.com, comment_by: User SysMgr }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 rest2 like'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }
+
+  - name: REST v2 method dokumen KT Timeline Comment dengan penulis palsu
+    request:
+      method: POST
+      path: /api/v2/document/KT Timeline/kt5-timeline-2/method/add_comment
+      headers: { Origin: "${origin}" }
+      json: { text: g4fixu-dev58 rest2 palsu, comment_email: user_sysmgr@example.com, comment_by: User SysMgr }
+    expect_same: [status, body]
+    deviation: DEV-58
+    db_check:
+      - { table: tabComment, where: "content = 'g4fixu-dev58 rest2 palsu'", columns: [comment_type, comment_email, comment_by, reference_doctype, reference_name, owner] }

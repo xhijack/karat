@@ -296,6 +296,12 @@ Diusulkan tetap D-4 di M5 (bagian 5.2).
 Method kelas whitelisted: `populate_role_profile_roles` (form memanggil `frm.call("populate_role_profile_roles")`
 saat Role Profile dipilih; `run_doc_method`, kembali dokumen).
 
+Catatan G4-fix-u (K-M5-71, DEV-58): method `Document` whitelisted `add_comment` (`model/document.py` 2066-2087) lewat
+`run_doc_method` v1/v2 dan REST `execute_doc_method` v1/v2 untuk pemanggil selain Administrator menolak `comment_type`
+selain "Comment" (PermissionError) dan memaksa `comment_email`/`comment_by` ke user sesi
+(`crates/karat-doc/src/ops.rs:add_comment_author`), seperti `desk/form/utils.py:add_comment`; upstream memakai nilai
+klien (pemalsuan penulis oleh pembaca, kandidat GHSA K-M5-80).
+
 ### 2.3 Controller Role [S]
 
 - `validate`: `disabled` -> `disable_role` (STANDARD_ROLES `Administrator`, `System Manager`, `Script Manager`,

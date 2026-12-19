@@ -372,6 +372,41 @@ pub fn method_params(
     }
 }
 
+/// Pesan PermissionError DEV-58 untuk `comment_type` selain "Comment" dari pemanggil selain Administrator.
+pub fn add_comment_type_denied(comment_type: &str) -> String {
+    format!("Not permitted to add a comment of type {comment_type}")
+}
+
+/// DEV-58 (K-M5-71, U5 K12; review G4 G4B-4), fail-safe: `Document.add_comment` lewat pintu whitelisted
+/// (`run_doc_method` v1/v2, REST `execute_doc_method` v1/v2; semuanya lewat [`run_method_on`]) untuk pemanggil selain
+/// Administrator menolak `comment_type` selain "Comment" (PermissionError sebelum tulisan apa pun) dan memaksa
+/// `comment_email` = user sesi dan `comment_by` = `get_fullname()` user sesi, seperti
+/// `frappe/desk/form/utils.py:add_comment` (27-50). Upstream `model/document.py:Document.add_comment` (2066-2087)
+/// memakai ketiga nilai dari klien dengan `ignore_permissions`, dan `handler.py:run_doc_method` cukup izin read,
+/// sehingga pembaca dokumen bisa menulis Comment atas nama user lain. Administrator tetap paritas (nilai klien).
+async fn add_comment_author(
+    ctx: &mut Ctx,
+    comment_type: &str,
+    comment_email: Option<&str>,
+    comment_by: Option<&str>,
+) -> FrappeResult<(Option<String>, Option<String>)> {
+    if ctx.user == "Administrator" {
+        return Ok((
+            comment_email.map(str::to_owned),
+            comment_by.map(str::to_owned),
+        ));
+    }
+    if comment_type != "Comment" {
+        return Err(ctx.throw(
+            ExcType::PermissionError,
+            add_comment_type_denied(comment_type),
+        ));
+    }
+    let user = ctx.user.clone();
+    let full_name = karat_auth::feed::get_fullname(ctx, &user).await?;
+    Ok((Some(user), Some(full_name)))
+}
+
 /// `Document.add_comment(self, comment_type: str = "Comment", text: str | None = None, comment_email: str | None =
 /// None, comment_by: str | None = None)` (`model/document.py` 2065-2087) lewat `run_method`: `validate_argument_types`
 /// whitelist lebih dulu (urutan anotasi), lalu binding CPython, lalu insert Comment `ignore_permissions` (hasilnya
@@ -418,6 +453,13 @@ async fn add_comment_method(
     }
     let text_of = |k: &str| kwargs.get(k).and_then(Json::as_str);
     let comment_type = text_of("comment_type").unwrap_or("Comment");
+    let (comment_email, comment_by) = add_comment_author(
+        ctx,
+        comment_type,
+        text_of("comment_email"),
+        text_of("comment_by"),
+    )
+    .await?;
     let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
     let doctype = st.doc.doctype.clone();
     let comment = crate::comment::add_comment(
@@ -426,8 +468,8 @@ async fn add_comment_method(
         &name,
         comment_type,
         text_of("text"),
-        text_of("comment_email"),
-        text_of("comment_by"),
+        comment_email.as_deref(),
+        comment_by.as_deref(),
     )
     .await?;
     Ok(Json::Object(crate::as_dict(
