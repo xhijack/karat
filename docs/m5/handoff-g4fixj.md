@@ -31,8 +31,8 @@ Butir (urut prioritas, prompt tahap):
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka handoff | selesai | `3a34979` |
-| 1. S-WWW-13 regex redirect (K-M5-68) | kode, korpus, dan uji unit selesai; skenario `write/website_settings/` dan teks S-WWW-13 menyusul | (commit ini) |
-| 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | belum | |
+| 1. S-WWW-13 regex redirect (K-M5-68) | kode, korpus, dan uji unit selesai (`c1f1dec`); skenario `write/website_settings/redirect_subset_g4fixj` dan teks S-WWW-13 ditulis (commit ini); OE self-check dan OE vs Karat menyusul | `c1f1dec`, (commit ini) |
+| 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, dan teks S-DESK-09 (commit ini); OE menyusul | (commit ini) |
 | 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | belum | |
 | 4. G4C-1 penanda job backup (K-M5-76 b) | belum | |
 | 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | belum | |
@@ -88,6 +88,20 @@ diangkat keluar, jadi pengulangan berhitung dijalankan VM dengan kelas didelegas
 melewati batas, `PyRegex::new` membangun ulang dengan semua pengulangan berhitung di VM (`Translate { counted_vm }`).
 Biaya: pola dijalankan mesin backtracking (prioritas sama dengan `sre`), dibatasi `backtrack_limit` 1.000.000 bawaan
 `fancy-regex`; masukan yang melewatinya (Python sendiri eksponensial di situ) dijawab D-4 S-WWW-13, bukan hang.
+
+Butir 2 (K-M5-63 a):
+
+- `crates/karat-core/src/markdown/links.rs`: `Converter::links` = `LinkProcessor.run` markdown2 2.5.5 (inline saja;
+  `[teks][id]` tanpa definisi tetap teks, definisi tautan tetap D-4 `check_syntax`), dipanggil `span_gamut` sesudah
+  escape backslash dan sebelum `encode_amps`/emphasis. Placeholder `_protect_url` (URL) dan `_hash_span` (alt)
+  dipulihkan di akhir `convert` dengan urutan upstream (`_unescape_special_chars` lalu `_unhash_html_spans`).
+- Sisa D-4 S-DESK-09 baru yang sempit: alt gambar dengan escape backslash atau code span (upstream menulis
+  `md5-<hex>` ber-garam `SECRET_SALT` acak per proses ke `alt`, contoh oracle `![a\*b](x)` ->
+  `alt="amd5-10ba8334..."`), URL dengan code span (`[a](`x`)` -> `href="code&gt;x&lt;/code"`).
+- Korpus `crates/karat-core/tests/data/markdown2_corpus.jsonl`: 447 baris lama tidak diubah (baris 204, autolink email
+  `<a@b.c>`, dienkode acak `_xml_encode_email_char_at_random` sehingga generator tidak pernah identik; baris lama
+  dipertahankan), 220 baris baru (`LINKS` + `generated_links`, benih `0x6A4F_1C63`) ditambahkan di akhir. 12 baris
+  memuat hash `md5-` acak (D-4 di Karat), jadi bangkit ulang korpus juga tidak identik byte demi byte.
 
 ## Registri
 

@@ -18,7 +18,8 @@ Jalur upstream yang ditiru `crates/karat-core/src/markdown/`:
   always_sanitize=True, disallowed_tags=["form", "input", "button"])`. docinfo (`frappe/desk/form/load.py:
   add_comments`) memanggil `frappe.utils.markdown` atas isi tersimpan itu.
 
-Bagian `PLAIN` (G3-fix-u, K-M5-48, review G3 G3C-2): teks polos yang dulu memicu D-4 S-DESK-09 (`[1]`, `C:\\data`, `a |
+Bagian `LINKS` dan `generated_links` (G4-fix-j, K-M5-63 a): tautan dan gambar inline `_do_links`/`LinkProcessor`,
+ditambahkan sesudah kasus lama. Bagian `PLAIN` (G3-fix-u, K-M5-48, review G3 G3C-2): teks polos yang dulu memicu D-4 S-DESK-09 (`[1]`, `C:\\data`, `a |
 b`, indentasi, hr, daftar longgar) dan tautan inline/gambar; generator kombinasi ikut memuat fragmen dan blok itu.
 
 Setiap baris JSON: `text` (masukan), `md` (`md_to_html(text)`, string atau null), `stored` (isi tersimpan), `docinfo`
@@ -35,6 +36,7 @@ from frappe.utils.data import md_to_html
 from frappe.utils.html_utils import sanitize_html
 
 SEED = 0x519D0C2
+SEED_LINKS = 0x6A4F_1C63
 DISALLOWED = ["form", "input", "button"]
 
 FIXED = [
@@ -448,6 +450,50 @@ def generated(rng):
     return out
 
 
+# G4-fix-j (K-M5-63 a): tautan dan gambar inline (`_do_links` -> `LinkProcessor.run`), ditambahkan sesudah kasus
+# lama dengan benih sendiri supaya baris lama tidak berubah.
+LINKS = [
+    "![a\\*b](x)", "![a`c`b](x)", "[a](`x`)", "![a*b*](x)", "![![a](b)](c)", "[[a](b)](c)", "[a](u \"t\" x)",
+    "[a](b )", "[a]( b )", "[a](u \"t&x\")", "[a](u \"t*y*\")", "[x](a_b*c)", "[x](a\\_b)", "[a]\n(b)", "[a] (b)",
+    "[a\nb](c)", "[a](b\nc)", "![a](b) ![c](d)", "[a][x] [b](c)", "[a [b](c)][x]", "[a](b \"t\"  )", "[a](b \"\")",
+    "**[a](b)**", "[**a**](b)", "x[a](b)y", "![](x)", "[](x)", "[a](#frag)", "[a](javascript:alert(1))",
+    "[a](b 'c\"d')", "[a](mailto:x@y.z)", "[a](/app/kt-simple)", "[a](http://a.b/c?d=1&e=2#f)", "[a](b)(c)",
+    "[a](b(c)d)", "[a](b(c)", "[a]()b)", "[\\[a\\]](b)", "[a](b) dan\n[c](d)", "# [judul](u)", "## ![g](u.png)",
+    "- [a](b)\n- ![c](d)", "1. [a](b)\n\n2. [c](d)", "    [kode](b)", "[a](b \"t\" )", "[a](b\t\"t\")",
+    "[a](\"t\")", "[a](b \"t)", "[a](b 't\")", "[a](b \"t\")x", "[a]\t(b)", "![a](b \"t\")[c](d)", "!![a](b)",
+    "\\![a](b)", "![a]\n(b)", "[a](https://ex.am/p%20q)", "[café](http://ü.example/é)", "[a](b) [a](b)",
+    "[a](b \"x &amp; y\")", "[a &amp; b](c)", "![a &amp; b](c)", "[*a*](b \"_t_\")", "[a](b\\)c)", "[a](b\\(c)",
+    "[" + "a" * 3001 + "](b)", "[" + "a" * 2990 + "](b)", "[a]([b](c))", "[a](b \"[c](d)\")", "[a](<b>)",
+    "teks *miring [a](b) masih* akhir", "[a](b)  \nbaris", "[a]: b\n\n[a]", "[`k`](b)", "![x](y) `k`",
+]
+
+LINK_FRAGMENTS = ["kata", "*m*", "**t**", "a_b", "x & y", "[1]", "`k`", "café", "(k)", "!", "a | b", "C:\\data"]
+LINK_URLS = ["http://a.b", "http://a.b/c?d=1&e=2", "/app/x", "x.png", "#f", "", "b c", "a_b*c", "http://a.b/(x)",
+             "javascript:alert(1)", "mailto:a@b.c", "ü/é"]
+LINK_TITLES = ["", " \"judul\"", " 'judul'", " \"a&b\"", " \"*x*\"", " \"a 'b'\""]
+
+
+def generated_links(rng):
+    out = []
+    for _ in range(150):
+        parts = []
+        for _ in range(rng.randint(1, 4)):
+            r = rng.random()
+            text = " ".join(rng.choice(LINK_FRAGMENTS) for _ in range(rng.randint(0, 2)))
+            link = f"[{text}]({rng.choice(LINK_URLS)}{rng.choice(LINK_TITLES)})"
+            if r < 0.3:
+                parts.append("!" + link)
+            elif r < 0.4:
+                parts.append(f"[{rng.choice(LINK_FRAGMENTS)} ![{text}]({rng.choice(LINK_URLS)})]({rng.choice(LINK_URLS)})")
+            elif r < 0.75:
+                parts.append(link)
+            else:
+                parts.append(rng.choice(LINK_FRAGMENTS))
+        sep = rng.choice([" ", " ", "\n", "\n\n", "\n- ", " dan "])
+        out.append(sep.join(parts))
+    return out
+
+
 def record(text):
     try:
         md = md_to_html(text)
@@ -466,7 +512,7 @@ def main():
     rng = random.Random(SEED)
     seen = set()
     cases = []
-    for text in FIXED + PLAIN + generated(rng):
+    for text in FIXED + PLAIN + generated(rng) + LINKS + generated_links(random.Random(SEED_LINKS)):
         if text in seen:
             continue
         seen.add(text)

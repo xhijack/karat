@@ -1,0 +1,122 @@
+# G4-fix-j (K-M5-68 (5), G4A-1/G4D-1, S-WWW-13): subset regex redirect yang diperluas G4-fix-j, OE vs Karat. Upstream
+# `website/doctype/website_settings/website_settings.py:WebsiteSettings.validate_redirects` (per baris
+# `source.strip("/ ") + "$"`, `re.compile`, `re.sub(source, target, "")`; galat -> "Invalid redirect regex in row
+# #<idx 0-based>: <str(e)>") dan `website/path_resolver.py:resolve_redirect` (`re.match(pattern, path)` lalu
+# `re.sub(pattern, target, path)`, `redirect_http_status or 301`). Karat: `karat_core::pyre::compiled` (satu build
+# untuk simpan dan request, `crates/karat-core/src/pyre_regex.rs`), korpus emas
+# `crates/karat-desk/tests/data/redirect_regex_corpus.jsonl` (Python 3.14.8 image oracle). Harapan oracle (Python
+# image oracle terpatok, container sekali pakai `--network none`):
+#   KT-OLD-PAGE dan kt-old-page -> /login (301, `(?i)`); /login 200; kt-fold/Kſı (Kelvin U+212A, long s U+017F, dotless
+#   i U+0131) -> /kt-fold-baru/ı (`(?i)` dengan `_casefix._EXTRA_CASES`); kt-empty/xx -> /kt-empty-baru/[] (`(x|)+`:
+#   iterasi kosong terakhir menyimpan tangkapan kosong, `MAX_UNTIL` `last_ptr`); kt-star/aab -> /kt-star-baru/[]
+#   (`(a*)*b`); kt-lazy/xx -> /kt-lazy-baru/[x] (`(x+?)*`: tangkapan iterasi terakhir; `fancy-regex` dengan
+#   `optimize` menyala memberi [xx]); kt-slug/abc-def -> /kt-slug-baru (`[\w-]{1,500}`), slug 501 karakter tidak cocok
+#   (404); kt-file/a.b-c -> /kt-file-baru (302, `[\w.-]{1,255}`).
+# Galat simpan di subset baru: "bad character range z-a at position 5", "invalid group reference 2 at position 13",
+# "look-behind requires fixed-width pattern".
+# Pola yang lolos `re.compile` tetapi di luar subset Karat (mis. `(?i)(a)\1`, `(x|){0,3}`) dijawab Karat 501 D-4
+# S-WWW-13 sebelum tulisan (oracle 200), jadi tidak bisa dibandingkan di sini; dibuktikan uji unit
+# `karat-core` `pyre::tests::simpan_dan_request_memakai_build_yang_sama`.
+#
+# Menulis Website Settings (Single) lewat controller S9, jadi `isolation: reset` (M4-D4): hanya di jendela gerbang, CI,
+# atau OE, tidak di oracle hidup.
+name: write/website_settings/redirect_subset_g4fixj
+milestone: M5
+isolation: reset
+as: Administrator
+headers:
+  Accept: application/json
+steps:
+  - name: simpan route_redirects IGNORECASE, pengulangan yang bisa kosong, dan pengulangan berhitung besar
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(?i)kt-old-page', target: /login }
+          - { source: '(?i)kt-fold/ks(i)', target: '/kt-fold-baru/\1' }
+          - { source: 'kt-empty/(x|)+', target: '/kt-empty-baru/[\1]' }
+          - { source: 'kt-star/(a*)*b', target: '/kt-star-baru/[\1]' }
+          - { source: 'kt-lazy/(x+?)*', target: '/kt-lazy-baru/[\1]' }
+          - { source: 'kt-slug/[\w-]{1,500}', target: /kt-slug-baru }
+          - { source: 'kt-file/[\w.-]{1,255}', target: /kt-file-baru, redirect_http_status: "302" }
+    expect_same: [status, body.data.route_redirects]
+    db_check:
+      - table: tabWebsite Route Redirect
+        where: "parent = 'Website Settings' and source like '%kt-%'"
+        columns: [source, target, redirect_http_status, forward_query_parameters, idx]
+
+  - name: IGNORECASE huruf besar (301 ke /login)
+    request: { method: GET, path: /KT-OLD-PAGE, headers: { Cookie: "" } }
+    expect_same: [status, raw, headers.location, headers.x-page-name, headers.content-type]
+
+  - name: IGNORECASE huruf kecil (301 ke /login)
+    request: { method: GET, path: /kt-old-page, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: tujuan /login 200
+    request: { method: GET, path: /login, headers: { Cookie: "" } }
+    expect_same: [status, headers.content-type]
+
+  - name: lipatan Unicode Kelvin, long s, dotless i
+    request: { method: GET, path: /kt-fold/%E2%84%AA%C5%BF%C4%B1, headers: { Cookie: "" } }
+    expect_same: [status, headers.location, headers.x-page-name]
+
+  - name: grup di pengulangan tak terbatas yang bisa kosong, tangkapan iterasi kosong terakhir
+    request: { method: GET, path: /kt-empty/xx, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: grup a* di dalam pengulangan bintang
+    request: { method: GET, path: /kt-star/aab, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: kuantor malas di dalam pengulangan bintang
+    request: { method: GET, path: /kt-lazy/xx, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: pengulangan berhitung besar slug
+    request: { method: GET, path: /kt-slug/abc-def, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: slug 501 karakter melewati batas atas (404)
+    request: { method: GET, path: /kt-slug/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: pengulangan berhitung besar nama berkas (302)
+    request: { method: GET, path: /kt-file/a.b-c, headers: { Cookie: "" } }
+    expect_same: [status, headers.location]
+
+  - name: galat rentang kelas terbalik dengan IGNORECASE (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(?i)[z-a]', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat rujukan grup tidak ada dengan IGNORECASE (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(?i)kt-x/(a)\2', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: galat look-behind lebar tidak tetap sesudah pengulangan kosong (417)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects:
+          - { source: '(x|)+(?<=x*)', target: /x }
+    expect_same: [status, body.exc_type, body._server_messages]
+
+  - name: pulihkan route_redirects ke nilai snapshot (runner tidak me-reset sesudah skenario reset)
+    request:
+      method: PUT
+      path: /api/resource/Website Settings/Website Settings
+      json:
+        route_redirects: []
+    expect_same: [status, body.data.route_redirects]

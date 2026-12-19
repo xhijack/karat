@@ -9,6 +9,9 @@
 # `kt5-timeline-2` lewat frappe/desk/form/utils.py:add_comment 25-50 (Comment.validate sanitize_html, isi tersimpan),
 # lalu dirender docinfo: `[1]` dan `C:\data`, `a | b` tanpa baris pemisah, blok kode berindentasi, baris lanjutan
 # berindentasi, daftar longgar, path Windows. Langkah baca kt5-timeline-1 di atas tetap sebelum tulisan.
+# G4-fix-j (K-M5-63 a): komentar bertautan dan bergambar inline (markdown2 `_do_links`/`LinkProcessor`: judul,
+# `&` di URL dan judul, emphasis di teks tautan, gambar di dalam tautan, `[teks][id]` tanpa definisi tetap teks),
+# lalu `sanitize_html` docinfo (`rel="noopener noreferrer"`, `<img ...>`).
 # reset (sejak G3-fix-u): menulis Comment dan `_comments` KT Timeline; oracle hidup hanya di jendela gerbang atau OE.
 name: read/timeline/docinfo_comments
 as: Administrator
@@ -128,6 +131,32 @@ steps:
         reference_doctype: KT Timeline
         reference_name: kt5-timeline-2
         content: "C:\\Users\\nama\\file.txt"
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment tautan inline (judul, & di URL dan judul, emphasis, rujukan tanpa definisi)
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "Lihat [dokumen *penting*](http://a.b/c?d=1&e=2 \"Judul & catatan\") dan [rujukan][x] serta [x](/app/kt-simple)."
+        comment_email: Administrator
+        comment_by: Administrator
+    expect_same: [status, body]
+
+  - name: add_comment gambar inline dan gambar di dalam tautan
+    request:
+      method: POST
+      path: /api/method/frappe.desk.form.utils.add_comment
+      headers: { Origin: "${origin}" }
+      form:
+        reference_doctype: KT Timeline
+        reference_name: kt5-timeline-2
+        content: "![tangkapan layar](/files/g.png \"Gambar\")\n\n[![logo](/files/l.png)](http://a.b)"
         comment_email: Administrator
         comment_by: Administrator
     expect_same: [status, body]

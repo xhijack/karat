@@ -16,18 +16,21 @@
 //! - code span satu backtick (`_encode_code`), escape backslash (`_encode_backslash_escapes`; `\` lain seperti
 //!   `C:\data` tetap), `&` di luar entitas (`_encode_amps_and_angles`);
 //! - kurung siku dan `|` sebagai teks biasa (`[1]`, `[ ]`, `[a][b]` tanpa definisi, `a | b` tanpa baris pemisah);
+//! - tautan dan gambar inline `[teks](url "judul")`/`![alt](src)` (`_do_links`/`LinkProcessor`, [`links`], G4-fix-j
+//!   K-M5-63 a);
 //! - emphasis/strong `*`/`_` (`GFMItalicAndBoldProcessor`, [`emphasis`]).
 //!
-//! Masukan yang bisa menyentuh sintaks lain (HTML, autolink, blockquote, tautan dan gambar inline, definisi
-//! tautan, tabel, fenced code, escape backtick, daftar bertingkat atau butir dengan baris lanjutan, judul non-ASCII
-//! yang butuh NFKD) ditolak [`MarkdownError::Unsupported`] sebelum diproses; pemanggil menjawabnya D-4 (STUB
-//! S-DESK-09). Isi yang disimpan `Comment.validate` (`sanitize_html` `always_sanitize`) tidak pernah memuat `<`/`>`
+//! Masukan yang bisa menyentuh sintaks lain (HTML, autolink, blockquote, definisi tautan, alt gambar dengan escape
+//! atau code span, URL dengan code span, tabel, fenced code, escape backtick, daftar bertingkat atau butir dengan
+//! baris lanjutan, judul non-ASCII yang butuh NFKD) ditolak [`MarkdownError::Unsupported`]; pemanggil menjawabnya
+//! D-4 (STUB S-DESK-09). Isi yang disimpan `Comment.validate` (`sanitize_html` `always_sanitize`) tidak pernah memuat `<`/`>`
 //! mentah selain komentar HTML, jadi penolakan itu hanya mengenai sintaks markdown di luar subset. Subset diperluas
 //! G3-fix-u (K-M5-48): teks polos tidak memicu D-4.
 
 #[cfg(test)]
 mod corpus_tests;
 mod emphasis;
+mod links;
 
 use crate::html::{JsonRecursionError, has_html_tags, sanitize_html};
 use crate::pystr::{is_py_space, py_isdecimal, py_word_char};
@@ -106,19 +109,16 @@ fn check_chars(text: &str) -> Result<(), MarkdownError> {
 }
 
 /// Sintaks di luar subset yang dikenali dari teks utuh: fenced code dan code span bertanda ganda (` `` `),
-/// backslash sebelum backtick (`_code_span_re` `(?<!\\)`), tautan/gambar inline (`LinkProcessor.run`: `]` langsung
-/// diikuti `(`), definisi tautan (`_strip_link_definitions` `^[ ]{0,3}\[(.+)\]:`), tabel (extra `tables`: baris
-/// ber-`|` diikuti baris pemisah), dan judul ATX dengan `\#` (`(?<!\\)\#*`). Kurung siku lain (`[1]`, `[ ]`,
-/// `[a][b]` tanpa definisi) tetap teks biasa di markdown2, jadi tidak ditolak.
+/// backslash sebelum backtick (`_code_span_re` `(?<!\\)`), definisi tautan (`_strip_link_definitions`
+/// `^[ ]{0,3}\[(.+)\]:`), tabel (extra `tables`: baris ber-`|` diikuti baris pemisah), dan judul ATX dengan `\#`
+/// (`(?<!\\)\#*`). Tautan dan gambar inline diproses [`links`] (G4-fix-j, K-M5-63 a); kurung siku lain (`[1]`,
+/// `[ ]`, `[a][b]` tanpa definisi) tetap teks biasa di markdown2.
 fn check_syntax(text: &str) -> Result<(), MarkdownError> {
     if text.contains("``") {
         return unsupported("fenced code atau code span bertanda ganda");
     }
     if text.contains("\\`") {
         return unsupported("escape backtick");
-    }
-    if text.contains("](") {
-        return unsupported("tautan atau gambar inline");
     }
     let lines: Vec<&str> = text.split('\n').collect();
     for (i, line) in lines.iter().enumerate() {
@@ -409,6 +409,10 @@ enum Block<'a> {
 struct Converter {
     code: Vec<String>,
     header_ids: HashMap<String, usize>,
+    /// URL `_protect_url` (sudah `_html_escape_url`), dipulihkan `_unescape_special_chars`.
+    urls: Vec<String>,
+    /// Alt gambar `_hash_span`, dipulihkan `_unhash_html_spans` sesudah `_unescape_special_chars`.
+    spans: Vec<String>,
 }
 
 impl Converter {
@@ -457,11 +461,12 @@ impl Converter {
         Ok(out)
     }
 
-    /// `_run_span_gamut` (1251-1274) untuk subset: code span, escape backslash, `_encode_amps_and_angles`,
-    /// emphasis, hard break (tautan ditolak [`check_syntax`]; kurung siku lain tetap teks).
+    /// `_run_span_gamut` (1251-1274) untuk subset: code span, escape backslash, tautan dan gambar inline
+    /// (`_do_links`, [`links`]), `_encode_amps_and_angles`, emphasis, hard break.
     fn span_gamut(&mut self, text: &str) -> Result<String, MarkdownError> {
         let text = self.code_spans(text)?;
         let text = backslash_escapes(&text);
+        let text = self.links(&text)?;
         let text = encode_amps(&text);
         let text = emphasis::italics_and_bold(&text);
         Ok(hard_breaks(&text))
@@ -549,7 +554,11 @@ impl Converter {
             out.push("<p></p>".to_owned());
         }
         let mut html = out.join("\n\n");
-        // `_unescape_special_chars`: karakter ber-escape dan isi code span kembali.
+        // `_unescape_special_chars`: URL `_protect_url` (nilainya bisa memuat escape), karakter ber-escape, dan isi
+        // code span kembali; lalu `_unhash_html_spans`: alt gambar.
+        for (i, u) in self.urls.iter().enumerate() {
+            html = html.replace(&links::url_key(i), u);
+        }
         if html.contains('\u{e002}') {
             for (i, c) in ESCAPABLE.chars().enumerate() {
                 html = html.replace(&escape_key(i), c.encode_utf8(&mut [0; 4]));
@@ -557,6 +566,9 @@ impl Converter {
         }
         for (i, c) in self.code.iter().enumerate() {
             html = html.replace(&Self::code_key(i), c);
+        }
+        for (i, a) in self.spans.iter().enumerate() {
+            html = html.replace(&links::span_key(i), a);
         }
         html.push('\n');
         Ok(html)
@@ -872,13 +884,65 @@ mod tests {
         );
     }
 
+    /// K-M5-63 (a): tautan dan gambar inline markdown2 2.5.5 (nilai harapan dari image oracle, `md_to_html`).
+    #[test]
+    fn tautan_dan_gambar_inline() {
+        for (t, want) in [
+            (
+                "[a](u \"t\" x)",
+                "<p><a href=\"u &quot;t&quot; x\">a</a></p>\n",
+            ),
+            ("[a]( b )", "<p><a href=\"b \">a</a></p>\n"),
+            (
+                "[a](u \"t&x\")",
+                "<p><a href=\"u\" title=\"t&amp;x\">a</a></p>\n",
+            ),
+            ("[x](a\\_b)", "<p><a href=\"a_b\">x</a></p>\n"),
+            ("[a [b](c)][x]", "<p>[a [b](c)][x]</p>\n"),
+            ("[[a](b)](c)", "<p><a href=\"c\">[a](b)</a></p>\n"),
+            (
+                "![![a](b)](c)",
+                "<p><img src=\"c\" alt=\"![a](b)\" class=\"screenshot\" /></p>\n",
+            ),
+            (
+                "**[a](b)**",
+                "<p><strong><a href=\"b\">a</a></strong></p>\n",
+            ),
+            (
+                "[a](b 'c\"d')",
+                "<p><a href=\"b\" title=\"c&quot;d\">a</a></p>\n",
+            ),
+        ] {
+            assert_eq!(md_to_html(t).unwrap(), want, "{t:?}");
+        }
+        // Isi tersimpan skenario `read/timeline/docinfo_comments` lewat `frappe.utils.markdown` (docinfo).
+        for (stored, want) in [
+            (
+                "Lihat [dokumen *penting*](http://a.b/c?d=1&amp;e=2 \"Judul &amp; catatan\") dan [rujukan][x] \
+                 serta [x](/app/kt-simple).",
+                "<p>Lihat <a href=\"http://a.b/c?d=1&amp;e=2\" title=\"Judul &amp; catatan\" \
+                 rel=\"noopener noreferrer\">dokumen <em>penting</em></a> dan [rujukan][x] serta <a \
+                 href=\"/app/kt-simple\" rel=\"noopener noreferrer\">x</a>.</p>\n",
+            ),
+            (
+                "![tangkapan layar](/files/g.png \"Gambar\")\n\n[![logo](/files/l.png)](http://a.b)",
+                "<p><img src=\"/files/g.png\" alt=\"tangkapan layar\" title=\"Gambar\" class=\"screenshot\"></p>\n\n\
+                 <p><a href=\"http://a.b\" rel=\"noopener noreferrer\"><img src=\"/files/l.png\" alt=\"logo\" \
+                 class=\"screenshot\"></a></p>\n",
+            ),
+        ] {
+            assert_eq!(markdown(Some(stored)).unwrap(), want, "{stored:?}");
+        }
+    }
+
     #[test]
     fn di_luar_subset() {
         for t in [
             "<p>x</p>",
             "> kutip",
-            "[a](b)",
-            "![a](b)",
+            "![a\\*b](x)",
+            "![a`c`b](x)",
+            "[a](`x`)",
             "[1]: http://x.y",
             "a | b\n--- | ---",
             "a\n-",
