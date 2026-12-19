@@ -25,7 +25,6 @@ use karat_core::{Ctx, ExcType, FrappeError, FrappeResult};
 use karat_http::Registry;
 use karat_http::registry::{JobSpec, MethodResult, MethodSpec, Param, ParamType};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 pub const GET_BACKUP_ENCRYPTION_KEY: &str = "frappe.utils.backups.get_backup_encryption_key";
 pub const SCHEDULE_FILES_BACKUP: &str = "frappe.desk.page.backups.backups.schedule_files_backup";
@@ -33,12 +32,6 @@ pub const BACKUP_FILES_AND_NOTIFY_USER: &str =
     "frappe.desk.page.backups.backups.backup_files_and_notify_user";
 /// `BACKUP_ENCRYPTION_CONFIG_KEY`.
 pub const BACKUP_ENCRYPTION_CONFIG_KEY: &str = "backup_encryption_key";
-/// Kunci cache site (`<db>|...`) berisi id job `backup_files_and_notify_user` yang sedang berjalan: padanan
-/// `get_running_jobs_in_queue` (registri started RQ) untuk `get_jobs`, karena `karat_jobs::queue::SiteQueue` belum
-/// punya daftar id `started:<antrean>` publik (permintaan ke pemilik karat-jobs di handoff S22). Status job di Redis
-/// antrean diperiksa ulang, jadi penanda basi (worker mati) tidak memblokir.
-const RUNNING_KEY: &str = "karat:backups:files_job";
-
 /// Daftarkan dua method dan job-nya (registri komposisi karat-cli, sama untuk `serve` dan `worker`).
 pub fn register(reg: &mut Registry) {
     reg.method(MethodSpec::new(GET_BACKUP_ENCRYPTION_KEY, |ctx, _args| {
@@ -73,18 +66,7 @@ pub fn register(reg: &mut Registry) {
     reg.job(JobSpec::new(
         BACKUP_FILES_AND_NOTIFY_USER,
         |ctx, _kwargs| {
-            Box::pin(async move {
-                let marker = ctx.job().map(|j| j.id.0.clone());
-                if let Some(id) = &marker {
-                    let ttl = Duration::from_secs(QueueName::Long.default_timeout());
-                    let _ = ctx.site.cache.set(RUNNING_KEY, id, Some(ttl)).await;
-                }
-                let result = backup_files_and_notify_user(ctx).await;
-                if marker.is_some() {
-                    let _ = ctx.site.cache.delete(&[RUNNING_KEY]).await;
-                }
-                result.map(|()| None)
-            })
+            Box::pin(async move { backup_files_and_notify_user(ctx).await.map(|()| None) })
         },
     ));
 }
@@ -123,8 +105,10 @@ fn redis_clients() -> &'static karat_jobs::queue::RedisClients {
 }
 
 /// `method in get_jobs(site=frappe.local.site, queue="long")[site]`: job `backup_files_and_notify_user` site ini antre
-/// di `q:long` atau sedang berjalan ([`RUNNING_KEY`] dengan status job `started`/`queued`). Antrean `inline` (DEV-29)
-/// tidak menyimpan job antre.
+/// di `q:long` (`q.job_ids`) atau sedang berjalan (registri `started:long` dengan status hash `started`, padanan
+/// `get_running_jobs_in_queue`). Keduanya kunci antrean `<db>|karat:jobs:*` yang persisten, jadi jawaban tetap benar
+/// sesudah `karat clear-cache` atau `clear_site_cache` lain (G4C-1, K-M5-76 b; sebelumnya penanda cache site
+/// `karat:backups:files_job` yang ikut terhapus). Antrean `inline` (DEV-29) tidak menyimpan job antre.
 pub async fn files_backup_pending(ctx: &Ctx) -> FrappeResult<bool> {
     match karat_jobs::JobsBackend::from_env() {
         Ok(karat_jobs::JobsBackend::Redis) => {}
@@ -135,30 +119,25 @@ pub async fn files_backup_pending(ctx: &Ctx) -> FrappeResult<bool> {
         redis_clients().get(karat_jobs::queue::redis_queue_url(&ctx.site)),
         ctx.site.cache.db_name(),
     );
-    for id in q
+    let queued = q
         .ids(QueueName::Long)
         .await
-        .map_err(FrappeError::internal)?
-    {
+        .map_err(FrappeError::internal)?;
+    let started = q
+        .started_ids(QueueName::Long)
+        .await
+        .map_err(FrappeError::internal)?;
+    let started_from = queued.len();
+    for (i, id) in queued.into_iter().chain(started).enumerate() {
         let rec = q.record(&JobId(id)).await.map_err(FrappeError::internal)?;
+        if i >= started_from && rec.status != Some(JobStatus::Started) {
+            continue;
+        }
         if rec.envelope.is_some_and(|env| {
             env.site == ctx.site.name && env.method == BACKUP_FILES_AND_NOTIFY_USER
         }) {
             return Ok(true);
         }
-    }
-    let running: Option<String> = ctx
-        .site
-        .cache
-        .get(RUNNING_KEY)
-        .await
-        .map_err(FrappeError::internal)?;
-    if let Some(id) = running {
-        let status = q.status(&JobId(id)).await.map_err(FrappeError::internal)?;
-        return Ok(matches!(
-            status,
-            Some(JobStatus::Started | JobStatus::Queued)
-        ));
     }
     Ok(false)
 }

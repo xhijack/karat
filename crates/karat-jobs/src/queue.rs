@@ -422,6 +422,17 @@ impl SiteQueue {
         self.redis.query(&c).await
     }
 
+    /// Id job di registri started `queue` (`ZRANGE started:<antrean>`, urut tenggat lease): padanan
+    /// `StartedJobRegistry.get_job_ids()` RQ dan job yang sedang dijalankan worker antrean itu
+    /// (`utils/background_jobs.py:get_running_jobs_in_queue`, dipakai `get_jobs`). Kunci ini di bawah `karat:jobs:*`
+    /// (pola persisten), jadi tidak terhapus `clear_cache` (G4C-1, K-M5-76 b). Id basi (lease habis, belum diambil
+    /// `reap`) ikut; pemanggil memeriksa status hash job.
+    pub async fn started_ids(&self, queue: QueueName) -> Result<Vec<String>, JobsError> {
+        let mut c = redis::cmd("ZRANGE");
+        c.arg(self.key(&format!("started:{queue}"))).arg(0).arg(-1);
+        self.redis.query(&c).await
+    }
+
     /// Job antre ditambah job yang sedang berjalan (semua antrean): padanan probe `karat_jobs_idle` harness.
     pub async fn pending(&self) -> Result<u64, JobsError> {
         let mut n = 0u64;

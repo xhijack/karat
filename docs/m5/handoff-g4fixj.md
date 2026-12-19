@@ -33,8 +33,8 @@ Butir (urut prioritas, prompt tahap):
 | 0. Kerangka handoff | selesai | `3a34979` |
 | 1. S-WWW-13 regex redirect (K-M5-68) | selesai: kode, korpus, uji unit, skenario `write/website_settings/redirect_subset_g4fixj`, teks S-WWW-13; OE self-check dan OE vs Karat lulus | `c1f1dec`, `54d4032` |
 | 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | selesai: kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, teks S-DESK-09; OE self-check dan OE vs Karat lulus | `54d4032` |
-| 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | (commit ini) |
-| 4. G4C-1 penanda job backup (K-M5-76 b) | belum | |
+| 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | `38ee11a` |
+| 4. G4C-1 penanda job backup (K-M5-76 b) | selesai: `SiteQueue::started_ids`, `files_backup_pending` membaca `q:long` + `started:long`, penanda cache site dihapus; uji DB `karat-cli` `g4fixj_backup_job` | (commit ini) |
 | 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | belum | |
 | 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | belum | |
 
@@ -122,6 +122,22 @@ Butir 3 (K-M5-63 c):
   kasus), uji unit `pystr::tests::cint_i64_jenuh_untuk_int_besar` (gagal dengan `cint_str` lama: `left: 0`),
   `num::tests::cint_teks_int_besar`, `boot::query::tests::cast_int_besar_d4`. Tidak ada skenario baru (path skenario
   lajur hanya redirect/Website Settings).
+
+Butir 4 (G4C-1, K-M5-76 b):
+
+- `karat_jobs::queue::SiteQueue::started_ids(queue) -> Result<Vec<String>, JobsError>` (`ZRANGE
+  <db>|karat:jobs:started:<antrean> 0 -1`): padanan `StartedJobRegistry.get_job_ids()`/`get_running_jobs_in_queue`.
+- `karat_cli::admin::backups_page::files_backup_pending(ctx)`: `method in get_jobs(site, queue="long")[site]` =
+  envelope `backup_files_and_notify_user` site ini di `q:long` (tanpa cek status, seperti `q.job_ids`) atau di
+  `started:long` dengan status hash `started`. Kunci cache site `karat:backups:files_job` dan penulisnya di badan job
+  dihapus (tidak ada lagi), jadi `PERSISTENT_CACHE_KEYS` (`karat-core/src/cache.rs`) dan `clear_site_cache`
+  (`karat-meta/src/cache.rs`) tidak perlu diubah: registri antrean sudah di bawah pola persisten `karat:jobs:*`.
+  `/backups` (halaman Desk) memanggil method ini, jadi `karat-desk/src/backups.rs` juga tidak berubah.
+- Bukti: uji DB `crates/karat-cli/tests/g4fixj_backup_job.rs` (antre -> started -> `clear_site_cache` -> selesai;
+  site acak di direktori sites sementara, DB dan Redis site sumber; gagal dengan kode lama di langkah started:
+  "job berjalan (registri started)"). Uji ini tidak boleh dijalankan selagi `karat worker` melayani DB yang sama
+  (CI tahap `rust` tidak menjalankan worker di `karat_citest`). Dokumen lama yang menyebut penanda:
+  `docs/m5/handoff-s22.md:189-191` (riwayat, tidak diubah).
 
 ## Registri
 
