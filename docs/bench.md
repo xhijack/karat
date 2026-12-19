@@ -329,3 +329,169 @@ bagian 14), sehingga T3 dan T6 dinilai dengan kriteria E-20. Diperiksa `scripts/
   lalu diam 60 detik, tanpa E2E) **103,3 MB < 150 MB** (G3 99,8 MB, S17 90,9 MB, B0 141,7 MB). Sebagai informasi: M3
   (sesudah E2E `user_limited`) 133,8 MB < 150 MB; M4 kasus terburuk (sesudah M3 dan `getdoctype` 246 DocType) 186,5 MB,
   di atas 150 MB tetapi bukan definisi idle.
+
+## 11. Bench M5 (draf S25, 19 Desember 2026)
+
+Status: **draf persiapan** (plan M5 bagian 3.2 S25, `SPEC.md:592` "tiap milestone"). Angka di bagian ini berasal dari
+gladi dengan build release, dan semuanya indikatif. Satu agen lain (S22) hidup dengan container OE dan proses
+acceptance 5. Perintah beratnya menunggu kunci giliran `scripts/heavy.sh` selama run, tetapi load 1 menit host tetap
+1,5–6,8. Angka resmi dan putusan NFR-2 M5 milik S26b (bench resmi di slot tanpa agen lain, bagian 11.7). Kriteria
+E-20 tidak berubah. Titik memori proses baru dinilai terhadap "< 150 MB per proses" (`SPEC.md:461`, MB = 1.000 kB
+seperti bagian 9).
+
+### 11.1 Titik dan memori baru
+
+| ID | Request atau proses | Auth | c | Fungsi |
+| --- | --- | --- | --- | --- |
+| T11 | `getdoc` KT Customized `kt5-customized-1` (fixture v5 F2: Custom Field, Property Setter, child ber-Custom Field) | Administrator sesi | 1, 8 | p99 getdoc dengan meta gabungan (`frappe/model/meta.py:Meta.process`) |
+| T12 | `GET /api/resource/KT%20Customized?fields=["name","title","status","custom_note","custom_score","custom_grade"]&filters=[["name","like","kt5-%"]]&limit=20` | Administrator sesi | 8 | List dengan kolom Custom Field dan urutan dari Property Setter `sort_field` |
+| M5a | `karat worker` idle (antrean kosong, `concurrency` 1) | — | — | VmRSS dan CPU di jendela diam |
+| M5b | `karat schedule` idle (`enable_scheduler` dari snapshot = 0, tick 60 detik) | — | — | VmRSS dan CPU di jendela diam |
+| M5c | `karat dev` idle sendirian (web, worker, dan scheduler satu proses; port `BENCH_PORT_B`, pool 4) | — | — | VmRSS dan CPU di jendela diam |
+| M5d | `karat serve` sebelum, sesudah siklus 1, dan sesudah 50 siklus Custom Field: POST `Custom Field` `bench_m5d` di KT Customized, `getdoc`, DELETE, `getdoc` | token `user_sysmgr` | — | Pertumbuhan memori proses web karena invalidasi meta (`custom_field.py:on_update`/`on_trash`, `clear_cache(doctype=dt)`) |
+
+Kesetaraan T11/T12 dijaga skenario `scenarios/read/bench/getdoc_customized.yaml` dan
+`scenarios/read/bench/list_custom_fields.yaml`. Keduanya baca saja dan `milestone: M5`. Self-check oracle hidup dan
+oracle hidup vs Karat release `5a79c0d` lulus 2/2. Di setiap run `bench.sh`, body T11/T12 juga sama md5-nya
+(1.540 dan 420 byte).
+
+Jendela diam M5a–M5c: `BENCH_SETTLE_S` (5 detik) lalu `BENCH_IDLE_S` (60 detik). CPU proses diukur di jendela itu dari
+`/proc/<pid>/stat` (`utime` + `stime`). M5a dan M5b dinyalakan bersama seperti topologi `bench start`. M5d berjalan
+sesudahnya selagi worker hidup (DELETE meng-enqueue satu job per siklus, 50 job selesai di log worker). M5c dijalankan
+sesudah worker dan scheduler dimatikan, supaya scheduler `karat dev` tidak berebut lease. M3 dan M4 diukur sesudah
+titik M5. `m5d-trace.tsv` mencatat VmRSS setiap 10 siklus.
+
+### 11.2 Tambahan protokol
+
+- `make bench ARGS="..."` = `scripts/res-lock.sh run release --label bench -- scripts/heavy.sh scripts/bench.sh ...`.
+  Slot `release` (eksklusif, juga untuk build release, M5-D24) diambil dulu, lalu kunci giliran `heavy.sh` (K-M5-59).
+  Urutannya sama dengan build release, jadi kedua kunci tidak saling menunggu. Selama run tidak ada build atau uji berat
+  agen lain. `--mem M3` mengambil slot `playwright` di dalamnya. `scripts/bench.sh --dry-run` boleh dijalankan
+  langsung.
+- `--points m5` (T11, T12), `all` (T1–T12), `none` (memori saja, sisi Karat). `--mem LIST` (M3, M4, M5a–M5d, `m5`);
+  `--mem-m3`/`--mem-m4` tetap ada sebagai alias.
+- Bawaan M5: `BENCH_DB` `karat_m5s25`, `BENCH_PORT` 19325, `BENCH_PORT_B` 19425, `KARAT_JOBS_BACKEND` `redis` (M5-D9 g).
+  `KARAT_DB_MAX_CONNECTIONS` pemanggil tidak diteruskan ke worker/schedule (pool bawaan 3 dan 2). `BENCH_BIN_REV`
+  mencatat rev sumber binary prabangun.
+- Kolom memori baru `cpu_ms`, `window_s`, dan putusan `lt_150mb`. Yang dinilai hanya idle (M4-D15) dan M5a–M5d. M1–M4,
+  `M5d-pre`, dan `M5d-1` adalah informasi.
+
+### 11.3 Gladi sisi oracle (kunci bersama, c ≤ 8)
+
+Stempel `s25-20261219T095343Z` (data mentah `target/bench/s25-20261219T095343Z/`, lokal). Binary release dari `5a79c0d`
+(`cargo build --release --locked -p karat-cli` di `/mnt/01DBBA1D2B3C1F60/karat-release`, 8 menit 9 detik dengan
+`CARGO_BUILD_JOBS=2`), sha256 `a5cddb6798983be682de53e613706e7fcb92fa1553b2a503f385dadf30443189`. Perintah:
+`scripts/bench.sh --polite --rounds 3 --duration 5s --points T1,T3,T7,T11,T12 --no-idle`. Topologi a, pool 8, penjaga
+beban 2,5 aktif (tunda 45 dan 75 detik sebelum putaran 2 dan 3). Beban ke oracle 236 detik (24 run oracle termasuk
+pemanasan). Wall-clock selama kunci bersama ±9,5 menit. `karat-difftest counters --compare` sebelum/sesudah: 94
+entri sama. Body semua titik identik (md5). Log Karat: 0 respons 5xx, 0 `Karat M1:`.
+
+| Titik | c | Oracle rps | Karat rps (min–maks) | K/O | p99 O ms | p99 K ms | CPU app O/K ms per request |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 284,0 | 499,4 (284,0–639,7) | 1,76× | 5,45 | 6,06 | 2,91 / 1,33 |
+| T1 | 8 | 664,1 | 3.967,9 | **5,97×** | 25,12 | 3,64 | 3,71 / 0,80 |
+| T3 | 8 | 125,2 | 201,1 (135,2–211,1) | **1,61×** | 121,77 | 59,49 | 17,31 / 26,14 |
+| T7 | 1 (n = 2.000) | 73,6 | 193,2 | 2,63× | 30,07 | **14,27** | 9,18 / 1,82 |
+| T7 | 8 | 251,6 | 1.148,5 | 4,57× | 57,04 | 10,73 | 9,02 / 1,50 |
+| T11 | 1 | 78,3 | 164,3 | 2,10× | 31,10 | **15,29** | 8,60 / 2,23 |
+| T11 | 8 | 258,8 | 1.117,7 | 4,32× | 56,29 | 11,80 | 8,76 / 1,59 |
+| T12 | 8 | 606,8 | 3.776,0 | **6,22×** | 25,49 | 3,51 | 4,03 / 0,87 |
+
+Bacaan sementara (indikatif, bukan putusan):
+
+- T1 c = 8 5,97× (S18b 6,01×). T12, yaitu list dengan kolom Custom Field, 6,22×, sejajar list biasa T1/T2.
+- p99 `getdoc` Karat di bawah oracle di semua titik getdoc yang diukur, termasuk T11 dengan meta gabungan (c = 1 15,29
+  vs 31,10 ms; c = 8 11,80 vs 56,29 ms).
+- T3 1,61× dengan p99 59,49 vs 121,77 ms memenuhi sasaran E-20 (≥ 1,5× dengan p99 < oracle). Putaran 2 Karat turun ke
+  135 rps pada load 4,6, jadi T3 peka beban host.
+- T1 c = 1 tetap rentang (K-G3-10): Karat 284–640 rps di tiga putaran.
+
+### 11.4 Gladi Karat saja (semua titik)
+
+Stempel `s25k-20261219T100804Z` (`target/bench/s25k-20261219T100804Z/`), binary yang sama. Perintah: `scripts/bench.sh
+--karat-only --points all --rounds 3 --duration 5s --mem m5,M4`. Tanpa mode sopan (c = 32 ikut). Body 12 titik direkam;
+pembanding sisi oracle ada di 11.3. Log semua proses: 0 respons 5xx, 0 `Karat M1:` (serve, worker, schedule, dev).
+
+| Titik | c | Karat rps | p99 K ms | CPU app K ms per request | S18b Karat rps / CPU app ms (bagian 9) |
+| --- | --- | --- | --- | --- | --- |
+| T1 | 1 | 511,3 | 5,91 | 1,29 | 313,6 / 2,05 |
+| T1 | 8 | 4.024,1 | 3,48 | 0,79 | 4.360,7 / 0,76 |
+| T1 | 32 | 5.113,5 | 8,91 | 0,79 | 5.545,0 / 0,77 |
+| T2 | 8 | 2.667,7 | 4,91 | 1,38 | 2.900,5 / 1,35 |
+| T3 | 8 | 212,1 | 53,28 | 26,15 | 224,0 / 25,75 |
+| T4 | 8 | 3.551,2 | 3,69 | 0,85 | 3.876,2 / 0,83 |
+| T5 | 8 | 2.977,5 | 4,42 | 0,95 | 3.247,7 / 0,93 |
+| T6 | 8 | 350,1 | 31,96 | 2,40 | 382,0 / 2,96 |
+| T7 | 1 (n = 2.000) | 172,2 | 15,59 | 2,06 | 110,3 / 3,19 |
+| T7 | 8 | 1.156,7 | 10,38 | 1,49 | 1.242,9 / 1,44 |
+| T8 | 1 | 167,4 | 16,02 | 2,16 | 106,6 / 3,46 |
+| T8 | 8 | 1.106,1 | 10,91 | 1,67 | 1.183,5 / 1,61 |
+| T9 | 1 | 154,5 | 18,37 | 2,33 | 102,0 / 3,52 |
+| T9 | 8 | 1.035,5 | 11,78 | 1,67 | 1.130,8 / 1,60 |
+| T10 | 8 | 15.027,9 | 1,05 | 0,25 | 16.136,9 / 0,25 |
+| T11 | 1 | 175,4 | 16,04 | 2,05 | — |
+| T11 | 8 | 1.134,0 | 10,74 | 1,58 | — |
+| T12 | 8 | 3.741,1 | 3,65 | 0,86 | — |
+
+Bacaan sementara: rps c ≥ 8 Karat 5–8% di bawah S18b di semua titik, dengan CPU app per request +0–4% (T1 c = 8 0,79 vs
+0,76 ms; T7 c = 8 1,49 vs 1,44 ms; T6 justru −19%). Selisih rps lebih besar daripada selisih CPU, jadi sebagian besar
+berasal dari host yang tidak sepi (load 1,5–6,8; S18b tanpa agen lain). Sisanya adalah biaya jalur panas M5 yang kecil.
+Getdoc c = 1 lebih cepat daripada S18b (governor CPU, K-G3-10). T11 (meta gabungan) dekat T7, yaitu DocType tanpa
+kustomisasi: c = 8 1.134,0 vs 1.156,7 rps, CPU 1,58 vs 1,49 ms. T12 sedikit di bawah T1 c = 8: 3.741,1 vs 4.024,1 rps,
+CPU 0,86 vs 0,79 ms.
+
+### 11.5 Memori proses M5
+
+| Titik | Proses | Gladi memori saja `s25mem-20261219T094326Z` | Gladi penuh `s25k-20261219T100804Z` | < 150 MB |
+| --- | --- | --- | --- | --- |
+| idle (M4-D15) | `karat serve` | — (`--no-idle`) | 69,3 MB (VmHWM 129,3 MB) | ya |
+| M5a | `karat worker` | 19,6 MB; CPU 440 ms per 60 detik | 19,4 MB; CPU 300 ms per 60 detik | ya |
+| M5b | `karat schedule` | 19,7 MB; CPU 0 ms per 60 detik | 19,0 MB; CPU 0 ms per 60 detik | ya |
+| M5c | `karat dev` | 25,7 MB; CPU 300 ms per 60 detik | 28,4 MB; CPU 190 ms per 60 detik | ya |
+| M5d-pre / M5d-1 (info) | `karat serve` | 33,5 / 61,7 MB | 69,6 / 83,5 MB | — |
+| M5d (50 siklus, 201/201 respons 2xx) | `karat serve` | 99,5 MB | 111,0 MB (VmHWM 129,3 MB) | ya |
+| M4 (info, sesudah M5d) | `karat serve` | — | 156,2 MB (`getdoctype` 251 DocType, 251 × 200) | — |
+
+Run M5d 200 siklus (`s25m5d-20261219T094739Z`, `--points none --mem M5d`, 801/801 respons 2xx) memakai jejak setiap 10
+siklus: 79,2 MB (10), 101,5 MB (40), lalu 95,5–102,5 MB dari siklus 50 sampai 200; akhir 99,8 MB, VmHWM 103,7 MB.
+Pertumbuhannya mendatar sesudah ±40 siklus, tidak linear per siklus, jadi tidak ada tanda kebocoran meta karena
+invalidasi Custom Field. Lonjakan pertama (siklus 1: +27 MB) adalah pemanasan jalur Customize/DDL. M4 sesudah M5d
+(156,2 MB) memuat sisa M5d. Angka itu tidak sebanding dengan M4 S18b (186,5 MB sesudah M3) atau G3 (152,1 MB).
+CPU idle worker (0,3–0,44 detik per menit) berasal dari putaran pemblokiran Redis antrean. Scheduler tanpa CPU terukur
+pada `enable_scheduler` 0.
+
+### 11.6 Catatan K-M5-56 (DEV-50) dan kandidat B12
+
+DEV-50 (`crates/karat-desk/src/timeline/tag.rs:get_tagged_docs`) menyaring setiap baris dengan `has_permission(dt,
+"read", name)`. Upstream `frappe/desk/doctype/tag/tag.py:get_tagged_docs` (60-63) menjalankan satu query sesudah izin
+tingkat DocType. Biayanya diukur di Karat release pribadi (`karat_m5s25`, pool 4, topologi b): `GET
+frappe.desk.doctype.tag.tag.get_tagged_docs?doctype=KT Simple&tag=%`, median 10 request sesudah satu pemanasan; jumlah
+query dari span `request` log Karat. Ada dua keadaan: snapshot (2 baris ber-`_user_tags`) dan sesudah 2.000 baris KT
+Simple ber-tag disisipkan langsung ke DB pribadi (2.002 baris).
+
+| User | 2 baris: query / ms | 2.002 baris: query / ms | Biaya per baris |
+| --- | --- | --- | --- |
+| Administrator (sesi) | 1 / 1,68 | 1 / 4,72 | — (tanpa cek per baris) |
+| `user_limited` (token, KT User) | 8 / 2,79 | 2.008 / 379,27 | ±1 query, ±0,19 ms |
+| `user_perm` (token, User Permission KT Simple) | 10 / 3,71 | 4.010 / 964,08 (hasil 0 baris) | ±2 query, ±0,48 ms |
+
+Biaya per baris ini linear dengan jumlah dokumen ber-tag dan tidak ada di upstream. Endpoint ini bukan titik NFR-2
+(`/api/resource`), jadi tidak masuk putusan. Usulan untuk M7: menyaring dengan satu query berkondisi izin (pola
+`build_match_conditions` `get_list`) atau memeriksa per potongan dengan baris dokumen yang dimuat sekaligus, dengan
+semantik DEV-50 tetap.
+
+Kandidat B12 kecil (`authz.rs:validate_auth` tanpa cache, K-G4-4): tidak terlihat di gladi. T6 Karat 350,1 rps dengan
+CPU app 2,40 ms per request (S18b 382,0 rps / 2,96 ms), dan T6 tetap terikat `COMMIT`/fsync (bagian 7.1). Tidak ada
+profil baru, jadi kandidat itu tetap M7.
+
+### 11.7 Untuk S26b (bench resmi) dan G4
+
+- **Bench resmi S26b** (slot tanpa agen lain, `docs/m5/plan.md` bagian 11 butir 6):
+  `BENCH_BUILD=1 BENCH_DB=karat_m5s26 BENCH_PORT=19326 BENCH_STAMP=s26-<UTC> make bench ARGS="--points all --mem m5,M3,M4"`.
+  Perkiraan durasi: build release ±8 menit (`CARGO_BUILD_JOBS=2`); tiga putaran 10 detik untuk 12 titik di dua sisi
+  ±25–30 menit ditambah tunda penjaga beban; memori (idle 60 detik, M5a/M5b 65 detik, M5d ±30 detik, M5c ±70 detik, M3
+  ±3 menit, M4 ±1 menit) ±8 menit. Ringkasan TSV ke `docs/bench/<stamp>.tsv` (pemilik S26). Putusan NFR-2 M5 ditulis di
+  bagian ini dengan stempel data mentah. Gunakan prefiks baris yang berbeda dari bagian 10, misalnya `- **Putusan M5
+  throughput**`, karena `scripts/check-m4-docs.sh` membaca baris pertama yang berawalan `- **Putusan throughput**`.
+- **Jendela G4**: tidak ada yang dipindah. Gladi sisi oracle sudah dijalankan di bawah kunci bersama dalam anggaran
+  (11.3). Sisi oracle penuh (c = 32, T6 oracle, durasi 10 detik) hanya bagian bench resmi S26b.

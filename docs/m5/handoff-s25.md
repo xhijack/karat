@@ -18,8 +18,8 @@ resmi; bench resmi milik S26b). Port 19325 (proses kedua 19425), DB `karat_m5s25
 | 2. `scripts/bench.sh` titik T11, T12 (set `m5`, `all` = T1..T12); `--mem` M3, M4, M5a-M5d (`m5`); `--points none` untuk run memori saja; bawaan DB/port M5 (`karat_m5s25`, 19325, `BENCH_PORT_B` 19425); `KARAT_JOBS_BACKEND` bawaan `redis` | selesai (gladi belum) | (commit ini) |
 | 3. `scripts/bench_summary.py`: kolom `cpu_ms`/`window_s` memori, putusan `lt_150mb` (idle, M5a-M5d), selftest ujung ke ujung | selesai | (commit ini) |
 | 4. Baris `bench` `Makefile`: `scripts/res-lock.sh run release -- scripts/heavy.sh scripts/bench.sh` (urutan kunci release -> heavy) | selesai | (commit ini) |
-| 5. Gladi Karat release (semua titik + M5a-M5d) dan sisi oracle (`oracle_lock_shared`, c <= 8, <= 10 menit) | memori saja `s25mem-20261219T094326Z` dan M5d 200 siklus `s25m5d-*` selesai; sisi oracle `s25-20261219T095343Z` selesai (beban oracle ±4 menit, counter tetap); Karat penuh berjalan | (commit ini) |
-| 6. `docs/bench.md` bagian M5 (draf), catatan DEV-50 (K-M5-56) dan kandidat B12 | belum | |
+| 5. Gladi Karat release (semua titik + M5a-M5d) dan sisi oracle (`oracle_lock_shared`, c <= 8, <= 10 menit) | selesai: memori saja `s25mem-20261219T094326Z`, M5d 200 siklus `s25m5d-20261219T094739Z`, sisi oracle `s25-20261219T095343Z` (beban oracle 236 detik, ±9,5 menit di bawah kunci bersama, counter tetap), Karat penuh `s25k-20261219T100804Z`; DEV-50 terukur (K-M5-56) | (commit ini) |
+| 6. `docs/bench.md` bagian 11 (draf M5): titik dan memori baru, protokol, gladi sisi oracle dan Karat, memori M5a-M5d, DEV-50 (K-M5-56), kandidat B12, prosedur S26b/G4 | selesai | (commit ini) |
 | 7. Handoff lengkap, cek akhir, pembersihan | belum | |
 
 ## 1. Antarmuka nyata

@@ -320,7 +320,8 @@ def cmd_summary(args):
             return fmt(a["cpu_ms"].get(comp)) if a else "-"
 
         md.append(
-            f"| {p} | {c} | {rng(o_)} | {rng(k_)} | {fmt(ratio)}x | {fmt(o_['p99_ms_median']) if o_ else '-'} "
+            f"| {p} | {c} | {rng(o_)} | {rng(k_)} | {fmt(ratio) + 'x' if ratio is not None else '-'} "
+            f"| {fmt(o_['p99_ms_median']) if o_ else '-'} "
             f"| {fmt(k_['p99_ms_median']) if k_ else '-'} | {cpu(o_, 'gunicorn')}/{cpu(k_, 'karat')} "
             f"| {fmt(o_['stack_cpu_ms']) if o_ else '-'}/{fmt(k_['stack_cpu_ms']) if k_ else '-'} "
             f"| {o_['non2xx'] if o_ else '-'}/{k_['non2xx'] if k_ else '-'} |"
