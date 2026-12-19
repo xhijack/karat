@@ -382,6 +382,21 @@ stage_rust() {
     printf '%s\n' "$docs_out"
     history_line rust:m4-docs "$(printf '%s\n' "$docs_out" | tail -n 1)"
   fi
+  # Dokumen penutupan M5 (M5-D23 a, M5-D3; S24): uji negatif pemeriksa, lalu dokumen repo. Selama docs/m5/report.md
+  # belum ada (gladi G4) pemeriksa berjalan dalam mode kerangka (`--final` dan S26b menolaknya); sesudahnya mode dari
+  # baris "Status dokumen" laporan (draf, pra-stempel, final; final mencocokkan tiga stempel run penutupan dengan
+  # history.tsv, anggaran 55 menit K-M5-60). Baris history: `rust:check-m5-docs <mode>, ...`.
+  if [ "$(milestone_num)" -ge 5 ]; then
+    local m5_out
+    scripts/check-m5-docs.sh --self-test
+    m5_out="$(scripts/check-m5-docs.sh 2>&1)" || {
+      printf '%s\n' "$m5_out"
+      history_line rust:check-m5-docs GAGAL
+      return 1
+    }
+    printf '%s\n' "$m5_out"
+    history_line rust:check-m5-docs "$(printf '%s\n' "$m5_out" | tail -n 1 | sed 's/^check-m5-docs: mode //')"
+  fi
   cargo build -q -p karat-cli
   # Smoke: karat serve menjawab ping lalu berhenti rapi saat SIGTERM. Site dipilih dari Host
   # (FR-SITE-2), jadi ping memakai site karat.localhost dari var/sites; tanpa var/sites (belum
