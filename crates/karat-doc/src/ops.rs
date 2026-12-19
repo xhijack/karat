@@ -5,7 +5,8 @@
 //! - [`get_doc_for_update`]: `frappe.get_doc(doctype, name, for_update=True)`;
 //! - `DocState::update`: `Document.update(d)`;
 //! - [`run_whitelisted`] / [`run_method_on`]: `Document.run_method(method, **kwargs)` untuk method `Document` yang
-//!   di-whitelist (`submit`, `cancel`, `discard`), dipakai `execute_doc_method` dan `run_doc_method`;
+//!   di-whitelist (`submit`, `cancel`, `discard`, `add_comment`) dan method whitelisted controller yang di-port,
+//!   dipakai `execute_doc_method` dan `run_doc_method` (signature: [`method_params`], G3-fix-u K-M5-45 a);
 //! - [`check_if_latest`]: `doc.check_if_latest()` eksplisit `run_doc_method`.
 
 use crate::{DocState, defaults, lifecycle, load, pyval, shadow};
@@ -211,6 +212,8 @@ pub enum RunResult {
 ///   posisi `run_method`;
 /// - `method` diawali `_` -> `Exception`;
 /// - key kwargs lain ditolak method tanpa parameter (`Document.submit() got an unexpected keyword argument ...`);
+///   method berparameter ([`method_params`]: `Role.replicate_role`, `Document.add_comment`) menerima kwargs dan
+///   memeriksa sendiri tipe (`validate_argument_types` whitelist) lalu binding CPython (G3-fix-u, K-M5-45 a);
 /// - `Document.hook`: `doc_events[doctype][method]` + `doc_events["*"][method]`, lalu `run_notifications`,
 ///   `run_webhooks`, `run_server_script_for_doc_event`, `run_automations` (untuk nama method selain event hanya
 ///   Notification `Method` yang bisa aktif: pagar konfigurasi aktif seperti `dispatch::run_method`).
@@ -231,23 +234,27 @@ pub async fn run_method_on(
     }
     // Method whitelisted kelas controller yang di-port (`DocController::methods`, mis. `File.optimize_file`, review
     // G4 A-1); kelas controller menimpa `Document` di MRO.
-    let controller_method = match crate::controller::registry().status(st.meta()) {
-        crate::controller::Status::Ported(c) => c
-            .methods()
-            .iter()
-            .find(|(n, _)| *n == method)
-            .map(|(_, f)| *f),
-        _ => None,
-    };
-    if controller_method.is_none() && !matches!(method, "submit" | "cancel" | "discard") {
-        // STUB S-HTTP-21: method `Document` whitelisted lain (`rename` M7, `add_comment` M5) dan method controller
-        // yang belum di-port (M6) belum dijalankan.
+    let controller_method = controller_method(st, method);
+    if controller_method.is_none()
+        && !matches!(method, "submit" | "cancel" | "discard" | "add_comment")
+    {
+        // STUB S-HTTP-21: method `Document` whitelisted lain (`rename` M7) dan method controller yang belum di-port
+        // (M6) belum dijalankan.
         return Err(FrappeError::not_implemented(format!(
             "run_method {}.{method}",
             st.doc.doctype
         )));
     }
-    if let Some(key) = kwargs.keys().next() {
+    let Some(params) = method_params(&st.doc.doctype, method, controller_method.is_some()) else {
+        // STUB S-HTTP-21: method controller yang di-port tanpa baris signature di `method_params`.
+        return Err(FrappeError::not_implemented(format!(
+            "run_method {}.{method} (signature)",
+            st.doc.doctype
+        )));
+    };
+    if params.is_empty()
+        && let Some(key) = kwargs.keys().next()
+    {
         let class = if controller_method.is_some() {
             st.doc.doctype.replace([' ', '-'], "")
         } else {
@@ -277,10 +284,11 @@ pub async fn run_method_on(
         )));
     }
     let out = match (controller_method, method) {
-        (Some(f), _) => match f(ctx, st, Map::new()).await? {
+        (Some(f), _) => match f(ctx, st, kwargs).await? {
             Some(v) => RunResult::Value(v),
             None => RunResult::None,
         },
+        (None, "add_comment") => RunResult::Value(add_comment_method(ctx, st, &kwargs).await?),
         (None, "submit") => {
             lifecycle::submit(ctx, st).await?;
             RunResult::SelfDoc
@@ -304,6 +312,129 @@ pub async fn run_method_on(
         ));
     }
     Ok(out)
+}
+
+/// Method whitelisted kelas controller yang di-port untuk `method` (`DocController::methods`; kelas controller
+/// menimpa `Document` di MRO).
+fn controller_method(st: &DocState, method: &str) -> Option<crate::controller::DocMethod> {
+    match crate::controller::registry().status(st.meta()) {
+        crate::controller::Status::Ported(c) => c
+            .methods()
+            .iter()
+            .find(|(n, _)| *n == method)
+            .map(|(_, f)| *f),
+        _ => None,
+    }
+}
+
+/// [`method_params`] untuk method yang akan dijalankan [`run_method_on`] atas `st` (`inspect.signature(method_obj)`
+/// `handler.py:run_doc_method`; `None` = belum dijalankan Karat, D-4 di [`run_method_on`]).
+pub fn doc_method_params(st: &DocState, method: &str) -> Option<&'static [&'static str]> {
+    method_params(
+        &st.doc.doctype,
+        method,
+        controller_method(st, method).is_some(),
+    )
+}
+
+/// Parameter method whitelisted selain `self` (`inspect.signature` upstream, urutan deklarasi) untuk method controller
+/// yang di-port (`DocController::methods`) dan method `Document` yang dijalankan [`run_method_on`]. Dipakai
+/// `handler.py:run_doc_method` (v1: tanpa parameter -> `run_method(method)`, parameter `args` atau `args` bukan dict
+/// -> satu argumen posisional, selain itu `**args`) dan `api/v2.py:get_newargs` (key di luar parameter dibuang).
+/// `None` = signature belum dicatat (fail-closed D-4 S-HTTP-21 a).
+pub fn method_params(
+    doctype: &str,
+    method: &str,
+    controller: bool,
+) -> Option<&'static [&'static str]> {
+    if !controller {
+        // `model/document.py`: `submit`/`cancel`/`discard(self)` (1665-1679), `add_comment` (2065-2072).
+        return match method {
+            "submit" | "cancel" | "discard" => Some(&[]),
+            "add_comment" => Some(&["comment_type", "text", "comment_email", "comment_by"]),
+            _ => None,
+        };
+    }
+    match (doctype, method) {
+        // `role.py:Role.replicate_role(self, cur_role: str, new_role: str)` (91-92).
+        ("Role", "replicate_role") => Some(&["cur_role", "new_role"]),
+        // `user.py:populate_role_profile_roles(self)`, `file.py:optimize_file(self)`,
+        // `submission_queue.py:unlock_doc(self)`, method `customize_form.py` (semuanya hanya `self`).
+        ("User", "populate_role_profile_roles")
+        | ("File", "optimize_file")
+        | ("Submission Queue", "unlock_doc")
+        | (
+            "Customize Form",
+            "fetch_to_customize" | "save_customization" | "reset_to_defaults" | "reset_layout"
+            | "trim_table",
+        ) => Some(&[]),
+        _ => None,
+    }
+}
+
+/// `Document.add_comment(self, comment_type: str = "Comment", text: str | None = None, comment_email: str | None =
+/// None, comment_by: str | None = None)` (`model/document.py` 2065-2087) lewat `run_method`: `validate_argument_types`
+/// whitelist lebih dulu (urutan anotasi), lalu binding CPython, lalu insert Comment `ignore_permissions` (hasilnya
+/// `Document` Comment, diserialisasi `as_dict(no_nulls=True)` oleh `json_handler`).
+async fn add_comment_method(
+    ctx: &mut Ctx,
+    st: &mut DocState,
+    kwargs: &Map<String, Json>,
+) -> FrappeResult<Json> {
+    const PARAMS: [&str; 4] = ["comment_type", "text", "comment_email", "comment_by"];
+    if let Some(v) = kwargs.get("comment_type")
+        && !v.is_string()
+    {
+        return Err(FrappeError::new(
+            ExcType::FrappeTypeError,
+            format!(
+                "Argument 'comment_type' in 'frappe.model.document.Document.add_comment' should be of type 'str' but \
+                 got '{}' instead.",
+                karat_db::query::py::type_name(v)
+            ),
+        ));
+    }
+    // `text`/`comment_email`/`comment_by: str | None = None`: tipe gabungan `Union[str | None, NoneType]`, nama
+    // `qualified_name` = `str | None` (modul `typing`, diamati di image oracle v16.63.1, Python 3.14).
+    for k in &PARAMS[1..] {
+        if let Some(v) = kwargs.get(*k)
+            && !(v.is_string() || v.is_null())
+        {
+            return Err(FrappeError::new(
+                ExcType::FrappeTypeError,
+                format!(
+                    "Argument '{k}' in 'frappe.model.document.Document.add_comment' should be of type 'str | None' \
+                     but got '{}' instead.",
+                    karat_db::query::py::type_name(v)
+                ),
+            ));
+        }
+    }
+    if let Some(key) = kwargs.keys().find(|k| !PARAMS.contains(&k.as_str())) {
+        return Err(FrappeError::new(
+            ExcType::TypeError,
+            format!("Document.add_comment() got an unexpected keyword argument '{key}'"),
+        ));
+    }
+    let text_of = |k: &str| kwargs.get(k).and_then(Json::as_str);
+    let comment_type = text_of("comment_type").unwrap_or("Comment");
+    let name = st.doc.get("name").cloned().unwrap_or(Value::Null);
+    let doctype = st.doc.doctype.clone();
+    let comment = crate::comment::add_comment(
+        ctx,
+        &doctype,
+        &name,
+        comment_type,
+        text_of("text"),
+        text_of("comment_email"),
+        text_of("comment_by"),
+    )
+    .await?;
+    Ok(Json::Object(crate::as_dict(
+        &comment.doc,
+        &comment.metas,
+        crate::AsDict { no_nulls: true },
+    )?))
 }
 
 /// Binding argumen CPython untuk `doc.run_method(method, **kwargs)` (signature `model/document.py:

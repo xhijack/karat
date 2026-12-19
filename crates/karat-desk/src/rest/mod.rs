@@ -264,13 +264,34 @@ pub enum DocAttr {
 /// atribut instance yang dipasang `__init__`, bukan field). DocType `Ported` lain tetap D-4 untuk atribut kelas
 /// controller (S-HTTP-21 bagian (a), M6).
 type ValueAttrs = fn(&Document, &str) -> FrappeResult<Option<DocAttr>>;
-const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] =
-    &[("File", file_value_attr), ("Customize Form", no_value_attr)];
+const CONTROLLER_ATTRS: &[(&str, ValueAttrs)] = &[
+    ("File", file_value_attr),
+    ("Customize Form", no_value_attr),
+    ("Role", no_value_attr),
+    ("User", user_value_attr),
+];
 
 /// Kelas controller tanpa properti, atribut kelas, maupun atribut instance `__init__` (manifest: `properties`,
-/// `class_attrs`, `init` kosong), mis. `CustomizeForm` (M5 S16): semua atribut non-field adalah fungsi kelas.
+/// `class_attrs`, `init` kosong), mis. `CustomizeForm` (M5 S16) dan `Role` (G3-fix-u, K-M5-45 a): semua atribut
+/// non-field adalah fungsi kelas.
 fn no_value_attr(_doc: &Document, _method: &str) -> FrappeResult<Option<DocAttr>> {
     Ok(None)
+}
+
+/// Atribut non-fungsi kelas `User` (`core/doctype/user/user.py`; G3-fix-u, K-M5-45 a). Manifest: `init`
+/// `__setup__` hanya mengisi `flags` (bukan atribut baru), properti `active_sessions` adalah field Table virtual yang
+/// sudah dijawab [`doc_attr`] sebelum kelas controller (penyedia `karat_doc::virtuals`), dan atribut kelas
+/// `__new_password = None` (158) yang di-mangle Python menjadi `_User__new_password` (nilai None). Nama tanpa mangle
+/// `__new_password` tidak ada di kelas maupun instance.
+fn user_value_attr(_doc: &Document, method: &str) -> FrappeResult<Option<DocAttr>> {
+    Ok(match method {
+        "_User__new_password" => Some(DocAttr::Value {
+            truthy: false,
+            err: attr_not_function(method, &Value::Null),
+        }),
+        "__new_password" => Some(DocAttr::Missing),
+        _ => None,
+    })
 }
 
 /// Atribut non-fungsi kelas `File` (review G4 A-1; nilai dibaca `is_whitelisted(<nilai>)`, pesan per tipe Python

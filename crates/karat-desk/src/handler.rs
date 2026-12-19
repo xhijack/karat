@@ -10,10 +10,11 @@
 //! - v2 `frappe/api/v2.py:run_doc_method(method, document, kwargs)`: rute `GET|POST /method/run_doc_method`
 //!   (`frappe.call(run_doc_method, **frappe.form_dict)`, tanpa validasi tipe pydantic).
 //!
-//! Method yang benar-benar dijalankan hanya `submit`, `cancel`, dan `discard` ([`ops::run_method_on`]); sisanya
-//! (`rename`, `add_comment`, method controller, key dict klien yang menutupi method `Document`) D-4 S-HTTP-21.
-//! `as_csv` v1 (`build_csv_response`) di-port lewat [`crate::export::to_csv`] (S9 M4); ketiga method yang dijalankan
-//! mengembalikan `None`, jadi cabang itu baru terjangkau bila method lain di-port.
+//! Method yang dijalankan: `submit`, `cancel`, `discard`, `add_comment`, dan method whitelisted controller yang di-port
+//! ([`ops::run_method_on`], signature [`ops::doc_method_params`]); argumen diteruskan seperti upstream sejak G3-fix-u
+//! (K-M5-45 a): v1 [`v1_kwargs`] (`inspect.signature` + `args`/`arg`), v2 [`v2_newargs`] (`get_newargs`). Sisanya
+//! (`rename`, method controller yang belum di-port, key dict klien yang menutupi method `Document`) D-4 S-HTTP-21.
+//! `as_csv` v1 (`build_csv_response`) di-port lewat [`crate::export::to_csv`] (S9 M4).
 
 use crate::client_write::{doc_from_dict, first_arg_error, get_doc2};
 use crate::form::load::{push_doc, restore_masked};
@@ -181,17 +182,22 @@ fn dn_is_str_or_int(dn: &Json) -> bool {
     }
 }
 
-/// `get_newargs(fn, kwargs)` untuk method `Document` yang di-whitelist (tanpa `**kwargs`, parameter pertama
-/// `self`) lalu `doc.run_method(method, **new_kwargs)`: dict -> key di luar parameter dibuang (method yang benar-benar
-/// dijalankan hanya punya `self`; `flags`/`ignore_permissions` juga dibuang), `self` bentrok dengan parameter
-/// posisional `run_method`; nilai lain gagal di `kwargs.items()`.
-fn v2_newargs(kwargs: &Json) -> FrappeResult<Map<String, Json>> {
+/// `get_newargs(fn, kwargs)` (`frappe/__init__.py` 1182-1204) untuk method `Document`/controller yang di-whitelist
+/// (tanpa `**kwargs`; `inspect.signature` wrapper whitelist mengikuti `__wrapped__`, jadi parameternya `self` +
+/// `params`) lalu `doc.run_method(method, **new_kwargs)`: dict -> key di luar parameter dibuang, urutan key klien
+/// tetap (`flags`/`ignore_permissions` juga dibuang, bukan parameter method yang dijalankan), `self` bentrok dengan
+/// parameter posisional `run_method`; nilai lain gagal di `kwargs.items()`.
+fn v2_newargs(kwargs: &Json, params: &[&str]) -> FrappeResult<Map<String, Json>> {
     match kwargs {
         Json::Object(map) if map.contains_key("self") => Err(FrappeError::new(
             ExcType::TypeError,
             "Document.run_method() got multiple values for argument 'self'",
         )),
-        Json::Object(_) => Ok(Map::new()),
+        Json::Object(map) => Ok(map
+            .iter()
+            .filter(|(k, _)| params.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()),
         other => Err(FrappeError::new(
             ExcType::AttributeError,
             format!("'{}' object has no attribute 'items'", py::type_name(other)),
@@ -214,8 +220,36 @@ async fn finish(ctx: &mut Ctx, st: &mut DocState, result: RunResult) -> FrappeRe
     })
 }
 
-/// `handler.py:run_doc_method`. `args`/`arg` hanya dipakai method yang punya parameter (`rename`, `add_comment`,
-/// D-4 di [`ops::run_method_on`]); `frappe.parse_json(args)` tidak pernah gagal karena `ValueError` ditelan.
+/// Argumen `doc.run_method(method, ...)` v1 (`handler.py:run_doc_method` 300-301, 325-344): `args = arg` bila `args`
+/// falsy dan `arg` truthy; `frappe.parse_json(args)` (`orjson.loads` teks; `ValueError` ditelan, teks tetap); lalu
+/// menurut `list(signature(method_obj).parameters)` (`params`, tanpa `self`): kosong -> `run_method(method)` (argumen
+/// dibuang); parameter `args` atau `args` bukan dict (termasuk None bila tidak dikirim) -> `run_method(method, args)`,
+/// satu argumen posisional = parameter pertama (dipetakan ke key-nya; `transform_parameter_types` dan binding
+/// CPython memperlakukan keduanya sama); selain itu `run_method(method, **args)`.
+fn v1_kwargs(params: &[&str], raw: &Args) -> Map<String, Json> {
+    let Some(first) = params.first() else {
+        return Map::new();
+    };
+    let mut value = arg(raw, "args");
+    if !truthy(&value) {
+        let a = arg(raw, "arg");
+        if truthy(&a) {
+            value = a;
+        }
+    }
+    let value = parse_json(&value).unwrap_or(value);
+    match value {
+        Json::Object(map) if !params.contains(&"args") => map,
+        other => {
+            let mut m = Map::new();
+            m.insert((*first).to_owned(), other);
+            m
+        }
+    }
+}
+
+/// `handler.py:run_doc_method`: dokumen dan izin `read`, `getattr`/`is_whitelisted`/`is_valid_http_method`, lalu
+/// `doc.run_method` dengan argumen [`v1_kwargs`].
 fn run_doc_method_v1<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
     Box::pin(async move {
         let dt = arg(&args, "dt");
@@ -246,7 +280,11 @@ fn run_doc_method_v1<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodRe
             st
         };
         let method = whitelisted_method(ctx, &st, &arg(&args, "method"))?;
-        let result = ops::run_method_on(ctx, &mut st, &method, Map::new()).await?;
+        // Method yang belum dijalankan Karat (signature tidak dikenal) tetap D-4 di `run_method_on`.
+        let kwargs = ops::doc_method_params(&st, &method)
+            .map(|params| v1_kwargs(params, &args))
+            .unwrap_or_default();
+        let result = ops::run_method_on(ctx, &mut st, &method, kwargs).await?;
         let Some(response) = finish(ctx, &mut st, result).await? else {
             return Ok(None);
         };
@@ -311,7 +349,8 @@ fn run_doc_method_v2_bound<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Me
         // K32 L1b-1 (S15 R1): `api/v2.py:run_doc_method` (oracle 484/484).
         st.email_frames = karat_doc::validators::EmailFrames::RunDocMethodV2;
         let method = whitelisted_method(ctx, &st, &arg(&args, "method"))?;
-        let new_kwargs = v2_newargs(&kwargs)?;
+        let params = ops::doc_method_params(&st, &method).unwrap_or_default();
+        let new_kwargs = v2_newargs(&kwargs, params)?;
         let result = ops::run_method_on(ctx, &mut st, &method, new_kwargs).await?;
         finish(ctx, &mut st, result).await
     })
@@ -345,11 +384,26 @@ mod tests {
     /// Diamati di oracle 9 Des 2026 (POST `/api/v2/method/run_doc_method`, `cancel` atas dokumen baru).
     #[test]
     fn get_newargs_v2() {
-        let msg = |v: Json| v2_newargs(&v).map_err(|e| (e.exc, e.message));
+        let msg = |v: Json| v2_newargs(&v, &[]).map_err(|e| (e.exc, e.message));
         assert_eq!(msg(json!({})), Ok(Map::new()));
         assert_eq!(
             msg(json!({"flags": 1, "ignore_permissions": 1, "x": 2})),
             Ok(Map::new())
+        );
+        // G3-fix-u (K-M5-45 a): parameter method dipertahankan dalam urutan key klien, sisanya dibuang.
+        let params = ["cur_role", "new_role"];
+        let kept = v2_newargs(
+            &json!({"new_role": "B", "x": 1, "cur_role": "A", "flags": {}}),
+            &params,
+        )
+        .ok()
+        .map(|m| m.into_iter().collect::<Vec<_>>());
+        assert_eq!(
+            kept,
+            Some(vec![
+                ("new_role".to_owned(), json!("B")),
+                ("cur_role".to_owned(), json!("A"))
+            ])
         );
         assert_eq!(
             msg(json!({"self": 1})),
@@ -373,6 +427,42 @@ mod tests {
                 ))
             );
         }
+    }
+
+    /// `handler.py:run_doc_method` 300-344 (G3-fix-u, K-M5-45 a): `args or arg`, `parse_json` yang menelan
+    /// `ValueError`, lalu tiga cabang signature.
+    #[test]
+    fn argumen_v1_mengikuti_signature() {
+        let raw = |v: Json| Args(v.as_object().cloned().unwrap_or_default());
+        let params: &[&str] = &["cur_role", "new_role"];
+        let kw = |p: &[&str], v: Json| v1_kwargs(p, &raw(v)).into_iter().collect::<Vec<_>>();
+        // Tanpa parameter: argumen dibuang.
+        assert_eq!(kw(&[], json!({"args": "{\"a\": 1}"})), vec![]);
+        // Dict JSON -> **args (urutan key klien).
+        assert_eq!(
+            kw(params, json!({"args": "{\"new_role\": \"B\", \"zz\": 1}"})),
+            vec![("new_role".to_owned(), json!("B")), ("zz".to_owned(), json!(1))]
+        );
+        // `args` falsy -> `arg`.
+        assert_eq!(
+            kw(params, json!({"args": "", "arg": "{\"cur_role\": \"A\"}"})),
+            vec![("cur_role".to_owned(), json!("A"))]
+        );
+        // Bukan dict (teks bukan JSON, list, None) -> satu argumen posisional.
+        assert_eq!(
+            kw(params, json!({"args": "System Manager"})),
+            vec![("cur_role".to_owned(), json!("System Manager"))]
+        );
+        assert_eq!(
+            kw(params, json!({"args": "[1, 2]"})),
+            vec![("cur_role".to_owned(), json!([1, 2]))]
+        );
+        assert_eq!(kw(params, json!({})), vec![("cur_role".to_owned(), Json::Null)]);
+        // Parameter bernama `args`: dict pun posisional.
+        assert_eq!(
+            kw(&["args"], json!({"args": "{\"a\": 1}"})),
+            vec![("args".to_owned(), json!({"a": 1}))]
+        );
     }
 
     #[test]

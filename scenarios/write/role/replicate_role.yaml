@@ -1,10 +1,15 @@
 # Role.replicate_role (M5 S17, FR-DESK-9; docs/m5/users.md W5, role.js): run_doc_method replicate_role(cur_role,
 # new_role): only_for System Manager, insert Role baru, lalu setiap aturan get_permissions(role=cur_role)
 # (permissions.py:get_all_perms) -> setup_custom_perms(parent) + insert Custom DocPerm salinan ber-role baru. Role yang
-# sudah ada -> frappe.errprint("Role {new_role} already exist.") (masuk exc respons, message None). Karat: method sudah
-# di-port di karat-doc (role.rs) tetapi run_doc_method belum meneruskan argumen ke method controller dan
-# rest/mod.rs:controller_attr belum mengenal Role (S-HTTP-21 a, permintaan 4 handoff-s17). reset: menulis Role,
-# Custom DocPerm, Permission Log.
+# sudah ada -> frappe.errprint("Role {new_role} already exist.") (masuk exc respons, message None).
+# G3-fix-u (K-M5-45 a): argumen method diteruskan seperti upstream. v1 frappe/handler.py:run_doc_method 296-352
+# (args or arg, parse_json yang menelan ValueError, inspect.signature: dict -> **args, bukan dict/None -> satu
+# argumen posisional); v2 frappe/api/v2.py:run_doc_method (get_newargs membuang key di luar signature) dan
+# execute_doc_method (run_method(**form_dict)); lalu whitelist utils/typing_validations.py:transform_parameter_types
+# (anotasi str) dan binding CPython. Pagar keamanan: izin read dokumen sebelum method (user_limited 403), fungsi
+# kelas Role yang tidak di-whitelist 403 (is_whitelisted), PATCH 403 (is_valid_http_method). Document.add_comment
+# (model/document.py 2065-2087) lewat run_doc_method atas KT Timeline (validasi tipe str | None). reset: menulis Role,
+# Custom DocPerm, Permission Log, Comment.
 name: write/role/replicate_role
 as: Administrator
 milestone: M5
@@ -32,3 +37,165 @@ steps:
       headers: { Origin: "${origin}" }
       form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "new_role": "S17 KT Salinan"}' }
     expect_same: [status, body]
+
+  - name: v1 key tak dikenal (TypeError binding)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: '{"cur_role": "KT User", "zz": 1}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 tipe argumen salah (FrappeTypeError, urutan anotasi)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: '{"new_role": 5, "cur_role": [1]}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 args teks bukan JSON (posisional, new_role hilang)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: KT User }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 arg (tanpa args) dict
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, arg: '{"cur_role": "KT User", "new_role": "S17 KT Arg"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT Arg'", columns: [name, role_name, desk_access, disabled, is_custom] }
+
+  - name: v1 tanpa args (None posisional)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 method key bentrok run_method
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: replicate_role, args: '{"method": "x"}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 fungsi kelas Role tidak di-whitelist (403)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: remove_roles, args: '{}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 atribut Role tidak ada (AttributeError)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: Role, dn: KT User, method: nope }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 PATCH ditolak is_valid_http_method (403)
+    request:
+      method: PATCH
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      json: { dt: Role, dn: KT User, method: replicate_role, args: { cur_role: KT User, new_role: S17 KT Patch } }
+    expect_same: [status, error_shape, body]
+
+  - name: user_limited tanpa izin baca Role (403 sebelum method)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      json: { dt: Role, dn: KT User, method: replicate_role, args: { cur_role: KT User, new_role: S17 KT Limited } }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "" }
+    expect_same: [status, error_shape, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT Limited'", columns: [name] }
+
+  - name: v2 document method kwargs dari form_dict (key tak dikenal)
+    request:
+      method: POST
+      path: /api/v2/document/Role/KT User/method/replicate_role
+      json: { cur_role: KT User, new_role: S17 KT V2, zz: 1 }
+    expect_same: [status, error_shape, body]
+
+  - name: v2 document method replicate_role
+    request:
+      method: POST
+      path: /api/v2/document/Role/KT User/method/replicate_role
+      json: { cur_role: KT User, new_role: S17 KT V2 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT V2'", columns: [name, role_name, desk_access, disabled, is_custom] }
+
+  - name: v1 REST resource run_method replicate_role
+    request:
+      method: POST
+      path: /api/resource/Role/KT User
+      json: { run_method: replicate_role, cur_role: KT User, new_role: S17 KT V1 }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT V1'", columns: [name, role_name, desk_access, disabled, is_custom] }
+
+  - name: GET Role KT User untuk modified
+    request:
+      method: GET
+      path: /api/v2/document/Role/KT User
+    expect_same: [status, body]
+    capture: { rm: body.data.modified }
+
+  - name: v2 run_doc_method get_newargs membuang key lain
+    request:
+      method: POST
+      path: /api/v2/method/run_doc_method
+      json:
+        method: replicate_role
+        document: { doctype: Role, name: KT User, role_name: KT User, modified: "${rm}" }
+        kwargs: { cur_role: KT User, new_role: S17 KT Newargs, zz: 1, flags: { a: 1 } }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabRole, where: "name = 'S17 KT Newargs'", columns: [name, role_name, desk_access, disabled, is_custom] }
+
+  - name: v1 add_comment KT Timeline (dict)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: '{"text": "S17 [1] C:\\data a | b"}' }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabComment, where: "reference_name = 'kt5-timeline-2' and content like 'S17 %'", columns: [comment_type, comment_email, reference_doctype, reference_name, content, owner] }
+
+  - name: v1 add_comment posisional comment_type
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: Info }
+    expect_same: [status, body]
+
+  - name: v1 add_comment tipe str | None salah
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: '{"text": 5}' }
+    expect_same: [status, error_shape, body]
+
+  - name: v1 add_comment key tak dikenal
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form: { dt: KT Timeline, dn: kt5-timeline-2, method: add_comment, args: '{"x": 1}' }
+    expect_same: [status, error_shape, body]

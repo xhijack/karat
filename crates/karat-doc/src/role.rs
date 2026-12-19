@@ -6,9 +6,8 @@
 //!   Role + `frappe.clear_cache()` penuh), atau `set_desk_properties` (59-61, Guest tanpa `desk_access`); lalu
 //!   `validate_homepage` (52-57).
 //! - `on_update` (68-73): `has_value_changed("desk_access")` -> `update_user_type_on_change` (75-89).
-//! - Method dokumen `replicate_role` (91-116, whitelisted): [`METHODS`]. Jalur `run_doc_method` belum meneruskan
-//!   argumen ke method controller dan `rest/mod.rs:controller_attr` belum mengenal kelas Role, jadi dari HTTP tetap D-4
-//!   (S-HTTP-21 a) sampai keduanya ada (permintaan handoff-s17).
+//! - Method dokumen `replicate_role` (91-116, whitelisted): [`METHODS`], dijalankan `run_doc_method` v1/v2 dengan
+//!   argumennya sejak G3-fix-u (K-M5-45 a; `ops::method_params`, baris `CONTROLLER_ATTRS` Role).
 //! - `before_rename` (32-34) tidak diklaim: D-4 lewat dispatcher (rename M7, `SPEC.md:82`).
 //!
 //! Cache: `remove_roles` dan `after_insert` mengubah sumber cache role (Has Role, daftar role Administrator) di
@@ -256,14 +255,41 @@ fn missing_args(missing: &[&str]) -> FrappeError {
     FrappeError::new(ExcType::TypeError, msg)
 }
 
-/// Method dokumen `replicate_role(cur_role, new_role)`.
+/// Parameter `replicate_role(self, cur_role: str, new_role: str)` (urutan anotasi).
+const REPLICATE_PARAMS: [&str; 2] = ["cur_role", "new_role"];
+
+/// Method dokumen `replicate_role(cur_role, new_role)` lewat `run_method` (G3-fix-u, K-M5-45 a): kwargs dari
+/// `run_doc_method` (v1 `**args` atau satu argumen posisional yang dipetakan pemanggil ke `cur_role`, v2
+/// `get_newargs`). Urutan upstream: `validate_argument_types` whitelist (`typing_validations.py:
+/// transform_parameter_types`, anotasi `str`, pydantic tanpa koersi angka) untuk argumen yang ada, lalu binding
+/// CPython (key tak dikenal, lalu argumen wajib yang hilang).
 fn replicate_role_method<'a>(
     ctx: &'a mut Ctx,
     _st: &'a mut DocState,
     args: Map<String, Json>,
 ) -> BoxFuture<'a, FrappeResult<Option<Json>>> {
     Box::pin(async move {
-        let missing: Vec<&str> = ["cur_role", "new_role"]
+        for k in REPLICATE_PARAMS {
+            if let Some(v) = args.get(k)
+                && !v.is_string()
+            {
+                return Err(FrappeError::new(
+                    ExcType::FrappeTypeError,
+                    format!(
+                        "Argument '{k}' in 'frappe.core.doctype.role.role.Role.replicate_role' should be of type \
+                         'str' but got '{}' instead.",
+                        karat_db::query::py::type_name(v)
+                    ),
+                ));
+            }
+        }
+        if let Some(key) = args.keys().find(|k| !REPLICATE_PARAMS.contains(&k.as_str())) {
+            return Err(FrappeError::new(
+                ExcType::TypeError,
+                format!("Role.replicate_role() got an unexpected keyword argument '{key}'"),
+            ));
+        }
+        let missing: Vec<&str> = REPLICATE_PARAMS
             .into_iter()
             .filter(|k| !args.contains_key(*k))
             .collect();
