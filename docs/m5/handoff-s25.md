@@ -20,7 +20,7 @@ resmi; bench resmi milik S26b). Port 19325 (proses kedua 19425), DB `karat_m5s25
 | 4. Baris `bench` `Makefile`: `scripts/res-lock.sh run release -- scripts/heavy.sh scripts/bench.sh` (urutan kunci release -> heavy) | selesai | 7e9f953 |
 | 5. Gladi Karat release (semua titik + M5a-M5d) dan sisi oracle (`oracle_lock_shared`, c <= 8, <= 10 menit): memori saja `s25mem-20261219T094326Z`, M5d 200 siklus `s25m5d-20261219T094739Z`, sisi oracle `s25-20261219T095343Z` (beban oracle 236 detik, ±9,5 menit di bawah kunci bersama, counter tetap), Karat penuh `s25k-20261219T100804Z`; DEV-50 terukur (K-M5-56) | selesai | 9bb361a |
 | 6. `docs/bench.md` bagian 11 (draf M5): titik dan memori baru, protokol, gladi sisi oracle dan Karat, memori M5a-M5d, DEV-50 (K-M5-56), kandidat B12, prosedur S26b/G4 | selesai | 9bb361a |
-| 7. Handoff lengkap (bagian 1-3, Registri, Notice, Upstream map, Ukuran, Lingkungan), cek akhir, pembersihan | selesai (lihat Lingkungan) | (commit ini) |
+| 7. Handoff lengkap (bagian 1-3, Registri, Notice, Upstream map, Ukuran, Lingkungan, Permintaan), cek akhir (fmt, clippy, deny hijau; 2 uji merah milik S22/S24), pembersihan | selesai | (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -149,5 +149,41 @@ dokumen. Masih di dalam perkiraan. Waktu kerja ±2,5 jam, termasuk ±20 menit me
   (logout di akhir). Counter oracle tetap (94 entri sebelum/sesudah run sisi oracle).
 - Build release `/mnt/01DBBA1D2B3C1F60/karat-release` (tetap ada, dipakai bersama S26b): `karat` dan `karat-difftest`
   release `5a79c0d` menggantikan binary 13 Des. Disk `/mnt` 175 GB bebas.
-- `make check` dan `cargo deny check`: lihat butir cek akhir di bawah (diisi sesudah run).
-- Pembersihan: lihat butir di bawah.
+- **Cek akhir** di worktree `target/wt-s25` pada HEAD `9bb361a` (`CARGO_TARGET_DIR=target/wt-s25-target`, lewat
+  `scripts/heavy.sh`): `cargo fmt --check` dan `cargo clippy --workspace --all-targets -- -D warnings` hijau; `cargo deny
+  check` hijau (`advisories ok, bans ok, licenses ok, sources ok`); `bench_summary.py selftest` dan `bench.sh --dry-run`
+  hijau; `karat-difftest --check` lulus. `cargo test --workspace --no-fail-fast` **merah di 2 target milik tahap lain**,
+  bukan path S25 (S25 tidak mengubah kode Rust):
+  - `karat-cli --test oracle_methods` `registri_sama_dengan_karat_serve`: `lib.rs:registry` kini memanggil
+    `admin::register` (S22 `45ef2d7`), sedangkan `REGISTER` di uji belum memuatnya. Berkas uji milik S24 (gel. 4).
+  - `karat-db --lib` `schema::ddl::tests::tidak_ada_ddl_di_luar_sql_ddl`: "DDL di luar sql_ddl:
+    karat-cli/src/admin/drop_site.rs:103" (S22, `drop-site`).
+  Kedua butir dicatat untuk S22/S24/ORCH di bagian "Permintaan" di bawah. Saat cek ini S22 masih bekerja.
+- **Pembersihan** selesai:
+  - `karat serve`/worker/schedule/dev S25 tidak ada yang hidup; tidak ada penahan res-lock S25;
+  - DB `karat_m5s25` dan user `karat_m5s25@'%'`/`@'10.0.2.1'` di-DROP; `var/sites-karat_m5s25` dihapus;
+  - Redis `karat_m5s25|*` dikosongkan (7 kunci terakhir);
+  - worktree `target/wt-s25` di-`git worktree remove`; `target/wt-s25-target` (9,5 GB) dihapus;
+  - salinan binary di scratch dihapus.
+  Tidak ada dokumen `e2e-`/`research-m5-` yang dibuat di oracle. Sesi oracle dari bench dan runner sudah di-logout.
+  Yang sengaja dibiarkan: data mentah gladi `target/bench/s25*` dan `target/bench/tsv-s25/` (±13 MB, gitignored,
+  dirujuk `docs/bench.md` 11), serta binary release di `/mnt/01DBBA1D2B3C1F60/karat-release` (bersama, dipakai S26b).
+
+## Permintaan ke tahap lain dan ORCH
+
+1. **S24** (pemilik `crates/karat-cli/tests/oracle_methods.rs`) dan **S22**: tambahkan `"admin"` ke `REGISTER`
+   sebelum `"karat_jobs::manifest"` (urutan `lib.rs:registry` sejak `45ef2d7`), atau ORCH merutekan perbaikannya.
+2. **S22** (`crates/karat-cli/src/admin/drop_site.rs:103`): `DROP DATABASE`/`DROP USER` dirangkai di luar
+   `karat_db::schema::sql_ddl`, sehingga uji `tidak_ada_ddl_di_luar_sql_ddl` merah. Ada dua jalan: lewat penyusun DDL
+   `karat-db`, atau daftar izin uji itu (pemilik `karat-db`).
+3. **S26** (`docs/bench.md`, `docs/bench/**`):
+   - baris "Status" di kepala `docs/bench.md` belum menyebut bagian 11; S25 sengaja hanya menambah bagian M5;
+   - bench resmi memakai prosedur 11.7;
+   - salin ringkasan TSV resmi ke `docs/bench/`;
+   - tulis putusan NFR-2 M5 dengan prefiks baris yang berbeda dari bagian 10.
+4. **S24** (`check-m5-docs.sh`): bila pemeriksa M5 menuntut putusan bench, baris di `docs/bench.md` bagian 11 belum
+   berbentuk putusan. Draf memakai "Bacaan sementara"; putusan ditulis S26b.
+5. **ORCH/review G4**: jendela G4 tidak butuh menit untuk S25. Butir periksa yang diusulkan:
+   - urutan kunci `release` lalu `heavy` di `make bench` dan build release (lihat bagian 1);
+   - M5d mendatar di ±100-111 MB, jadi tidak ada tanda kebocoran invalidasi meta;
+   - biaya DEV-50 per baris (`docs/bench.md` 11.6) sebagai catatan M7.
