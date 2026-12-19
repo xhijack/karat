@@ -767,6 +767,12 @@ Perubahan saat memindah:
   menulis `last_execution`, `utils/scheduler.py:enqueue_events_for_site` -> `ScheduledJobType.enqueue`) membuatnya
   gagal; ini bukan regresi. Jalankan di DB yang baru dipulihkan (`FORCE=1 scripts/karat-env.sh`, atau `karat_citest`
   yang dipulihkan `ci.sh` sebelum tahap `rust`); dengan DB segar 342/342 lulus (handoff-g3fixh, K-M5-65 d).
+- `karat-cli:admin` (S22, `admin_db`: backup lalu restore ke `<db>_a5ad`, ±47 dtk) masuk `CI_HEAVY_DB_TESTS` (tahap
+  latar `rust-db`; K-M5-61 f, diputuskan G4 dari gladi `20261219T155714Z`): tahap `rust` 370 dtk adalah jalur kritis
+  pasangan pertama (latar `e2e-oracle` 322 dtk), sedangkan `rust-db` (latar 210 dtk) jauh di bawah `difftest`
+  (±2.700 dtk). Perkiraan hemat ±45 dtk per run `full`; `ci.sh rust` tanpa `rust-db` tetap menjalankannya di tahap
+  `rust`. Uji DB `karat-http` `perm_two_appstate` (70 dtk) tetap di tahap `rust`: sesudah pemindahan, `rust` ±323 dtk
+  setara `e2e-oracle`, jadi memindahkannya tidak lagi memendekkan jalur kritis.
 
 ## 8. Perkiraan ukuran dan urutan kerja
 

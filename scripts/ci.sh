@@ -201,7 +201,9 @@ PROPERTY_CASES="${KARAT_PROPERTY_CASES:-1000}"
 # O8 (M5-D4, S3b): uji DB berat `<crate>:<target uji>` yang dipindah dari tahap rust ke tahap latar rust-db (berpasangan
 # dengan difftest) karena tahap rust lebih lama dari e2e-oracle di G1 (167-206 vs +-113-122 dtk, docs/m5/handoff-s03b.md).
 # Hanya target yang ada di workspace (cargo metadata) yang dipindah; penundaan hanya bila rust-db ikut run ini.
-CI_HEAVY_DB_TESTS="karat-db:schema_db karat-cli:scheduler_two_procs karat-cli:backup_restore"
+# karat-cli:admin (S22, admin_db backup + restore +-47 dtk) ikut sejak G4 (K-M5-61 f): di gladi M5 20261219T155714Z
+# tahap rust 370 dtk vs latar e2e-oracle 322 dtk, rust-db latar 210 dtk vs difftest +-2.700 dtk.
+CI_HEAVY_DB_TESTS="karat-db:schema_db karat-cli:scheduler_two_procs karat-cli:backup_restore karat-cli:admin"
 CI_HEAVY_DEFER=0
 for s in "${stages[@]}"; do [ "$s" = rust-db ] && CI_HEAVY_DEFER=1; done
 

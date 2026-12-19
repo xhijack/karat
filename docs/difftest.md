@@ -1642,7 +1642,8 @@ Karat pribadi di tahap (langkah realtime tidak bisa terhadap OE, lihat handoff-s
 `desk/limited` `--repeat 3` di jendela G2 sebelum angka CI otoritatif.
 
 Tahap CI terkait (S3b): tahap latar `rust-db` (O8, M5-D4) menjalankan uji DB berat `CI_HEAVY_DB_TESTS`
-(`karat-db:schema_db`, `karat-cli:scheduler_two_procs`, `karat-cli:backup_restore`, yang ada di workspace) bersamaan
+(`karat-db:schema_db`, `karat-cli:scheduler_two_procs`, `karat-cli:backup_restore`, dan sejak G4 M5 `karat-cli:admin`
+(K-M5-61 f), yang ada di workspace) bersamaan
 dengan `difftest` dan `e2e-karat`; tahap `rust` di run yang memuat `rust-db` menjalankan `cargo test --workspace --lib
 --bins --test <semua uji lain>` lalu `--doc` (`heavy_test_plan`, tanpa uji yang terlewat). Tahap latar mencatat
 durasinya sendiri `latar:<tahap>`. `ROUNDTRIP_SCHEMA_BASE` dari env ditolak `scripts/ci.sh` kecuali
