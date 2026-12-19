@@ -555,19 +555,21 @@ async fn between_slice_dan_tanggal() {
             ]
         )
     );
-    // Format non-ISO: dateutil belum di-port (S-QUERY-05).
-    let mut env = TestEnv::new(metas());
-    assert!(matches!(
-        query(
-            &mut env,
-            "KT Simple",
-            QueryMode::Qb,
-            json!([["creation", "between", ["Dec 7 2026", "2026-12-07"]]]),
-            Json::Null
-        )
-        .await,
-        Err(QueryError::Unsupported(_))
-    ));
+    // Format non-ISO lewat `dateutil` (dulu D-4 S-QUERY-05): `Dec 7 2026` berspasi -> `get_datetime` (jam tidak
+    // diperluas ke akhir hari), `2026-12-07` -> `getdate` + akhir hari.
+    assert_eq!(
+        qb(json!([[
+            "creation",
+            "between",
+            ["Dec 7 2026", "2026-12-07"]
+        ]]))
+        .await
+        .1,
+        vec![
+            s("2026-12-07 00:00:00.000000"),
+            s("2026-12-07 23:59:59.999999")
+        ]
+    );
 }
 
 #[tokio::test]

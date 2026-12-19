@@ -7,6 +7,7 @@ use crate::error::MetaError;
 use crate::schema;
 use crate::sort::sort_fields;
 use indexmap::IndexMap;
+use karat_core::dateutil::ParseEnv;
 use karat_core::meta::value_truthy;
 use karat_core::model::{DOCTYPE_TABLE_FIELDS, is_reserved_keyword};
 use karat_core::{Ctx, DocMeta, ExcType, MetaRow, Value};
@@ -195,12 +196,12 @@ async fn apply_property_setters(ctx: &mut Ctx, meta: &mut DocMeta) -> Result<(),
         if is_reserved(property) {
             continue;
         }
-        // STUB S-META-09: tanggal/waktu non-ISO (dateutil) dijawab D-4.
+        // `cast(property_type, value)`: Date/Datetime/Time lewat `dateutil` dengan jam proses `Ctx`.
         let value = cast(
             text("property_type").unwrap_or(""),
             ps.get("value").unwrap_or(&Value::Null),
-        )
-        .map_err(|e| MetaError::Unsupported(e.to_string()))?;
+            &ParseEnv::from_clock(ctx.clock.as_ref()),
+        )?;
         match text("doctype_or_field") {
             Some("DocType") => {
                 if DOCTYPE_TABLE_FIELDS.iter().any(|(f, _)| *f == property) {

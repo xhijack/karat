@@ -12,6 +12,7 @@
 use crate::num::{self, RoundingMethod};
 use crate::{defaults, pyval, serialize, validate};
 use indexmap::IndexMap;
+use karat_core::dateutil::{ParseEnv, data, iso};
 use karat_core::json::py_float_repr;
 use karat_core::{
     BoxFuture, Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, MetaRow, Value,
@@ -19,7 +20,7 @@ use karat_core::{
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::sync::Arc;
-use time::{Date, Month, PrimitiveDateTime, UtcOffset};
+use time::{Date, PrimitiveDateTime, UtcOffset};
 
 /// `NumberFormat` (`utils/number_format.py:NUMBER_FORMAT_MAP`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -693,7 +694,15 @@ pub async fn format_value(
         "Datetime" => {
             return Ok(format_datetime(env.settings(), &value)?.map_or(Value::Null, Value::Str));
         }
-        "Time" => return Ok(Value::Str(format_time(env.settings(), &value)?)),
+        // `try: format_time(value) except ParserError: format_timedelta(value)`.
+        "Time" => {
+            return match format_time(env.settings(), &value) {
+                Err(e) if e.exc == ExcType::ParserError => Ok(Value::Str(format_timedelta_str(
+                    pyval::as_str(&value).unwrap_or_default(),
+                ))),
+                other => other.map(Value::Str),
+            };
+        }
         _ => {}
     }
     if matches!(fieldtype, "Int" | "Float" | "Currency" | "Percent")
@@ -846,429 +855,36 @@ pub fn format_duration(seconds: i64, hide_days: bool) -> String {
     }
 }
 
-/// `datetime.date.fromisoformat` (Python 3.11+) untuk `YYYY-MM-DD` dan `YYYYMMDD` (bentuk minggu ISO tidak).
+/// `datetime.date.fromisoformat(s)` CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]: 7, 8, atau
+/// 10 byte, tanggal minggu ISO, sisa teks sesudah tanggal tidak diperiksa).
 pub fn parse_iso_date(s: &str) -> Option<Date> {
-    let digits: String = match s.len() {
-        10 if s.as_bytes().get(4) == Some(&b'-') && s.as_bytes().get(7) == Some(&b'-') => {
-            s.replace('-', "")
-        }
-        8 => s.to_owned(),
-        _ => return None,
-    };
-    if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let y: i32 = digits[..4].parse().ok()?;
-    let m: u8 = digits[4..6].parse().ok()?;
-    let d: u8 = digits[6..8].parse().ok()?;
-    Date::from_calendar_date(y, Month::try_from(m).ok()?, d).ok()
+    iso::date_fromisoformat(s)
 }
 
-/// Teks `YYYY-MM-DD[ T]HH:MM[:SS[.f{1,6}]][Z|±HH:MM]`: `date.fromisoformat` menolaknya, lalu
-/// `dateutil.parser.parse(...).date()` memberi tanggal yang sama dengan `datetime.fromisoformat`.
-fn iso_datetime_date(s: &str) -> Option<Date> {
-    let b = s.as_bytes();
-    if !matches!(b.get(10), Some(b' ' | b'T')) {
-        return None;
-    }
-    let date = parse_iso_date(s.get(..10)?)?;
-    let mut rest = s.get(11..)?;
-    if let Some(r) = rest.strip_suffix('Z') {
-        rest = r;
-    }
-    if rest.len() > 6
-        && let Some(i) = rest.rfind(['+', '-'])
-        && i == rest.len() - 6
-    {
-        let tz = &rest[i + 1..];
-        let ok = tz.len() == 5
-            && tz.as_bytes()[2] == b':'
-            && tz
-                .bytes()
-                .enumerate()
-                .all(|(j, c)| j == 2 || c.is_ascii_digit());
-        if !ok {
-            return None;
-        }
-        rest = &rest[..i];
-    }
-    let (hms, frac) = match rest.split_once('.') {
-        Some((a, f)) => (a, Some(f)),
-        None => (rest, None),
-    };
-    let parts: Vec<&str> = hms.split(':').collect();
-    if !(2..=3).contains(&parts.len())
-        || !parts
-            .iter()
-            .all(|p| p.len() == 2 && p.bytes().all(|c| c.is_ascii_digit()))
-    {
-        return None;
-    }
-    if let Some(f) = frac
-        && !((1..=6).contains(&f.len()) && f.bytes().all(|c| c.is_ascii_digit()))
-    {
-        return None;
-    }
-    // `datetime.fromisoformat` harus menerima teks yang sama (rentang jam/menit/detik).
-    validate::parse_iso_datetime(s)?;
-    Some(date)
+/// Lingkungan `dateutil.parser.parse` untuk jam [`FormatSettings::now_utc`] (hari ini UTC proses oracle).
+fn parse_env(settings: &FormatSettings) -> ParseEnv {
+    ParseEnv::at(settings.now_utc.assume_utc())
 }
 
-/// `getdate(value)` untuk nilai truthy: None untuk `is_invalid_date_string` (bukan teks, `0001-01-01...`).
-pub(crate) fn getdate(value: &Value) -> FrappeResult<Option<Date>> {
-    Ok(match value {
-        Value::Datetime(dt) => Some(dt.date()),
-        Value::Date(d) => Some(*d),
+/// `getdate(value)` untuk nilai truthy: None untuk `is_invalid_date_string` (bukan teks, `0001-01-01...`), teks
+/// lewat `date.fromisoformat` lalu `dateutil.parser.parse(...).date()` ([`karat_core::dateutil::data::getdate`];
+/// teks rusak `ValidationError` "... is not a valid date string.").
+pub(crate) fn getdate(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Date>> {
+    match value {
+        Value::Datetime(dt) => Ok(Some(dt.date())),
+        Value::Date(d) => Ok(Some(*d)),
         other => match pyval::as_str(other) {
-            None => None,
-            Some(s)
-                if s.is_empty() || s.starts_with("0001-01-01") || s.starts_with("0000-00-00") =>
-            {
-                None
-            }
-            Some(s) => match parse_iso_date(s).or_else(|| iso_datetime_date(s)) {
-                Some(d) => Some(d),
-                None => {
-                    // STUB S-DOC-15: `dateutil.parser.parse` untuk teks tanggal non-ISO (`getdate` di format_value).
-                    return Err(FrappeError::not_implemented(format!("getdate untuk {s:?}")));
-                }
-            },
+            None => Ok(None),
+            Some(s) => data::getdate(s, env, false),
         },
-    })
+    }
 }
 
-/// Waktu hasil `get_time`: jam, menit, detik, mikrodetik, dan offset zona (detik; None = naif).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PyTime {
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
-    pub micro: u32,
-    pub offset: Option<i32>,
-}
+pub use karat_core::dateutil::iso::{PyTime, datetime_fromisoformat, time_fromisoformat};
 
-/// `datetime.time.fromisoformat(s)` (CPython 3.14 `_datetimemodule.c:time_fromisoformat`,
-/// `parse_isoformat_time`, `parse_hh_mm_ss_ff`). None = `ValueError`.
-pub fn time_fromisoformat(s: &str) -> Option<PyTime> {
-    let bytes = s.as_bytes();
-    let start = usize::from(bytes.first() == Some(&b'T'));
-    let end = bytes.len();
-    if end <= start {
-        return None;
-    }
-    let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
-    let mut tz_pos = start;
-    loop {
-        if matches!(at(tz_pos), b'Z' | b'+' | b'-') {
-            break;
-        }
-        tz_pos += 1;
-        if tz_pos >= end {
-            break;
-        }
-    }
-    let (rv, [hour, minute, second, micro]) = parse_hh_mm_ss_ff(bytes, start, tz_pos)?;
-    let offset = if tz_pos == end {
-        if rv == 1 {
-            return None;
-        }
-        None
-    } else if at(tz_pos) == b'Z' {
-        if at(tz_pos + 1) != 0 {
-            return None;
-        }
-        Some(0)
-    } else {
-        let sign: i64 = if at(tz_pos) == b'-' { -1 } else { 1 };
-        let (rv, [th, tm, ts, _]) = parse_hh_mm_ss_ff(bytes, tz_pos + 1, end)?;
-        if rv != 0 {
-            return None;
-        }
-        let off = sign * (i64::from(th) * 3600 + i64::from(tm) * 60 + i64::from(ts));
-        // `timezone(timedelta)`: offset harus di antara -24 jam dan 24 jam.
-        if off.abs() >= 86_400 {
-            return None;
-        }
-        Some(i32::try_from(off).ok()?)
-    };
-    let mut hour = hour;
-    if hour == 24 {
-        if minute == 0 && second == 0 && micro == 0 {
-            hour = 0;
-        } else {
-            return None;
-        }
-    }
-    if hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    Some(PyTime {
-        hour: u8::try_from(hour).ok()?,
-        minute: u8::try_from(minute).ok()?,
-        second: u8::try_from(second).ok()?,
-        micro,
-        offset,
-    })
-}
-
-/// `datetime.datetime.fromisoformat(s)` CPython 3.14 (`Modules/_datetimemodule.c:datetime_fromisoformat`,
-/// `_sanitize_isoformat_str`, `_find_isoformat_datetime_separator`, `parse_isoformat_date`, `parse_isoformat_time`,
-/// `parse_hh_mm_ss_ff`; temuan review L1b-32, L1b-41, L1b-42): tanggal `YYYY-MM-DD`/`YYYYMMDD`/minggu ISO, satu byte
-/// pemisah apa pun (karakter non-ASCII = lebih dari satu byte UTF-8, jadi gagal), waktu `HH[:MM[:SS[.f]]]` atau bentuk
-/// dasar `HHMM[SS[.f]]` (pecahan hanya sesudah detik), zona `Z`/`±HH[:MM[:SS[.f]]]` dengan komponen di dalam rentang
-/// (`|offset|` < 24 jam), dan `24:00` = tengah malam hari berikutnya. None = `ValueError` (upstream lalu mencoba
-/// `dateutil`, D-4 S-DOC-15). Offset zona berpecahan mikrodetik juga None (tidak diwakili `PyDatetime`).
-pub fn datetime_fromisoformat(s: &str) -> Option<(PrimitiveDateTime, Option<i32>)> {
-    if s.chars().count() < 7 {
-        return None;
-    }
-    let bytes = s.as_bytes();
-    let len = bytes.len();
-    let sep = find_isoformat_datetime_separator(bytes)?;
-    let (mut year, mut month, mut day) = parse_isoformat_date(bytes, sep)?;
-    let (mut hour, minute, second, micro, offset) = if len > sep {
-        parse_isoformat_time(bytes, sep + 1, len)?
-    } else {
-        (0, 0, 0, 0, None)
-    };
-    if hour == 24 && month <= 12 {
-        let dim = u32::from(
-            Month::try_from(u8::try_from(month).ok()?)
-                .ok()?
-                .length(year),
-        );
-        if day <= dim {
-            if minute == 0 && second == 0 && micro == 0 {
-                hour = 0;
-                day += 1;
-                if day > dim {
-                    day = 1;
-                    month += 1;
-                    if month > 12 {
-                        month = 1;
-                        year += 1;
-                    }
-                }
-            } else {
-                return None;
-            }
-        }
-    }
-    if !(1..=9999).contains(&year) || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let date = Date::from_calendar_date(
-        year,
-        Month::try_from(u8::try_from(month).ok()?).ok()?,
-        u8::try_from(day).ok()?,
-    )
-    .ok()?;
-    let t = time::Time::from_hms_micro(
-        u8::try_from(hour).ok()?,
-        u8::try_from(minute).ok()?,
-        u8::try_from(second).ok()?,
-        micro,
-    )
-    .ok()?;
-    Some((PrimitiveDateTime::new(date, t), offset))
-}
-
-/// `_find_isoformat_datetime_separator(dtstr, len)`: posisi byte pemisah tanggal/waktu.
-fn find_isoformat_datetime_separator(b: &[u8]) -> Option<usize> {
-    let len = b.len();
-    let at = |i: usize| b.get(i).copied().unwrap_or(0);
-    if len == 7 {
-        return Some(7);
-    }
-    if at(4) == b'-' {
-        if at(5) == b'W' {
-            if len < 8 {
-                return None;
-            }
-            if len > 8 && at(8) == b'-' {
-                if len == 9 {
-                    return None;
-                }
-                if len > 10 && at(10).is_ascii_digit() {
-                    return Some(8);
-                }
-                return Some(10);
-            }
-            return Some(8);
-        }
-        return Some(10);
-    }
-    if at(4) == b'W' {
-        let mut idx = 7;
-        while idx < len && at(idx).is_ascii_digit() {
-            idx += 1;
-        }
-        if idx < 9 {
-            return Some(idx);
-        }
-        return Some(if idx % 2 == 0 { 7 } else { 8 });
-    }
-    Some(8)
-}
-
-/// `parse_isoformat_date(dtstr, len)`: `(tahun, bulan, hari)` sebelum pemeriksaan rentang (`check_date_args`).
-fn parse_isoformat_date(b: &[u8], len: usize) -> Option<(i32, u32, u32)> {
-    let at = |i: usize| b.get(i).copied().unwrap_or(0);
-    let digits = |p: usize, n: usize| -> Option<u32> {
-        (0..n).try_fold(0u32, |v, i| {
-            let c = at(p + i);
-            c.is_ascii_digit().then(|| v * 10 + u32::from(c - b'0'))
-        })
-    };
-    let year = digits(0, 4)?;
-    let mut p = 4;
-    let uses_separator = at(p) == b'-';
-    if uses_separator {
-        p += 1;
-    }
-    if at(p) == b'W' {
-        p += 1;
-        let week = digits(p, 2)?;
-        p += 2;
-        let iso_day = if p < len {
-            if uses_separator {
-                if at(p) != b'-' {
-                    return None;
-                }
-                p += 1;
-            }
-            digits(p, 1)?
-        } else {
-            1
-        };
-        // `iso_to_ymd`: minggu 1..52/53 dan hari 1..7.
-        if !(1..=7).contains(&iso_day) {
-            return None;
-        }
-        let year = i32::try_from(year).ok()?;
-        let weekday = time::Weekday::Monday.nth_next(u8::try_from(iso_day - 1).ok()?);
-        let date = Date::from_iso_week_date(year, u8::try_from(week).ok()?, weekday).ok()?;
-        return Some((
-            date.year(),
-            u32::from(u8::from(date.month())),
-            u32::from(date.day()),
-        ));
-    }
-    let month = digits(p, 2)?;
-    p += 2;
-    if uses_separator {
-        if at(p) != b'-' {
-            return None;
-        }
-        p += 1;
-    }
-    let day = digits(p, 2)?;
-    Some((i32::try_from(year).ok()?, month, day))
-}
-
-/// `parse_isoformat_time(dtstr, dtlen)` untuk `datetime.fromisoformat` (tanpa awalan `T` milik
-/// `time.fromisoformat`): `(jam, menit, detik, mikrodetik, offset detik)`.
-fn parse_isoformat_time(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<(u32, u32, u32, u32, Option<i32>)> {
-    let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
-    let mut tz_pos = start;
-    loop {
-        if matches!(at(tz_pos), b'Z' | b'+' | b'-') {
-            break;
-        }
-        tz_pos += 1;
-        if tz_pos >= end {
-            break;
-        }
-    }
-    let (rv, [hour, minute, second, micro]) = parse_hh_mm_ss_ff(bytes, start, tz_pos)?;
-    if tz_pos >= end {
-        return (rv == 0).then_some((hour, minute, second, micro, None));
-    }
-    if at(tz_pos) == b'Z' {
-        return (at(tz_pos + 1) == 0).then_some((hour, minute, second, micro, Some(0)));
-    }
-    let sign: i64 = if at(tz_pos) == b'-' { -1 } else { 1 };
-    let (rv, [th, tm, ts, tmicro]) = parse_hh_mm_ss_ff(bytes, tz_pos + 1, end)?;
-    if rv != 0 || tmicro != 0 {
-        return None;
-    }
-    let off = sign * (i64::from(th) * 3600 + i64::from(tm) * 60 + i64::from(ts));
-    // `timezone(timedelta)`: offset harus di antara -24 jam dan 24 jam (komponen menit/detik tidak dibatasi 59,
-    // diamati di oracle: `+00:99` = 5940 detik).
-    if off.abs() >= 86_400 {
-        return None;
-    }
-    Some((hour, minute, second, micro, Some(i32::try_from(off).ok()?)))
-}
-
-/// `parse_hh_mm_ss_ff(tstr, tstr_end)`: `(rv, [jam, menit, detik, mikrodetik])`, rv 1 bila karakter setelah angka
-/// bukan akhir teks; None untuk kode error negatif. Byte di luar teks dibaca sebagai NUL seperti C.
-fn parse_hh_mm_ss_ff(bytes: &[u8], start: usize, end: usize) -> Option<(u8, [u32; 4])> {
-    let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
-    let digits = |p: usize, n: usize| -> Option<u32> {
-        let mut v = 0u32;
-        for i in 0..n {
-            let c = at(p + i);
-            if !c.is_ascii_digit() {
-                return None;
-            }
-            v = v * 10 + u32::from(c - b'0');
-        }
-        Some(v)
-    };
-    let mut vals = [0u32; 3];
-    let mut p = start;
-    let mut has_separator = true;
-    for (i, slot) in vals.iter_mut().enumerate() {
-        *slot = digits(p, 2)?;
-        p += 2;
-        let c = at(p);
-        p += 1;
-        if i == 0 {
-            has_separator = c == b':';
-        }
-        if p >= end {
-            let [h, m, s] = vals;
-            return Some((u8::from(c != 0), [h, m, s, 0]));
-        } else if has_separator && c == b':' {
-            if i == 2 {
-                return None;
-            }
-            continue;
-        } else if c == b'.' || c == b',' {
-            if i < 2 {
-                return None;
-            }
-            break;
-        } else if !has_separator {
-            p -= 1;
-        } else {
-            return None;
-        }
-    }
-    let to_parse = (end - p).min(6);
-    if to_parse == 0 {
-        return None;
-    }
-    let mut micro = digits(p, to_parse)?;
-    p += to_parse;
-    const CORRECTION: [u32; 5] = [100_000, 10_000, 1000, 100, 10];
-    if to_parse < 6 {
-        micro *= CORRECTION[to_parse - 1];
-    }
-    while at(p).is_ascii_digit() {
-        p += 1;
-    }
-    let [h, m, s] = vals;
-    Some((u8::from(at(p) != 0), [h, m, s, micro]))
-}
-
-/// `get_time(value)` untuk nilai truthy.
-fn get_time(value: &Value) -> FrappeResult<PyTime> {
+/// `get_time(value)` untuk nilai truthy: teks lewat `time.fromisoformat`, `dateutil.parser.parse(...).time()`, lalu
+/// `parse_timedelta` ([`karat_core::dateutil::data::get_time`]).
+fn get_time(value: &Value, env: &ParseEnv) -> FrappeResult<PyTime> {
     match value {
         Value::Datetime(dt) => Ok(PyTime {
             hour: dt.hour(),
@@ -1295,17 +911,20 @@ fn get_time(value: &Value) -> FrappeResult<PyTime> {
             })
         }
         other => match pyval::as_str(other) {
-            Some(s) => time_fromisoformat(s).ok_or_else(|| {
-                // STUB S-DOC-15: `dateutil.parser.parse` (dan `format_timedelta` bila ParserError) untuk teks waktu
-                // yang ditolak `time.fromisoformat`.
-                FrappeError::not_implemented(format!("get_time untuk {s:?}"))
-            }),
+            Some(s) => data::get_time(s, env),
             None => Err(FrappeError::new(
                 ExcType::TypeError,
                 "fromisoformat: argument must be str",
             )),
         },
     }
+}
+
+/// `format_timedelta(o)` untuk teks (`total_seconds = cint(o)`), cabang `except ParserError` `format_value` Time.
+fn format_timedelta_str(s: &str) -> String {
+    let total = karat_core::pystr::cint_str(s);
+    let (hours, rest) = (total.div_euclid(3600), total.rem_euclid(3600));
+    format!("{hours}:{:02}:{:02}", rest / 60, rest % 60)
 }
 
 fn overflow_error(message: &str) -> FrappeError {
@@ -1317,7 +936,7 @@ pub fn format_date(settings: &FormatSettings, value: &Value) -> FrappeResult<Str
     if !pyval::truthy(value) {
         return Ok(String::new());
     }
-    let date = getdate(value)?;
+    let date = getdate(value, &parse_env(settings))?;
     let pattern = settings.date_format.replace("mm", "MM").replace('Y', "y");
     let instant = babel::Instant::date(date.unwrap_or_else(|| settings.today()));
     match babel::format(&settings.lang, &pattern, &instant)? {
@@ -1335,13 +954,13 @@ pub fn format_date(settings: &FormatSettings, value: &Value) -> FrappeResult<Str
     }
 }
 
-/// `format_time(value)` dengan `time_format` user. `ParserError` (cabang `format_timedelta`) hanya dari
-/// `dateutil`, yang belum di-port.
+/// `format_time(value)` dengan `time_format` user. `ParserError` dari `dateutil` lolos ke [`format_value`] (cabang
+/// `format_timedelta`).
 pub fn format_time(settings: &FormatSettings, value: &Value) -> FrappeResult<String> {
     if !pyval::truthy(value) {
         return Ok(String::new());
     }
-    let t = get_time(value)?;
+    let t = get_time(value, &parse_env(settings))?;
     let instant = babel::Instant::time(settings.today(), t);
     match babel::format(&settings.lang, &settings.time_format, &instant)? {
         Some(out) => Ok(out),
@@ -1358,7 +977,7 @@ pub fn format_datetime(settings: &FormatSettings, value: &Value) -> FrappeResult
         // `get_datetime(timedelta)` mengembalikan timedelta; Babel `_ensure_datetime_tzinfo` membaca `.tzinfo`.
         return Err(attribute_error("datetime.timedelta", "tzinfo"));
     }
-    let dt = validate::get_datetime(value)?;
+    let dt = validate::get_datetime_env(value, &parse_env(settings))?;
     let pattern = format!(
         "{} {}",
         settings.date_format.replace("mm", "MM"),
@@ -1522,7 +1141,9 @@ mod babel {
                 minute: t.minute,
                 second: t.second,
                 micro: t.micro,
-                offset: t.offset.unwrap_or(0),
+                offset: t
+                    .offset
+                    .map_or(0, karat_core::dateutil::iso::offset_floor_seconds),
             }
         }
 
@@ -2285,189 +1906,6 @@ pub(crate) mod tests {
             get_formatted(&mut env, &doc, None, &price).await.unwrap(),
             Value::from("€ 1.000,50")
         );
-    }
-
-    /// Temuan review L1b-32/L1b-41/L1b-42: `datetime.fromisoformat` dibandingkan dengan Python 3.14.8 oracle (11 Des
-    /// 2026, korpus `probe/dtc.py`): pecahan hanya sesudah detik, bentuk dasar `HHMM[SS]`, komponen tepat 2 digit,
-    /// pemisah satu byte, offset < 24 jam, `24:00` hari berikutnya, tanggal minggu ISO. Offset berpecahan
-    /// (`+05:30:00.5`, diterima Python) sengaja None (D-4 S-DOC-15).
-    #[test]
-    fn datetime_fromisoformat_seperti_cpython() {
-        type Want = Option<(i32, u8, u8, u8, u8, u8, u32, Option<i32>)>;
-        let cases: &[(&str, Want)] = &[
-            (
-                "2026-12-10 10:30:00",
-                Some((2026, 12, 10, 10, 30, 0, 0, None)),
-            ),
-            (
-                "2026-12-10T10:30:00.500000",
-                Some((2026, 12, 10, 10, 30, 0, 500000, None)),
-            ),
-            ("2026-12-10", Some((2026, 12, 10, 0, 0, 0, 0, None))),
-            ("20261210", Some((2026, 12, 10, 0, 0, 0, 0, None))),
-            ("2026-12-10 10:30.5", None),
-            ("2026-12-10 10:30,5", None),
-            ("2026-12-10 10.5", None),
-            ("2026-12-10 10:30:00+24:00", None),
-            ("2026-12-10 10:30:00+2400", None),
-            ("2026-12-10 10:30:00+99", None),
-            ("2026-12-10 10:30:00-24:00", None),
-            (
-                "2026-12-10 10:30:00+0530",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(19800))),
-            ),
-            ("2026-12-10 10:30:00+5", None),
-            (
-                "2026-12-10 10:30:00Z",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
-            ),
-            (
-                "2026-12-10 10:30:00-00:00",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
-            ),
-            ("2026-12-10T0010", Some((2026, 12, 10, 0, 10, 0, 0, None))),
-            ("2026-12-10T000005", Some((2026, 12, 10, 0, 0, 5, 0, None))),
-            (
-                "2026-12-10T000005.123456",
-                Some((2026, 12, 10, 0, 0, 5, 123456, None)),
-            ),
-            ("2026-12-10 0005", Some((2026, 12, 10, 0, 5, 0, 0, None))),
-            ("2026-12-10T0023", Some((2026, 12, 10, 0, 23, 0, 0, None))),
-            ("2026-12-10T000023", Some((2026, 12, 10, 0, 0, 23, 0, None))),
-            ("2026-12-10 000010:30:00", None),
-            ("2026-12-10 000000:30:00.123456", None),
-            ("2026-12-10 1", None),
-            ("2026-12-10 9", None),
-            ("2026-12-10 010", None),
-            ("2026-12-10T1", None),
-            ("2026-12-10x1:30", None),
-            ("2026-12-10_10:30:5.123456", None),
-            ("2026-12-10.1:30", None),
-            ("2026-12-10,1:30", None),
-            ("2026-12-10:1:30", None),
-            ("2026-12-10a1:30", None),
-            ("2026-12-10é1:30", None),
-            ("2026-12-1001:30:00", None),
-            ("2026-12-10 10:30:5,5", None),
-            ("2026-12-10 10:30:5,123456", None),
-            (
-                "2026-12-10 10:30:05,5",
-                Some((2026, 12, 10, 10, 30, 5, 500000, None)),
-            ),
-            ("2026-12-10 24:00", Some((2026, 12, 11, 0, 0, 0, 0, None))),
-            ("2026-12-31 24:00:00", Some((2027, 1, 1, 0, 0, 0, 0, None))),
-            ("9999-12-31 24:00", None),
-            ("2026-12-10 24:00:01", None),
-            ("2026-W50-1", Some((2026, 12, 7, 0, 0, 0, 0, None))),
-            ("2026W501", Some((2026, 12, 7, 0, 0, 0, 0, None))),
-            ("2026-W50", Some((2026, 12, 7, 0, 0, 0, 0, None))),
-            ("2026W50", Some((2026, 12, 7, 0, 0, 0, 0, None))),
-            ("2026-W50-1T10:00", Some((2026, 12, 7, 10, 0, 0, 0, None))),
-            ("2026-W53-1", Some((2026, 12, 28, 0, 0, 0, 0, None))),
-            (
-                "2026-12-10 10:30:00+00:99",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(5940))),
-            ),
-            ("2026-12-10 10", Some((2026, 12, 10, 10, 0, 0, 0, None))),
-            ("2026-12-10T10:30:00.", None),
-            ("2026-12-10T", None),
-            (
-                "2026-12-10 10:30:00.1234567",
-                Some((2026, 12, 10, 10, 30, 0, 123456, None)),
-            ),
-            ("2026-02-30", None),
-            ("2026-13-01", None),
-            ("0000-01-01", None),
-            ("2026-12-10 10:30:00 ", None),
-            ("2026-12-10  10:30", None),
-            ("07-12-2026", None),
-            ("2026-1-1", None),
-            (
-                "2026-12-10 10:30:00.000001Z",
-                Some((2026, 12, 10, 10, 30, 0, 1, Some(0))),
-            ),
-            (
-                "2026-12-10T10:30:00+05",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(18000))),
-            ),
-            (
-                "2026-12-10T10:30+05:30",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(19800))),
-            ),
-            (
-                "2026-12-10T10+05:30",
-                Some((2026, 12, 10, 10, 0, 0, 0, Some(19800))),
-            ),
-            ("2026121010", None),
-            ("2026-12-1010:30", None),
-            (
-                "2026-12-10T10:30:00.5+01:00",
-                Some((2026, 12, 10, 10, 30, 0, 500000, Some(3600))),
-            ),
-            ("2026-12-10 10:30:00Z ", None),
-            (
-                "2026-12-10T10:30Z",
-                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
-            ),
-            ("2026-12-10T25:00", None),
-            ("2026-12-10T23:60", None),
-            ("2026-12-10T10:30:60", None),
-        ];
-        for (s, want) in cases {
-            let got = datetime_fromisoformat(s).map(|(dt, off)| {
-                (
-                    dt.year(),
-                    u8::from(dt.month()),
-                    dt.day(),
-                    dt.hour(),
-                    dt.minute(),
-                    dt.second(),
-                    dt.microsecond(),
-                    off,
-                )
-            });
-            assert_eq!(got, *want, "{s:?}");
-        }
-        assert_eq!(
-            datetime_fromisoformat("2026-12-10 10:30:00+05:30:00.5"),
-            None
-        );
-    }
-
-    #[test]
-    fn time_fromisoformat_seperti_cpython() {
-        let t = |s: &str| {
-            time_fromisoformat(s).map(|t| (t.hour, t.minute, t.second, t.micro, t.offset))
-        };
-        assert_eq!(t("10:00:00"), Some((10, 0, 0, 0, None)));
-        assert_eq!(t("10"), Some((10, 0, 0, 0, None)));
-        assert_eq!(t("1000"), Some((10, 0, 0, 0, None)));
-        assert_eq!(t("T1000"), Some((10, 0, 0, 0, None)));
-        assert_eq!(t("10:00:00.5"), Some((10, 0, 0, 500_000, None)));
-        assert_eq!(t("10:00:00.1234567"), Some((10, 0, 0, 123_456, None)));
-        assert_eq!(t("10Z"), Some((10, 0, 0, 0, Some(0))));
-        assert_eq!(t("10+07:00"), Some((10, 0, 0, 0, Some(25_200))));
-        assert_eq!(t("100000Z"), Some((10, 0, 0, 0, Some(0))));
-        assert_eq!(t("24:00"), Some((0, 0, 0, 0, None)));
-        for bad in [
-            "10:0",
-            "1:00",
-            "10:00:00.",
-            "1",
-            "1000.5",
-            "10:00.5",
-            "10.5",
-            "   10:00",
-            "23:60",
-            "10:00:60",
-            "10:00:00Z+07:00",
-            "10:5",
-            "25:00:00",
-            "abc",
-            "",
-        ] {
-            assert_eq!(t(bad), None, "{bad:?}");
-        }
     }
 
     #[test]

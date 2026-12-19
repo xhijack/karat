@@ -12,6 +12,7 @@ use crate::flags::IgnoreSavePasswords;
 use crate::serialize::{ValidDict, get_valid_dict};
 use crate::validators::{self, py_cstr, py_str};
 use crate::{Action, DocState, num, pyval, shadow};
+use karat_core::dateutil::{ParseEnv, Parsed, TzInfo, data};
 use karat_core::html::{has_html_tags, sanitize_html, strip_html};
 use karat_core::meta::{NO_VALUE_FIELDS, is_table_fieldtype};
 use karat_core::pystr::{PyInt, cint_str_big, py_strip};
@@ -380,57 +381,33 @@ pub fn validate_code_fields(st: &DocState) -> FrappeResult<()> {
     validate_code_fields_doc(&st.doc, st.meta())
 }
 
+/// Lingkungan `dateutil.parser.parse` dari jam `Ctx` (hari ini UTC proses oracle, bukan zona System Settings).
+fn parse_env(ctx: &Ctx) -> ParseEnv {
+    ParseEnv::from_clock(ctx.clock.as_ref())
+}
+
 /// `getdate(value)` (`utils/data.py`) untuk `cast_fieldtype`: falsy -> hari ini, date/datetime -> date, bukan teks
 /// -> None (`is_invalid_date_string`), teks lewat `date.fromisoformat` lalu `dateutil.parser.parse(dayfirst)`
-/// ([`crate::format::getdate`]: bentuk datetime ISO yang tanggalnya pasti sama, selain itu D-4 S-DOC-15). Dulu
-/// memakai `get_datetime` yang lebih longgar, sehingga teks yang upstream tolak (`'... is not a valid date string.'`)
-/// lolos ke `db_update` (temuan review L1b-42).
+/// ([`crate::format::getdate`]; teks rusak `ValidationError` "... is not a valid date string.", temuan review
+/// L1b-42).
 fn getdate(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     if !pyval::truthy(value) {
         return Ok(Value::Date(ctx.now()?.date()));
     }
-    Ok(match crate::format::getdate(value)? {
+    Ok(match crate::format::getdate(value, &parse_env(ctx))? {
         None => Value::Null,
         Some(d) => Value::Date(d),
     })
 }
 
-/// `to_timedelta(value)`: teks `H:MM[:SS[.ffffff]]` -> timedelta, timedelta apa adanya, nilai lain apa adanya. Teks
-/// lain butuh `dateutil.parser.parse` (D-4).
-pub(crate) fn to_timedelta(value: &Value) -> FrappeResult<Value> {
+/// `to_timedelta(value)`: teks lewat `dateutil.parser.parse(value)` lalu jam/menit/detik/mikrodetik hasilnya
+/// ([`data::to_timedelta`]; `ParserError`, `OverflowError`, `InvalidOperation` lolos), nilai lain (timedelta,
+/// None, angka) apa adanya.
+pub(crate) fn to_timedelta(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
     let Some(s) = pyval::as_str(value) else {
         return Ok(value.clone());
     };
-    let parsed = (|| {
-        let (hms, frac) = match s.split_once('.') {
-            Some((a, b)) => (a, Some(b)),
-            None => (s, None),
-        };
-        let mut it = hms.split(':');
-        let h: i64 = it.next()?.parse().ok()?;
-        let m: i64 = it.next()?.parse().ok()?;
-        let sec: i64 = it.next().unwrap_or("0").parse().ok()?;
-        if it.next().is_some() || h > 23 || m > 59 || sec > 59 {
-            return None;
-        }
-        let micro: i64 = match frac {
-            None => 0,
-            Some(f) if (1..=6).contains(&f.len()) && f.bytes().all(|b| b.is_ascii_digit()) => {
-                format!("{f:0<6}").parse().ok()?
-            }
-            Some(_) => return None,
-        };
-        Some(time::Duration::microseconds(
-            ((h * 60 + m) * 60 + sec) * 1_000_000 + micro,
-        ))
-    })();
-    match parsed {
-        Some(td) => Ok(Value::Time(td)),
-        // STUB S-DOC-15: `dateutil.parser.parse` untuk teks waktu selain `H:MM[:SS[.f]]`.
-        None => Err(FrappeError::not_implemented(format!(
-            "to_timedelta untuk {s:?}"
-        ))),
-    }
+    Ok(Value::Time(data::to_timedelta(s, &parse_env(ctx))?))
 }
 
 /// `cast_fieldtype(fieldtype, value)` (`utils/data.py`). Dipakai `_sync_autoname_field` dan update after submit
@@ -442,32 +419,39 @@ pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Value::Str(py_cstr(value)),
         "Date" => getdate(ctx, value)?,
-        "Datetime" => match cast_datetime(value)? {
+        "Datetime" => match cast_datetime(ctx, value)? {
             Some(v) => v,
             None => Value::Datetime(ctx.now()?),
         },
-        "Time" => to_timedelta(value)?,
+        "Time" => to_timedelta(ctx, value)?,
         _ => value.clone(),
     })
 }
 
 /// Cabang Datetime [`cast_fieldtype`] = `get_datetime(value)`: `None` hasilnya waktu sekarang (dikembalikan sebagai
 /// `None` di sini, pemanggil membaca jam `Ctx`); `""` dan nilai bukan teks (`0`, `False`, dict) lewat
-/// `is_invalid_date_string` menjadi None (temuan review L1b-21/L1d-01). Beda dengan `getdate` yang memberi hari ini
-/// untuk setiap nilai falsy.
-fn cast_datetime(value: &Value) -> FrappeResult<Option<Value>> {
+/// `is_invalid_date_string` menjadi None (temuan review L1b-21/L1d-01); timedelta apa adanya. Beda dengan `getdate`
+/// yang memberi hari ini untuk setiap nilai falsy. Datetime ber-zona menjadi teks `str(dt)`: kedua pemakainya
+/// (`Document.get_value` di update after submit: `!=` dengan nilai DB naif selalu benar lalu pesan memakai
+/// `str`; `_sync_autoname_field`: nilai dokumen yang ditulis lewat `get_valid_dict(convert_dates_to_str=True)` dan
+/// `json_handler`) hanya membaca `str(dt)`; offset `tzoffset` di luar 24 jam menjadi `ValueError` `utcoffset` saat
+/// itu, seperti upstream.
+fn cast_datetime(ctx: &Ctx, value: &Value) -> FrappeResult<Option<Value>> {
+    cast_datetime_env(value, &parse_env(ctx))
+}
+
+/// [`cast_datetime`] dengan [`ParseEnv`] eksplisit (tanggal bawaan `dateutil` dari jam `Ctx`).
+fn cast_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Value>> {
     if matches!(value, Value::Null | Value::Json(Json::Null)) {
         return Ok(None);
     }
-    Ok(Some(match get_datetime(value)? {
+    if let Value::Time(td) = value {
+        return Ok(Some(Value::Time(*td)));
+    }
+    Ok(Some(match get_datetime_parsed(value, env)? {
         None => Value::Null,
-        Some(PyDatetime::Naive(dt)) => Value::Datetime(dt),
-        Some(PyDatetime::Aware(..)) => {
-            // STUB S-DOC-15: datetime ber-zona dari teks ISO (tidak pernah sama dengan nilai naive).
-            return Err(FrappeError::not_implemented(
-                "cast_fieldtype Datetime ber-zona",
-            ));
-        }
+        Some(p) if !p.tz.is_aware() => Value::Datetime(p.naive),
+        Some(p) => Value::Str(p.py_str()?),
     }))
 }
 
@@ -996,53 +980,82 @@ pub enum PyDatetime {
     Aware(PrimitiveDateTime, i32),
 }
 
+/// `get_datetime(value)` (`utils/data.py`) untuk nilai truthy dengan jam proses ([`ParseEnv::process`]; pemanggil
+/// tanpa `Ctx`). Lihat [`get_datetime_env`].
+pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>> {
+    get_datetime_env(value, &ParseEnv::process())
+}
+
 /// `get_datetime(value)` (`utils/data.py`) untuk nilai truthy (pemanggil memeriksa `if value`, jadi cabang
 /// `None -> now_datetime()` tidak terjangkau): datetime/date dari DB, list -> `datetime.datetime(list)`
-/// (`TypeError`), nilai bukan str lain (int, float, bool, dict) -> `is_invalid_date_string` -> None (DOC-6), atau
-/// teks `datetime.fromisoformat` (Python 3.11+: `YYYY-MM-DD`, pemisah satu karakter, `HH[:MM[:SS[.f…]]]`, zona
-/// `Z`/`±HH:MM`). Teks lain butuh `dateutil.parser` (D-4).
-pub fn get_datetime(value: &Value) -> FrappeResult<Option<PyDatetime>> {
+/// (`TypeError`), nilai bukan str lain (int, float, bool, dict) -> `is_invalid_date_string` -> None (DOC-6), teks
+/// lewat `datetime.fromisoformat` lalu `dateutil.parser.parse` ([`data::get_datetime`]; `ParserError` 500 lolos).
+/// Offset zona di luar 24 jam (`tzoffset` dateutil) menjadi `ValueError` `utcoffset` seperti pemakaian pertama di
+/// upstream (perbandingan, `str`, `astimezone`). Timedelta (upstream: dikembalikan apa adanya) tidak diwakili
+/// [`PyDatetime`]: satu-satunya pemanggil yang bisa menerimanya, `cast_fieldtype` Datetime, menanganinya sendiri;
+/// `has_value_changed` menganggap galat sebagai berubah (`datetime != timedelta` upstream).
+pub fn get_datetime_env(value: &Value, env: &ParseEnv) -> FrappeResult<Option<PyDatetime>> {
+    if let Value::Time(_) = value {
+        return Err(FrappeError::internal(
+            "get_datetime(timedelta) tidak diwakili PyDatetime",
+        ));
+    }
+    match get_datetime_parsed(value, env)? {
+        None => Ok(None),
+        Some(p) => py_datetime(&p).map(Some),
+    }
+}
+
+/// [`Parsed`] -> [`PyDatetime`] (offset dalam detik).
+fn py_datetime(p: &Parsed) -> FrappeResult<PyDatetime> {
+    match p.utcoffset()? {
+        None => Ok(PyDatetime::Naive(p.naive)),
+        Some(us) if us % 1_000_000 == 0 => Ok(PyDatetime::Aware(
+            p.naive,
+            karat_core::dateutil::iso::offset_floor_seconds(us),
+        )),
+        // STUB S-DOC-22: offset zona berpecahan detik (`datetime.fromisoformat`, mis. `+05:30:15.5`) tidak diwakili
+        // `PyDatetime` (offset detik) yang dipakai `lifecycle.rs`/`scheduled_job_type.rs`.
+        Some(_) => Err(FrappeError::not_implemented(format!(
+            "get_datetime ber-offset pecahan detik {}",
+            p.py_str()?
+        ))),
+    }
+}
+
+/// `get_datetime(value)` sebagai [`Parsed`] untuk nilai selain timedelta.
+fn get_datetime_parsed(value: &Value, env: &ParseEnv) -> FrappeResult<Option<Parsed>> {
+    let naive = |naive| {
+        Some(Parsed {
+            naive,
+            tz: TzInfo::Naive,
+        })
+    };
     Ok(match value {
-        Value::Datetime(dt) => Some(PyDatetime::Naive(*dt)),
-        Value::Date(d) => Some(PyDatetime::Naive(d.midnight())),
+        Value::Datetime(dt) => naive(*dt),
+        Value::Date(d) => naive(d.midnight()),
         Value::Json(Json::Array(_)) => {
             return Err(FrappeError::new(
                 ExcType::TypeError,
                 "'list' object cannot be interpreted as an integer",
             ));
         }
-        Value::Time(_) => {
-            // STUB S-DOC-15: timedelta (kolom Time dari DB) dikembalikan apa adanya oleh upstream.
-            return Err(FrappeError::not_implemented("get_datetime untuk timedelta"));
-        }
         other => match pyval::as_str(other) {
             None => None,
-            Some(s)
-                if s.is_empty() || s.starts_with("0001-01-01") || s.starts_with("0000-00-00") =>
-            {
-                None
-            }
-            Some(s) => match parse_iso_datetime(s) {
-                Some(dt) => Some(dt),
-                None => {
-                    // STUB S-DOC-15: `dateutil.parser.parse` untuk teks non-ISO.
-                    return Err(FrappeError::not_implemented(format!(
-                        "get_datetime untuk {s:?}"
-                    )));
-                }
-            },
+            Some(s) => data::get_datetime(s, env)?,
         },
     })
 }
 
-/// `datetime.datetime.fromisoformat(s)` ([`crate::format::datetime_fromisoformat`], port CPython 3.14; temuan review
-/// L1b-32, L1b-41, L1b-42). None = `ValueError` (upstream lalu `dateutil`, D-4 S-DOC-15).
+/// `datetime.datetime.fromisoformat(s)` ([`karat_core::dateutil::iso::datetime_fromisoformat_us`], port CPython
+/// 3.14; temuan review L1b-32, L1b-41, L1b-42). None = `ValueError` (upstream lalu `dateutil`).
 pub fn parse_iso_datetime(s: &str) -> Option<PyDatetime> {
-    let (dt, offset) = crate::format::datetime_fromisoformat(s)?;
-    Some(match offset {
-        Some(o) => PyDatetime::Aware(dt, o),
-        None => PyDatetime::Naive(dt),
+    let (naive, off) = karat_core::dateutil::iso::datetime_fromisoformat_us(s)?;
+    py_datetime(&Parsed {
+        naive,
+        tz: off.map_or(TzInfo::Naive, TzInfo::Fixed),
     })
+    .ok()
 }
 
 /// `a == b` Python untuk nilai dict `as_dict`: bilangan (int/float/bool) dibanding secara numerik, list/dict secara
@@ -1325,6 +1338,8 @@ mod tests {
     fn cast_datetime_falsy_bukan_none() {
         use serde_json::json;
         use time::macros::datetime;
+        let env = ParseEnv::at(datetime!(2026-12-07 00:00 UTC));
+        let cast_datetime = |v: &Value| cast_datetime_env(v, &env);
         assert_eq!(cast_datetime(&Value::Null).unwrap(), None);
         assert_eq!(cast_datetime(&Value::Json(json!(null))).unwrap(), None);
         for v in [

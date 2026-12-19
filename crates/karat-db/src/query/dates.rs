@@ -7,12 +7,12 @@
 //! `first_day_of_the_week` System Settings ([`super::QueryEnv::first_day_of_week`]).
 //!
 //! Teks tanggal: `getdate` dan `get_datetime` memakai `date.fromisoformat`/`datetime.fromisoformat` (Python 3.14)
-//! lalu jatuh ke `dateutil.parser.parse`. Karat mem-port bentuk ISO (`YYYY-MM-DD`, `YYYYMMDD`, tanggal minggu ISO,
-//! jam `HH[:MM[:SS[.f]]]` atau ringkas, offset zona) dan menjawab bentuk lain D-4 (STUB S-QUERY-05).
+//! lalu jatuh ke `dateutil.parser.parse` ([`karat_core::dateutil`]).
 
 use super::py;
 use super::{QueryError, QueryResult};
 use karat_core::ExcType;
+use karat_core::dateutil::{ParseEnv, data};
 use serde_json::Value as Json;
 use time::{Date, Duration, Month, PrimitiveDateTime, Time, Weekday};
 
@@ -272,182 +272,41 @@ pub fn between_today(datetime_field: bool, today: Date) -> (String, String) {
     }
 }
 
-/// Satu angka berdigit tetap.
-fn digits(s: &str, n: usize) -> Option<u32> {
-    (s.len() == n && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
-}
-
-/// `date.fromisoformat(s)` (Python 3.11+): `YYYY-MM-DD`, `YYYYMMDD`, `YYYY-Www[-D]`, `YYYYWww[D]`.
-///
-/// Hanya digit dan pemisah ASCII (oracle: `"２０２６-０１-０１"`, `"2026W1é"` ValueError). Teks non-ASCII ditolak
-/// sebelum pemotongan per byte di bawah, yang mengandalkan setiap byte adalah satu karakter (RULE2-1/QRY2-6).
+/// `date.fromisoformat(s)` CPython 3.14 ([`karat_core::dateutil::iso::date_fromisoformat`]): `YYYY-MM-DD`,
+/// `YYYYMMDD`, `YYYY-Www[-D]`, `YYYYWww[D]` pada 7, 8, atau 10 byte UTF-8 (teks non-ASCII gagal per byte, oracle:
+/// `"２０２６-０１-０１"`, `"2026W1é"` ValueError; RULE2-1/QRY2-6).
 pub fn parse_iso_date(s: &str) -> Option<Date> {
-    if !s.is_ascii() {
-        return None;
-    }
-    let b = s.as_bytes();
-    let year = i32::try_from(digits(s.get(..4)?, 4)?).ok()?;
-    let rest = &s[4..];
-    let calendar = |m: &str, d: &str| -> Option<Date> {
-        let month = Month::try_from(u8::try_from(digits(m, 2)?).ok()?).ok()?;
-        let day = u8::try_from(digits(d, 2)?).ok()?;
-        Date::from_calendar_date(year, month, day).ok()
-    };
-    let week = |w: &str, d: Option<&str>| -> Option<Date> {
-        let week = u8::try_from(digits(w, 2)?).ok()?;
-        let day = match d {
-            Some(d) => digits(d, 1)?,
-            None => 1,
-        };
-        let weekday = match day {
-            1 => Weekday::Monday,
-            2 => Weekday::Tuesday,
-            3 => Weekday::Wednesday,
-            4 => Weekday::Thursday,
-            5 => Weekday::Friday,
-            6 => Weekday::Saturday,
-            7 => Weekday::Sunday,
-            _ => return None,
-        };
-        Date::from_iso_week_date(year, week, weekday).ok()
-    };
-    match b.len() {
-        10 if b[4] == b'-' && b[7] == b'-' => calendar(&s[5..7], &s[8..10]),
-        8 if rest.bytes().all(|c| c.is_ascii_digit()) => calendar(&s[4..6], &s[6..8]),
-        8 if rest.starts_with("-W") => week(&s[6..8], None),
-        10 if rest.starts_with("-W") && b[8] == b'-' => week(&s[6..8], Some(&s[9..10])),
-        7 if rest.starts_with('W') => week(&s[5..7], None),
-        8 if rest.starts_with('W') => week(&s[5..7], Some(&s[7..8])),
-        _ => None,
-    }
+    karat_core::dateutil::iso::date_fromisoformat(s)
 }
 
-/// Bagian jam `datetime.fromisoformat`: `HH`, `HH:MM`, `HH:MM:SS`, `HHMM`, `HHMMSS`, pecahan `.`/`,` 1-6 digit,
-/// lalu offset zona opsional (`Z`, `±HH[[:]MM[[:]SS[.f]]]`) yang dibuang (`strftime` tidak mencetak zona). Seperti
-/// [`parse_iso_date`], hanya ASCII (oracle: `datetime.fromisoformat("2026-01-01 1é1")` ValueError).
-fn parse_iso_time(s: &str) -> Option<Time> {
-    if !s.is_ascii() {
-        return None;
-    }
-    let (clock, _tz) = match s.find(['+', '-', 'Z']) {
-        Some(i) => {
-            let tz = &s[i..];
-            let ok = tz == "Z" || {
-                let t = tz[1..].replace(':', "");
-                let (hm, frac) = t.split_once('.').unwrap_or((&t, ""));
-                matches!(hm.len(), 2 | 4 | 6)
-                    && hm.bytes().all(|c| c.is_ascii_digit())
-                    && frac.bytes().all(|c| c.is_ascii_digit())
-            };
-            if !ok {
-                return None;
-            }
-            (&s[..i], Some(tz))
-        }
-        None => (s, None),
-    };
-    let (hms, frac) = match clock.find(['.', ',']) {
-        Some(i) => (&clock[..i], Some(&clock[i + 1..])),
-        None => (clock, None),
-    };
-    let parts: Vec<u32> = if hms.contains(':') {
-        let p: Vec<&str> = hms.split(':').collect();
-        if p.len() > 3 {
-            return None;
-        }
-        p.iter().map(|x| digits(x, 2)).collect::<Option<_>>()?
-    } else {
-        match hms.len() {
-            2 | 4 | 6 => (0..hms.len() / 2)
-                .map(|i| digits(&hms[i * 2..i * 2 + 2], 2))
-                .collect::<Option<_>>()?,
-            _ => return None,
-        }
-    };
-    if frac.is_some() && parts.len() != 3 {
-        return None;
-    }
-    let micro = match frac {
-        Some(f) if (1..=6).contains(&f.len()) && f.bytes().all(|c| c.is_ascii_digit()) => {
-            f.parse::<u32>().ok()? * 10u32.pow(6 - u32::try_from(f.len()).ok()?)
-        }
-        Some(_) => return None,
-        None => 0,
-    };
-    let get = |i: usize| parts.get(i).copied().unwrap_or(0);
-    Time::from_hms_micro(
-        u8::try_from(get(0)).ok()?,
-        u8::try_from(get(1)).ok()?,
-        u8::try_from(get(2)).ok()?,
-        micro,
-    )
-    .ok()
-}
-
-/// `datetime.fromisoformat(s)`: tanggal ISO, satu karakter pemisah (`sep`), lalu jam ISO.
-fn parse_iso_datetime_sep(s: &str, sep: impl Fn(char) -> bool) -> Option<PrimitiveDateTime> {
-    for (i, c) in s.char_indices() {
-        if !sep(c) {
-            continue;
-        }
-        if let (Some(d), Some(t)) = (
-            parse_iso_date(&s[..i]),
-            parse_iso_time(&s[i + c.len_utf8()..]),
-        ) {
-            return Some(PrimitiveDateTime::new(d, t));
-        }
-    }
-    None
-}
-
-/// Teks tanggal di luar bentuk ISO yang di-port: upstream jatuh ke `dateutil.parser.parse`.
-fn non_iso(value: &str) -> QueryError {
-    // STUB S-QUERY-05: `dateutil.parser.parse` (format tanggal non-ISO) belum di-port.
-    QueryError::unsupported(format!(
-        "nilai between {} (format tanggal di luar ISO, dateutil)",
-        py::repr_str(value)
-    ))
-}
-
-/// `convert_type_for_between_filters(value, set_time)` pada nilai hasil JSON. Teks dengan spasi (setelah
-/// `strip`) memakai `get_datetime` (jam dipertahankan), teks lain `getdate` (`""` = hari ini) lalu digabung dengan
-/// awal/akhir hari. `0001-01-01...`/`0000-00-00...` -> `None`. Nilai bukan teks dikembalikan apa adanya.
+/// `convert_type_for_between_filters(value, set_time)` pada nilai hasil JSON dengan jam proses
+/// ([`ParseEnv::process`]: `default` `dateutil.parser.parse` = hari ini waktu lokal proses oracle, UTC). Lihat
+/// [`convert_type_for_between_filters_env`].
 pub fn convert_type_for_between_filters(
     value: &Json,
     end_of_day: bool,
     today: Date,
 ) -> QueryResult<Json> {
+    convert_type_for_between_filters_env(value, end_of_day, today, &ParseEnv::process())
+}
+
+/// `convert_type_for_between_filters(value, set_time)` (`utils/data.py`): teks dengan spasi (setelah `strip`)
+/// memakai `get_datetime` (jam dipertahankan, `ParserError` 500 lolos), teks lain `getdate` (`""` = hari ini; teks
+/// rusak `ValidationError` 417 "... is not a valid date string.") lalu digabung dengan awal/akhir hari
+/// ([`karat_core::dateutil::data::convert_type_for_between_filters`]). `0001-01-01...`/`0000-00-00...` -> `None`.
+/// Nilai bukan teks dikembalikan apa adanya. Hasil datetime diformat `frappe.db.format_datetime` (`strftime` tanpa
+/// zona: offset datetime ber-zona dibuang).
+pub fn convert_type_for_between_filters_env(
+    value: &Json,
+    end_of_day: bool,
+    today: Date,
+    env: &ParseEnv,
+) -> QueryResult<Json> {
     let Json::String(s) = value else {
         return Ok(value.clone());
     };
-    let invalid = |x: &str| x.starts_with("0001-01-01") || x.starts_with("0000-00-00");
-    let stripped = karat_core::pystr::py_strip(s);
-    let dt = if stripped.contains(' ') {
-        // `get_datetime(value)`: `datetime.fromisoformat` (pemisah satu karakter apa pun); spasi tepi membuat
-        // fromisoformat gagal lalu dateutil mengurai teks yang sama.
-        if invalid(s) {
-            return Ok(Json::Null);
-        }
-        let parsed = parse_iso_datetime_sep(s, |_| true)
-            .or_else(|| parse_iso_datetime_sep(stripped, |c| c == ' ' || c == 'T'));
-        parsed.ok_or_else(|| non_iso(s))?
-    } else {
-        // `getdate(value)`: kosong = hari ini; `date.fromisoformat`, lalu dateutil (`T<jam>` diterima, jamnya
-        // dibuang oleh `.date()`).
-        if s.is_empty() {
-            PrimitiveDateTime::new(today, bound_time(end_of_day))
-        } else if invalid(s) {
-            return Ok(Json::Null);
-        } else {
-            let d = parse_iso_date(stripped)
-                .or_else(|| parse_iso_datetime_sep(stripped, |c| c == 'T').map(|dt| dt.date()))
-                .ok_or_else(|| non_iso(s))?;
-            PrimitiveDateTime::new(d, bound_time(end_of_day))
-        }
-    };
-    Ok(Json::String(format_datetime(dt)))
+    let parsed = data::convert_type_for_between_filters(s, bound_time(end_of_day), today, env)?;
+    Ok(parsed.map_or(Json::Null, |p| Json::String(format_datetime(p.naive))))
 }
 
 #[cfg(test)]
@@ -548,10 +407,19 @@ mod tests {
         );
     }
 
+    /// Lingkungan proses oracle pada `today` (UTC).
+    fn env(t: Date) -> ParseEnv {
+        ParseEnv {
+            default: PrimitiveDateTime::new(t, Time::MIDNIGHT),
+            current_year: t.year(),
+        }
+    }
+
     #[test]
     fn between_seperti_oracle() {
         let t = date!(2026 - 12 - 08);
-        let c = |v: Json, end: bool| convert_type_for_between_filters(&v, end, t).unwrap();
+        let conv = |v: Json, end: bool| convert_type_for_between_filters_env(&v, end, t, &env(t));
+        let c = |v: Json, end: bool| conv(v, end).unwrap();
         assert_eq!(
             c(json!("2026-12-01"), false),
             json!("2026-12-01 00:00:00.000000")
@@ -593,14 +461,24 @@ mod tests {
             c(json!("2026-12-07 10:00:00.5"), true),
             json!("2026-12-07 10:00:00.500000")
         );
-        assert!(matches!(
-            convert_type_for_between_filters(&json!("Dec 7 2026"), false, t),
-            Err(QueryError::Unsupported(_))
-        ));
-        assert!(matches!(
-            convert_type_for_between_filters(&json!("01-12-2026"), false, t),
-            Err(QueryError::Unsupported(_))
-        ));
+        // `dateutil` (dulu D-4 S-QUERY-05): berspasi -> `get_datetime` (jam tidak diperluas ke akhir hari),
+        // `01-12-2026` = 12 Januari 2026 (`dayfirst` False), `date.fromisoformat` tidak memeriksa sisa teks.
+        assert_eq!(
+            c(json!("Dec 7 2026"), true),
+            json!("2026-12-07 00:00:00.000000")
+        );
+        assert_eq!(
+            c(json!("01-12-2026"), false),
+            json!("2026-01-12 00:00:00.000000")
+        );
+        assert_eq!(
+            c(json!("20261207xx"), true),
+            json!("2026-12-07 23:59:59.999999")
+        );
+        assert_eq!(
+            c(json!("Dec 7"), false),
+            json!("2026-12-07 00:00:00.000000")
+        );
         assert_eq!(
             between_today(true, t),
             (
@@ -616,7 +494,9 @@ mod tests {
 
     /// RULE2-1/QRY2-6: teks non-ASCII tidak boleh membuat pemotongan per byte panik. `date.fromisoformat` dan bagian
     /// jam `datetime.fromisoformat` hanya menerima digit dan pemisah ASCII (oracle Python 3.14: `"2026W1é"`,
-    /// `"2026W€"`, `"２０２６-０１-０１"` ValueError), jadi teks itu jatuh ke dateutil (D-4 STUB S-QUERY-05).
+    /// `"2026W€"`, `"２０２６-０１-０１"` ValueError), jadi teks itu jatuh ke dateutil: tanpa spasi `getdate`
+    /// (`ValidationError` 417), berspasi `get_datetime` (`ParserError` 500), seperti skenario
+    /// `read/filter_shape/between_non_ascii`.
     #[test]
     fn non_ascii_tidak_panik() {
         let t = date!(2026 - 12 - 08);
@@ -630,35 +510,39 @@ mod tests {
         ] {
             assert_eq!(parse_iso_date(s), None, "{s}");
         }
-        // SEC2-1 (duplikat RULE2-1/QRY2-6): "(é)" dicoba sebagai jam saat `T` di "2024-01-01 NT(é)" menjadi pemisah.
-        for s in ["1é1", "é", "1€", "10:é0", "10:00+0é", "10:00.é", "(é)"] {
-            assert_eq!(parse_iso_time(s), None, "{s}");
-        }
-        for s in [
-            "2026W1é",
-            "2026W€",
-            "2026-01-01 1é1",
-            "2026W1é 10:00",
-            "2026W€T10:00",
-            "2024W1é",
-            "2024-01-01 1é1",
-            "2024-01-01 NT(é)",
-        ] {
-            assert!(
-                matches!(
-                    convert_type_for_between_filters(&json!(s), false, t),
-                    Err(QueryError::Unsupported(_))
-                ),
+        let exc = |s: &str| match convert_type_for_between_filters_env(&json!(s), false, t, &env(t))
+        {
+            Err(QueryError::Frappe(e)) => Some((e.exc, e.message)),
+            _ => None,
+        };
+        for s in ["2026W1é", "2026W€", "2024W1é", "2026W€T10:00"] {
+            assert_eq!(
+                exc(s),
+                Some((
+                    ExcType::ValidationError,
+                    format!("<strong>{s}</strong> is not a valid date string.")
+                )),
                 "{s}"
             );
         }
-        // Pemisah tanggal-jam boleh karakter apa pun, juga non-ASCII (oracle: `datetime.fromisoformat(
-        // "2026-01-01é10:00")` = 2026-01-01 10:00).
+        for s in [
+            "2026-01-01 1é1",
+            "2026W1é 10:00",
+            "2024-01-01 1é1",
+            "2024-01-01 NT(é)",
+        ] {
+            assert_eq!(
+                exc(s),
+                Some((ExcType::ParserError, format!("Unknown string format: {s}"))),
+                "{s}"
+            );
+        }
+        // Tanpa spasi: `getdate`, dan `date.fromisoformat` hanya menerima 7/8/10 byte (korpus `dateutil`).
         assert_eq!(
-            parse_iso_datetime_sep("2026-01-01é10:00", |_| true),
-            Some(PrimitiveDateTime::new(
-                date!(2026 - 01 - 01),
-                Time::from_hms(10, 0, 0).unwrap()
+            exc("2026-01-01é10:00"),
+            Some((
+                ExcType::ValidationError,
+                "<strong>2026-01-01é10:00</strong> is not a valid date string.".to_owned()
             ))
         );
     }

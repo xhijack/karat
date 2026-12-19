@@ -13,8 +13,9 @@
 //!   | grep -o 'FG| .*' | sed 's/^FG| //' | tr -d '\n' > crates/karat-doc/tests/data/format.oracle.json
 //! ```
 //!
-//! Kasus yang dijawab D-4 (`NotImplementedError`) hanya boleh dari kategori stub yang terdaftar: `dateutil` untuk
-//! teks tanggal/waktu non-ISO (S-DOC-15) dan data CLDR selain `en` (S-MISC-05).
+//! Kasus yang dijawab D-4 (`NotImplementedError`) hanya boleh dari kategori stub yang terdaftar: offset zona
+//! berpecahan detik (S-DOC-22) dan data CLDR selain `en` (S-MISC-05). Teks tanggal/waktu non-ISO diurai
+//! `karat_core::dateutil` (dulu D-4 S-DOC-15, di-port M5 S23).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -33,11 +34,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use time::{PrimitiveDateTime, Time};
 
-/// Prefiks pesan D-4 yang sah (STUB S-DOC-15 dan S-MISC-05).
-const D4_ALLOWED: [&str; 6] = [
-    "getdate untuk",
-    "get_datetime untuk",
-    "get_time untuk",
+/// Prefiks pesan D-4 yang sah (STUB S-DOC-22 dan S-MISC-05).
+const D4_ALLOWED: [&str; 4] = [
+    "get_datetime ber-offset pecahan detik",
     "field Babel",
     "locale Babel",
     "direktif strftime",

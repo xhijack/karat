@@ -690,8 +690,8 @@ fn now(ctx: &Ctx) -> FrappeResult<PrimitiveDateTime> {
     ctx.now()
 }
 
-/// `getdate(x)`: falsy -> hari ini; datetime/date; teks `date.fromisoformat` (atau datetime ISO, padanan hasil
-/// `dateutil`), teks lain `dateutil.parser` (D-4 S-DOC-15 lewat [`karat_doc::validate::get_datetime`]); teks
+/// `getdate(x)`: falsy -> hari ini; datetime/date; teks `date.fromisoformat` lalu `dateutil.parser.parse(...).date()`
+/// ([`karat_core::dateutil::data::getdate`]; teks rusak `ValidationError` "... is not a valid date string."); teks
 /// `0001-01-01...`/`0000-00-00...` dan nilai bukan teks -> None.
 fn getdate(ctx: &Ctx, v: &DateArg) -> FrappeResult<Option<Date>> {
     if !v.truthy() {
@@ -700,19 +700,11 @@ fn getdate(ctx: &Ctx, v: &DateArg) -> FrappeResult<Option<Date>> {
     match v {
         DateArg::Datetime(dt) => Ok(Some(dt.date())),
         DateArg::Date(d) => Ok(Some(*d)),
-        DateArg::Str(s) => {
-            if s.starts_with("0001-01-01") || s.starts_with("0000-00-00") {
-                return Ok(None);
-            }
-            if let Some(d) = karat_doc::format::parse_iso_date(s) {
-                return Ok(Some(d));
-            }
-            match karat_doc::validate::get_datetime(&Value::Str(s.clone()))? {
-                Some(karat_doc::validate::PyDatetime::Naive(dt))
-                | Some(karat_doc::validate::PyDatetime::Aware(dt, _)) => Ok(Some(dt.date())),
-                None => Ok(None),
-            }
-        }
+        DateArg::Str(s) => karat_core::dateutil::data::getdate(
+            s,
+            &karat_core::dateutil::ParseEnv::from_clock(ctx.clock.as_ref()),
+            false,
+        ),
         DateArg::None | DateArg::Other(_) => Ok(None),
     }
 }

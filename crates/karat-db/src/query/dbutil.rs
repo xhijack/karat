@@ -30,6 +30,7 @@ use super::py;
 use super::{Access, QueryError, QueryMode, QueryResult};
 use crate::{Row, Tx};
 use karat_core::cast::cast;
+use karat_core::dateutil::ParseEnv;
 use karat_core::model::{DOCTYPES_FOR_DOCTYPE, get_default_df};
 use karat_core::{BoxFuture, DocMeta, ExcType, FrappeError, Message, Site, Value};
 use sea_query::{Alias, Expr, Query};
@@ -491,9 +492,11 @@ fn cast_single(meta: &DocMeta, field: &str, val: Value) -> QueryResult<Value> {
     cast_value(&fieldtype, &val)
 }
 
-/// `cast(fieldtype, value)` (`utils/data.py`); teks tanggal non-ISO: STUB S-META-09.
+/// `cast(fieldtype, value)` (`utils/data.py`); Date/Datetime/Time lewat `dateutil` dengan jam proses
+/// ([`ParseEnv::process`]: `default` `parser.parse` = hari ini waktu lokal proses oracle, UTC; [`QueryEnv`] tidak
+/// membawa jam UTC).
 fn cast_value(fieldtype: &str, val: &Value) -> QueryResult<Value> {
-    cast(fieldtype, val).map_err(|e| QueryError::unsupported(e.to_string()))
+    Ok(cast(fieldtype, val, &ParseEnv::process())?)
 }
 
 /// `frappe.db.get_values_from_single(fields, filters, doctype, as_dict, debug, update, pluck, distinct)`.

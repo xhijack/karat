@@ -13,6 +13,7 @@
 use super::series;
 use crate::{num, pyval};
 use karat_core::cache::{CacheKind, EpochMap};
+use karat_core::dateutil::{ParseEnv, Parsed, TzInfo, data};
 use karat_core::{Ctx, DocMeta, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -312,6 +313,8 @@ enum Py {
     Datetime(time::PrimitiveDateTime),
     /// `datetime.timedelta` (`get_timedelta`, field Time).
     Timedelta(time::Duration),
+    /// `datetime.datetime` ber-zona (`get_datetime` atas teks ber-offset).
+    Aware(Parsed),
     Other(&'static str),
 }
 
@@ -324,6 +327,7 @@ impl Py {
             Py::Date(_) => "datetime.date",
             Py::Datetime(_) => "datetime.datetime",
             Py::Timedelta(_) => "datetime.timedelta",
+            Py::Aware(_) => "datetime.datetime",
             Py::Other(t) => t,
         }
     }
@@ -350,27 +354,18 @@ fn raw(v: &Value) -> Py {
 
 /// `utils/data.py:get_timedelta(time)` (188–218) untuk `cast("Time", value)` (temuan review L6-04): timedelta apa
 /// adanya; nilai falsy menjadi `"0:0:0"` (`timedelta(0)`); teks diurai `dateutil.parser.parse` lalu jam/menit/
-/// detik/mikrodetik hasilnya; nilai non-teks truthy membuat `parser.parse` melempar `TypeError` yang ditelan
+/// detik/mikrodetik hasilnya, `ParserError` berjam >= 24 atau ber-`day` lewat `parse_timedelta`, galat lain None
+/// ([`data::get_timedelta`]); nilai non-teks truthy membuat `parser.parse` melempar `TypeError` yang ditelan
 /// `except Exception` -> `None`.
-fn get_timedelta(v: &Value) -> FrappeResult<Py> {
-    Ok(match v {
+fn get_timedelta(v: &Value) -> Py {
+    match v {
         Value::Time(td) => Py::Timedelta(*td),
         _ if !pyval::truthy(v) => Py::Timedelta(time::Duration::ZERO),
         Value::Str(s) | Value::Json(Json::String(s)) => {
-            match karat_core::cast::cast("Time", &Value::Str(s.clone())) {
-                Ok(Value::Time(td)) => Py::Timedelta(td),
-                Ok(_) => return Err(FrappeError::internal("cast Time tanpa timedelta")),
-                // STUB S-META-09: teks Time non-ISO di kondisi Document Naming Rule (`dateutil.parser.parse`:
-                // teks rusak -> None, jam >= 24 lewat `parse_timedelta`).
-                Err(e) => {
-                    return Err(FrappeError::not_implemented(format!(
-                        "kondisi Document Naming Rule: {e}"
-                    )));
-                }
-            }
+            data::get_timedelta(s, &ParseEnv::process()).map_or(Py::None, Py::Timedelta)
         }
         _ => Py::None,
-    })
+    }
 }
 
 /// `sbool(x)`: string `true`/`1` -> True, `false`/`0` -> False, selain itu apa adanya.
@@ -398,30 +393,43 @@ fn cast(fieldtype: &str, v: &Value) -> FrappeResult<Py> {
             ),
             _ => Py::Str(pyval::cstr(v)),
         },
-        "Date" | "Datetime" => {
-            let parsed = if pyval::truthy(v) {
-                crate::validate::get_datetime(v)?
+        // `getdate(value)` bila truthy (None untuk `is_invalid_date_string`, teks rusak `ValidationError`), selain itu
+        // `date(1, 1, 1)`. Lingkungan `dateutil` = jam proses (D-2, [`ParseEnv::process`]).
+        "Date" => {
+            if pyval::truthy(v) {
+                crate::format::getdate(v, &ParseEnv::process())?.map_or(Py::None, Py::Date)
             } else {
-                None
-            };
-            let dt = match parsed {
-                Some(
-                    crate::validate::PyDatetime::Naive(dt)
-                    | crate::validate::PyDatetime::Aware(dt, _),
-                ) => dt,
-                None => time::PrimitiveDateTime::new(
-                    time::Date::from_calendar_date(1, time::Month::January, 1)
-                        .map_err(FrappeError::internal)?,
-                    time::Time::MIDNIGHT,
-                ),
-            };
-            if fieldtype == "Date" {
-                Py::Date(dt.date())
-            } else {
-                Py::Datetime(dt)
+                Py::Date(year_one()?.date())
             }
         }
-        "Time" => get_timedelta(v)?,
+        // `get_datetime(value)` bila truthy (teks rusak `ParserError`), selain itu `datetime(1, 1, 1)`.
+        "Datetime" => {
+            if !pyval::truthy(v) {
+                Py::Datetime(year_one()?)
+            } else if let Value::Time(td) = v {
+                Py::Timedelta(*td)
+            } else {
+                match v {
+                    Value::Datetime(dt) => Py::Datetime(*dt),
+                    Value::Date(d) => Py::Datetime(d.midnight()),
+                    other => match pyval::as_str(other) {
+                        None if matches!(other, Value::Json(Json::Array(_))) => {
+                            return Err(FrappeError::new(
+                                ExcType::TypeError,
+                                "'list' object cannot be interpreted as an integer",
+                            ));
+                        }
+                        None => Py::None,
+                        Some(s) => match data::get_datetime(s, &ParseEnv::process())? {
+                            None => Py::None,
+                            Some(p) if !p.tz.is_aware() => Py::Datetime(p.naive),
+                            Some(p) => Py::Aware(p),
+                        },
+                    },
+                }
+            }
+        }
+        "Time" => get_timedelta(v),
         // Fieldtype lain: nilai apa adanya.
         _ => raw(v),
     })
@@ -442,15 +450,68 @@ fn compare(
     compare_py(a, condition, val2, fieldtype)
 }
 
+/// `datetime(1, 1, 1)`.
+fn year_one() -> FrappeResult<time::PrimitiveDateTime> {
+    time::Date::from_calendar_date(1, time::Month::January, 1)
+        .map(|d| d.midnight())
+        .map_err(FrappeError::internal)
+}
+
+/// Hasil `datetime_richcompare` CPython untuk dua datetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DtCmp {
+    Ord(Ordering),
+    /// Naif vs ber-zona: `==` False, `!=` True, urutan `TypeError`.
+    NaiveAware,
+}
+
+/// `datetime_richcompare` (CPython 3.14): objek `tzinfo` yang sama (`tz.UTC`, `tzoffset` dateutil ber-cache per
+/// nama dan offset) dibandingkan naif tanpa `utcoffset`; selain itu `utcoffset()` kedua sisi (offset di luar 24 jam
+/// `ValueError`), offset sama -> banding naif, keduanya ada -> banding instan UTC, salah satu None -> naif vs
+/// ber-zona. None bila salah satu bukan datetime.
+fn datetime_cmp(a: &Py, b: &Py) -> FrappeResult<Option<DtCmp>> {
+    let parts = |p: &Py| match p {
+        Py::Datetime(dt) => Some(Parsed {
+            naive: *dt,
+            tz: TzInfo::Naive,
+        }),
+        Py::Aware(p) => Some(p.clone()),
+        _ => None,
+    };
+    let (Some(x), Some(y)) = (parts(a), parts(b)) else {
+        return Ok(None);
+    };
+    let same_object = match (&x.tz, &y.tz) {
+        (TzInfo::Naive, TzInfo::Naive) | (TzInfo::Utc, TzInfo::Utc) => true,
+        (TzInfo::Offset { .. }, TzInfo::Offset { .. }) => x.tz == y.tz,
+        _ => false,
+    };
+    if same_object {
+        return Ok(Some(DtCmp::Ord(x.naive.cmp(&y.naive))));
+    }
+    let (ox, oy) = (x.utcoffset()?, y.utcoffset()?);
+    Ok(Some(match (ox, oy) {
+        (Some(a), Some(b)) => {
+            let instant = |p: &Parsed, off: i64| {
+                (p.naive - time::PrimitiveDateTime::MIN).whole_microseconds() - i128::from(off)
+            };
+            DtCmp::Ord(instant(&x, a).cmp(&instant(&y, b)))
+        }
+        (None, None) => DtCmp::Ord(x.naive.cmp(&y.naive)),
+        _ => DtCmp::NaiveAware,
+    }))
+}
+
 /// [`compare`] dengan nilai kiri yang sudah di-`cast` (atau objek `__dict__` non-field).
 fn compare_py(a: Py, condition: &str, val2: &Value, fieldtype: Option<&str>) -> FrappeResult<bool> {
     let b = match fieldtype {
         Some(ft) => cast(ft, val2)?,
         None => raw(val2),
     };
+    let dt = datetime_cmp(&a, &b)?;
     let eq = |a: &Py, b: &Py| match (a, b) {
+        _ if dt.is_some() => dt == Some(DtCmp::Ord(Ordering::Equal)),
         (Py::Num(x, _), Py::Num(y, _)) => x == y,
-        (Py::Datetime(x), Py::Datetime(y)) => x == y,
         (Py::Date(x), Py::Date(y)) => x == y,
         (Py::Timedelta(x), Py::Timedelta(y)) => x == y,
         (Py::Str(x), Py::Str(y)) => x == y,
@@ -459,10 +520,19 @@ fn compare_py(a: Py, condition: &str, val2: &Value, fieldtype: Option<&str>) -> 
     };
     let order = |a: &Py, b: &Py, op: &str| -> FrappeResult<Ordering> {
         let o = match (a, b) {
+            _ if dt == Some(DtCmp::NaiveAware) => {
+                return Err(FrappeError::new(
+                    ExcType::TypeError,
+                    "can't compare offset-naive and offset-aware datetimes",
+                ));
+            }
+            _ if dt.is_some() => match dt {
+                Some(DtCmp::Ord(o)) => Some(o),
+                _ => None,
+            },
             (Py::Num(x, _), Py::Num(y, _)) => x.partial_cmp(y),
             (Py::Str(x), Py::Str(y)) => Some(x.cmp(y)),
             (Py::Date(x), Py::Date(y)) => Some(x.cmp(y)),
-            (Py::Datetime(x), Py::Datetime(y)) => Some(x.cmp(y)),
             (Py::Timedelta(x), Py::Timedelta(y)) => Some(x.cmp(y)),
             _ => None,
         };
@@ -544,9 +614,14 @@ mod tests {
                 "'>' not supported between instances of 'NoneType' and 'datetime.timedelta'"
             )
         );
-        // Teks non-ISO (dateutil) -> D-4 (STUB S-META-09).
+        // Teks rusak: `get_timedelta` menelan `ParserError` -> None, urutan None vs timedelta -> TypeError.
         let e = compare(&s("abc"), ">", &s("9:00:00"), Some("Time")).unwrap_err();
-        assert_eq!(e.exc, ExcType::NotImplementedError);
+        assert_eq!(
+            e.message,
+            "'>' not supported between instances of 'NoneType' and 'datetime.timedelta'"
+        );
+        // Jam >= 24 lewat `parse_timedelta`.
+        assert!(compare(&s("25:00:00"), ">", &s("24:00:00"), Some("Time")).unwrap());
     }
 
     fn cmp_err(left: Py, op: &str) -> Option<String> {

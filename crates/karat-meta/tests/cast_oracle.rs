@@ -1,16 +1,17 @@
 //! `karat_meta::cast::cast` dibandingkan dengan `frappe.utils.data.cast` oracle (500 kasus: 25 fieldtype x 20 nilai
 //! Property Setter; docs/m2/meta.md 2.1). Fixture `tests/data/cast.oracle.json`, pembangkit `gen_cast_cases.py`.
 //!
-//! Setiap kasus wajib sama persis, kecuali Date/Datetime/Time dengan teks yang tidak berbentuk ISO: upstream
-//! mengurainya dengan `dateutil` (hasilnya bergantung tanggal hari ini atau error), Karat menjawab D-4
-//! (`CastUnsupported`, STUB S-META-09). Kasus seperti itu dihitung dan dibatasi supaya cakupan tidak menyusut
-//! diam-diam.
+//! Setiap kasus wajib sama persis, termasuk Date/Datetime/Time dengan teks non-ISO yang diurai `dateutil`
+//! ([`karat_core::dateutil`], M5 S23): hasilnya bergantung tanggal hari ini proses oracle saat fixture dibangkitkan
+//! (7 Des 2026, UTC), jadi lingkungan parse dipatok ke tanggal itu; error dibandingkan menurut kelasnya.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use karat_core::Value;
+use karat_core::dateutil::ParseEnv;
 use karat_meta::cast::cast;
 use serde_json::{Value as Json, json};
+use time::{Date, Month, PrimitiveDateTime, Time};
 
 fn enc(v: &Value) -> Json {
     match v {
@@ -46,7 +47,14 @@ fn cast_sama_dengan_oracle() {
     let cases: Vec<Json> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(cases.len(), 500);
     let mut failures = Vec::new();
-    let mut d4 = 0;
+    // `parser.parse` default = hari ini proses oracle saat fixture dibangkitkan.
+    let env = ParseEnv {
+        default: PrimitiveDateTime::new(
+            Date::from_calendar_date(2026, Month::December, 7).unwrap(),
+            Time::MIDNIGHT,
+        ),
+        current_year: 2026,
+    };
     for c in &cases {
         let ft = c["fieldtype"].as_str().unwrap();
         let input = match &c["value"] {
@@ -54,29 +62,16 @@ fn cast_sama_dengan_oracle() {
             Json::String(s) => Value::Str(s.clone()),
             other => panic!("nilai fixture tak dikenal {other}"),
         };
-        match cast(ft, &input) {
-            Ok(v) => {
-                if enc(&v) != c["out"] {
-                    failures.push(format!(
-                        "{ft} {}: oracle {} karat {}",
-                        c["value"],
-                        c["out"],
-                        enc(&v)
-                    ));
-                }
-            }
-            Err(e) => {
-                assert!(
-                    matches!(ft, "Date" | "Datetime" | "Time"),
-                    "D-4 di luar tanggal/waktu: {ft} {} ({e})",
-                    c["value"]
-                );
-                d4 += 1;
-            }
+        let got = match cast(ft, &input, &env) {
+            Ok(v) => enc(&v),
+            Err(e) => json!({"t": "error", "v": e.exc.name()}),
+        };
+        if got != c["out"] {
+            failures.push(format!(
+                "{ft} {}: oracle {} karat {got}",
+                c["value"], c["out"]
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // 12 teks non-ISO x Date/Datetime/Time, ditambah 3 teks jam saja (`1:30:00`, ...) untuk Date dan Datetime
-    // (dateutil memakai tanggal hari ini). Turun = bagus, naik = regresi.
-    assert!(d4 <= 42, "kasus D-4 bertambah: {d4}");
 }

@@ -86,7 +86,9 @@ pub fn datetime_fromisoformat(s: &str) -> Option<(PrimitiveDateTime, Option<i32>
 /// `datetime.datetime.fromisoformat(s)` CPython 3.14 (`Modules/_datetimemodule.c:datetime_fromisoformat`,
 /// `_sanitize_isoformat_str`, `_find_isoformat_datetime_separator`, `parse_isoformat_date`, `parse_isoformat_time`,
 /// `parse_hh_mm_ss_ff`; temuan review L1b-32, L1b-41, L1b-42): tanggal `YYYY-MM-DD`/`YYYYMMDD`/minggu ISO, satu byte
-/// pemisah apa pun (karakter non-ASCII = lebih dari satu byte UTF-8, jadi gagal), waktu `HH[:MM[:SS[.f]]]` atau bentuk
+/// pemisah apa pun (karakter non-ASCII pertama di posisi karakter 7, 8, atau 10 diganti `T` oleh
+/// `_sanitize_isoformat_str`; diamati di oracle: `"2026-01-01é10:00"` dan `"20260101€1000"` = 2026-01-01 10:00,
+/// `"2026-01-01é"` dan `"2026-01-0é 10:00"` ValueError), waktu `HH[:MM[:SS[.f]]]` atau bentuk
 /// dasar `HHMM[SS[.f]]` (pecahan hanya sesudah detik), zona `Z`/`±HH[:MM[:SS[.f]]]` dengan komponen di dalam rentang
 /// (`|offset|` < 24 jam; offset dalam mikrodetik, boleh berpecahan detik), dan `24:00` = tengah malam hari
 /// berikutnya. None = `ValueError` (upstream lalu mencoba `dateutil.parser.parse`, [`super::parse`]).
@@ -94,6 +96,17 @@ pub fn datetime_fromisoformat_us(s: &str) -> Option<(PrimitiveDateTime, Option<i
     if s.chars().count() < 7 {
         return None;
     }
+    let sanitized;
+    let s = match [7_usize, 8, 10]
+        .iter()
+        .find_map(|&pos| s.char_indices().nth(pos).filter(|(_, c)| !c.is_ascii()))
+    {
+        Some((i, c)) => {
+            sanitized = format!("{}T{}", &s[..i], &s[i + c.len_utf8()..]);
+            sanitized.as_str()
+        }
+        None => s,
+    };
     let bytes = s.as_bytes();
     let len = bytes.len();
     let sep = find_isoformat_datetime_separator(bytes)?;
@@ -340,4 +353,197 @@ fn parse_hh_mm_ss_ff(bytes: &[u8], start: usize, end: usize) -> Option<(u8, [u32
     }
     let [h, m, s] = vals;
     Some((u8::from(at(p) != 0), [h, m, s, micro]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Temuan review L1b-32/L1b-41/L1b-42: `datetime.fromisoformat` dibandingkan dengan Python 3.14.8 oracle (11 Des
+    /// 2026, korpus `probe/dtc.py`): pecahan hanya sesudah detik, bentuk dasar `HHMM[SS]`, komponen tepat 2 digit,
+    /// pemisah satu byte, offset < 24 jam, `24:00` hari berikutnya, tanggal minggu ISO. Offset berpecahan
+    /// (`+05:30:00.5`, diterima Python) None di API detik [`datetime_fromisoformat`] dan nyata di
+    /// [`datetime_fromisoformat_us`] (korpus `dateutil`). Dipindah dari `karat-doc/src/format.rs` (S23).
+    #[test]
+    fn datetime_fromisoformat_seperti_cpython() {
+        type Want = Option<(i32, u8, u8, u8, u8, u8, u32, Option<i32>)>;
+        let cases: &[(&str, Want)] = &[
+            (
+                "2026-12-10 10:30:00",
+                Some((2026, 12, 10, 10, 30, 0, 0, None)),
+            ),
+            (
+                "2026-12-10T10:30:00.500000",
+                Some((2026, 12, 10, 10, 30, 0, 500000, None)),
+            ),
+            ("2026-12-10", Some((2026, 12, 10, 0, 0, 0, 0, None))),
+            ("20261210", Some((2026, 12, 10, 0, 0, 0, 0, None))),
+            ("2026-12-10 10:30.5", None),
+            ("2026-12-10 10:30,5", None),
+            ("2026-12-10 10.5", None),
+            ("2026-12-10 10:30:00+24:00", None),
+            ("2026-12-10 10:30:00+2400", None),
+            ("2026-12-10 10:30:00+99", None),
+            ("2026-12-10 10:30:00-24:00", None),
+            (
+                "2026-12-10 10:30:00+0530",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(19800))),
+            ),
+            ("2026-12-10 10:30:00+5", None),
+            (
+                "2026-12-10 10:30:00Z",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
+            ),
+            (
+                "2026-12-10 10:30:00-00:00",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
+            ),
+            ("2026-12-10T0010", Some((2026, 12, 10, 0, 10, 0, 0, None))),
+            ("2026-12-10T000005", Some((2026, 12, 10, 0, 0, 5, 0, None))),
+            (
+                "2026-12-10T000005.123456",
+                Some((2026, 12, 10, 0, 0, 5, 123456, None)),
+            ),
+            ("2026-12-10 0005", Some((2026, 12, 10, 0, 5, 0, 0, None))),
+            ("2026-12-10T0023", Some((2026, 12, 10, 0, 23, 0, 0, None))),
+            ("2026-12-10T000023", Some((2026, 12, 10, 0, 0, 23, 0, None))),
+            ("2026-12-10 000010:30:00", None),
+            ("2026-12-10 000000:30:00.123456", None),
+            ("2026-12-10 1", None),
+            ("2026-12-10 9", None),
+            ("2026-12-10 010", None),
+            ("2026-12-10T1", None),
+            ("2026-12-10x1:30", None),
+            ("2026-12-10_10:30:5.123456", None),
+            ("2026-12-10.1:30", None),
+            ("2026-12-10,1:30", None),
+            ("2026-12-10:1:30", None),
+            ("2026-12-10a1:30", None),
+            ("2026-12-10é1:30", None),
+            ("2026-12-1001:30:00", None),
+            ("2026-12-10 10:30:5,5", None),
+            ("2026-12-10 10:30:5,123456", None),
+            (
+                "2026-12-10 10:30:05,5",
+                Some((2026, 12, 10, 10, 30, 5, 500000, None)),
+            ),
+            ("2026-12-10 24:00", Some((2026, 12, 11, 0, 0, 0, 0, None))),
+            ("2026-12-31 24:00:00", Some((2027, 1, 1, 0, 0, 0, 0, None))),
+            ("9999-12-31 24:00", None),
+            ("2026-12-10 24:00:01", None),
+            ("2026-W50-1", Some((2026, 12, 7, 0, 0, 0, 0, None))),
+            ("2026W501", Some((2026, 12, 7, 0, 0, 0, 0, None))),
+            ("2026-W50", Some((2026, 12, 7, 0, 0, 0, 0, None))),
+            ("2026W50", Some((2026, 12, 7, 0, 0, 0, 0, None))),
+            ("2026-W50-1T10:00", Some((2026, 12, 7, 10, 0, 0, 0, None))),
+            ("2026-W53-1", Some((2026, 12, 28, 0, 0, 0, 0, None))),
+            (
+                "2026-12-10 10:30:00+00:99",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(5940))),
+            ),
+            ("2026-12-10 10", Some((2026, 12, 10, 10, 0, 0, 0, None))),
+            ("2026-12-10T10:30:00.", None),
+            ("2026-12-10T", None),
+            (
+                "2026-12-10 10:30:00.1234567",
+                Some((2026, 12, 10, 10, 30, 0, 123456, None)),
+            ),
+            ("2026-02-30", None),
+            ("2026-13-01", None),
+            ("0000-01-01", None),
+            ("2026-12-10 10:30:00 ", None),
+            ("2026-12-10  10:30", None),
+            ("07-12-2026", None),
+            ("2026-1-1", None),
+            (
+                "2026-12-10 10:30:00.000001Z",
+                Some((2026, 12, 10, 10, 30, 0, 1, Some(0))),
+            ),
+            (
+                "2026-12-10T10:30:00+05",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(18000))),
+            ),
+            (
+                "2026-12-10T10:30+05:30",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(19800))),
+            ),
+            (
+                "2026-12-10T10+05:30",
+                Some((2026, 12, 10, 10, 0, 0, 0, Some(19800))),
+            ),
+            ("2026121010", None),
+            ("2026-12-1010:30", None),
+            (
+                "2026-12-10T10:30:00.5+01:00",
+                Some((2026, 12, 10, 10, 30, 0, 500000, Some(3600))),
+            ),
+            ("2026-12-10 10:30:00Z ", None),
+            (
+                "2026-12-10T10:30Z",
+                Some((2026, 12, 10, 10, 30, 0, 0, Some(0))),
+            ),
+            ("2026-12-10T25:00", None),
+            ("2026-12-10T23:60", None),
+            ("2026-12-10T10:30:60", None),
+        ];
+        for (s, want) in cases {
+            let got = datetime_fromisoformat(s).map(|(dt, off)| {
+                (
+                    dt.year(),
+                    u8::from(dt.month()),
+                    dt.day(),
+                    dt.hour(),
+                    dt.minute(),
+                    dt.second(),
+                    dt.microsecond(),
+                    off,
+                )
+            });
+            assert_eq!(got, *want, "{s:?}");
+        }
+        assert_eq!(
+            datetime_fromisoformat("2026-12-10 10:30:00+05:30:00.5"),
+            None
+        );
+        assert_eq!(
+            datetime_fromisoformat_us("2026-12-10 10:30:00+05:30:00.5").map(|(_, o)| o),
+            Some(Some(19_800_500_000))
+        );
+    }
+
+    #[test]
+    fn time_fromisoformat_seperti_cpython() {
+        let t = |s: &str| {
+            time_fromisoformat(s).map(|t| (t.hour, t.minute, t.second, t.micro, t.offset))
+        };
+        assert_eq!(t("10:00:00"), Some((10, 0, 0, 0, None)));
+        assert_eq!(t("10"), Some((10, 0, 0, 0, None)));
+        assert_eq!(t("1000"), Some((10, 0, 0, 0, None)));
+        assert_eq!(t("T1000"), Some((10, 0, 0, 0, None)));
+        assert_eq!(t("10:00:00.5"), Some((10, 0, 0, 500_000, None)));
+        assert_eq!(t("10:00:00.1234567"), Some((10, 0, 0, 123_456, None)));
+        assert_eq!(t("10Z"), Some((10, 0, 0, 0, Some(0))));
+        assert_eq!(t("10+07:00"), Some((10, 0, 0, 0, Some(25_200_000_000))));
+        assert_eq!(t("100000Z"), Some((10, 0, 0, 0, Some(0))));
+        assert_eq!(t("24:00"), Some((0, 0, 0, 0, None)));
+        for bad in [
+            "10:0",
+            "1:00",
+            "10:00:00.",
+            "1",
+            "1000.5",
+            "10:00.5",
+            "10.5",
+            "   10:00",
+            "23:60",
+            "10:00:60",
+            "10:00:00Z+07:00",
+            "10:5",
+            "25:00:00",
+            "abc",
+            "",
+        ] {
+            assert_eq!(t(bad), None, "{bad:?}");
+        }
+    }
 }

@@ -333,21 +333,37 @@ async fn seed_2_utuh(ctx: &mut Ctx) {
     assert_eq!(n, 1, "ktv-seed-2 berubah");
 }
 
-/// `validate.rs:to_timedelta` (STUB S-DOC-15): teks Time di luar `H:MM[:SS[.f]]` (`dateutil.parser.parse`).
+/// `validate.rs:to_timedelta` (dulu D-4 S-DOC-15, di-port S23 lewat `karat_core::dateutil`): teks Time di luar
+/// `H:MM[:SS[.f]]` diurai `dateutil.parser.parse` (`"10 am"` = 10:00), jadi `validate_update_after_submit` menolak
+/// perubahan seperti upstream (`str(timedelta)` di pesan), tanpa menulis.
 #[tokio::test]
 async fn time_non_iso() {
     let mut ctx = db_ctx!();
     let err = simpan_submitted(&mut ctx, "start_time", json!("10 am")).await;
-    assert_d4(&err, "to_timedelta untuk \"10 am\"");
+    assert_eq!(err.exc, ExcType::UpdateAfterSubmitError, "{err:?}");
+    assert!(
+        err.message
+            .ends_with("from <strong>23:59:59.999999</strong> to <strong>10:00:00</strong>"),
+        "{}",
+        err.message
+    );
     seed_2_utuh(&mut ctx).await;
 }
 
-/// `validate.rs:cast_datetime` (STUB S-DOC-15): Datetime ISO ber-zona.
+/// `validate.rs:cast_datetime` (dulu D-4 S-DOC-15): Datetime ISO ber-zona menjadi datetime aware; `!=` dengan nilai
+/// DB naif benar dan pesan memakai `str(dt)`.
 #[tokio::test]
 async fn datetime_berzona() {
     let mut ctx = db_ctx!();
     let err = simpan_submitted(&mut ctx, "posting_dt", json!("2026-12-01T10:00:00+07:00")).await;
-    assert_d4(&err, "cast_fieldtype Datetime ber-zona");
+    assert_eq!(err.exc, ExcType::UpdateAfterSubmitError, "{err:?}");
+    assert!(
+        err.message.ends_with(
+            "from <strong>2026-12-02 09:00:00.000001</strong> to <strong>2026-12-01 10:00:00+07:00</strong>"
+        ),
+        "{}",
+        err.message
+    );
     seed_2_utuh(&mut ctx).await;
 }
 
@@ -605,15 +621,25 @@ fn format_title_field() {
     assert_d4(&err, "set_title_field dengan repr non-ASCII");
 }
 
-/// `validate.rs:get_datetime` (STUB S-DOC-15): timedelta (kolom Time) dikembalikan apa adanya oleh upstream, dan teks
-/// non-ISO butuh `dateutil.parser.parse` (juga dicapai korpus `format_oracle.rs`).
+/// `validate.rs:py_datetime` (STUB S-DOC-22): datetime ber-offset pecahan detik (`datetime.fromisoformat`) tidak
+/// diwakili `PyDatetime` (offset detik). Teks non-ISO kini diurai `dateutil` (dulu D-4 S-DOC-15).
 #[test]
-fn get_datetime_timedelta() {
-    let err =
-        karat_doc::validate::get_datetime(&Value::Time(time::Duration::hours(1))).unwrap_err();
-    assert_d4(&err, "get_datetime untuk timedelta");
-    let err = karat_doc::validate::get_datetime(&Value::from("Dec 7 2026")).unwrap_err();
-    assert_d4(&err, "get_datetime untuk \"Dec 7 2026\"");
+fn get_datetime_offset_pecahan_detik() {
+    let err = karat_doc::validate::get_datetime(&Value::from("2026-12-07T10:00:00+05:30:15.5"))
+        .unwrap_err();
+    assert_d4(
+        &err,
+        "get_datetime ber-offset pecahan detik 2026-12-07 10:00:00+05:30:15.500000",
+    );
+    assert_eq!(
+        karat_doc::validate::get_datetime(&Value::from("Dec 7 2026")).unwrap(),
+        Some(karat_doc::validate::PyDatetime::Naive(
+            time::PrimitiveDateTime::new(
+                time::Date::from_calendar_date(2026, time::Month::December, 7).unwrap(),
+                time::Time::MIDNIGHT
+            )
+        ))
+    );
 }
 
 /// `file/ops.rs:setup_folder_path` (STUB S-DOC-12): folder yang dipindah butuh `rename_doc` File.

@@ -227,7 +227,8 @@ const WEEKDAYS: [&str; 7] = [
 ];
 
 /// `getdate(v)` untuk argumen `start`/`end` (`str | date`): kosong = hari ini (zona System Settings),
-/// `0001-01-01...`/`0000-00-00...` = None, `date.fromisoformat` atau `datetime.fromisoformat`; teks lain D-4.
+/// `0001-01-01...`/`0000-00-00...` = None, `date.fromisoformat`, lalu `dateutil.parser.parse(...).date()`
+/// ([`karat_core::dateutil::data::getdate`]; teks rusak `ValidationError` "... is not a valid date string.").
 fn getdate_arg(ctx: &Ctx, v: Option<&Json>) -> FrappeResult<Option<Date>> {
     let s = match v {
         None | Some(Json::Null) => return Ok(Some(ctx.now()?.date())),
@@ -242,22 +243,8 @@ fn getdate_arg(ctx: &Ctx, v: Option<&Json>) -> FrappeResult<Option<Date>> {
     if s.is_empty() {
         return Ok(Some(ctx.now()?.date()));
     }
-    if s.starts_with("0001-01-01") || s.starts_with("0000-00-00") {
-        return Ok(None);
-    }
-    if let Some(d) = karat_db::query::dates::parse_iso_date(s) {
-        return Ok(Some(d));
-    }
-    match karat_doc::validate::parse_iso_datetime(s) {
-        Some(
-            karat_doc::validate::PyDatetime::Naive(dt)
-            | karat_doc::validate::PyDatetime::Aware(dt, _),
-        ) => Ok(Some(dt.date())),
-        // STUB S-DOC-15: `getdate` `get_events` untuk teks tanggal non-ISO (`dateutil.parser.parse`).
-        None => Err(FrappeError::not_implemented(format!(
-            "get_events getdate untuk {s:?} (dateutil)"
-        ))),
-    }
+    let env = karat_core::dateutil::ParseEnv::from_clock(ctx.clock.as_ref());
+    karat_core::dateutil::data::getdate(s, &env, false)
 }
 
 fn add_days(d: Date, n: i64) -> FrappeResult<Date> {

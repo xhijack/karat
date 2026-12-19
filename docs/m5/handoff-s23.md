@@ -15,9 +15,9 @@ Python 3.14.8; `time.tzname` = `('UTC', 'UTC')` dan container oracle hidup tanpa
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka handoff | selesai | `254d02d` |
-| 1. Generator korpus `dateutil` dan korpus emas | selesai: 12.254 baris (6.758 `parse`, 5.495 `frappe`, 1 meta), deterministik (dua kali dibangkitkan, sha256 sama) | (commit ini) |
-| 2. Port `dateutil.parser.parse` (`crates/karat-core/src/dateutil/`) dan uji korpus | selesai: 12.250 baris korpus sama persis (3 baris `getdate("")`/`between("")` butuh site, dilewati; cabang itu milik pemanggil) | (commit ini) |
-| 3. Pemanggil `dateutil`: `cast.rs`, `dates.rs`, `dbutil.rs`, `loader.rs`, `validate.rs`, `format.rs`, `rule.rs`, `notification_log.rs` | belum | – |
+| 1. Generator korpus `dateutil` dan korpus emas | selesai: 12.449 baris (6.848 `parse`, 5.600 `frappe`, 1 meta; termasuk kuirk `fromisoformat` CPython 3.14, offset raksasa/pecahan detik, pemisah non-ASCII, `parse_timedelta`), deterministik (dua kali dibangkitkan, sha256 sama) | `7fe5f6b`, (commit ini) |
+| 2. Port `dateutil.parser.parse` (`crates/karat-core/src/dateutil/`) dan uji korpus | selesai: 12.445 baris korpus sama persis (3 baris `getdate("")`/`between("")` butuh site, dilewati; cabang itu milik pemanggil); offset zona dalam mikrodetik, `utcoffset`/`str` CPython | `7fe5f6b`, (commit ini) |
+| 3. Pemanggil `dateutil`: `cast.rs`, `dates.rs`, `dbutil.rs`, `loader.rs`, `validate.rs`, `format.rs`, `rule.rs`, `notification_log.rs` | selesai: baris S-QUERY-05 dan S-DOC-15 dihapus, S-META-09 tinggal bagian `sqlparse`; baris baru S-DOC-22 (offset pecahan detik, D-4); `cast_oracle` 500 kasus tanpa D-4, `format_oracle` D-4 0; `KARAT_STUB_GATE=M4` aturan 7 menunggu penanda "baris dihapus" ADR 0003 oleh S24 (bagian Registri) | (commit ini) |
 | 4. Port `sqlparse.format` untuk `sanitize_column` dan korpus | belum | – |
 | 5. Regex Python redirect (`redirect.rs`, `website_settings.rs:validate_redirects`) dan skenario `write/www/redirect_regex` | belum | – |
 | 6. Baris S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 dihapus; skenario `between_non_ascii` dan `review_dnr_sanitize_column_upper` lulus | belum | – |
