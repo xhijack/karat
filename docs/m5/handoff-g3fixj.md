@@ -59,6 +59,19 @@ Catatan untuk S22 (K-M5-47: S22 mulai sesudah G3-fix-j): perubahan `crates/karat
 `crates/karat-cli/src/mariadb.rs` yang dipakai `scripts/acceptance5.sh` ditulis di baris butir 1 dan 2 beserta
 commit-nya; bukti acceptance 5 diambil sesudah keduanya masuk.
 
+Isu terbuka untuk ORCH/review G4 (di luar path G3-fix-j, tidak diperbaiki):
+
+1. `cint` i64 (`karat_core::pystr::cint`/`cint_str`, `karat_doc::num::cint`) untuk teks bilangan bulat sah 310..4.300
+   digit memberi 0 (`int()` gagal di i64 lalu `float` = inf), padahal `cint` Python memberi int besar bukan nol. Contoh
+   terlihat: field Check bernilai `'1'*400` disimpan 0 (Python 1). Sejak `ee036e2` jalur LIMIT/OFFSET (`list.rs`)
+   tidak lagi memakai nilai itu. Opsi: saturasi i64 untuk teks yang lolos `py_int_digits`, atau D-4; `num.rs` bukan
+   path tahap ini.
+2. `crates/karat-doc/src/validators.rs:py_int_mod97` (IBAN) masih memakai literal `4300`; bisa memakai
+   `karat_core::pystr::PY_INT_MAX_STR_DIGITS` (pemilik berkas).
+3. `crates/karat-http/tests/perm_two_appstate.rs:role_user_permission_dan_meta_lintas_proses` membandingkan urutan list
+   tanpa ORDER BY (lihat syarat selesai); flake 1 dari 6 run.
+4. HEAD bersama merah di `cargo fmt --check` untuk berkas G3-fix-u (lihat syarat selesai).
+
 ## Antarmuka nyata
 
 Perubahan antarmuka publik (kontrak S20/S21 di [interfaces.md](interfaces.md) bagian 13; permintaan pemutakhiran
