@@ -74,6 +74,32 @@ benar, dan skenario tanpa penghalang tetap gagal tegas. Perkiraan ±180-250 bari
 hemat ±100-120 dtk; pemilik `logattr.rs`/`runner.rs` + `karat-http` (penanda log), gelombang 4 atau tahap G3-fix. O5
 saja tidak cukup untuk 45 menit; nilainya bergantung pada pilihan B atau C.
 
+## Pengukuran O5 (G3-fix-h, 19 Desember 2026)
+
+O5 dikerjakan tahap G3-fix-h (K-M5-58) sebagai margin anggaran opsi C (K-M5-60); rinci di `docs/difftest.md`
+"Penghalang log H5 (O5)" dan `docs/m5/ci.md` 7.5b. Beda dengan usulan di atas: header `X-Karat-Log-Barrier`; Karat
+menulis baris penanda sendiri (`karat_http::log_barrier`, hanya dengan env `KARAT_LOG_BARRIER=1`) sesudah menunggu
+semua task terdaftar `karat_http::tasks` (siklus request lain dan after-response) selesai, bukan sekadar baris request
+penanda; worker tidak memakai penanda lewat antrean, karena satu pembacaan antrean Karat bernilai nol sesudah penanda
+sudah membuktikan semua baris job tertulis (dequeue memindahkan job ke `started` secara atomik, dan worker menulis
+baris galatnya sebelum ack). Skenario ber-langkah realtime tetap ditambah `END_PAUSE` (handler socket.io tidak
+terdaftar di `tasks`). Uji negatif wajib ada (`runner::tests::o5_*`): baris D-4 yang ditulis 500 ms (task
+sesudah respons) atau 400 ms (worker) sesudah respons terakhir milik skenario pemicunya, sedangkan dengan `END_PAUSE`
+baris yang sama jatuh ke skenario berikutnya; server tanpa penanda, `idle=false`, dan server mati gagal tegas.
+
+Pengukuran tahap (bukan angka otoritatif; G4 mengukur run `full`): OE `g3-fix-h` vs Karat pribadi profil `dev`,
+`karat-difftest --milestone M5 --only read/` (298 skenario), dua putaran dengan urutan mode dibalik; status langkah,
+6 skenario gagal karena lingkungan OE (berkas lewat nginx, `socketio_port`), dan baris D-4 identik di kedua mode.
+
+| Putaran | `DIFFTEST_LOG_BARRIER=0` (`END_PAUSE`) | `DIFFTEST_LOG_BARRIER=1` (penghalang) | Hemat |
+| --- | --- | --- | --- |
+| 1 (0 lalu 1) | badan 192,8 dtk, `END_PAUSE` 59,6 dtk | badan 130,1 dtk, penghalang 298 kali 1,3 dtk | 62,7 dtk |
+| 2 (1 lalu 0) | badan 194,6 dtk, `END_PAUSE` 59,6 dtk | badan 129,2 dtk, penghalang 298 kali 1,2 dtk | 65,4 dtk |
+
+Biaya penanda ±4 ms per skenario. Proyeksi run `full` gerbang (oracle vs Karat ±659 skenario, `END_PAUSE` 131,8 dtk di
+G3): hemat ±120-128 dtk, sisa ±3 dtk penanda dan ±4 dtk `END_PAUSE` skenario realtime. Proyeksi G3 ±2.890-3.040 dtk
+menjadi ±2.770-2.920 dtk (±46-49 menit), di bawah anggaran opsi C 55 menit.
+
 ## Opsi
 
 1. **A. Tanpa O6: O2b + perbaikan skenario + O5 bila perlu.** O2b (`G2-fix-c`) hemat ±70-110 dtk (`ci.md` 7.1);

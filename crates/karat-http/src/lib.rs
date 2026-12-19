@@ -25,6 +25,7 @@ pub mod files;
 pub mod form;
 pub mod gunicorn;
 pub mod jobs_bridge;
+pub mod log_barrier;
 pub mod multipart;
 pub mod nginx;
 pub mod pipeline;

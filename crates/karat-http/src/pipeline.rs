@@ -75,6 +75,11 @@ impl From<FrappeError> for Failure {
 /// Setelah body diterima, respons yang belum siap dalam `proxy_read_timeout` dijawab 504 halaman nginx
 /// (`frappe.conf`), sementara task tetap menyelesaikan request seperti worker gunicorn `gthread` (SEC-5).
 pub async fn handle(State(state): State<AppState>, req: Request) -> Response {
+    // O5 (K-M5-58): request penanda harness difftest menunggu task terdaftar lain selesai lalu menulis baris
+    // penanda, sebelum siklusnya sendiri didaftarkan (hanya dengan env `KARAT_LOG_BARRIER=1`).
+    if let Some(id) = crate::log_barrier::requested(req.headers()) {
+        crate::log_barrier::mark(&id).await;
+    }
     let span = tracing::Span::current();
     // Task baru tidak mewarisi task-local: penghitung query span request (NFR-4) dipasang ulang.
     let counter = karat_db::QueryCounter::current().unwrap_or_default();

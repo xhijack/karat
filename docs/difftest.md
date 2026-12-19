@@ -43,6 +43,7 @@ Opsi binary `karat-difftest [ROOT]` (default `scenarios`):
 | `--property-spec FILE` | Spesifikasi property test (default `<ROOT>/property/filters.yaml`) |
 | `--property-only` | Hanya property test, tanpa skenario |
 | `--karat-log FILE` | M4 (H5): log `karat serve` sisi Karat (env `DIFFTEST_KARAT_LOG`, diisi `scripts/difftest.sh`); baris D-4 `Karat M1:` diatribusikan ke langkah (lihat "Atribusi log D-4 dan ringkasan run (M4)"). Diabaikan pada self-check oracle |
+| `--log-barrier` | M5 (O5, K-M5-58): akhir skenario H5 lewat request penanda ke Karat, bukan jeda `END_PAUSE` 200 ms (env `DIFFTEST_LOG_BARRIER`, dinyalakan `scripts/difftest.sh`; lihat "Penghalang log H5 (O5)"). Hanya bermakna dengan `--karat-log` |
 
 Subperintah tambahan M4 (tahap S3, M4-D21; lihat "Oracle hidup bersama (M4)"):
 
@@ -73,6 +74,8 @@ Env `scripts/difftest.sh`:
   `karat-difftest parallel` (bagian "Uji paralel").
 - `KARAT_DB_MAX_CONNECTIONS` (K18): ukuran pool MariaDB Karat. Bila kosong, script mengisinya dengan jumlah request
   serentak oracle (lihat "Kesetaraan konkurensi (K18)") sebelum `karat serve` dinyalakan.
+- M5 (O5, G3-fix-h): `DIFFTEST_LOG_BARRIER` (bawaan `1`: akhir skenario H5 lewat penghalang log dan `karat serve`
+  dinyalakan dengan `KARAT_LOG_BARRIER=1`; `0` = jeda `END_PAUSE` lama; lihat "Penghalang log H5 (O5)").
 - M4 (tahap S3): `DIFFTEST_KARAT_LOG` (bawaan log `karat serve` run itu, `0` mematikan atribusi H5),
   `DIFFTEST_SUMMARY_OUT` (ringkasan TSV run untuk `scripts/ci.sh`), `ORACLE_LOCK_WAIT` (detik menunggu kunci bersama
   oracle bila jendela gerbang aktif, bawaan 600, `0` gagal cepat). Kunci bersama dan penjaga counter: lihat
@@ -670,9 +673,10 @@ Tahap S3 (docs/m4/plan.md H5, H11, M4-D3; `crates/karat-difftest/src/logattr.rs`
 - **H5 `--karat-log`.** Stub D-4 Karat menulis `NotImplementedError: Karat M1: …` ke log server (tracing JSON,
   `karat_http::pipeline`). Respons stub bisa kebetulan sama dengan oracle setelah normalisasi, atau galatnya terjadi
   di luar respons (job after-commit), jadi log dibaca per langkah: ekor log dicatat sebelum dan sesudah tiap langkah,
-  ditambah jeda 200 ms di akhir skenario. Baris sebelum langkah pertama (login persiapan) diatribusikan ke langkah
-  pertama `[persiapan skenario]`, baris di antara dua langkah (efek asinkron) ke langkah sebelumnya `[sesudah
-  langkah]`, sisa setelah jeda akhir ke langkah terakhir. Baris diringkas `<METHOD> <path>: <galat>` (≤ 400 byte).
+  ditambah sekali lagi di akhir skenario sesudah penghalang log O5 (bagian "Penghalang log H5 (O5)"; jalan kembali
+  jeda 200 ms). Baris sebelum langkah pertama (login persiapan) diatribusikan ke langkah pertama `[persiapan
+  skenario]`, baris di antara dua langkah (efek asinkron) ke langkah sebelumnya `[sesudah langkah]`, sisa akhir
+  skenario ke langkah terakhir. Baris diringkas `<METHOD> <path>: <galat>` (≤ 400 byte).
 - **Ketegasan** (M4-D3): `--milestone` ≥ M4 dan skenario bergerbang: langkah menjadi FAIL dengan baris `GAGAL
   D4-LOG: …`; langkah ber-`deviation` tetap DEV dengan baris `D4-LOG (dimaafkan DEV-n): …`; log yang tidak terbaca
   juga menggagalkan langkah pertama. Selain itu (gerbang < M4, atau skenario di atas gerbang) baris `D4-LOG
@@ -1604,6 +1608,46 @@ docs/m5/plan.md M5-D4 (jalur bersyarat dipicu G2), docs/m5/ci.md 7.3, handoff-wa
   tahap. e2e-karat tetap `target/debug/karat` (tahap latar yang mulai bersamaan dengan self-check). `prune-target.sh`
   ikut memangkas `target/ciopt`.
 - Uji: `scripts/ci-parallel-test.sh` kasus 10.
+
+## Penghalang log H5 (O5, M5 tahap G3-fix-h)
+
+K-M5-58, ADR 0009 "Usulan O5" dan "Pengukuran O5", docs/m5/ci.md 7.5b; serah terima docs/m5/handoff-g3fixh.md. Dulu
+akhir setiap skenario oracle vs Karat ber-`--karat-log` menunggu jeda tetap `END_PAUSE` 200 ms supaya baris D-4 yang
+ditulis sesudah respons terakhir (after-response, siklus request yang tetap berjalan sesudah 504, job worker) masih
+terbaca untuk skenario itu: 131,8 dtk per run `full` di G3, dan baris yang datang sesudah 200 ms tetap salah skenario.
+
+- **Karat** (`crates/karat-http/src/log_barrier.rs`, `pipeline::handle`): dengan env `KARAT_LOG_BARRIER=1` (tanpa env
+  header diabaikan seluruhnya), request ber-header `X-Karat-Log-Barrier: <id>` (1-128 karakter `[A-Za-z0-9._:-]`)
+  menunggu semua task terdaftar `karat_http::tasks` (siklus request lain, after-response) selesai, paling lama
+  `tasks::DRAIN_TIMEOUT` 30 dtk, lalu menulis satu baris log JSON `fields.message = "penghalang log"`,
+  `fields.log_barrier = <id>`, `fields.idle`, `fields.pending` sebelum siklusnya sendiri didaftarkan dan dijawab. Log
+  satu proses ditulis sinkron dan berurutan (stdout ber-`LineWriter`), jadi saat respons penanda tiba semua baris task
+  sebelumnya sudah ada di berkas.
+- **Harness** (`logattr.rs`, `runner.rs: Runner::log_barrier`): di akhir skenario `GET /api/method/ping` (Guest,
+  tanpa efek samping, tidak membatalkan memo O3) ber-header itu dikirim ke sisi Karat, ekor log dibaca, dan baris
+  penanda id itu dicari. Lalu job worker: sesudah penanda tidak ada siklus request yang bisa meng-enqueue lagi, jadi
+  satu pembacaan antrean Karat (`jobs_karat`, antre + `started`) bernilai nol cukup (job pindah dari antrean ke
+  `started` secara atomik di `lua/dequeue.lua`, dan worker menulis baris galatnya sebelum ack); bila tidak nol,
+  tunggu idle biasa (dua pembacaan nol, batas `jobs_settle`). Memo idle O3 yang masih sah melewati pembacaan ini.
+  Sisa ekor log diatribusikan ke langkah terakhir seperti sebelumnya.
+- **Gagal tertutup**: baris penanda yang tidak ada (`karat serve` tanpa `KARAT_LOG_BARRIER=1`, `RUST_LOG` di atas
+  `info`, `--karat-log` bukan log proses itu), `idle=false`, request penanda yang gagal, atau antrean job yang tidak
+  idle menjadi baris `GAGAL D4-LOG [sesudah langkah]: penghalang log <id>: … (O5, K-M5-58)` di langkah terakhir
+  skenario bergerbang di gerbang ≥ M4 (juga langkah DEV), `D4-LOG (laporan) …` di luar itu; harness lalu jatuh ke jeda
+  `END_PAUSE` sebelum membaca sisa log.
+- **Tetap `END_PAUSE`**: skenario ber-langkah `realtime` (handler socket.io Karat tidak terdaftar di `tasks`; penanda
+  tetap dikirim, lalu jeda 200 ms), dan seluruh run dengan `DIFFTEST_LOG_BARRIER=0` (jalan kembali, perilaku lama
+  persis). Uji paralel dan property test tetap tanpa atribusi.
+- **Ringkasan**: baris W7 `rincian waktu (W7): … END_PAUSE <n> dtk, penghalang log O5 <n> kali <n> dtk (<n> gagal)`;
+  kunci TSV `log_barrier_count`, `log_barrier_seconds`, `log_barrier_failures` (`end_pause_seconds` kini hanya jeda
+  yang benar-benar dijalankan).
+- **Uji**: `karat-http` `log_barrier::tests` (baris D-4 task sesudah respons 300 ms selalu mendahului baris penanda;
+  batas tunggu lewat = `idle=false`; header hanya dengan env), `karat-difftest` `logattr::tests::baris_penanda_o5`,
+  `kontrak_penanda_dengan_karat_http`, dan `runner::tests::o5_*`: Karat tiruan menulis baris D-4 500 ms sesudah respons
+  dari task terdaftar atau 400 ms dari "worker" yang terlihat di antrean; dengan penghalang barisnya milik skenario
+  pemicu dan skenario berikutnya bersih, dengan `END_PAUSE` baris yang sama jatuh ke skenario berikutnya (bukti uji
+  menangkap kelas galat ini); server tanpa penanda, `idle=false`, dan server mati gagal tegas (laporan di atas gerbang
+  atau gerbang < M4), langkah DEV ikut gagal.
 
 ## Self-check
 

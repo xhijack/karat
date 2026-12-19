@@ -615,16 +615,22 @@ impl SidesMode {
     }
 }
 
-/// Rincian waktu harness satu run selain tunggu job (W7, docs/m5/ci.md 7.7): reset `isolation: reset` dan jeda
-/// `END_PAUSE` H5.
+/// Rincian waktu harness satu run selain tunggu job (W7, docs/m5/ci.md 7.7): reset `isolation: reset`, jeda
+/// `END_PAUSE` H5, dan penghalang log O5.
 #[derive(Debug, Clone, Default)]
 pub struct HarnessStats {
     /// Reset sisi (setiap `reset_side`, termasuk dua fase self-check berurutan) dan detik dindingnya (termasuk tunggu
     /// antrean sebelum reset).
     pub reset_count: u64,
     pub reset_seconds: f64,
-    /// Detik jeda `logattr::END_PAUSE` di akhir skenario (hanya dengan `--karat-log`).
+    /// Detik jeda `logattr::END_PAUSE` di akhir skenario (hanya dengan `--karat-log`; dengan penghalang log O5 hanya
+    /// skenario realtime dan penanda yang gagal).
     pub end_pause_seconds: f64,
+    /// O5 (K-M5-58): penanda akhir skenario yang dikirim, detik dindingnya (request penanda, pembacaan log, dan
+    /// antrean job Karat), dan penanda yang gagal (baris tidak ada, `idle=false`, atau request gagal).
+    pub log_barrier_count: u64,
+    pub log_barrier_seconds: f64,
+    pub log_barrier_failures: u64,
     /// W4 mode laporan (S2 `dbdiff::compare_report`): skenario dan baris selisih tabel non-transaksional yang hanya
     /// dilaporkan (`difftest:myisam laporan`), tidak menggagalkan.
     pub myisam_report_scenarios: u64,
@@ -983,6 +989,8 @@ pub struct Runner {
     queue_probe: Option<oracle_jobs::QueueProbe>,
     jobs_stats: JobsStats,
     harness_stats: HarnessStats,
+    /// Nomor penanda O5 berikutnya (id `o5-<uniq_base>-<n>`, unik per proses harness).
+    barrier_seq: u64,
 }
 
 /// Keadaan atribusi log satu eksekusi skenario (H5).
@@ -1053,10 +1061,11 @@ impl Runner {
             queue_probe: None,
             jobs_stats: JobsStats::default(),
             harness_stats: HarnessStats::default(),
+            barrier_seq: 0,
         }
     }
 
-    /// Rincian reset dan `END_PAUSE` sejauh ini (W7).
+    /// Rincian reset, `END_PAUSE`, dan penghalang log O5 sejauh ini (W7).
     pub fn harness_stats(&self) -> HarnessStats {
         self.harness_stats.clone()
     }
@@ -1154,8 +1163,9 @@ impl Runner {
     }
 
     /// Jalankan satu skenario. Dengan `--karat-log` (H5), baris D-4 log Karat diatribusikan ke langkahnya: ekor log
-    /// dibaca sebelum dan sesudah tiap langkah ([`Runner::run_step`]) dan sekali lagi setelah jeda
-    /// [`logattr::END_PAUSE`] di akhir skenario.
+    /// dibaca sebelum dan sesudah tiap langkah ([`Runner::run_step`]) dan sekali lagi di akhir skenario, sesudah
+    /// penghalang log O5 ([`Runner::log_barrier`], [`KaratLog::barrier`]) atau jeda [`logattr::END_PAUSE`] (tanpa
+    /// penghalang, skenario ber-langkah realtime, atau penghalang yang gagal).
     pub async fn run(&mut self, l: &Loaded) -> ScenarioReport {
         let Some(klog) = self.opts.karat_log.clone() else {
             return self.run_scenario(l).await;
@@ -1165,16 +1175,45 @@ impl Runner {
             attr: Attribution::default(),
         });
         let mut report = self.run_scenario(l).await;
-        tokio::time::sleep(logattr::END_PAUSE).await;
-        self.harness_stats.end_pause_seconds += logattr::END_PAUSE.as_secs_f64();
         let Some(mut run) = self.log.take() else {
             return report;
         };
+        let mut tail = Vec::new();
+        let barrier = if klog.barrier {
+            Some(self.log_barrier(&mut run.tail, &mut tail).await)
+        } else {
+            None
+        };
+        // Handler socket.io Karat tidak terdaftar di `karat_http::tasks`, jadi penanda tidak menunggunya.
+        let realtime = l.scenario.steps.iter().any(|st| st.realtime.is_some());
+        if !matches!(barrier, Some(Ok(()))) || realtime {
+            tokio::time::sleep(logattr::END_PAUSE).await;
+            self.harness_stats.end_pause_seconds += logattr::END_PAUSE.as_secs_f64();
+        }
         let n = l.scenario.steps.len().min(report.steps.len());
-        let tail = run.tail.read_new();
+        tail.extend(run.tail.read_new());
         let phase = if n == 0 { Phase::Setup } else { Phase::After };
         run.attr.add(n.saturating_sub(1), phase, &tail);
         let strict = klog.strict_for(l.scenario.milestone());
+        if let Some(Err(why)) = &barrier {
+            // Gagal tertutup, juga untuk langkah DEV: tanpa penanda, baris D-4 terlambat milik langkah mana pun di
+            // skenario ini bisa terbaca skenario berikutnya.
+            let line = logattr::barrier_failure(strict, why);
+            match report.steps[..n].last_mut() {
+                Some(last) => {
+                    if strict {
+                        last.status = StepStatus::Fail;
+                    }
+                    last.lines.push(line);
+                }
+                None => {
+                    report.setup_error = Some(match report.setup_error.take() {
+                        Some(e) => format!("{e}; {line}"),
+                        None => line,
+                    });
+                }
+            }
+        }
         let orphan = logattr::apply(&mut report.steps[..n], run.attr, strict);
         if !orphan.is_empty() {
             let joined = orphan.join("; ");
@@ -1198,6 +1237,96 @@ impl Runner {
                 .push(format!("{prefix}: log Karat tidak terbaca: {e}"));
         }
         report
+    }
+
+    /// O5 (K-M5-58; ADR 0009 "Usulan O5"): penghalang log akhir skenario. Kirim [`logattr::BARRIER_PATH`] ber-header
+    /// [`logattr::BARRIER_HEADER`] ke sisi Karat (`cfg.b`; self-check Karat: proses yang sama dengan sisi A), lalu cari
+    /// baris penanda di ekor log `tail` (baris yang terbaca ditambahkan ke `lines` untuk atribusi). `karat serve`
+    /// (`karat_http::log_barrier`) menulis baris itu sesudah semua task terdaftarnya selesai dan sebelum menjawab, jadi
+    /// begitu respons tiba semua baris siklus request dan after-response skenario ini sudah ada di log.
+    ///
+    /// Job worker: sesudah penanda tidak ada siklus request yang bisa meng-enqueue lagi, jadi satu pembacaan antrean
+    /// Karat bernilai nol cukup. Job pindah dari antrean ke registri `started` secara atomik (`karat-jobs`
+    /// `lua/dequeue.lua`) dan worker menulis baris galatnya sebelum ack (`karat_jobs::worker::run_job`, `finish`), jadi
+    /// nol berarti semua baris job skenario ini sudah tertulis. Bila tidak nol, tunggu idle biasa
+    /// ([`oracle_jobs::wait_idle`], batas [`Options::jobs_settle`]). Memo idle O3 yang masih sah berarti tidak ada
+    /// interaksi sesudah antrean terbukti kosong. Request penanda sendiri (Guest tanpa cookie, `ping`) tidak
+    /// meng-enqueue job, jadi tidak membatalkan memo.
+    async fn log_barrier(
+        &mut self,
+        tail: &mut LogTail,
+        lines: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let start = Instant::now();
+        self.barrier_seq += 1;
+        let id = format!("o5-{}-{}", self.opts.uniq_base, self.barrier_seq);
+        let r = self.log_barrier_at(&id, tail, lines).await;
+        self.harness_stats.log_barrier_count += 1;
+        self.harness_stats.log_barrier_seconds += start.elapsed().as_secs_f64();
+        if r.is_err() {
+            self.harness_stats.log_barrier_failures += 1;
+        }
+        r
+    }
+
+    async fn log_barrier_at(
+        &mut self,
+        id: &str,
+        tail: &mut LogTail,
+        lines: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let req = HttpRequest {
+            method: "GET".into(),
+            target: logattr::BARRIER_PATH.into(),
+            headers: vec![(logattr::BARRIER_HEADER.into(), id.to_owned())],
+            body: Vec::new(),
+        };
+        let status = send(&self.cfg.b, &req, logattr::BARRIER_TIMEOUT)
+            .await
+            .map_err(|e| {
+                format!(
+                    "penghalang log {id}: request penanda ke {} gagal: {e}",
+                    self.cfg.b.label
+                )
+            })?
+            .status;
+        let from = lines.len();
+        lines.extend(tail.read_new());
+        match lines[from..]
+            .iter()
+            .find_map(|l| logattr::barrier_mark(l, id))
+        {
+            None => {
+                return Err(format!(
+                    "penghalang log {id}: baris penanda tidak ada di log Karat sesudah respons HTTP {status} \
+                     (`karat serve` tanpa KARAT_LOG_BARRIER=1, RUST_LOG di atas info, atau --karat-log bukan log \
+                     proses ini)"
+                ));
+            }
+            Some(m) if !m.idle => {
+                return Err(format!(
+                    "penghalang log {id}: {} task Karat masih berjalan sesudah batas tunggu penanda (idle=false)",
+                    m.pending
+                ));
+            }
+            Some(_) => {}
+        }
+        if self.jobs_idle_valid {
+            return Ok(());
+        }
+        let karat = self.opts.karat_jobs.clone();
+        let label = karat.label();
+        let queued = karat
+            .pending()
+            .await
+            .map_err(|e| format!("penghalang log {id}: antrean job {label}: {e}"))?;
+        if queued > 0 {
+            let deadline = Instant::now() + self.opts.jobs_settle;
+            oracle_jobs::wait_idle(|| karat.pending(), deadline)
+                .await
+                .map_err(|e| format!("penghalang log {id}: antrean job {label}: {e}"))?;
+        }
+        Ok(())
     }
 
     async fn run_scenario(&mut self, l: &Loaded) -> ScenarioReport {
@@ -6103,7 +6232,11 @@ steps:
             let yaml = yaml(ms);
             async move {
                 let mut opts = test_opts(None, None);
-                opts.karat_log = Some(KaratLog { path: log, gate });
+                opts.karat_log = Some(KaratLog {
+                    path: log,
+                    gate,
+                    barrier: false,
+                });
                 run_with(
                     fixed(200, r#"{"message":"ok"}"#, &[]),
                     karat,
@@ -6193,6 +6326,7 @@ steps:
             opts.karat_log = Some(KaratLog {
                 path: log.clone(),
                 gate: Some(4),
+                barrier: false,
             });
             let (runner, r) = run_with(
                 oracle.clone(),
@@ -6218,6 +6352,345 @@ steps:
             keys.push(report_key(&r));
         }
         assert_eq!(keys[0], keys[1]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Karat tiruan O5 (K-M5-58) yang menulis log JSON seperti `karat serve`: `later` menulis baris D-4 500 ms sesudah
+    /// respons dari task terdaftar (pola after-response, dihitung `tasks`), `enqueue` menulis baris D-4 400 ms sesudah
+    /// respons dari "worker" (tidak dihitung `tasks`, terlihat di antrean `jobs`), `slow` menjawab sesudah 600 ms, dan
+    /// `ping` ber-header penanda menunggu `tasks` nol lalu menulis baris penanda (mode `barrier`: `None` = server tanpa
+    /// penanda, `Some(idle)` = nilai `idle` yang ditulis).
+    struct O5Karat {
+        log: PathBuf,
+        tasks: Arc<AtomicU64>,
+        jobs: Arc<AtomicU64>,
+        barrier: Option<bool>,
+    }
+
+    const O5_D4: &str = r#"{"level":"ERROR","fields":{"message":"exception","error":"NotImplementedError: Karat M1: NAMA","path":"/api/method/x"},"span":{"method":"GET","path":"/api/method/x"}}"#;
+
+    fn o5_append(log: &std::path::Path, line: &str) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(log).unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+
+    impl O5Karat {
+        fn respond(self) -> RespondHead {
+            let me = Arc::new(self);
+            Arc::new(move |_: &str, target: &str, head: &str| {
+                let late = |name: &'static str, ms: u64, counter: &Arc<AtomicU64>| {
+                    counter.fetch_add(1, SeqCst);
+                    let (log, counter) = (me.log.clone(), counter.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(ms));
+                        o5_append(&log, &O5_D4.replace("NAMA", name));
+                        counter.fetch_sub(1, SeqCst);
+                    });
+                };
+                if target.starts_with("/api/method/later") {
+                    late("lambat", 500, &me.tasks);
+                } else if target.starts_with("/api/method/enqueue") {
+                    late("job", 400, &me.jobs);
+                } else if target.starts_with("/api/method/slow") {
+                    std::thread::sleep(Duration::from_millis(600));
+                } else if target.starts_with(crate::logattr::BARRIER_PATH)
+                    && let Some(want_idle) = me.barrier
+                    && let Some(id) = head.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case(crate::logattr::BARRIER_HEADER)
+                            .then(|| v.trim().to_owned())
+                    })
+                {
+                    let until = Instant::now() + Duration::from_secs(5);
+                    while me.tasks.load(SeqCst) > 0 && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    o5_append(
+                        &me.log,
+                        &format!(
+                            r#"{{"level":"INFO","fields":{{"message":"penghalang log","log_barrier":"{id}","idle":{want_idle},"pending":{}}},"target":"karat_http::log_barrier","span":{{"method":"GET","path":"/api/method/ping","name":"request"}}}}"#,
+                            u64::from(!want_idle)
+                        ),
+                    );
+                }
+                json_resp(200, r#"{"message":"ok"}"#, &[])
+            })
+        }
+    }
+
+    /// Dua skenario berurutan dengan satu `Runner` (oracle tiruan selalu 200) terhadap Karat tiruan `karat`.
+    async fn o5_run(
+        karat: RespondHead,
+        opts: Options,
+        scenarios: &[(&str, &str)],
+    ) -> (Runner, Vec<ScenarioReport>) {
+        let ua = fake_server(fixed(200, r#"{"message":"ok"}"#, &[])).await;
+        let ub = fake_server_head(karat).await;
+        let cfg = Config {
+            a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+            b: Target::new("karat", &ub, "karat.localhost").unwrap(),
+            a_db: None,
+            b_db: None,
+            dump_dir: None,
+            run_id: "1765180000".into(),
+            timeout: Duration::from_secs(10),
+            self_check: false,
+        };
+        let mut r = Runner::with_options(cfg, opts);
+        let mut reps = Vec::new();
+        for (rel, yaml) in scenarios {
+            let l = Loaded {
+                path: PathBuf::from(format!("scenarios/{rel}.yaml")),
+                rel: (*rel).into(),
+                scenario: serde_yaml_ng::from_str(yaml).unwrap(),
+                generated: false,
+            };
+            reps.push(r.run(&l).await);
+        }
+        (r, reps)
+    }
+
+    fn o5_log_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "karat-runner-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("karat-serve.log"), "").unwrap();
+        dir
+    }
+
+    const O5_SC1: &str = "name: read/harness/o5a\nmilestone: M3\nsteps:\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n  - name: pemicu\n    request: { method: GET, path: /api/method/PEMICU }\n    expect_same: [status, body]\n";
+    const O5_SC2: &str = "name: read/harness/o5b\nmilestone: M3\nsteps:\n  - name: lama\n    request: { method: GET, path: /api/method/slow }\n    expect_same: [status, body]\n  - name: bersih\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n";
+
+    fn o5_opts(log: &std::path::Path, barrier: bool, jobs: Arc<AtomicU64>) -> Options {
+        let mut opts = test_opts(None, None);
+        opts.karat_log = Some(KaratLog {
+            path: log.to_path_buf(),
+            gate: Some(4),
+            barrier,
+        });
+        opts.karat_jobs = Arc::new(FakeKaratJobs(Arc::new(move || Ok(jobs.load(SeqCst)))));
+        opts.jobs_settle = Duration::from_secs(5);
+        opts
+    }
+
+    /// O5 uji negatif wajib (K-M5-58): baris D-4 yang ditulis terlambat sesudah respons terakhir skenario, oleh task
+    /// sesudah respons (500 ms) atau oleh worker (400 ms, terlihat di antrean job Karat), tetap teratribusi ke
+    /// skenario pemicunya dengan penghalang log; skenario berikutnya bersih. Tanpa penghalang (jeda `END_PAUSE` 200 ms)
+    /// baris yang sama salah teratribusi ke skenario berikutnya: bukti uji ini menangkap kelas galat yang dicegah O5.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn o5_baris_d4_terlambat_milik_skenario_pemicu() {
+        for (trigger, name) in [("later", "lambat"), ("enqueue", "job")] {
+            let sc1 = O5_SC1.replace("PEMICU", trigger);
+            let scenarios = [
+                ("read/harness/o5a", sc1.as_str()),
+                ("read/harness/o5b", O5_SC2),
+            ];
+            let want = format!(
+                "GAGAL D4-LOG [sesudah langkah]: GET /api/method/x: NotImplementedError: Karat M1: {name}"
+            );
+            // Dengan penghalang: milik langkah terakhir skenario pemicu.
+            let dir = o5_log_dir("o5");
+            let log = dir.join("karat-serve.log");
+            let jobs = Arc::new(AtomicU64::new(0));
+            let karat = O5Karat {
+                log: log.clone(),
+                tasks: Arc::new(AtomicU64::new(0)),
+                jobs: jobs.clone(),
+                barrier: Some(true),
+            };
+            let (runner, reps) =
+                o5_run(karat.respond(), o5_opts(&log, true, jobs), &scenarios).await;
+            assert_eq!(
+                statuses(&reps[0]),
+                [StepStatus::Pass, StepStatus::Fail],
+                "{trigger}: {:#?}",
+                reps[0].steps
+            );
+            assert_eq!(reps[0].steps[1].lines, [want.as_str()], "{trigger}");
+            assert_eq!(
+                statuses(&reps[1]),
+                [StepStatus::Pass; 2],
+                "{trigger}: {:#?}",
+                reps[1].steps
+            );
+            assert_eq!(crate::logattr::count_lines(&reps[1].steps), 0, "{trigger}");
+            let st = runner.harness_stats();
+            assert_eq!(
+                (st.log_barrier_count, st.log_barrier_failures),
+                (2, 0),
+                "{trigger}: {st:?}"
+            );
+            assert_eq!(st.end_pause_seconds, 0.0, "{trigger}: {st:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+
+            // Tanpa penghalang (jalan kembali END_PAUSE): skenario pemicu hijau palsu, baris pindah ke skenario 2.
+            let dir = o5_log_dir("o5pause");
+            let log = dir.join("karat-serve.log");
+            let jobs = Arc::new(AtomicU64::new(0));
+            let karat = O5Karat {
+                log: log.clone(),
+                tasks: Arc::new(AtomicU64::new(0)),
+                jobs: jobs.clone(),
+                barrier: Some(true),
+            };
+            let (runner, reps) =
+                o5_run(karat.respond(), o5_opts(&log, false, jobs), &scenarios).await;
+            assert_eq!(
+                statuses(&reps[0]),
+                [StepStatus::Pass; 2],
+                "{trigger}: {:#?}",
+                reps[0].steps
+            );
+            assert_eq!(
+                crate::logattr::count_lines(&reps[1].steps),
+                1,
+                "{trigger}: {:#?}",
+                reps[1].steps
+            );
+            assert!(
+                reps[1].steps[0].lines[0].ends_with(&format!("Karat M1: {name}")),
+                "{trigger}: {:?}",
+                reps[1].steps[0].lines
+            );
+            let st = runner.harness_stats();
+            assert_eq!(st.log_barrier_count, 0);
+            assert!((st.end_pause_seconds - 0.4).abs() < 1e-9, "{st:?}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// O5 uji negatif wajib (K-M5-58): penanda yang tidak bisa dibuktikan menggagalkan skenario bergerbang dengan tegas
+    /// (langkah terakhir `GAGAL D4-LOG`, juga langkah DEV), lalu harness jatuh ke jeda `END_PAUSE`: server tanpa
+    /// penanda (`karat serve` tanpa `KARAT_LOG_BARRIER=1`), penanda `idle=false` (task Karat masih berjalan sesudah batas
+    /// tunggunya), dan request penanda yang gagal (server mati). Di atas gerbang atau gerbang < M4: hanya laporan.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn o5_tanpa_penanda_gagal_tegas() {
+        let sc = O5_SC1.replace("PEMICU", "ok");
+        for (barrier, why) in [
+            (
+                None,
+                "baris penanda tidak ada di log Karat sesudah respons HTTP 200",
+            ),
+            (
+                Some(false),
+                "1 task Karat masih berjalan sesudah batas tunggu penanda (idle=false)",
+            ),
+        ] {
+            for (milestone, gate, strict) in [("M3", 4, true), ("M5", 4, false), ("M3", 3, false)] {
+                let dir = o5_log_dir("o5miss");
+                let log = dir.join("karat-serve.log");
+                let jobs = Arc::new(AtomicU64::new(0));
+                let karat = O5Karat {
+                    log: log.clone(),
+                    tasks: Arc::new(AtomicU64::new(0)),
+                    jobs: jobs.clone(),
+                    barrier,
+                };
+                let mut opts = o5_opts(&log, true, jobs);
+                if let Some(k) = opts.karat_log.as_mut() {
+                    k.gate = Some(gate);
+                }
+                let sc = sc.replace("milestone: M3", &format!("milestone: {milestone}"));
+                let (runner, reps) =
+                    o5_run(karat.respond(), opts, &[("read/harness/o5a", sc.as_str())]).await;
+                let last = &reps[0].steps[1];
+                let ctx = format!("{barrier:?} {milestone} gate {gate}: {:#?}", reps[0].steps);
+                assert_eq!(reps[0].steps[0].status, StepStatus::Pass, "{ctx}");
+                assert_eq!(
+                    last.status,
+                    if strict {
+                        StepStatus::Fail
+                    } else {
+                        StepStatus::Pass
+                    },
+                    "{ctx}"
+                );
+                assert_eq!(last.lines.len(), 1, "{ctx}");
+                let prefix = if strict {
+                    "GAGAL D4-LOG"
+                } else {
+                    "D4-LOG (laporan)"
+                };
+                assert!(
+                    last.lines[0]
+                        .starts_with(&format!("{prefix} [sesudah langkah]: penghalang log o5-"))
+                        && last.lines[0].contains(why)
+                        && last.lines[0].ends_with("(O5, K-M5-58)"),
+                    "{ctx}"
+                );
+                let st = runner.harness_stats();
+                assert_eq!(
+                    (st.log_barrier_count, st.log_barrier_failures),
+                    (1, 1),
+                    "{ctx}"
+                );
+                assert!((st.end_pause_seconds - 0.2).abs() < 1e-9, "{ctx}");
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
+        }
+        let dev = "name: read/harness/o5dev\nmilestone: M3\nsteps:\n  - name: dev\n    request: { method: GET, path: /api/method/ok }\n    expect_same: [status, body]\n    deviation: DEV-1\n";
+        let loaded = Loaded {
+            path: PathBuf::from("scenarios/read/harness/o5dev.yaml"),
+            rel: "read/harness/o5dev".into(),
+            scenario: serde_yaml_ng::from_str(dev).unwrap(),
+            generated: false,
+        };
+        // Langkah DEV (respons beda, dimaafkan) pun gagal tegas bila penanda tidak terbukti.
+        let dir = o5_log_dir("o5dev");
+        let log = dir.join("karat-serve.log");
+        let karat = O5Karat {
+            log: log.clone(),
+            tasks: Arc::new(AtomicU64::new(0)),
+            jobs: Arc::new(AtomicU64::new(0)),
+            barrier: None,
+        };
+        let ua = fake_server(fixed(200, r#"{"message":"beda"}"#, &[])).await;
+        let ub = fake_server_head(karat.respond()).await;
+        let cfg = |b: &str| Config {
+            a: Target::new("oracle", &ua, "oracle.localhost").unwrap(),
+            b: Target::new("karat", b, "karat.localhost").unwrap(),
+            a_db: None,
+            b_db: None,
+            dump_dir: None,
+            run_id: "1765180000".into(),
+            timeout: Duration::from_secs(10),
+            self_check: false,
+        };
+        let mut r =
+            Runner::with_options(cfg(&ub), o5_opts(&log, true, Arc::new(AtomicU64::new(0))));
+        let rep = r.run(&loaded).await;
+        assert_eq!(rep.steps[0].status, StepStatus::Fail, "{:#?}", rep.steps);
+        assert_eq!(rep.steps[0].deviation.as_deref(), Some("DEV-1"));
+        assert!(
+            rep.steps[0]
+                .lines
+                .iter()
+                .any(|x| x.starts_with("GAGAL D4-LOG [sesudah langkah]: penghalang log o5-")),
+            "{:#?}",
+            rep.steps
+        );
+        // Request penanda yang gagal (Karat mati): pesan menyebut request penanda.
+        let mut r = Runner::with_options(
+            cfg("http://127.0.0.1:9"),
+            o5_opts(&log, true, Arc::new(AtomicU64::new(0))),
+        );
+        let rep = r.run(&loaded).await;
+        assert_eq!(rep.steps[0].status, StepStatus::Fail, "{:#?}", rep.steps);
+        assert!(
+            rep.steps[0].lines.iter().any(|x| x
+                .starts_with("GAGAL D4-LOG [sesudah langkah]: penghalang log o5-")
+                && x.contains("request penanda ke karat gagal")),
+            "{:#?}",
+            rep.steps
+        );
+        assert_eq!(r.harness_stats().log_barrier_failures, 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

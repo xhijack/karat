@@ -548,7 +548,7 @@ gerbang melewati ambang, **cadangan** = butuh ADR dan keputusan user.
 | W5 | Tunggu job Karat serentak dengan tunggu job oracle | – | menghindari +90-170 | rendah | wajib |
 | O4 | Konkurensi sisi A/B di oracle vs Karat (request, login, reset, snapshot, realtime) | 200-260 sesudah O2 | 250-330 | sedang (perebutan CPU, realtime) | bersyarat: proyeksi G2 > 40 menit |
 | O2b | Profil Cargo `ciopt` (opt-level 2, `debug-assertions`/`overflow-checks` tetap aktif) untuk binary Karat difftest/e2e-karat, dibangun selama self-check | 60-90 sesudah O2 | 70-110 | sedang (waktu build, disk, nama profil) | bersyarat |
-| O5 | Penghalang log pengganti `END_PAUSE` | 100-108 | ±128 | sedang (atribusi H5) | bersyarat (M7 bila tidak perlu) |
+| O5 | Penghalang log pengganti `END_PAUSE` | 100-108 | ±128 | sedang (atribusi H5) | dikerjakan G3-fix-h (K-M5-58, 7.5b); terukur hemat 62,7-65,4 dtk per 298 skenario `read/` |
 | O6 | Oracle kedua (compose proyek lain, image sama) untuk self-check, paralel dengan oracle vs Karat | 800-950 | 900-1.100 | tinggi (RAM 1,5-2 GB, disk root, topologi oracle) | cadangan, ADR |
 
 Proyeksi waktu `full` M5 [E] (detik; suite M5 dari 5.5; ±10% karena derau host):
@@ -656,6 +656,32 @@ proyeksi masih > 45 menit.
 - Uji: server palsu yang menahan request sisi A sampai request sisi B tiba (membuktikan serentak); korpus replay
   (`self.replay`) yang hasil perbandingannya identik antara mode serentak dan berurutan; gerbang flake `--repeat 3`
   untuk `desk/realtime` dan `desk/limited` sebelum dipakai di gerbang.
+
+### 7.5b O5: penghalang log pengganti `END_PAUSE` (G3-fix-h, K-M5-58)
+
+Dikerjakan tahap G3-fix-h (K-M5-47, K-M5-58; ADR 0009 "Usulan O5" dan "Pengukuran O5"; rinci di docs/difftest.md
+"Penghalang log H5 (O5)"). Bukan pengganti O6: K-M5-60 memilih opsi C (anggaran gerbang M5 55 menit), O5 dikerjakan
+sebagai margin.
+
+- Karat: `crates/karat-http/src/log_barrier.rs` + satu hunk `pipeline::handle`. Request ber-header
+  `X-Karat-Log-Barrier` (hanya bila `karat serve` ber-env `KARAT_LOG_BARRIER=1`, diset `scripts/difftest.sh`) menunggu
+  task terdaftar `karat_http::tasks` lain selesai (≤ 30 dtk) lalu menulis baris log `penghalang log` ber-id sebelum
+  dijawab. Tidak terlihat dari API dan tidak mengubah perilaku tanpa env.
+- Harness: `Runner::log_barrier` (`runner.rs`) mengirim penanda ke sisi Karat di akhir skenario, mencari barisnya di
+  ekor log, lalu membaca antrean job Karat sekali (tunggu idle biasa hanya bila tidak nol; memo O3 dihormati). Penanda
+  yang gagal = `GAGAL D4-LOG` tegas di langkah terakhir (gerbang ≥ M4, skenario bergerbang) lalu jatuh ke
+  `END_PAUSE`. Skenario ber-langkah realtime tetap ditambah `END_PAUSE` (handler socket.io tidak terdaftar di
+  `tasks`). Jalan kembali: `DIFFTEST_LOG_BARRIER=0`.
+- H5 dan H9 tidak dilonggarkan: atribusi per langkah tidak berubah, baris yang dulu datang sesudah 200 ms kini juga
+  tertangkap di skenario pemicunya (uji negatif `runner::tests::o5_baris_d4_terlambat_milik_skenario_pemicu`), dan
+  skenario tanpa penanda gagal tegas (`o5_tanpa_penanda_gagal_tegas`). H9 (`e2e-karat.sh`, grep log utuh) tidak
+  disentuh.
+- Ukuran (OE `g3-fix-h` vs Karat pribadi debug, `--milestone M5 --only read/`, 298 skenario, status dan baris D-4
+  identik di kedua mode): `END_PAUSE` 59,6 dtk diganti penghalang 1,2-1,3 dtk (±4 ms per skenario); badan run
+  192,8/194,6 dtk -> 130,1/129,2 dtk (dua putaran, urutan mode dibalik di putaran kedua), hemat **62,7-65,4 dtk** per
+  298 skenario. Proyeksi run `full` gerbang (oracle vs Karat ±659 skenario, `END_PAUSE` 131,8 dtk di G3): hemat
+  ±120-128 dtk (sisa: penanda ±3 dtk dan `END_PAUSE` skenario realtime). Angka otoritatif diukur G4 (`ci-stats.py`,
+  kunci TSV `end_pause_seconds`, `log_barrier_count`, `log_barrier_seconds`, `log_barrier_failures`).
 
 ### 7.6 W4: celah MyISAM
 

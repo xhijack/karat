@@ -2,10 +2,20 @@
 //!
 //! Stub D-4 Karat menulis `NotImplementedError: Karat M1: …` ke log server (tracing JSON, `karat_http::pipeline`).
 //! Respons stub bisa kebetulan sama dengan oracle setelah normalisasi, atau error-nya terjadi di luar respons (job
-//! after-commit), jadi log dibaca per langkah: offset log dicatat sebelum dan sesudah tiap langkah, ditambah jeda
-//! [`END_PAUSE`] di akhir skenario. Baris yang muncul sebelum langkah pertama (login persiapan) diatribusikan ke
-//! langkah pertama, baris yang muncul sebelum langkah berikutnya (efek asinkron) ke langkah sebelumnya, dan sisa
-//! setelah jeda akhir ke langkah terakhir.
+//! after-commit), jadi log dibaca per langkah: offset log dicatat sebelum dan sesudah tiap langkah, lalu sekali lagi di
+//! akhir skenario. Baris yang muncul sebelum langkah pertama (login persiapan) diatribusikan ke langkah pertama, baris
+//! yang muncul sebelum langkah berikutnya (efek asinkron) ke langkah sebelumnya, dan sisa akhir skenario ke langkah
+//! terakhir.
+//!
+//! Akhir skenario (O5, K-M5-58; ADR 0009 "Usulan O5"): dengan [`KaratLog::barrier`] harness mengirim request penanda
+//! ([`BARRIER_PATH`] ber-header [`BARRIER_HEADER`]) ke Karat. `karat serve` (env `KARAT_LOG_BARRIER=1`,
+//! `karat_http::log_barrier`) menunggu semua task terdaftarnya (siklus request lain, after-response) selesai lalu
+//! menulis baris [`BARRIER_MESSAGE`] sebelum menjawab, jadi begitu respons penanda tiba semua baris task skenario ini
+//! sudah ada di log; job worker dibuktikan selesai dengan satu pembacaan antrean Karat nol (worker menulis baris
+//! galatnya sebelum ack). Baris penanda yang tidak ada (server tanpa penanda) atau `idle=false` (task masih berjalan
+//! sesudah batas tunggu Karat) menggagalkan langkah terakhir di mode tegas ([`barrier_failure`]), lalu harness jatuh ke
+//! jeda [`END_PAUSE`]. Tanpa [`KaratLog::barrier`] (jalan kembali `DIFFTEST_LOG_BARRIER=0`) dan untuk skenario
+//! ber-langkah realtime (handler socket.io tidak terdaftar di task Karat) jeda tetap [`END_PAUSE`] dipakai.
 //!
 //! Ketegasan (M4-D3): `--milestone` ≥ M4 dan skenario bergerbang = langkah `GAGAL D4-LOG` (langkah DEV tetap DEV,
 //! barisnya dicatat sebagai dimaafkan); selain itu baris `D4-LOG (laporan)` tanpa mengubah status. Uji paralel
@@ -22,8 +32,17 @@ use std::time::Duration;
 /// Penanda pesan stub D-4 (`karat_core` `NotImplementedError` "Karat M1: …").
 pub const D4_MARK: &str = "Karat M1:";
 
-/// Jeda di akhir skenario sebelum sisa log dibaca.
+/// Jeda di akhir skenario sebelum sisa log dibaca (tanpa penanda, skenario realtime, atau penanda gagal).
 pub const END_PAUSE: Duration = Duration::from_millis(200);
+
+/// Request penanda O5: `GET /api/method/ping` (Guest, tanpa efek samping) ber-header [`BARRIER_HEADER`].
+pub const BARRIER_PATH: &str = "/api/method/ping";
+/// Header id penanda (`karat_http::log_barrier::HEADER`).
+pub const BARRIER_HEADER: &str = "X-Karat-Log-Barrier";
+/// Pesan baris penanda (`karat_http::log_barrier::MESSAGE`).
+pub const BARRIER_MESSAGE: &str = "penghalang log";
+/// Batas tunggu respons penanda: batas tunggu task di Karat (`karat_http::tasks::DRAIN_TIMEOUT`, 30 dtk) + 10 dtk.
+pub const BARRIER_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// Milestone gerbang pertama yang tegas (M4-D3).
 pub const STRICT_FROM: u32 = 4;
@@ -45,6 +64,9 @@ pub struct KaratLog {
     pub path: PathBuf,
     /// Milestone gerbang run (`--milestone`); `None` = mode laporan.
     pub gate: Option<u32>,
+    /// O5 (K-M5-58): akhir skenario lewat request penanda, bukan jeda [`END_PAUSE`] (`--log-barrier`, env
+    /// `DIFFTEST_LOG_BARRIER`; `scripts/difftest.sh` menyalakannya bersama `KARAT_LOG_BARRIER=1` untuk `karat serve`).
+    pub barrier: bool,
 }
 
 impl KaratLog {
@@ -60,6 +82,51 @@ impl KaratLog {
             "laporan"
         }
     }
+
+    /// Cara akhir skenario menunggu sisa log (dicetak `main.rs`).
+    pub fn end_mode(&self) -> &'static str {
+        if self.barrier {
+            "penghalang log O5 (request penanda + antrean job Karat; realtime tetap END_PAUSE)"
+        } else {
+            "jeda END_PAUSE 200 ms (tanpa penghalang log O5)"
+        }
+    }
+}
+
+/// Baris penanda O5 yang ditemukan di log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarrierMark {
+    /// Semua task terdaftar Karat selesai sebelum baris ditulis.
+    pub idle: bool,
+    /// Task terdaftar yang masih berjalan saat baris ditulis.
+    pub pending: u64,
+}
+
+/// Baris log JSON penanda `id` (`fields.message` = [`BARRIER_MESSAGE`], `fields.log_barrier` = `id`), `None` bila
+/// `line` bukan penanda itu. `idle` yang tidak terbaca dianggap salah (gagal tertutup).
+pub fn barrier_mark(line: &str, id: &str) -> Option<BarrierMark> {
+    if !line.contains(BARRIER_MESSAGE) || !line.contains(id) {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    let f = v.get("fields")?;
+    if f.get("message").and_then(Value::as_str) != Some(BARRIER_MESSAGE)
+        || f.get("log_barrier").and_then(Value::as_str) != Some(id)
+    {
+        return None;
+    }
+    Some(BarrierMark {
+        idle: f.get("idle").and_then(Value::as_bool).unwrap_or(false),
+        pending: f.get("pending").and_then(Value::as_u64).unwrap_or(0),
+    })
+}
+
+/// Baris laporan penanda O5 yang gagal (`why`) untuk langkah terakhir: `GAGAL D4-LOG` di mode tegas, selain itu
+/// laporan. Penanda yang gagal berarti baris D-4 terlambat skenario ini mungkin belum terbaca, jadi mode tegas tidak
+/// boleh hijau.
+pub fn barrier_failure(strict: bool, why: &str) -> String {
+    let prefix = if strict { PREFIX_FAIL } else { PREFIX_REPORT };
+    format!("{prefix}{}: {why} (O5, K-M5-58)", Phase::After.note())
 }
 
 /// Pembaca ekor log: baris lengkap sejak offset terakhir.
@@ -292,6 +359,7 @@ mod tests {
         let log = |gate| KaratLog {
             path: PathBuf::from("x"),
             gate,
+            barrier: false,
         };
         assert!(!log(None).strict_for("M1"));
         assert!(!log(Some(3)).strict_for("M1"));
@@ -363,5 +431,59 @@ mod tests {
         assert_eq!(steps[0].status, StepStatus::Pass);
         assert!(steps[0].lines[0].starts_with("D4-LOG (laporan): GET "));
         assert!(is_d4_line(&steps[0].lines[0]));
+    }
+
+    /// O5: baris penanda Karat (bentuk `tracing_subscriber` JSON `karat_http::log_barrier::mark`) dikenali hanya untuk
+    /// id dan pesan yang tepat; `idle` hilang atau bukan bool = tidak idle (gagal tertutup).
+    #[test]
+    fn baris_penanda_o5() {
+        let line = |id: &str, idle: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-19T08:00:00.000000Z","level":"INFO","fields":{{"message":"penghalang log","log_barrier":"{id}","idle":{idle},"pending":2}},"target":"karat_http::log_barrier","span":{{"method":"GET","path":"/api/method/ping","name":"request"}},"spans":[]}}"#
+            )
+        };
+        assert_eq!(
+            barrier_mark(&line("o5-1-7", "true"), "o5-1-7"),
+            Some(BarrierMark {
+                idle: true,
+                pending: 2
+            })
+        );
+        assert_eq!(
+            barrier_mark(&line("o5-1-7", "false"), "o5-1-7").map(|m| m.idle),
+            Some(false)
+        );
+        assert_eq!(
+            barrier_mark(&line("o5-1-7", "\"ya\""), "o5-1-7").map(|m| m.idle),
+            Some(false)
+        );
+        // Id lain (skenario sebelumnya) atau id yang hanya awalan: bukan penanda ini.
+        assert_eq!(barrier_mark(&line("o5-1-7", "true"), "o5-1-8"), None);
+        assert_eq!(barrier_mark(&line("o5-1-71", "true"), "o5-1-7"), None);
+        assert_eq!(barrier_mark(JSON_OK, "o5-1-7"), None);
+        assert_eq!(barrier_mark("penghalang log o5-1-7", "o5-1-7"), None);
+        assert_eq!(
+            barrier_failure(true, "x"),
+            "GAGAL D4-LOG [sesudah langkah]: x (O5, K-M5-58)"
+        );
+        assert!(barrier_failure(false, "x").starts_with(PREFIX_REPORT));
+        assert!(is_d4_line(&barrier_failure(true, "x")));
+    }
+
+    /// Kontrak O5 dengan `karat-http` (tanpa dependency antar crate): pesan, header, dan path penanda sama dengan
+    /// `crates/karat-http/src/log_barrier.rs`.
+    #[test]
+    fn kontrak_penanda_dengan_karat_http() {
+        let src = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../karat-http/src/log_barrier.rs"
+        ));
+        assert!(src.contains(&format!("pub const MESSAGE: &str = \"{BARRIER_MESSAGE}\";")));
+        assert!(src.contains(&format!(
+            "pub const HEADER: &str = \"{}\";",
+            BARRIER_HEADER.to_ascii_lowercase()
+        )));
+        assert!(src.contains("pub const ENV: &str = \"KARAT_LOG_BARRIER\";"));
+        assert!(src.contains(&format!("`{} {BARRIER_PATH}`", "GET")));
     }
 }

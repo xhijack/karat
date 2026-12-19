@@ -129,6 +129,12 @@ struct Cli {
     // `DIFFTEST_SERIAL_SIDES=1` dari `scripts/difftest.sh` dan `ci.sh` dulu gagal dengan galat clap (kode 2).
     #[arg(long, env = "DIFFTEST_SERIAL_SIDES", value_parser = clap::builder::FalseyValueParser::new())]
     serial_sides: bool,
+    /// O5 (K-M5-58): akhir skenario H5 lewat request penanda ke Karat (`karat serve` wajib ber-env
+    /// `KARAT_LOG_BARRIER=1`), bukan jeda tetap `END_PAUSE` 200 ms; penanda yang tidak terbaca menggagalkan skenario
+    /// bergerbang. Hanya bermakna dengan `--karat-log`. Env `DIFFTEST_LOG_BARRIER` (`FalseyValueParser`; dinyalakan
+    /// `scripts/difftest.sh`, `0` = jalan kembali END_PAUSE).
+    #[arg(long, env = "DIFFTEST_LOG_BARRIER", value_parser = clap::builder::FalseyValueParser::new())]
+    log_barrier: bool,
 }
 
 /// Alamat dan database kedua sisi (dipakai run skenario, `dbdiff`, dan `parallel`).
@@ -739,13 +745,18 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         .karat_log
         .clone()
         .filter(|_| !cli.self_check || karat_self)
-        .map(|path| KaratLog { path, gate });
+        .map(|path| KaratLog {
+            path,
+            gate,
+            barrier: cli.log_barrier,
+        });
     let karat_log_on = opts.karat_log.is_some();
     if let Some(k) = &opts.karat_log {
         println!(
-            "log Karat: {} (atribusi D-4 {})",
+            "log Karat: {} (atribusi D-4 {}; akhir skenario: {})",
             k.path.display(),
-            k.mode()
+            k.mode(),
+            k.end_mode()
         );
     }
     opts.fs = match (cli.self_check, karat_self) {
@@ -995,16 +1006,23 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         reset_count: harness.reset_count,
         reset_seconds: harness.reset_seconds,
         end_pause_seconds: harness.end_pause_seconds,
+        log_barrier_count: harness.log_barrier_count,
+        log_barrier_seconds: harness.log_barrier_seconds,
+        log_barrier_failures: harness.log_barrier_failures,
         full_dbdiff_seconds: exec.full_dbdiff_seconds,
         property_seconds,
         sides_mode: exec.runner.sides_mode().key(),
         concurrent_steps: harness.concurrent_steps,
     };
     println!(
-        "rincian waktu (W7): reset {} kali {:.1} dtk, END_PAUSE {:.1} dtk, dbdiff penuh {:.1} dtk, property {:.1} dtk",
+        "rincian waktu (W7): reset {} kali {:.1} dtk, END_PAUSE {:.1} dtk, penghalang log O5 {} kali {:.1} dtk ({} gagal), \
+         dbdiff penuh {:.1} dtk, property {:.1} dtk",
         times.reset_count,
         times.reset_seconds,
         times.end_pause_seconds,
+        times.log_barrier_count,
+        times.log_barrier_seconds,
+        times.log_barrier_failures,
         times.full_dbdiff_seconds,
         times.property_seconds
     );
@@ -1100,6 +1118,10 @@ struct RunTimes {
     reset_count: u64,
     reset_seconds: f64,
     end_pause_seconds: f64,
+    /// O5 (K-M5-58): penanda akhir skenario, detik dindingnya, dan yang gagal.
+    log_barrier_count: u64,
+    log_barrier_seconds: f64,
+    log_barrier_failures: u64,
     full_dbdiff_seconds: f64,
     property_seconds: f64,
     /// O4 (S3b): `runner::SidesMode::key` run ini dan jumlah langkah yang kedua sisinya dikirim serentak.
@@ -1143,6 +1165,16 @@ fn summary_tsv(
         (
             "end_pause_seconds",
             format!("{:.1}", times.end_pause_seconds),
+        ),
+        // O5 (K-M5-58): penghalang log pengganti END_PAUSE.
+        ("log_barrier_count", times.log_barrier_count.to_string()),
+        (
+            "log_barrier_seconds",
+            format!("{:.1}", times.log_barrier_seconds),
+        ),
+        (
+            "log_barrier_failures",
+            times.log_barrier_failures.to_string(),
         ),
         (
             "full_dbdiff_seconds",
@@ -2215,6 +2247,30 @@ mod tests {
             true,
         );
         assert!(tsv.lines().any(|l| l == "myisam_mode\tgate"), "{tsv}");
+        // O5 (K-M5-58): kunci penghalang log di ringkasan W7.
+        let o5 = RunTimes {
+            log_barrier_count: 538,
+            log_barrier_seconds: 12.34,
+            log_barrier_failures: 1,
+            ..Default::default()
+        };
+        let tsv = summary_tsv(
+            &sum,
+            &DirDurations::default(),
+            &Default::default(),
+            &o5,
+            Some(4),
+            true,
+            true,
+        );
+        for want in [
+            "log_barrier_count\t538",
+            "log_barrier_seconds\t12.3",
+            "log_barrier_failures\t1",
+            "end_pause_seconds\t0.0",
+        ] {
+            assert!(tsv.lines().any(|l| l == want), "{want}: {tsv}");
+        }
     }
 
     #[test]

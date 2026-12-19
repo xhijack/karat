@@ -47,6 +47,10 @@
 #                          workers x threads, dibaca dari proses container; cadangan ORACLE_CONCURRENCY_DEFAULT = 8)
 #   DIFFTEST_KARAT_LOG     log Karat untuk atribusi D-4 (H5, `--karat-log`); bawaan log `karat serve` run ini, `0`
 #                          mematikan. Tegas (`GAGAL D4-LOG`) bila `--milestone` >= M4, selain itu laporan (M4-D3)
+#   DIFFTEST_LOG_BARRIER   O5 (K-M5-58, docs/difftest.md "Penghalang log H5 (O5)"): bawaan 1 = akhir skenario H5 lewat
+#                          request penanda ke `karat serve` run ini (dinyalakan dengan KARAT_LOG_BARRIER=1) dan satu
+#                          pembacaan antrean job Karat, pengganti jeda tetap END_PAUSE 200 ms; penanda yang tidak terbukti
+#                          menggagalkan skenario bergerbang. 0 = jalan kembali END_PAUSE (`karat-difftest --log-barrier`)
 #   DIFFTEST_SUMMARY_OUT   ringkasan TSV run (ok, gate, d4_lines, 5xx, durasi per direktori; dibaca scripts/ci.sh)
 #   ORACLE_LOCK_WAIT       detik menunggu kunci bersama oracle bila jendela gerbang aktif (bawaan 600; 0 = gagal
 #                          cepat "jendela oracle aktif"; scripts/harness.sh oracle_lock_shared)
@@ -105,7 +109,8 @@ start_karat_appending() {
   local bind="$1" sites="$2" log="$3"
   (
     [ -z "$_ORACLE_SHARED_FD" ] || exec {_ORACLE_SHARED_FD}>&-
-    exec env KARAT_BIND="$bind" KARAT_SITES="$sites" \
+    # O5 (K-M5-58): KARAT_LOG_BARRIER=1 mengaktifkan request penanda penghalang log (`karat_http::log_barrier`).
+    exec env KARAT_BIND="$bind" KARAT_SITES="$sites" KARAT_LOG_BARRIER=1 \
       KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" KARAT_APPS="${KARAT_APPS:-var/apps}" \
       "$KARAT_BIN" serve
   ) >>"$log" 2>&1 &
@@ -398,6 +403,11 @@ case "${DIFFTEST_KARAT_LOG:-}" in
   0) unset DIFFTEST_KARAT_LOG ;;
   *) export DIFFTEST_KARAT_LOG="$serve_log" ;;
 esac
+# O5 (K-M5-58): akhir skenario H5 lewat penghalang log, bukan jeda END_PAUSE (`karat serve` di atas
+# ber-KARAT_LOG_BARRIER=1).
+export DIFFTEST_LOG_BARRIER="${DIFFTEST_LOG_BARRIER:-1}"
+[ "$DIFFTEST_LOG_BARRIER" = 1 ] ||
+  echo "difftest: DIFFTEST_LOG_BARRIER=$DIFFTEST_LOG_BARRIER (O5: akhir skenario H5 memakai jeda END_PAUSE 200 ms)"
 rc=0
 if ! wait_ping "http://127.0.0.1:$port" karat.localhost; then
   echo "--- ekor $serve_log" >&2
