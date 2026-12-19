@@ -272,7 +272,8 @@ finally:
 print(json.dumps({"noop_checked": checked, "ddl": ddl, "errors": errors}, default=str))
 PY
 cat >"$work/sites/rt_check.py" <<'PY'
-# get_doc setiap dokumen DocType yang tabelnya berubah (suite.md 2.6 langkah 7); transaksi di-rollback.
+# get_doc setiap dokumen DocType yang tabelnya berubah (suite.md 2.6 langkah 7; baris anak berinduk bukan DocType
+# dilewati dan dicatat `skipped`); transaksi di-rollback.
 import json
 import sys
 
@@ -300,8 +301,16 @@ try:
             targets.setdefault(dt, set()).add(dt)
         elif meta.istable:
             for parenttype, parent in frappe.db.sql(f"select distinct parenttype, parent from `tab{dt}`"):
-                if parenttype and parent:
-                    targets.setdefault(parenttype, set()).add(parent)
+                if not (parenttype and parent):
+                    continue
+                # Baris anak yang induknya bukan DocType, mis. DefaultValue `parenttype = '__default'`
+                # (frappe/defaults.py: set_default; ditulis Frappe sendiri untuk default user/global): tidak ada
+                # dokumen induk untuk get_doc (sama dengan a5_check.py scripts/acceptance5.sh, handoff-s22, K-M5-61 e).
+                if not frappe.db.exists("DocType", parenttype):
+                    if f"{dt}:{parenttype}" not in skipped:
+                        skipped.append(f"{dt}:{parenttype}")
+                    continue
+                targets.setdefault(parenttype, set()).add(parent)
         else:
             for name in frappe.db.sql_list(f"select name from `tab{dt}` limit {CAP}"):
                 targets.setdefault(dt, set()).add(name)

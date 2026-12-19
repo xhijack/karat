@@ -308,6 +308,23 @@ w7() {
 }
 check "8g W7 history" "$(w7)" \
   "difftest:restore-oracle:reset self-check:12.5s|difftest:restore-karat:cadangan self-check:3.0s|difftest:jobs-wait:oracle-vs-karat 42 tunggu, memo 17, probe lama 0:9.5s|difftest:myisam:report oracle-vs-karat 2 skenario, 5 baris laporan:|difftest:rincian:oracle-vs-karat reset=70x/30.2s end_pause=107.6s full_dbdiff=20.1s property=35.0s:|"
+# K-M5-61 e (G4): kunci penghalang log O5 (log_barrier_*, G3-fix-h) ikut baris difftest:rincian bila ada di ringkasan.
+w7_barrier() {
+  (
+    eval "$wfn"
+    h="$tmp/8h-history.tsv"
+    : >"$h"
+    history_line() { printf '%s\t%s\n' "$1" "$2" >>"$h"; }
+    printf 'jobs_wait_count\t0\njobs_wait_seconds\t0.0\njobs_memo_hits\t0\njobs_fallback_reads\t0\n' >"$tmp/8h-sum.tsv"
+    printf 'reset_count\t3\nreset_seconds\t1.5\nend_pause_seconds\t4.0\nfull_dbdiff_seconds\t0.0\nproperty_seconds\t0.0\n' \
+      >>"$tmp/8h-sum.tsv"
+    printf 'log_barrier_count\t538\nlog_barrier_seconds\t12.3\nlog_barrier_failures\t0\n' >>"$tmp/8h-sum.tsv"
+    jobs_history "$tmp/8h-sum.tsv" self-check
+    grep difftest:rincian "$h" | tr '\t\n' ':|'
+  )
+}
+check "8h W7 log_barrier" "$(w7_barrier)" \
+  "difftest:rincian:self-check reset=3x/1.5s end_pause=4.0s full_dbdiff=0.0s property=0.0s log_barrier=538x/12.3s/0gagal|"
 # Handoff-wave2 bagian 9 butir 6 (G2-fix-c): baris difftest:myisam menyebut mode W4. Mode gate (bawaan sejak S9) tidak
 # lagi tertulis "laporan"; ringkasan lama tanpa kunci myisam_mode ditandai `?`.
 myisam_mode_case() {

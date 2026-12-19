@@ -1418,9 +1418,16 @@ statis path dan argumen request):
 - `e2e/tests/helpers.ts`: `requireRestoredRun(reason?)` (langkah penulis data admin: Karat/OE lolos, oracle hidup
   `oracle.localhost:8020` wajib token jendela aktif, di luar jendela `test.skip`, `CI=1` tanpa token = galat);
   `secondBrowser(browser, user, url = KARAT_URL_B)`; `eventually(fn, { timeout: 2000, interval: 50, label })` (latensi
-  ke annotation `eventually`); `waitListLoaded(page, doctype)`; `allowSocketIo404()` (hanya `E2E_TARGET_KIND=oe`);
-  `dbQuery(sql)` (hanya `TARGET=karat`, SELECT, DB `E2E_KARAT_DB`).
-- OE sebagai target Playwright: `TARGET=oracle E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:<197NN>`.
+  ke annotation `eventually`); `waitListLoaded(page, doctype)`; `allowSocketIo404()` (hanya OE tanpa proksi
+  socket.io); `oeWithoutSocketIo()` (benar bila `E2E_TARGET_KIND=oe` tanpa `E2E_OE_SOCKETIO_PORT`; kelonggaran galat
+  socket.io dan lewatan langkah realtime hanya berlaku di sini); `dbQuery(sql)` (hanya `TARGET=karat`, SELECT, DB
+  `E2E_KARAT_DB`).
+- OE sebagai target Playwright: `TARGET=oracle E2E_TARGET_KIND=oe ORACLE_URL=http://oracle.localhost:<197NN>`, ditambah
+  `E2E_OE_SOCKETIO_PORT=<199NN>` (port `SANDBOX_SOCKETIO_PORT` sesudah `scripts/oracle-sandbox.sh socketio`) untuk
+  spec realtime: `login()` memasang `routeOeSocketIo` yang meneruskan polling dan websocket `/socket.io` ke proses
+  socketio OE dengan header `Origin` dan `X-Frappe-Site-Name` seperti blok nginx frontend oracle (S24 `28390e7`; wajib
+  untuk `desk-timeline*.spec.ts` dan langkah e `desk-user-role`). `desk-realtime.spec.ts` (M1) tetap tidak untuk OE:
+  websocket yang di-route tidak memicu `page.on("websocket")`. Di oracle hidup proksi tidak dipakai (nginx 8020).
 - Laporan JSON (`E2E_JSON_REPORT`, diisi ci.sh) dipetakan `scripts/ci-acceptance-map.tsv` ke baris
   `acceptance:<n> <ok|GAGAL|belum ada> <metrik>` (`scripts/report/ci-stats.py acceptance`).
 

@@ -755,6 +755,19 @@ Perubahan saat memindah:
 | Skenario | (tidak ada yang baru dari topik ini) | Skenario DDL customize (`write/customize/*`, `isolation: reset`) menjadi bukti O1 di sisi skema; skenario Error Log topik jobs menjadi bukti W4 | – |
 | E2E | (tidak ada) | Durasi spec admin baru diukur untuk anggaran pasangan `rust ‖ e2e-oracle` | – |
 
+### 7.11 Catatan gerbang G4 (gelombang 4)
+
+- Penghalang log O5 (G3-fix-h `3ca8ca3`): kunci ringkasan `log_barrier_count`, `log_barrier_seconds`,
+  `log_barrier_failures` kini ikut baris `difftest:rincian` di `target/ci/history.tsv` sebagai
+  `log_barrier=<n>x/<detik>s/<gagal>gagal` (hanya bila ringkasan memuatnya; G4, K-M5-61 e; uji
+  `scripts/ci-parallel-test.sh` kasus 8h). `end_pause=` tetap dicetak (sisa jeda skenario realtime).
+- Uji DB `karat-doc` `scheduled_job_type::tests::*_db` (`next_execution_dari_snapshot_db`, `validate_seperti_oracle_db`,
+  `skip_next_execution_menyimpan_cron_map_db`, `execute_dan_run_scheduled_job_db`) mengandaikan `last_execution`
+  Scheduled Job Type sama dengan snapshot v5. DB yang pernah dilayani `karat worker`/`karat schedule` (scheduler
+  menulis `last_execution`, `utils/scheduler.py:enqueue_events_for_site` -> `ScheduledJobType.enqueue`) membuatnya
+  gagal; ini bukan regresi. Jalankan di DB yang baru dipulihkan (`FORCE=1 scripts/karat-env.sh`, atau `karat_citest`
+  yang dipulihkan `ci.sh` sebelum tahap `rust`); dengan DB segar 342/342 lulus (handoff-g3fixh, K-M5-65 d).
+
 ## 8. Perkiraan ukuran dan urutan kerja
 
 | Paket | Produksi (Rust/shell) | Uji | Catatan |

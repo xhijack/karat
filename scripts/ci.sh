@@ -596,10 +596,15 @@ jobs_history() {
     history_line difftest:myisam \
       "${myisam_mode:-?} $part $(summary_get "$sum" myisam_report_scenarios) skenario, $(summary_get "$sum" myisam_report_lines) baris laporan"
   fi
-  # Rincian waktu harness lain (W7): reset, END_PAUSE, dbdiff penuh, property (detik).
+  # Rincian waktu harness lain (W7): reset, END_PAUSE, dbdiff penuh, property (detik), dan penghalang log O5
+  # (`log_barrier=<n>x/<detik>s/<gagal>gagal`, hanya bila ringkasan memuat kunci log_barrier_*; G3-fix-h 3ca8ca3,
+  # K-M5-61 e). Data laporan, tidak menentukan hasil tahap.
   [ -n "$(summary_get "$sum" reset_count)" ] || return 0
+  local barrier=""
+  [ -z "$(summary_get "$sum" log_barrier_count)" ] ||
+    barrier=" log_barrier=$(summary_get "$sum" log_barrier_count)x/$(summary_get "$sum" log_barrier_seconds)s/$(summary_get "$sum" log_barrier_failures)gagal"
   history_line difftest:rincian \
-    "$part reset=$(summary_get "$sum" reset_count)x/$(summary_get "$sum" reset_seconds)s end_pause=$(summary_get "$sum" end_pause_seconds)s full_dbdiff=$(summary_get "$sum" full_dbdiff_seconds)s property=$(summary_get "$sum" property_seconds)s"
+    "$part reset=$(summary_get "$sum" reset_count)x/$(summary_get "$sum" reset_seconds)s end_pause=$(summary_get "$sum" end_pause_seconds)s full_dbdiff=$(summary_get "$sum" full_dbdiff_seconds)s property=$(summary_get "$sum" property_seconds)s$barrier"
 }
 # sides_history SUM: baris `difftest:sisi <serentak|berurutan> <n> langkah serentak` dari kunci sides_mode dan
 # concurrent_steps ringkasan oracle vs Karat (O4, S3b), ditandai bila DIFFTEST_SERIAL_SIDES datang dari env (jalan
@@ -1051,7 +1056,7 @@ run_stages "${stages[@]}"
 [ "$oracle_dirty" = 1 ] && run_stage oracle-final
 close_window
 restore_history "$KARAT_RESTORE_LOG"
-# Durasi dinding run (W7, anggaran 45 menit; scripts/report/ci-stats.py).
+# Durasi dinding run (W7, anggaran 45 menit; 55 menit untuk gerbang M5, K-M5-60; scripts/report/ci-stats.py).
 history_line total "$([ "$failed" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - ci_t0))s"
 
 if [ "$failed" = 0 ]; then echo "ci: LULUS untuk $rev"; else echo "ci: GAGAL untuk $rev"; fi
