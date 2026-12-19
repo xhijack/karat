@@ -52,8 +52,9 @@ async fn call(ctx: &mut Ctx, path: &str, lm_user: &str) -> FrappeResult<()> {
 
 /// Prapemeriksaan D-4 [`run_trigger`] tanpa efek samping (K-M5-63 b, K-M5-70; aturan ADR 0003 "D-4 sebelum commit
 /// tengah"): path tanpa port Rust (STUB S-AUTH-14) dan syarat D-4 path frappe yang di-port
-/// (`notify_admin_access_to_system_manager`, `complete_prefilled_setup`; S-AUTH-13) dengan pesan yang sama dengan
-/// jalur nyata. Dipanggil sebelum commit pertama oleh pemanggil yang menjalankan hook ini sesudah commit tengah
+/// (`notify_admin_access_to_system_manager`, `complete_prefilled_setup`; S-AUTH-13) serta pagar insert Activity Log
+/// `login_feed` (S-DOC-08, K-M5-75; [`crate::feed::login_feed_d4_precheck`]) dengan pesan yang sama dengan jalur
+/// nyata. Dipanggil sebelum commit pertama oleh pemanggil yang menjalankan hook ini sesudah commit tengah
 /// (`login_as` sesudah `_update_password`, `on_session_creation` sesudah commit `Session.start`).
 pub async fn trigger_d4_precheck(ctx: &mut Ctx, event: &str, lm_user: &str) -> FrappeResult<()> {
     let hooks = karat_sdk::hooks::site_hooks(&ctx.site, &mut ctx.db).await?;
@@ -61,9 +62,12 @@ pub async fn trigger_d4_precheck(ctx: &mut Ctx, event: &str, lm_user: &str) -> F
     for path in paths {
         match path.as_str() {
             "frappe.desk.doctype.note.note._get_unseen_notes"
-            | "frappe.core.doctype.activity_log.feed.login_feed"
             | "frappe.core.doctype.session_default_settings.session_default_settings.clear_session_defaults" =>
                 {}
+            // K-M5-75: pagar insert Activity Log (S-DOC-08) di urutan hook yang sama dengan jalur nyata.
+            "frappe.core.doctype.activity_log.feed.login_feed" => {
+                crate::feed::login_feed_d4_precheck(ctx, lm_user).await?;
+            }
             "frappe.core.doctype.user.user.notify_admin_access_to_system_manager" => {
                 notify_admin_access_to_system_manager(ctx, lm_user)?;
             }

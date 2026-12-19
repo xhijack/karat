@@ -84,6 +84,20 @@ pub async fn login_feed(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     add_authentication_log(ctx, &subject, user, "Login", "Success").await
 }
 
+/// Prapemeriksaan D-4 [`login_feed`] tanpa efek samping (K-M5-75, aturan K-M5-70; review G4 G4B-2 b): pagar simpan
+/// Activity Log lewat [`karat_http::AuthEvents::precheck_authentication_log`], kecuali Guest. `login_feed` berjalan di
+/// `on_session_creation` sesudah commit `Session.start`, jadi pagar itu (Notification/Webhook/... atas Activity Log,
+/// User Type non-standar global; S-DOC-08) diperiksa sebelum commit supaya 501 tidak meninggalkan sesi yatim.
+pub async fn login_feed_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
+    if user == GUEST {
+        return Ok(());
+    }
+    match karat_http::bridge::auth_events(ctx) {
+        Some(events) => events.precheck_authentication_log(ctx).await,
+        None => Ok(()),
+    }
+}
+
 /// `feed.logout_feed(user, reason)`: kecuali user kosong atau Guest.
 pub async fn logout_feed(ctx: &mut Ctx, user: Option<&str>, reason: &str) -> FrappeResult<()> {
     let Some(user) = user.filter(|u| !u.is_empty() && *u != GUEST) else {

@@ -81,6 +81,18 @@ pub trait AuthEvents: Send + Sync + 'static {
         ctx: &'a mut Ctx,
         log: AuthLog<'a>,
     ) -> BoxFuture<'a, FrappeResult<()>>;
+
+    /// Prapemeriksaan D-4 [`AuthEvents::add_authentication_log`] tanpa efek samping (K-M5-75, aturan K-M5-70; review
+    /// G4 G4B-2 b): pagar simpan Activity Log yang sama, untuk pemanggil yang meng-insert Activity Log sesudah commit
+    /// tengah (`login_feed` di `on_session_creation` sesudah commit `Session.start`). Bawaan tidak memeriksa apa pun
+    /// (jembatan uji tanpa `karat-doc`).
+    fn precheck_authentication_log<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+    ) -> BoxFuture<'a, FrappeResult<()>> {
+        let _ = ctx;
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// `frappe.call(fn, *args, **kwargs)` atas method terdaftar: `get_newargs`, validasi tipe pydantic, `got multiple

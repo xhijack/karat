@@ -13,7 +13,7 @@
 
 use crate::controller::Use;
 use crate::{DocState, defaults, guard, validate};
-use karat_core::{BoxFuture, Ctx, FrappeResult, Value};
+use karat_core::{BoxFuture, Ctx, FrappeError, FrappeResult, Value};
 use karat_http::{AuthEvents, AuthLog};
 
 /// Jembatan `AuthEvents` yang didaftarkan `karat-cli`.
@@ -28,6 +28,25 @@ impl AuthEvents for ActivityLogEvents {
     ) -> BoxFuture<'a, FrappeResult<()>> {
         Box::pin(add_authentication_log(ctx, log))
     }
+
+    fn precheck_authentication_log<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+    ) -> BoxFuture<'a, FrappeResult<()>> {
+        Box::pin(precheck_authentication_log(ctx))
+    }
+}
+
+/// Prapemeriksaan pagar [`add_authentication_log`] tanpa dokumen (K-M5-75, aturan K-M5-70): status controller
+/// `InternalInsert` dan konfigurasi otomasi aktif atas Activity Log (semua sumber `guard::GUARD_SQL`, termasuk User
+/// Type non-standar global), sama dengan `guard::check_save` di jalur nyata. Dipanggil `karat-auth` lewat
+/// [`karat_http::AuthEvents::precheck_authentication_log`] sebelum commit `Session.start`, supaya 501 pagar
+/// `login_feed` tidak meninggalkan sesi yatim.
+pub async fn precheck_authentication_log(ctx: &mut Ctx) -> FrappeResult<()> {
+    let meta = karat_meta::get_meta(ctx, "Activity Log")
+        .await
+        .map_err(FrappeError::from)?;
+    guard::precheck_save(ctx, &meta, Use::InternalInsert).await
 }
 
 /// Teks yang tidak berubah oleh `sanitize_html` (nh3 dengan tag yang diizinkan Frappe): selain pasangan

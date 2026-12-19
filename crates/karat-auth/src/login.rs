@@ -412,8 +412,8 @@ async fn post_login_with(
 /// Prapemeriksaan D-4 yang di `post_login` jatuh sesudah commit `Session.start` (K-M5-70, aturan ADR 0003): hook
 /// `on_session_creation` ([`hooks::trigger_d4_precheck`]), `get_apps`/`get_default_path`
 /// ([`apps::hooks_d4_precheck`]), dan `get_home_page` ([`home::hooks_d4_precheck`]) untuk `home_page`
-/// `set_user_info`. Tanpa efek samping. Pagar Activity Log `login_feed` (S-DOC-08) ada di `karat-doc` di balik
-/// jembatan `AuthEvents` dan belum diperiksa di sini (K-M5-75, M6).
+/// `set_user_info`. Tanpa efek samping. Pagar Activity Log `login_feed` (S-DOC-08) diperiksa di urutan hook lewat
+/// jembatan `AuthEvents` ([`feed::login_feed_d4_precheck`], K-M5-75).
 pub async fn session_creation_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     hooks::trigger_d4_precheck(ctx, "on_session_creation", user).await?;
     apps::hooks_d4_precheck(ctx).await?;
@@ -422,8 +422,8 @@ pub async fn session_creation_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeRe
 
 /// Prapemeriksaan D-4 [`login_as`] tanpa efek samping untuk pemanggil yang menjalankan `login_as` sesudah commit
 /// tengah (K-M5-63 b, K-M5-70; `user.py:update_password` sesudah `_update_password` -> `clear_sessions`): hook
-/// `on_login`, Notification atas User saat login (S-AUTH-09), lalu [`session_creation_d4_precheck`]. Pagar
-/// Activity Log `login_feed` diperiksa pemanggil di `karat-desk` (`karat_doc::guard::precheck_save`).
+/// `on_login`, Notification atas User saat login (S-AUTH-09), lalu [`session_creation_d4_precheck`] (termasuk pagar
+/// Activity Log `login_feed`, K-M5-75).
 pub async fn login_as_d4_precheck(ctx: &mut Ctx, user: &str) -> FrappeResult<()> {
     hooks::trigger_d4_precheck(ctx, "on_login", user).await?;
     if user != GUEST {
