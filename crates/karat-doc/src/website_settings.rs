@@ -4,8 +4,8 @@
 //! - `validate`: `validate_top_bar_items` dan `validate_footer_items` (`parent_label` harus ada dan tanpa URL),
 //!   `validate_home_page` (`PathResolver(home_page).is_valid_path()` milik renderer website `karat-desk`: D-4 STUB
 //!   S-HTTP-24 bila `home_page` terisi), `validate_google_settings` (`enable_google_indexing` butuh Google Settings
-//!   `enable`), `validate_redirects` (`re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")`: pola tanpa
-//!   metakarakter berisiko dan target tanpa backslash diterima; selain itu D-4 STUB S-HTTP-24, regex Python U3 S23).
+//!   `enable`), `validate_redirects` (`re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")` lewat
+//!   parser `re` Python [`karat_core::pyre`], M5 S23; pola di luar parser itu D-4 STUB S-WWW-13).
 //! - `on_update` -> `clear_cache()`: `frappe.clear_cache(user="Guest")`, `website.utils.clear_cache()`, lalu
 //!   `frappe.clear_cache()` penuh; yang terakhir mencakup keduanya ([`karat_meta::cache::clear_site_cache`]: semua kunci
 //!   non-persisten dan L1 semua jenis, termasuk cache halaman dan rute website).
@@ -13,6 +13,7 @@
 use crate::DocState;
 use crate::controller::{ControllerRegistry, DocController, Event};
 use crate::pyval;
+use karat_core::pyre::PyReError;
 use karat_core::{BoxFuture, Ctx, Document, ExcType, FrappeError, FrappeResult, Value};
 use serde_json::Value as Json;
 use std::sync::Arc;
@@ -84,48 +85,32 @@ fn validate_items(ctx: &mut Ctx, st: &DocState, table: &str) -> FrappeResult<()>
     Ok(())
 }
 
-/// Pola redirect yang pasti sama hasil kompilasinya di `re` Python dan crate `regex`: hanya huruf/angka ASCII,
-/// tanda baca literal, `.`, `^`, `$`, `|`, grup `(...)` tidak kosong, dan kuantor `*`/`+`/`?` tunggal sesudah
-/// atom (bukan sesudah kuantor lain, `(`, `|`, `^`, atau `$`; `re` menolak "nothing to repeat"/"multiple repeat",
-/// sedangkan kuantor ganda Python 3.11+ bisa possessive). Selain itu D-4 (S-HTTP-24 d).
-fn simple_pattern(source: &str) -> bool {
-    let mut prev: Option<char> = None;
-    for c in source.chars() {
-        let ok = match c {
-            '*' | '+' | '?' => prev.is_some_and(|p| {
-                p.is_ascii_alphanumeric() || matches!(p, '.' | ')' | '/' | '-' | '_')
-            }),
-            '(' | ')' | '|' | '^' | '$' | '.' => true,
-            '/' | '-' | '_' | '~' | '%' | ':' | '=' | '&' | ',' | ';' | '@' | '!' | '\'' | '#'
-            | ' ' => true,
-            c => c.is_ascii_alphanumeric(),
-        };
-        if !ok {
-            return false;
-        }
-        prev = Some(c);
-    }
-    !source.contains("()") && regex::Regex::new(source).is_ok()
-}
-
-/// `validate_redirects`.
-fn validate_redirects(st: &DocState) -> FrappeResult<()> {
+/// `validate_redirects`: per baris `re.compile(source.strip("/ ") + "$")` dan `re.sub(source, target, "")`
+/// ([`karat_core::pyre::check_redirect`], parser `re` Python 3.14); galat menjadi
+/// `frappe.throw("Invalid redirect regex in row #{idx}: {str(e)}")` dengan `idx` dari `enumerate` (mulai 0).
+fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
     let rows = st
         .doc
         .children
         .get("route_redirects")
         .cloned()
         .unwrap_or_default();
-    for row in &rows {
-        let source = row.get("source").map(pyval::cstr).unwrap_or_default();
-        let source = format!("{}$", source.trim_matches(|c| c == '/' || c == ' '));
-        let target = row.get("target").map(pyval::cstr).unwrap_or_default();
-        if !simple_pattern(&source) || target.contains('\\') {
-            // STUB S-HTTP-24: `validate_redirects` untuk regex Python di luar subset aman (`re.compile`/`re.sub`
-            // template), port regex Python U3 S23.
-            return Err(FrappeError::not_implemented(format!(
-                "simpan Website Settings dengan route_redirects regex {source:?}"
-            )));
+    for (idx, row) in rows.iter().enumerate() {
+        let field = |f: &str| row.get(f).cloned().unwrap_or(Value::Null);
+        match karat_core::pyre::check_redirect(&field("source"), &field("target")) {
+            Ok(()) => {}
+            Err(PyReError::Raise(e)) => {
+                return Err(ctx.throw(
+                    ExcType::ValidationError,
+                    format!("Invalid redirect regex in row #{idx}: {e}"),
+                ));
+            }
+            Err(PyReError::Unsupported(e)) => {
+                // STUB S-WWW-13: pola di luar parser `re` yang di-port (`\N{...}`, nama grup non-ASCII, sarang > 100).
+                return Err(FrappeError::not_implemented(format!(
+                    "simpan Website Settings dengan route_redirects: {e}"
+                )));
+            }
         }
     }
     Ok(())
@@ -166,7 +151,7 @@ async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
             ));
         }
     }
-    validate_redirects(st)
+    validate_redirects(ctx, st)
 }
 
 impl DocController for WebsiteSettingsController {
@@ -231,37 +216,5 @@ mod tests {
         assert!(label_matches(None, &s("^")), "(None or '').startswith('')");
         assert!(label_matches(Some(&Value::Null), &s("^")));
         assert!(!label_matches(None, &s("Menu")));
-    }
-
-    #[test]
-    fn pola_redirect_aman() {
-        for ok in [
-            "old-page$",
-            "blog/(.*)$",
-            "a|b$",
-            "x.y+$",
-            "^p/(a|b)?$",
-            "q=1&r$",
-        ] {
-            assert!(simple_pattern(ok), "{ok}");
-        }
-        for bad in [
-            r"a\d$",
-            "(?P<x>a)$",
-            "a{2}$",
-            "[[:alpha:]]$",
-            "a(b$",
-            "^p[0-9]$",
-            "a**$",
-            "a*+$",
-            "*a$",
-            "a|*$",
-            "^*$",
-            "()$",
-            ".*?$",
-            "é$",
-        ] {
-            assert!(!simple_pattern(bad), "{bad}");
-        }
     }
 }

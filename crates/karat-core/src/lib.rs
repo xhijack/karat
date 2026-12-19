@@ -20,6 +20,7 @@ pub mod markdown;
 pub mod messages;
 pub mod meta;
 pub mod model;
+pub mod pyre;
 pub mod pyrepr;
 pub mod pystr;
 pub mod random;
