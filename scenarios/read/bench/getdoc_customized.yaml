@@ -1,0 +1,17 @@
+# Titik ukur NFR-2 M5 T11 (docs/bench.md bagian 11, scripts/bench.sh; plan M5 bagian 3.2 S25) persis seperti yang
+# dikirim `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding): kedua sisi wajib mengerjakan hal
+# yang sama sebelum diukur. Upstream `frappe/desk/form/load.py:getdoc` atas KT Customized (fixture v5 F2): meta gabungan
+# `frappe/model/meta.py:Meta.process` (`add_custom_fields` custom_note/custom_score/custom_grade dan
+# `KT Customized Row-custom_row_note`, `apply_property_setters` label/hidden/reqd/options/default/field_order/
+# sort_field/title_field) di setiap request, ditambah baris child KT Customized Row (`nlvh44l4k3`). DocType v5 tanpa
+# `track_seen`/`track_views`, jadi getdoc tidak menulis `_seen` atau View Log; baca saja, aman di oracle hidup.
+name: read/bench/getdoc_customized
+as: Administrator
+milestone: M5
+steps:
+  - name: T11 getdoc KT Customized kt5-customized-1 (Custom Field, Property Setter, child ber-Custom Field)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.load.getdoc
+      query: { doctype: KT Customized, name: kt5-customized-1 }
+    expect_same: [status, headers.content-type, body, raw]

@@ -1,0 +1,21 @@
+# Titik ukur NFR-2 M5 T12 (docs/bench.md bagian 11, scripts/bench.sh; plan M5 bagian 3.2 S25) persis seperti yang
+# dikirim `oha` (GET, hanya Host dan Cookie sesi Administrator, tanpa Accept-Encoding). Upstream
+# `frappe/api/v1.py:document_list` -> `frappe/client.py:get_list` -> `frappe/model/db_query.py:DatabaseQuery.execute`
+# atas KT Customized (fixture v5 F2) dengan kolom Custom Field (`custom_note` Data, `custom_score` Int ber-index,
+# `custom_grade` Select) dan `status` (opsi dari Property Setter) di `fields`: validasi kolom terhadap meta gabungan
+# (`Meta.process` `add_custom_fields`) di setiap request. Tanpa `order_by`, jadi urutan bawaan dari Property Setter
+# `sort_field` = `title` dan `sort_order` = ASC (`DatabaseQuery.set_order_by`, meta gabungan); filter seed `kt5-` supaya
+# dokumen `e2e-` sementara agen lain di oracle hidup (DocType bernama hash) tidak mengubah himpunan baris. Baca saja.
+name: read/bench/list_custom_fields
+as: Administrator
+milestone: M5
+steps:
+  - name: T12 list KT Customized dengan kolom Custom Field
+    request:
+      method: GET
+      path: /api/resource/KT%20Customized
+      query:
+        fields: '["name","title","status","custom_note","custom_score","custom_grade"]'
+        filters: '[["name","like","kt5-%"]]'
+        limit: "20"
+    expect_same: [status, headers.content-type, body, raw]

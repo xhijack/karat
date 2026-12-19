@@ -13,8 +13,8 @@ resmi; bench resmi milik S26b). Port 19325 (proses kedua 19425), DB `karat_m5s25
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka handoff; build release HEAD di worktree `target/wt-s25` (slot `res-lock release`, `scripts/heavy.sh`) | berjalan | (commit ini) |
-| 1. Skenario `read/bench/points_m5` (T11, T12): self-check oracle hidup (baca saja), oracle vs Karat | belum | |
+| 0. Kerangka handoff; build release HEAD `5a79c0d` di worktree `target/wt-s25` (slot `res-lock release`, `scripts/heavy.sh`): `karat` 8 menit 9 detik (sha256 `a5cddb67…`), `karat-difftest` 3 menit 26 detik | selesai | b24562f |
+| 1. Skenario `read/bench/getdoc_customized` (T11) dan `read/bench/list_custom_fields` (T12), `milestone: M5`, baca saja tanpa `isolation`: self-check oracle hidup 2/2 lulus; oracle hidup vs Karat release HEAD `5a79c0d` 2/2 lulus (bersama `read/fixture/v5_getdoc` dan `read/customize/meta_merged`, 13/13 langkah); `karat-difftest --check` lulus | selesai | (commit ini) |
 | 2. `scripts/bench.sh` titik T11, T12 (set `m5`, `all` = T1..T12); `--mem` M3, M4, M5a-M5d (`m5`); `--points none` untuk run memori saja; bawaan DB/port M5 (`karat_m5s25`, 19325, `BENCH_PORT_B` 19425); `KARAT_JOBS_BACKEND` bawaan `redis` | selesai (gladi belum) | (commit ini) |
 | 3. `scripts/bench_summary.py`: kolom `cpu_ms`/`window_s` memori, putusan `lt_150mb` (idle, M5a-M5d), selftest ujung ke ujung | selesai | (commit ini) |
 | 4. Baris `bench` `Makefile`: `scripts/res-lock.sh run release -- scripts/heavy.sh scripts/bench.sh` (urutan kunci release -> heavy) | selesai | (commit ini) |
