@@ -37,12 +37,13 @@ fn root() -> PathBuf {
 
 /// Crate fitur yang `register`-nya dipanggil `crates/karat-cli/src/lib.rs:registry`, urut. Disinkronkan dengan
 /// source oleh [`registri_sama_dengan_karat_serve`].
-const REGISTER: [&str; 6] = [
+const REGISTER: [&str; 7] = [
     "karat_sdk",
     "karat_auth",
     "karat_meta",
     "karat_desk",
     "karat_realtime",
+    "admin",
     "karat_jobs::manifest",
 ];
 
@@ -58,6 +59,8 @@ fn registry() -> Registry {
     karat_doc::submission_queue::register_http(&mut reg);
     karat_desk::register(&mut reg);
     karat_realtime::register(&mut reg);
+    // M5 S22: method page backups dan job `backup_files_and_notify_user` (sebelum `register_unported`, seperti lib.rs).
+    karat_cli::admin::register(&mut reg);
     // M5 S20: job NoOp terjaga `scheduler_events` (S-JOB-02) lalu handler D-4 Unported (S-JOB-01), seperti lib.rs.
     karat_jobs::manifest::register(&mut reg);
     karat_jobs::manifest::register_unported(&mut reg);

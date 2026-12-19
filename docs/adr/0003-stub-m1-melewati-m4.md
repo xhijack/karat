@@ -180,6 +180,54 @@ Penegakan:
 - Rencana M4 mencatat dua pemecahan di batas M4: S-BOOT-22 dan S-QUERY-03 (S-DOC-12 dan S-PERM-01 sudah dipecah per
   DocType di kolomnya).
 
+## Aturan umum M5: D-4 sebelum commit tengah (K-M5-52)
+
+Ditambahkan S24 (M5 gelombang 4) atas keputusan ORCH K-M5-52 (`docs/m5/decisions.md`), dari temuan review G3 G3B-1 dan
+G3B-2 (`docs/m5/review-g3.md` lensa B).
+
+D-4 berarti fail-closed: permintaan ditolak **tanpa menulis data** (definisi kelas di bagian berikut). Upstream punya
+jalur yang meng-commit di tengah request, dan sesudah commit itu rollback tidak lagi membatalkan apa pun:
+
+- J1 (`docs/m5/users.md` bagian 6): `frappe/sessions.py:delete_session` memanggil `frappe.db.commit(chain=True)`, dan
+  hook controller User tidak dibungkus `_disable_transaction_control` (`frappe/model/document.py` 1955-1968). Jalur ini
+  dilewati `frappe/sessions.py:clear_sessions`/`logout_user` dari `User.validate` (`check_enable_disable`),
+  `frappe/utils/password.py:update_password` (`logout_all_sessions`), dan `user_type` yang berubah;
+- `frappe/auth.py:LoginManager.login_as` (`start_session` meng-commit sesi baru);
+- DDL (`Database.sql_ddl`, commit implisit MariaDB).
+
+Di Karat titik-titik itu adalah `karat_db::commit_and_chain` (`karat-auth/src/session.rs:delete_session_hash`),
+`start_session`, dan `karat-meta/src/schema.rs:updatedb`. D-4 yang baru jatuh **sesudah** salah satunya melanggar
+definisi D-4: request dijawab 501, tetapi tulisan sebelum commit (sandi baru, sesi yang dihapus, kolom baru) tetap
+tersimpan. G3B-2 adalah contohnya: Security Alert ganti sandi D-4 sesudah `clear_sessions`, sehingga sandi berganti dan
+sesi terhapus walau responsnya 501.
+
+**Aturan.** Di setiap jalur yang memuat commit tengah, setiap syarat D-4 yang bisa jatuh di request yang sama
+diperiksa **sebelum commit pertama**. Bila syarat itu hanya bisa diketahui sesudah commit, prasyarat yang lebih kasar
+dan tidak bergantung pada data yang ditulis (mis. "Email Account keluar ada") dipakai lebih awal. Pemeriksaan awal juga
+tidak boleh membuka oracle enumerasi: respons D-4 untuk setiap nilai masukan sama, ada atau tidaknya user yang dituju
+(G3B-1, CWE-204, `frappe/core/doctype/user/user.py:reset_password` 1415-1442; baris S-AUTH-13 "tanpa enumerasi").
+Aturan ini tidak menambah perilaku baru di jalur yang tidak D-4: upstream yang sukses tetap ditiru dengan commit
+tengahnya.
+
+Penegakan:
+
+- G3-fix-u (`9c608b7`) memindahkan syarat D-4 S-AUTH-13 ke awal `reset_password` (`account.rs:password_reset_mail_d4`),
+  syarat Security Alert ke `User.validate` sebelum `check_enable_disable` dan ke `set_new_password` sebelum
+  `_update_password` (`karat_doc::user::update::security_alert_d4`), email selamat datang ke insert sebelum
+  `_update_password` (`welcome_mail_d4`), dan User Type non-standar S-DOC-08 ke endpoint `update_password` sebelum
+  `_update_password` (`karat_doc::user::validate::user_type_d4_precheck`). Uji DB `g3fixu_*` membandingkan isi
+  `__Auth` dan `tabSessions` sebelum dan sesudah 501.
+- Sapuan titik commit tengah kode produksi: `docs/m5/handoff-g3fixu.md` bagian "Sapuan D-4 sesudah commit tengah".
+  Perintah admin S22 (`set-admin-password --logout-all-sessions`, `add-system-manager`) mematuhinya
+  (`docs/m5/handoff-s22.md` bagian "Notice" butir 1).
+- Review G4 lensa B memeriksa aturan ini untuk setiap controller dan perintah M5 yang memuat commit tengah.
+- Sisa yang tercatat, keduanya **belum** memenuhi aturan dan diteruskan ke G4/ORCH (`docs/m5/handoff-s24.md` bagian
+  "Isu terbuka"): (1) endpoint `update_password` sesudah `login_as`: D-4 S-AUTH-14 di `get_default_path`
+  (`karat-auth/src/apps.rs:app_permission`) dan `get_home_page` (`karat-auth/src/home.rs`) jatuh sesudah commit
+  `start_session`. Syaratnya hook app lain selain frappe yang terpasang di site, bukan data user, sehingga tidak
+  terjangkau dengan app fixture. (2) `getdoc` Error Log meng-commit `seen=1` di `onload` (`karat-doc/src/error_log.rs`)
+  sebelum `get_docinfo` bisa jatuh ke D-4 S-DESK-09 (sintaks markdown2 eksotis). Dampaknya sebatas flag "sudah dibaca".
+
 ## Registri yang bertahan melewati M4
 
 55 baris proyeksi penutupan M3 (bagian Konteks). Kelas guard menyatakan apa yang terjadi bila guard tidak terpenuhi:
@@ -211,7 +259,7 @@ M4 yang mengubahnya.
 | S-WWW-03 | `SPEC.md:80` (terjemahan, M7) | diam | Bahasa selain `en`: HTML tetap Inggris, dicatat `WARN`; tanpa tulisan data |
 | S-WWW-04 | — (`SPEC.md:74`, `:349`) | D-4 | `top_bar_items`/`footer_items` berisi → `/login` D-4. **Tanpa jangkar, masuk rencana M4**. *Status gel. 3: baris dihapus G3 (K-W3-5): `modify_header_footer_items` di-port S14 (`www/env.rs`, U4a), titik panggil `www/settings.rs:header_footer_items` dipasang G3 dari `docs/m4/handoff-s14.md` bagian "U4a"* |
 | S-WWW-05 | — | D-4 | Hook `website_context` app terpasang (frappe dan fixture tidak mendefinisikan). **Dinilai di rencana M4**. *Status gel. 1: "Saat app" D-12 (S7)* |
-| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4**. *Status gel. 1–3: pengecualian biaya bernama (U4b; teks baris S7, tabel S14), usulan M4, disetujui Gate 2 (13 Des 2026)* |
+| S-WWW-09 | — | D-4 | Pola redirect Python yang tidak didukung crate `regex`. **Dinilai di rencana M4**. *Status gel. 1–3: pengecualian biaya bernama (U4b; teks baris S7, tabel S14), usulan M4, disetujui Gate 2 (13 Des 2026). Status M5 gel. 4: baris dihapus S23 (`dd4c576`, U3 K-M5-39): regex Python redirect di-port (`karat_core::pyre` = CPython `re/_parser.py:parse`/`parse_template`, diterjemahkan ke `fancy-regex`; `website/path_resolver.py:resolve_redirect` dengan `re.match` dan `$` Python di `karat-desk/src/www/redirect.rs`); sisa pola di luar subset menjadi baris baru S-WWW-13 (D-4, M7 hardening `SPEC.md:577`)* |
 | S-WWW-10 | — | D-4 | Website Route Meta ada. **Dinilai di rencana M4**. *Status gel. 1: baris dihapus S7 (`c4d1eb2`): Website Route Meta di-port (`www/template_page.rs`)* |
 | S-WWW-11 | `SPEC.md:81` (social login, LDAP, M7) | D-4 | Snapshot tanpa Social Login Key aktif, LDAP 0 |
 | S-BOOT-14 | `SPEC.md:80` | D-4 | Guard per key `__messages` (`crates/karat-desk/src/boot/snapshot.rs:recorded`, sejak S6b `7ac5474`; S-BOOT-01 dihapus): bagian `boot-guard.sql` berubah → `/desk` D-4 |
@@ -229,10 +277,10 @@ M4 yang mengubahnya.
 | S-META-06 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` (FR-SDK-1, M6) | D-4 | Modul dashboard di luar registry Rust |
 | S-META-07 | D-12 (`docs/m1/decisions.md:23`); `SPEC.md:383` | D-4 | `form_grid_templates` di luar registry Rust |
 | S-META-08 | `SPEC.md:389-390` (FR-CLI-2/3, M6) | D-4 (`DoesNotExistError`, bukan 501) | Hanya saat install/migrate. *Status gel. 3 (S14): kolom "Dihapus di" diperbaiki ke M6 `SPEC.md:389-390`* |
-| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil` dan bagian `sqlparse.format`), usulan M4, disetujui Gate 2 (13 Des 2026)* |
+| S-META-09 | — (tepi FR-META, M1/M2) | D-4 | Teks Date/Datetime/Time non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-QUERY-05 dan S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil` dan bagian `sqlparse.format`), usulan M4, disetujui Gate 2 (13 Des 2026). Status M5 gel. 4: baris dihapus S23 (U3 K-M5-39): bagian `dateutil` di `66ba740` (`dateutil/parser/_parser.py` 2.9.0.post0 di-port ke `karat_core::dateutil`, pemanggil `frappe/model/base_document.py:cast` di `karat-core/src/cast.rs` dan `karat-meta/src/loader.rs`), bagian `sqlparse.format` di `2d166a1` (sqlparse 0.6.0 di-port ke `karat_core::sqlparse`, `frappe/database/database.py:_sanitize_column` di `karat-doc/src/naming/rule.rs:sanitize_column`)* |
 | S-QUERY-03 | M4: `SPEC.md:352` (FR-DESK-4); virtual: `SPEC.md:83` (M7) | D-4 | **Pecah di batas M4** |
 | S-QUERY-04 | `SPEC.md:83` (virtual, M7) | D-4 | Snapshot tanpa DocType virtual yang dibaca alur M2 |
-| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil`), usulan M4, disetujui Gate 2 (13 Des 2026)* |
+| S-QUERY-05 | — (tepi FR-DB-3, M2 `SPEC.md:285`) | D-4 | `between` non-ISO (`dateutil`). **Dinilai di rencana M4** bersama S-DOC-15. *Status gel. 3 (S14): pengecualian biaya bernama (U4b, keluarga `dateutil`), usulan M4, disetujui Gate 2 (13 Des 2026). Status M5 gel. 4: baris dihapus S23 (`66ba740`, U3 K-M5-39): `frappe/utils/data.py:convert_type_for_between_filters` lewat `karat_core::dateutil` (`karat-db/src/query/dates.rs`, `dbutil.rs`); skenario `read/filter_shape/between_non_ascii` lulus OE vs Karat* |
 | S-QUERY-06 | D-12 (`docs/m1/decisions.md:23`) | D-4 (`KeyError` seperti upstream tanpa hook, bukan 501) | Manifest frappe/fixture tanpa `filters_config` |
 | S-QUERY-07 | `SPEC.md:460` (NFR-1: SQL tidak dirangkai dari input) | D-4 | Jangkar permanen; kandidat DEV saat dinilai. *Status gel. 3 (S14): `Permanen (SPEC.md:460)` (NFR-1, E-21)* |
 | S-QUERY-08 | bagian (2): `SPEC.md:460` (NFR-1); bagian (1): — | D-4 | Bagian (1) (`doctype` dict di filter) **dinilai di rencana M4**. *Status gel. 3 (S14): bagian (2) `Permanen (SPEC.md:460)` (E-21); bagian (1) pengecualian biaya bernama (U4b), usulan M4, disetujui Gate 2 (13 Des 2026)* |
@@ -251,7 +299,7 @@ M4 yang mengubahnya.
 | S-DOC-12 | `SPEC.md:410-412` (controller M4/M5/M6); Virtual DocType `SPEC.md:83` (M7) | D-4 | Campuran: bagian M4 (File) wajib hilang di M4; bagian M5/M6 per tabel controller. Sejak `dbb2351` juga memuat sisa jalur baca S-DOC-01 (DocType `DocType`, DocType/child table virtual, `getdoc` DocType tidak dikenal = `ImportError` 500 seperti oracle, `onload`); kolom "Dihapus di" menyebut M7 (`SPEC.md:83`) untuk bagian virtual sejak `e641409` (K8) |
 | S-DOC-13 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Phone terisi. **Pengecualian biaya bernama**. Fieldtype Phone tidak dipakai DocType inti frappe (`grep '"fieldtype": "Phone"'` di JSON inti = 0) |
 | S-DOC-14 | `SPEC.md:45` (Q1, spike M6) | D-4 | Code Python/PythonExpression terisi |
-| S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama** |
+| S-DOC-15 | — (tepi FR-DOC-3/FR-DOC-10, M3) | D-4 | Teks tanggal/waktu non-ISO dan timedelta di jalur tulis. **Pengecualian biaya bernama**. *Status M5 gel. 4: baris dihapus S23 (`66ba740`, U3 K-M5-39): `frappe/utils/data.py:getdate`/`get_datetime`/`get_timedelta` lewat `karat_core::dateutil` di jalur tulis (`karat-doc/src/{validate,format}.rs`); sisa offset zona berpecahan detik menjadi baris baru S-DOC-22 (D-4, M7 hardening `SPEC.md:577`)* |
 | S-DOC-16 | `SPEC.md:83` (virtual, M7) | D-4 | Field dan child table virtual; Link ke DocType virtual (pindahan sisa S-DOC-04, `e641409`) |
 | S-DOC-18 | `SPEC.md:367` (FR-JOB-1, M5) | diam | Lock `check_if_locked` tidak diperiksa; Karat tidak membuat lock, satu site satu server (Q3 `SPEC.md:47`). *Status gel. 3 (S14, K-G1-6): kelas dikoreksi ke `D-4+diam` (cabang `queue_in_background` `savedocs` Submit dan `form.save.cancel` dijawab D-4; lock tidak diperiksa tetap diam). Status gel. 3: baris dihapus S20 (Submission Queue di-port `karat-doc/src/submission_queue.rs`, `1f991d5`: `Document.queue_action`, `check_if_locked`/`lock`/`unlock`, `execute_action`, `get_latest_submissions`, `unlock_doc`; `savedocs` Submit, `form.save.cancel`, dan aksi massal submit meng-antre bila DocType ber-`queue_in_background` dan scheduler aktif)* |
 | S-DOC-19 | `SPEC.md:355` (FR-DESK-7, M5) | D-4 | `follow_created_documents` truthy. *Status M5 gel. 2: baris dihapus S14: `model/document.py:insert` memanggil `frappe/desk/form/document_follow.py:_follow_document` (`crates/karat-doc/src/collab/follow.rs:follow_document`, dipanggil `lifecycle.rs:insert_with`)* |
@@ -279,12 +327,12 @@ Satu ID per baris (pengurai `stub_registry`: sel pertama harus satu ID stub).
 | ID | Isi | Alasan biaya | Status |
 | --- | --- | --- | --- |
 | S-DOC-13 | Fieldtype Phone terisi (`phonenumbers`) | Butuh metadata libphonenumber; tidak ada DocType inti frappe yang memakai Phone | Usulan M3, disetujui Gate 2 (13 Des 2026) |
-| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO | Usulan M3, disetujui Gate 2 (13 Des 2026) |
+| S-DOC-15 | Teks tanggal/waktu non-ISO (`dateutil.parser.parse`) dan timedelta di jalur tulis | Port parser `dateutil` beserta kuirk "hari ini"; Desk dan klien API mengirim ISO | Usulan M3, disetujui Gate 2 (13 Des 2026); "Dihapus di" M5 (U3, K-M5-39). *Status M5 gel. 4: baris dihapus S23 (`66ba740`)* |
 | S-DOC-20 | Angka di luar i64 untuk Int/Check/Long Int dan JSON | Butuh aritmetika bilangan besar ala `int` Python di seluruh pipa nilai | Usulan M3, disetujui Gate 2 (13 Des 2026) |
-| S-META-09 | Keluarga `dateutil` (Property Setter dan nilai Single `Date`/`Datetime`/`Time` non-ISO, kondisi Document Naming Rule atas Time) dan bagian `sqlparse.format` (nama field kondisi Document Naming Rule) | `dateutil` ±1.500–2.500 baris bersama S-QUERY-05 dan S-DOC-15; `sqlparse` butuh tokenizer SQL Python | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
-| S-QUERY-05 | Keluarga `dateutil`: teks `between` non-ISO | Satu port `dateutil` dengan S-META-09 dan S-DOC-15; Desk dan klien API mengirim ISO | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-META-09 | Keluarga `dateutil` (Property Setter dan nilai Single `Date`/`Datetime`/`Time` non-ISO, kondisi Document Naming Rule atas Time) dan bagian `sqlparse.format` (nama field kondisi Document Naming Rule) | `dateutil` ±1.500–2.500 baris bersama S-QUERY-05 dan S-DOC-15; `sqlparse` butuh tokenizer SQL Python | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); "Dihapus di" M5 (U3, K-M5-39). *Status M5 gel. 4: baris dihapus S23 (`66ba740` bagian `dateutil`, `2d166a1` bagian `sqlparse.format`)* |
+| S-QUERY-05 | Keluarga `dateutil`: teks `between` non-ISO | Satu port `dateutil` dengan S-META-09 dan S-DOC-15; Desk dan klien API mengirim ISO | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); "Dihapus di" M5 (U3, K-M5-39). *Status M5 gel. 4: baris dihapus S23 (`66ba740`)* |
 | S-QUERY-08 | Bagian (1): `doctype` dict di filter empat elemen (bagian (2) `Permanen (SPEC.md:460)`) | Masukan eksotis yang upstream sendiri jawab dengan `TypeError`/1054 sesudah query `tabDocType` ber-filter dict | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
-| S-WWW-09 | Pola Website Route Redirect bergaya regex Python di luar crate `regex` | ±200 baris dan dependency baru `fancy-regex`; semantik `$`/`re.match` tetap berbeda; modul website non-goal (`SPEC.md:74`) | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
+| S-WWW-09 | Pola Website Route Redirect bergaya regex Python di luar crate `regex` | ±200 baris dan dependency baru `fancy-regex`; semantik `$`/`re.match` tetap berbeda; modul website non-goal (`SPEC.md:74`) | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); "Dihapus di" M5 (U3, K-M5-39). *Status M5 gel. 4: baris dihapus S23 (`dd4c576`); sisa pola di luar subset `pyre` menjadi S-WWW-13 (berjangkar M7 hardening `SPEC.md:577`, bukan pengecualian)* |
 | S-HTTP-13 | Bagian `monitor`, `enable_frappe_logger`, `read_from_replica` truthy di config (dijawab D-4 sejak S14; `rate_limit` berjangkar M5 `SPEC.md:330`, CORS di-port) | Log transaksi `monitor.json.log`, logger `frappe.web`, dan koneksi replika ±150 baris tanpa efek HTTP selain `X-Frappe-Request-Id`; config oracle tanpa key itu | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
 | S-HTTP-19 | Server MCP `/api/v2/mcp` (`frappe/mcp`, `enable_mcp`) | Tidak disebut SPEC (E-5, keputusan user M2 U4); protokol MCP belum diukur | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026) |
 | S-HTTP-21 | Bagian (c): `frappe.get_doc` dengan `name` bukan str/int/None (jangkar FR-API-1 M3 `SPEC.md:336` bukan jangkar sah E-15); bagian lain berjangkar M5–M7 | ±50 baris peniruan `TypeError`/kunci dict Python | Usulan M4 (U4b), disetujui Gate 2 (13 Des 2026); teks baris diterapkan G3 dari handoff S14 (baris multi-pemilik) |
