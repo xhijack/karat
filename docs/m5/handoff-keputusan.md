@@ -236,6 +236,7 @@ Daftar ini ditambah ORCH dan agen gerbang. Pembersihan yang ditolak izin sesi ag
 | Scratch `m5-review-g4` (±696 KB) dan `m5-verify-g4` (±532 KB), disk root | Reviewer dan verifikator review G4 | `progress.md`, log, data perbandingan, dan skrip probe/repro; tanpa biner. Sebagian skrip memuat kredensial dev yang sudah tercatat di `CLAUDE.md` (API key fixture, password root MariaDB dev) | Sengaja dibiarkan orchestrator (20 Des) sampai lajur G4-fix-h/u/j selesai membaca skrip repro (review-g4 bagian 5, K-M5-79); sesudah itu dihapus orchestrator atau user |
 | `/mnt/01DBBA1D2B3C1F60/karat-review-g4-{A,B,C,D}` (±1,4 GB, ±102 MB, ±2,8 GB, ±1,5 GB; bukan disk root) | Menurut namanya reviewer/verifikator review G4 lensa A-D | Target dir build uji; tanpa rahasia. Target dir hanya dihapus gerbang atau user | Masih ada (dicek ORCH pasca-G4 20 Des ±02.40); tidak disebut di [review-g4.md](review-g4.md) bagian 5; tidak dicoba dihapus (bukan milik agen ini) |
 | Scratch `m5-g4` (±8,8 MB), `m5-catat-g4` (±20 KB), dan `m5-orch-o5` (±5,8 MB, termasuk direktori kerja dua run negatif `commit-own-test.sh`), disk root | Agen Gerbang 4, `catat review G4`, ORCH owners gelombang 5 (bagian 16) | Skrip dan log gerbang (dirujuk [handoff-wave4.md](handoff-wave4.md) sebagai skrip bukti), pesan commit, repo uji sintetis; tanpa biner | Masih ada (dicek ORCH pasca-G4 20 Des ±02.40); sebaiknya dihapus sesudah S26b |
+| Scratch `m5-orch-pascag4` (±4,4 MB), disk root | ORCH pasca-G4 (bagian 17) | Salinan `commit-own-test.sh` dan `owners.tsv`, pohon uji kecil, direktori kerja run negatif (repo uji sintetis), pesan commit, dan log; tanpa biner atau rahasia | `rm -rf` ditolak izin agen (20 Des ±02.36); dibiarkan untuk orchestrator atau user |
 
 Sisa gelombang 1 lain yang dilaporkan agen sebagai ditolak izin berhasil dihapus ORCH pasca-gelombang 1 dengan satu
 percobaan `rm -rf` (14 Des ±09.10 WIB), jadi tidak masuk tabel: `var/sites-karat_m5r02` (reviewer lensa B; DB dan user
@@ -978,7 +979,8 @@ OE, DB, port, Redis, atau slot `res-lock`; selain git dan penyunting hanya menja
 
 - Sumber daya: tidak memakai oracle hidup, OE, DB, port, Redis, atau slot `res-lock`, dan tidak ada perintah berat.
   Sekitar 02.32: `df -h /` 11 GB dan `/home` 59 GB bebas, `MemAvailable` ±6,8 GB.
-- Berkas sementara ada di scratch `m5-orch-pascag4`: salinan uji, pesan commit, dan log, tanpa biner atau rahasia.
-  Direktori kerja run lulus terhapus sendiri. Direktori kerja run negatif dan pohon uji kecil dihapus saat penutupan
-  tahap.
+- Berkas sementara ada di scratch `m5-orch-pascag4` (±4,4 MB): salinan uji, pohon uji kecil, direktori kerja run
+  negatif `commit-own-test.sh`, pesan commit, dan log, tanpa biner atau rahasia. Direktori kerja run lulus terhapus
+  sendiri. `rm -rf` atas scratch itu ditolak izin agen 20 Des ±02.36, tidak dicarikan jalan lain, dan dicatat di
+  bagian 7.
 - Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola.
