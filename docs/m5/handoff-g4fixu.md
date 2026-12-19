@@ -184,6 +184,19 @@ realtime (socket.io OE belum dinyalakan) dan residu skenario `shared` di kedua D
   direktori POSIX (pola G3-fix-u), symlink `var`, `reference`, `e2e/node_modules`: fmt, clippy `-D warnings`, uji
   LULUS 2.038 lulus, 0 gagal, 4 diabaikan (111 biner), 687 dtk dari target kosong.
 - `scripts/heavy.sh scripts/ci.sh rust` (`KARAT_CI_DB=karat_m5g41`, `KARAT_CI_SITES_DIR=var/sites-karat_m5g41`,
-  `KARAT_CI_SMOKE_PORT=19546`) di worktree yang sama untuk `a72d6de`: sedang berjalan (menunggu kunci heavy tahap lain
-  sejak 04.18), hasil di commit berikutnya.
+  `KARAT_CI_SMOKE_PORT=19546`) di worktree yang sama untuk `a72d6de`: **run `20261219T212735Z` LULUS 849 dtk** (ditambah
+  ±10 mnt menunggu kunci heavy tahap lain): 2.038 uji lulus, 0 gagal, 4 diabaikan (111 biner), gerbang registri stub M4,
+  `--check` skenario, `gen --check`, `check-m4-docs` final LULUS, acceptance 3 `ok` (I0 10,0 dtk, 12 slot grid, enqueue
+  16 = SJL 16, percobaan 1). Tanpa `CI_ALLOW_DIRTY`. Baris `history.tsv` tertulis di direktori target worktree (lihat
+  pembersihan), bukan di `target/ci/history.tsv` repo utama. `KARAT_STUB_GATE=M5 cargo test -p karat-cli --test
+  stub_registry` untuk `a72d6de`: 15/15. Tidak ada dependency baru (`cargo deny` tidak dijalankan terpisah).
+- Pembersihan 20 Des ±04.45 WIB: Karat 19541 dan worker dihentikan (pid sendiri); OE `down --drop` (DB `karat_m5g41_oe`
+  dan user-nya); `DROP DATABASE` `karat_m5g41`, `karat_m5g41_pristine` + `DROP USER` `karat_m5g41`@`'%'`/`'10.0.2.1'`
+  (dicek kosong); berkas kunci `target/locks/pristine-karat_m5g41_pristine.lock`; `var/sites-karat_m5g41`;
+  `flush_karat_redis karat_m5g41` (14 kunci, sisa 0); worktree `target/wt-g4-fix-u` (symlink di-unlink dulu) dan
+  `git worktree prune`; direktori `target/g4fixu-tmp`; salinan biner di scratch. Tidak ada slot res-lock, container OE,
+  atau proses tahap tersisa; tidak ada dokumen `e2e-`/`research-m5-` di oracle hidup (tahap ini hanya membaca oracle
+  hidup). **Belum terhapus** (perintah `rm -rf` ditolak pemeriksa izin sesi): direktori target
+  `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target` (13 GB, disk `/mnt`, memuat log `ci/20261219T212735Z/rust.log`); di luar
+  repo, aman dihapus user/ORCH.
 - Disk `/` sisa 11 GB sepanjang kerja.
