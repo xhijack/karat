@@ -39,12 +39,12 @@
 #   baru lajur memakai pola nama `g3fix<u|j|h>_*.rs`. Temuan sapuan di luar path ini diminta lewat ORCH.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
-*	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap, mis. varian Command perintah admin `karat set-admin-password`/`add-system-manager`/`set-config`/`clear-cache`/`set-maintenance-mode`/`drop-site`/`version` (S22) di crates/karat-cli/src/lib.rs, `mod backups` dan registrasi method page backups (S22) di crates/karat-desk/src/lib.rs, `pub mod dateutil`/`sqlparse` (S23) di crates/karat-core/src/lib.rs
+*	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap, mis. varian Command perintah admin `karat set-admin-password`/`add-system-manager`/`set-config`/`clear-cache`/`set-maintenance-mode`/`drop-site`/`version` (S22) di crates/karat-cli/src/lib.rs, `mod backups` dan registrasi method page backups (S22) di crates/karat-desk/src/lib.rs, `pub mod dateutil`/`sqlparse`/`pyre` (S23) di crates/karat-core/src/lib.rs
 *	crates/*/src/*/mod.rs	hanya baris mod dan registrasi (register, registri method/controller, SUBMODULES hook) milik tahap; mod.rs di bawah direktori milik tahap dimiliki utuh lewat baris tahap itu, mis. crates/karat-cli/src/admin/mod.rs (S22) dan crates/karat-core/src/dateutil/mod.rs (S23)
 *	crates/karat-doc/src/controller.rs	hanya baris registrasi controller di ControllerRegistry::builtin milik tahap (plan bagian 9: sesudah S7 hanya baris registrasi controller dan handler); plan gelombang 4 tidak menambah controller
 *	crates/karat-doc/src/virtuals.rs	hanya baris registrasi provider child/field virtual di VirtualRegistry::builtin milik tahap (plan bagian 9)
 *	crates/karat-doc/src/doc_events.rs	hanya baris registrasi handler doc_events milik tahap (plan bagian 9)
-*	docs/stubs.md	hanya baris ID stub milik tahap (plan bagian 4): S22 S-HTTP-06, bagian set-maintenance-mode S-HTTP-05, S-JOB-03; S23 S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09; S24 S-MISC-05 (K-M5-37) dan pemeriksaan jangkar/kelas; baris multi-tahap (M5-D19 b: S-DOC-12, S-HTTP-02, S-HTTP-21, S-PERM-01, S-DOC-08, S-DOC-16, S-DESK-02, S-DESK-05, S-DOC-17, S-AUTH-13): agen gerbang G4 dari bagian "Registri" handoff (M5-D22 a), mis. method backups di S-HTTP-02 (S22) dan D-4 Manage Dock/Edit Sidebar R0B-3 di bawah S-HTTP-02 (S24, K-M5-8); G3-fix-u S-AUTH-13, S-DESK-09, S-HTTP-21 (a); G3-fix-j S-DOC-20 (K-M5-47, K-M5-54)
+*	docs/stubs.md	hanya baris ID stub milik tahap (plan bagian 4): S22 S-HTTP-06, bagian set-maintenance-mode S-HTTP-05, S-JOB-03; S23 S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09, baris baru S-DOC-22 dan S-WWW-13; S24 S-MISC-05 (K-M5-37) dan pemeriksaan jangkar/kelas; baris multi-tahap (M5-D19 b: S-DOC-12, S-HTTP-02, S-HTTP-21, S-PERM-01, S-DOC-08, S-DOC-16, S-DESK-02, S-DESK-05, S-DOC-17, S-AUTH-13): agen gerbang G4 dari bagian "Registri" handoff (M5-D22 a), mis. method backups di S-HTTP-02 (S22) dan D-4 Manage Dock/Edit Sidebar R0B-3 di bawah S-HTTP-02 (S24, K-M5-8); G3-fix-u S-AUTH-13, S-DESK-09, S-HTTP-21 (a); G3-fix-j S-DOC-20 (K-M5-47, K-M5-54)
 *	docs/deviations.md	hanya baris DEV milik tahap (plan bagian 6); bagian 6 tidak mengalokasikan DEV untuk S22..S25, DEV baru lewat ORCH dan handoff ke G4; G3-fix-u DEV-45 (perluasan G3C-1, K-M5-49), G3-fix-j DEV-51 (G3E-1)
 
 # --- Orchestrator ---
@@ -83,6 +83,9 @@ S23	crates/karat-core/tests/data/dateutil_corpus.jsonl
 S23	crates/karat-core/tests/data/sqlparse_corpus.jsonl
 S23	oracle/scripts/gen_dateutil_corpus.py
 S23	oracle/scripts/gen_sqlparse_corpus.py
+S23	crates/karat-core/src/pyre.rs	baru: parser pola dan template re Python 3.14 untuk regex redirect (port U3 S-WWW-09, S-HTTP-24 (d); ORCH untuk S23); baris mod di crates/karat-core/src/lib.rs lewat baris *
+S23	crates/karat-desk/tests/data/redirect_regex_corpus.jsonl
+S23	oracle/scripts/gen_redirect_regex_corpus.py
 S23	crates/karat-core/src/cast.rs	hunk: penanda STUB S-META-09 (cast)
 S23	crates/karat-db/src/query/dates.rs	hunk: penanda STUB S-QUERY-05 (convert_type_for_between_filters)
 S23	crates/karat-db/src/query/dbutil.rs	hunk: penanda STUB S-META-09 (cast_value)
@@ -90,7 +93,7 @@ S23	crates/karat-meta/src/loader.rs	hunk: penanda STUB S-META-09 (apply_property
 S23	crates/karat-doc/src/format.rs	hunk: penanda STUB S-DOC-15
 S23	crates/karat-doc/src/naming/rule.rs	hunk: penanda STUB S-META-09 (get_timedelta, sanitize_column)
 S23	crates/karat-doc/src/validate.rs	gel. 4, hunk: penanda STUB S-DOC-15 (plan bagian 9: S1 dan S8 gel. 1, S23 gel. 4) dan penanda STUB S-DOC-22 (py_datetime)
-S23	crates/karat-desk/src/www/redirect.rs	hunk: penanda STUB S-WWW-09 (resolve_redirect, fancy-regex)
+S23	crates/karat-desk/src/www/redirect.rs	hunk: penanda STUB S-WWW-09 (resolve_redirect, fancy-regex); port re.match/re.sub lewat fancy-regex dan karat_core::pyre, penanda STUB S-WWW-13 (ORCH untuk S23)
 S23	crates/karat-meta/tests/cast_oracle.rs	hunk: uji keempat baris
 S23	crates/karat-doc/tests/format_oracle.rs	hunk: uji keempat baris
 S23	crates/karat-doc/tests/d4_paths.rs	hunk: uji keempat baris
@@ -98,9 +101,9 @@ S23	crates/karat-desk/src/misc/notification_log.rs	hunk: penanda STUB S-DOC-15 g
 S23	scenarios/write/www/redirect_regex.yaml	baru, reset; menulis Website Settings lewat controller S9
 S23	scenarios/read/filter_shape/between_non_ascii.yaml	sudah ada, milestone: M5 (plan bagian 5.1); lulus tanpa dilonggarkan
 S23	scenarios/write/naming/review_dnr_sanitize_column_upper.yaml	sudah ada, milestone: M5 (plan bagian 5.1); lulus tanpa dilonggarkan
-S23	docs/stubs.md	hunk: baris S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 dihapus (plan bagian 4.1, port U3); baris baru S-DOC-22 (offset zona berpecahan detik di validate.rs:py_datetime, ORCH untuk S23)
+S23	docs/stubs.md	hunk: baris S-META-09, S-QUERY-05, S-DOC-15, S-WWW-09 dihapus (plan bagian 4.1, port U3); baris baru S-DOC-22 (offset zona berpecahan detik di validate.rs:py_datetime, ORCH untuk S23); baris baru S-WWW-13 (regex Python redirect di luar subset pyre/fancy-regex, ORCH untuk S23)
 S23	crates/karat-db/src/query/filters/tests.rs	hunk: uji between `Dec 7 2026` S-QUERY-05 (ORCH pasca-G3, celah cb22615)
-S23	crates/karat-doc/src/website_settings.rs	hunk: validate_redirects S-HTTP-24 (d) (permintaan handoff-s09 bagian 1; ORCH pasca-G3)
+S23	crates/karat-doc/src/website_settings.rs	hunk: validate_redirects S-HTTP-24 (d) (permintaan handoff-s09 bagian 1; ORCH pasca-G3) dan penanda STUB S-WWW-13 (ORCH untuk S23)
 S23	crates/karat-desk/src/nav/widgets.rs	hunk: komentar dokumen yang menyebut D-4 S-DOC-15 (ORCH pasca-G3) dan cabang DateArg::Str getdate lewat karat_core::dateutil (ORCH untuk S23)
 S23	crates/karat-meta/src/cast.rs	hunk: re-export karat_core::cast tanpa CastUnsupported (port dateutil S-META-09; ORCH untuk S23)
 S23	crates/karat-desk/Cargo.toml	hunk: fancy-regex (K-M5-54: di akhir S23 hapus bila karat-desk tetap tidak memakainya, usulan G3-fix-c)
