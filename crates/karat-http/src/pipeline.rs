@@ -525,8 +525,8 @@ pub const ALLOW_READS_DURING_MAINTENANCE: &str = "allow_reads_during_maintenance
 /// tercapai.
 pub fn setup_maintenance(ctx: &mut Ctx) -> FrappeResult<()> {
     let conf = &ctx.site.config;
-    // STUB S-HTTP-05: mode maintenance hanya dari `maintenance_mode` di config; `karat set-maintenance-mode` (S22) dan
-    // deteksi versi app tertinggal saat serve (FR-CLI-12) belum ada.
+    // STUB S-HTTP-05: mode maintenance hanya dari `maintenance_mode` di config (`karat set-config`,
+    // `karat set-maintenance-mode`); deteksi versi app tertinggal saat serve (FR-CLI-12) belum ada.
     if !conf.truthy("maintenance_mode") {
         return Ok(());
     }

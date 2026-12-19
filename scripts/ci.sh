@@ -88,6 +88,12 @@
 #   dicatat `difftest:roundtrip-base` (check_roundtrip_base).
 # - Tahap rust menjalankan self-test pagar target E2E e2e/scripts/target-kind-selftest.ts (K-M5-20).
 #
+# M5 tahap S22 (docs/m5/plan.md bagian 3.2 S22, M5-D2 butir 5, O8; docs/m5/handoff-s22.md):
+# - Tahap latar `backup-rt` (bagian `full`, berpasangan dengan difftest): scripts/acceptance5.sh --ci, acceptance 5 dua
+#   arah di OE tahap `ci` (port tetap M5-D6: Karat 8024, OE 8025, Redis OE 16398; DB karat_citest_a5{k,o,b}). Tidak
+#   memegang jendela oracle dan tidak menyentuh oracle hidup, karat_citest, karat_difftest, atau karat_dev; memegang
+#   satu slot OE scripts/res-lock.sh. Log run di $logdir/a5, baris `acceptance:5` dari log tahap.
+#
 # M5 tahap G2-fix-c (M5-D4 O2b, K-M5-38, K-M5-40; docs/m5/ci.md 7.3, handoff-wave2 bagian 6):
 # - O2b: bagian oracle vs Karat tahap difftest memakai binary Karat profil Cargo `ciopt` (KARAT_CI_PROFILE, bawaan
 #   `ciopt` untuk `full`, `dev` untuk lainnya; ci_profile_init). Binary dibangun di latar selama self-check
@@ -110,7 +116,8 @@ stages=("$@")
 # oracle lebih dulu supaya uji integrasi DB di tahap rust selalu punya MariaDB (oracle-up idempoten).
 # K-G3-6: e2e-oracle langsung sesudah rust supaya keduanya berpasangan (run_stages, pair_of).
 # O8 (S3b): rust-db (uji DB berat) berpasangan dengan difftest sesudah e2e-karat (pair_of).
-[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat rust-db)
+# O8 (S22): backup-rt (acceptance 5) berpasangan dengan difftest di antara e2e-karat dan rust-db (urutan pair_of).
+[ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db)
 # Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M4 sejak
 # penutupan M4 (S18, H8, M4-D3, docs/m4/decisions.md K-G4-7; sebelumnya M3 sejak penutupan M3, K23
 # docs/m3/handoff-keputusan.md, dan M2 sejak plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi
@@ -423,6 +430,16 @@ stage_rust-db() {
     history_line rust-db:uji "${heavy[*]}"
   fi
   ACCEPTANCE_ONLY=3 acceptance_history karat "" bergerbang "$logdir/rust-db.log"
+}
+# Tahap latar O8 (M5-D4, S22): acceptance 5 (scripts/acceptance5.sh --ci), berpasangan dengan difftest (pair_of).
+# Biner karat-cli dan karat-difftest dibangun prepare_pair (KARAT_NO_BUILD=1); OE `ci`, port 8024/8025/16398, DB
+# karat_citest_a5{k,o,b} dibersihkan skrip itu sendiri (juga sisa run terputus). Baris `acceptance:5` dicatat dari log
+# tahap ini.
+stage_backup-rt() {
+  local rc=0
+  KARAT_NO_BUILD=1 A5_LOG_DIR="$logdir/a5" scripts/acceptance5.sh --ci </dev/null || rc=$?
+  ACCEPTANCE_ONLY=5 acceptance_history karat "" bergerbang "$logdir/backup-rt.log"
+  return "$rc"
 }
 
 stage_audit() {
@@ -899,13 +916,18 @@ pair_of() {
 # prepare_pair B: persiapan serial sebelum tahap latar belakang B. e2e-karat (K-G2-10, lihat kepala berkas): Redis
 # Karat, biner karat-cli dan karat-difftest dari HEAD, lalu aset, source app, dan DB karat_dev lewat karat-env.sh
 # TANPA FORCE (O7: aset dan source app disalin ulang hanya bila penanda tag berubah, DB dibuat bila belum ada;
-# pemulihan karat_dev satu kali oleh e2e-karat.sh). e2e-oracle tidak butuh persiapan.
+# pemulihan karat_dev satu kali oleh e2e-karat.sh). backup-rt (S22): Redis Karat dan kedua biner yang sama (no-op bila
+# e2e-karat sudah membangunnya). e2e-oracle tidak butuh persiapan.
 prepare_pair() {
   case "$1" in
     e2e-karat)
       ensure_karat_redis
       cargo build -q -p karat-cli -p karat-difftest
       FORCE=0 KARAT_DB="${E2E_KARAT_DB:-karat_dev}" KARAT_SITES_DIR="${E2E_KARAT_SITES_DIR:-var/sites}" scripts/karat-env.sh
+      ;;
+    backup-rt)
+      ensure_karat_redis
+      cargo build -q -p karat-cli -p karat-difftest
       ;;
     *) : ;;
   esac

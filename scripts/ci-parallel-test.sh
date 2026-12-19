@@ -37,6 +37,12 @@
 #     di-touch); stage_difftest (dengan difftest.sh tiruan) membangun ciopt serentak
 #     dengan self-check, menjalankan oracle vs Karat dengan KARAT_CI_PROFILE=ciopt sesudah build selesai, mencatat
 #     `difftest:profil`, gagal bila build gagal, dan tanpa build untuk profil dev.
+# 11. M5 tahap S22 (docs/m5/plan.md bagian 3.2 S22, O8): stage_backup-rt asli dari scripts/ci.sh (dengan
+#     scripts/acceptance5.sh tiruan) di `difftest e2e-karat backup-rt rust-db` dengan tahap latar lain berjalan serentak
+#     dan berbeban CPU tiruan (FAKE_LOAD): `--ci`, KARAT_NO_BUILD=1, A5_LOG_DIR di $logdir/a5, stdin /dev/null, baris
+#     `acceptance:5` dari log tahap lewat scripts/ci-acceptance-map.tsv, kegagalan tidak menular, prepare_pair backup-rt
+#     membangun kedua biner. CI_PARALLEL_A5_REAL=1 menjalankan scripts/acceptance5.sh asli sebagai gantinya (bukti
+#     syarat selesai S22; dengan A5_STAGE/A5_DB/A5_*_PORT tahap, tanpa itu port dan DB CI `--ci`), hanya kasus 11.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -86,7 +92,14 @@ run_ci() {
       local name="$1" rc_var="FAKE_RC_${1//-/_}"
       echo "mulai $name KARAT_NO_BUILD=${KARAT_NO_BUILD:-} E2E_KARAT_FORCE=${E2E_KARAT_FORCE:-} ALLOW_KARAT_DEV=${ALLOW_KARAT_DEV:-}"
       date +%s.%N >"$logdir/$name.start"
-      sleep "${FAKE_SLEEP:-1}"
+      if [ "${FAKE_LOAD:-0}" = 1 ]; then
+        # Beban tiruan (kasus 11): dua inti sibuk selama FAKE_SLEEP detik.
+        timeout "${FAKE_SLEEP:-1}" sh -c 'while :; do :; done' &
+        timeout "${FAKE_SLEEP:-1}" sh -c 'while :; do :; done' &
+        wait
+      else
+        sleep "${FAKE_SLEEP:-1}"
+      fi
       date +%s.%N >"$logdir/$name.end"
       echo "selesai $name"
       return "${!rc_var:-0}"
@@ -99,6 +112,8 @@ run_ci() {
     stage_audit() { stage_fake audit; }
     stage_backup-rt() { stage_fake backup-rt; }
     stage_rust-db() { stage_fake rust-db; }
+    # Kasus 11: fungsi asli scripts/ci.sh (stage_backup-rt, acceptance_history) menimpa tiruan di atas.
+    [ -z "${RUN_CI_EXTRA:-}" ] || eval "$RUN_CI_EXTRA"
     # prepare_pair asli memanggil ensure_karat_redis, cargo, dan karat-env.sh: diganti karat-env.sh tiruan.
     mkdir -p scripts
     printf '#!/usr/bin/env bash\necho "karat-env FORCE=$FORCE KARAT_DB=$KARAT_DB"\nexit "${FAKE_PREP_RC:-0}"\n' \
@@ -225,15 +240,17 @@ read -r f _ < <(run_ci "$d" e2e-oracle rust)
 check "5e urutan terbalik serial" "$(overlap "$d" rust e2e-oracle)" 0
 # Urutan `full` di ci.sh (dibaca apa adanya) memasangkan kedua pasangan.
 full="$(sed -n 's/^\[ "\${stages\[\*\]}" = full \] && stages=(\(.*\))$/\1/p' scripts/ci.sh)"
-check "5f urutan full" "$full" "oracle rust e2e-oracle audit difftest e2e-karat rust-db"
+check "5f urutan full" "$full" "oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db"
 d="$tmp/5f"
 # shellcheck disable=SC2086
 read -r f _ < <(run_ci "$d" $full)
 check "5f full failed" "$f" 0
-check "5f full history" "$(hist "$d")" "oracle:ok rust:ok e2e-oracle:ok audit:ok difftest:ok e2e-karat:ok rust-db:ok"
+check "5f full history" "$(hist "$d")" \
+  "oracle:ok rust:ok e2e-oracle:ok audit:ok difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok"
 check "5f full rust || e2e-oracle" "$(overlap "$d" rust e2e-oracle)" 1
 check "5f full difftest || e2e-karat" "$(overlap "$d" difftest e2e-karat)" 1
 check "5f full difftest || rust-db (O8, S3b)" "$(overlap "$d" difftest rust-db)" 1
+check "5f full difftest || backup-rt (O8, S22)" "$(overlap "$d" difftest backup-rt)" 1
 check "5f full audit sesudah e2e-oracle" "$(overlap "$d" audit e2e-oracle)" 0
 
 # --- 8. M5: O8 tiga tahap, O7, W7 ---------------------------------------------------------------------------------
@@ -791,6 +808,87 @@ check "10e dev: status" "$(FAKE_SELF_SLEEP=0 sd "$d" dev)" 0
 check "10e dev: tanpa build" "$(grep -c '^build-' "$d/fake.log" || true)" 0
 check "10e dev: oracle vs Karat profil dev" "$(grep -c '^ovk-mulai .* profil=dev nobuild=1$' "$d/fake.log")" 1
 check "10e dev: baris difftest:profil" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^difftest:profil')" "difftest:profil	dev"
+
+# --- 11. M5 S22: tahap backup-rt (acceptance 5) asli, tahap latar lain serentak dengan beban tiruan ------------------
+bfn="$(sed -n '/^stage_backup-rt() {/,/^}/p; /^acceptance_history() {/,/^}/p' scripts/ci.sh)"
+for f in stage_backup-rt acceptance_history; do
+  grep -q "^$f() {" <<<"$bfn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+done
+check "11 prepare_pair backup-rt membangun karat-cli dan karat-difftest" \
+  "$(sed -n '/^prepare_pair() {/,/^}/p' scripts/ci.sh | grep -A2 '^    backup-rt)$' | grep -c 'cargo build -q -p karat-cli -p karat-difftest')" 1
+# a5_dir DIR: peta acceptance dan ci-stats.py asli, scripts/acceptance5.sh tiruan (FAKE_SLEEP detik, FAKE_RC_a5) atau,
+# dengan CI_PARALLEL_A5_REAL=1, pembungkus skrip asli. Keduanya menulis <logdir>/backup-rt.start/.end untuk overlap.
+a5_dir() {
+  mkdir -p "$1/scripts/report"
+  cp scripts/ci-acceptance-map.tsv "$1/scripts/"
+  cp scripts/report/ci-stats.py "$1/scripts/report/"
+  if [ "${CI_PARALLEL_A5_REAL:-0}" = 1 ]; then
+    cat >"$1/scripts/acceptance5.sh" <<EOF2
+#!/usr/bin/env bash
+mkdir -p "\$A5_LOG_DIR"
+date +%s.%N >"\$A5_LOG_DIR/../backup-rt.start"
+rc=0
+if [ -n "\${A5_STAGE:-}" ]; then $PWD/scripts/acceptance5.sh || rc=\$?; else $PWD/scripts/acceptance5.sh "\$@" || rc=\$?; fi
+date +%s.%N >"\$A5_LOG_DIR/../backup-rt.end"
+exit "\$rc"
+EOF2
+  else
+    cat >"$1/scripts/acceptance5.sh" <<'EOF2'
+#!/usr/bin/env bash
+echo "a5 args=$* KARAT_NO_BUILD=${KARAT_NO_BUILD:-} A5_LOG_DIR=${A5_LOG_DIR:-} stdin=$(readlink /proc/self/fd/0)"
+mkdir -p "$A5_LOG_DIR"
+date +%s.%N >"$A5_LOG_DIR/../backup-rt.start"
+sleep "${FAKE_SLEEP:-1}"
+date +%s.%N >"$A5_LOG_DIR/../backup-rt.end"
+if [ "${FAKE_RC_a5:-0}" = 0 ]; then printf 'acceptance:5\tok\t1 dtk, tiruan\n'; else printf 'acceptance:5\tGAGAL\ttiruan\n'; fi
+exit "${FAKE_RC_a5:-0}"
+EOF2
+  fi
+  chmod +x "$1/scripts/acceptance5.sh"
+}
+hist11() { cut -f3,4 "$1/target/ci/history.tsv" | grep -v '^prepare:\|^latar:\|^acceptance:' | tr '\t\n' ': ' | sed 's/ $//'; }
+a5line() { cut -f3,4 "$1/target/ci/history.tsv" | grep '^acceptance:5' | cut -f2 | cut -d' ' -f1; }
+if [ "${CI_PARALLEL_A5_REAL:-0}" = 1 ]; then
+  d="$tmp/11r"
+  a5_dir "$d"
+  read -r f dur < <(FAKE_LOAD=1 FAKE_SLEEP="${CI_PARALLEL_A5_LOAD_SECS:-150}" RUN_CI_EXTRA="$bfn" \
+    run_ci "$d" difftest e2e-karat backup-rt rust-db)
+  check "11r failed (acceptance5.sh asli)" "$f" 0
+  check "11r difftest || backup-rt" "$(overlap "$d" difftest backup-rt)" 1
+  check "11r e2e-karat || backup-rt" "$(overlap "$d" e2e-karat backup-rt)" 1
+  check "11r rust-db || backup-rt" "$(overlap "$d" rust-db backup-rt)" 1
+  check "11r history" "$(hist11 "$d")" "difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok"
+  check "11r acceptance:5" "$(a5line "$d")" ok
+  echo "11r durasi dinding ${dur} dtk; ringkasan acceptance5.sh:"
+  grep -E '^(=== |GAGAL|acceptance:5)' "$d/target/ci/backup-rt.log" || true
+  echo "ci-parallel-test: $pass lulus, $fail gagal"
+  [ "$fail" = 0 ]
+  exit
+fi
+d="$tmp/11a"
+a5_dir "$d"
+read -r f dur < <(FAKE_LOAD=1 FAKE_SLEEP=2 RUN_CI_EXTRA="$bfn" run_ci "$d" difftest e2e-karat backup-rt rust-db)
+check "11a failed" "$f" 0
+check "11a difftest || backup-rt" "$(overlap "$d" difftest backup-rt)" 1
+check "11a e2e-karat || backup-rt" "$(overlap "$d" e2e-karat backup-rt)" 1
+check "11a rust-db || backup-rt" "$(overlap "$d" rust-db backup-rt)" 1
+check "11a durasi dinding < 6 dtk" "$([ "$dur" -lt 6 ] && echo ya || echo "tidak ($dur)")" ya
+check "11a history" "$(hist11 "$d")" "difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok"
+check "11a acceptance5.sh --ci, KARAT_NO_BUILD=1, log di \$logdir/a5, stdin /dev/null" \
+  "$(grep '^a5 ' "$d/target/ci/backup-rt.log")" \
+  "a5 args=--ci KARAT_NO_BUILD=1 A5_LOG_DIR=$d/target/ci/a5 stdin=/dev/null"
+check "11a baris acceptance:5" "$(cut -f3,4 "$d/target/ci/history.tsv" | grep '^acceptance:')" "acceptance:5	ok 1 dtk, tiruan"
+check "11a log backup-rt terpisah" "$(grep -c '^mulai ' "$d/target/ci/backup-rt.log" || true)" 0
+d="$tmp/11b"
+a5_dir "$d"
+read -r f _ < <(FAKE_RC_a5=1 FAKE_SLEEP=1 RUN_CI_EXTRA="$bfn" run_ci "$d" difftest e2e-karat backup-rt rust-db)
+check "11b acceptance5.sh gagal: CI gagal" "$f" 1
+check "11b tidak menular" "$(hist11 "$d")" "difftest:ok e2e-karat:ok backup-rt:GAGAL rust-db:ok"
+check "11b baris acceptance:5 GAGAL" "$(a5line "$d")" GAGAL
+d="$tmp/11c"
+a5_dir "$d"
+read -r f _ < <(FAKE_RC_difftest=1 FAKE_SLEEP=1 RUN_CI_EXTRA="$bfn" run_ci "$d" difftest e2e-karat backup-rt rust-db)
+check "11c difftest gagal tidak menular ke backup-rt" "$(hist11 "$d")" "difftest:GAGAL e2e-karat:ok backup-rt:ok rust-db:ok"
 
 echo "ci-parallel-test: $pass lulus, $fail gagal"
 [ "$fail" = 0 ]

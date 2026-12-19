@@ -1489,6 +1489,59 @@ cara pilot). Tanpa `--copy` DB asli ikut dimigrate dan skrip menolak bila masih 
 `get_doc.json`, `schema-noop.json`. 8 Des 2026 (salinan DB pribadi berisi tulisan Karat): migrate 16 detik, skema identik 6.989 baris,
 `get_doc` 26 dokumen tanpa gagal.
 
+## Acceptance 5: backup dan restore dua arah (M5, tahap S22)
+
+`scripts/acceptance5.sh [--ci]` (SPEC.md:562, docs/m5/plan.md M5-D2 butir 5, docs/m5/cli.md 7.4) membuktikan bahwa
+backup Frappe asli dipulihkan Karat dan backup Karat dipulihkan Frappe asli, tanpa menyentuh oracle hidup. Sisi Frappe
+adalah OE tahap (`scripts/oracle-sandbox.sh`, image oracle terpatok); semua DB di server MariaDB oracle (3320):
+
+| DB | Isi |
+| --- | --- |
+| `<awalan>_a5o` | DB site OE `oracle.localhost` (`SANDBOX_DB`): pristine v5 dari snapshot, lalu `bench restore` backup OE sendiri (arah 1), lalu `bench restore` backup Karat (arah 2) |
+| `<awalan>_a5k` | DB site Karat `karat.localhost` (direktori sites sendiri di `target/a5/<tahap>-work`): `karat restore` backup OE, lalu ditulis Karat |
+| `<awalan>_a5b` | DB site OE `a5b.localhost`: `bench restore` backup `bench backup` atas `_a5k` (arah 2) |
+
+Awalan: `karat_citest` (`--ci`: OE tahap `ci`, Karat 8024, OE 8025, Redis OE 16398, port tetap M5-D6) atau `A5_DB`
+tahap (`karat_m5<s|g|r|v>NN`, dengan `A5_STAGE`, `A5_KARAT_PORT`, `A5_OE_HTTP_PORT`, `A5_OE_REDIS_PORT`). Langkah:
+
+1. OE `serve`, `bench backup --with-files` (backup Frappe asli atas pristine v5).
+2. Oracle -> Karat: `karat restore` ke `_a5k` dan, serentak, `bench restore` backup yang sama ke `_a5o` (tanpa
+   `--force`, stdin `/dev/null`: tanpa prompt). Lulus bila `CHECKSUM TABLE` semua tabel sama kecuali `tabSingles`,
+   `tabSingles` sama kecuali System Settings `enable_scheduler`/`modified`/`modified_by` (ditulis ulang
+   `toggle_scheduler` setiap restore, cli.md 3.3 butir 5.7), `karat-difftest schema --against` dan
+   `karat-difftest dbdiff` (dbdiff penuh) sama, manifest berkas Karat = OE = `fixtures/files-v4.sha256`. Lalu
+   `karat serve` atas `_a5k`: login Administrator password lama, `getdoc` `kt5-customized-1` (Custom Field),
+   `frappe.client.get_password` KT Types `ktt-001` sama dengan jawaban OE, token `user_limited`, unduh
+   `/private/files/kt4-private.txt` (sha256 fixture).
+3. Karat menulis lewat HTTP: `save_customization` +1 Custom Field Data di KT Customize, dokumen KT Customize ber-nama
+   hash dengan nilai field itu, User ber-password (login User itu), `upload_file` privat terlampir. Log `karat serve`
+   wajib tanpa baris `Karat M1:` (H5).
+4. Karat -> oracle: `karat backup --with-files` atas `_a5k` dan `bench backup` atas DB yang sama (site OE
+   `a5k.localhost`); blok metadata header ketiga dump sama (`version = 16.63.1`). Serentak `bench restore` backup Karat
+   (dengan berkas) ke `_a5o` dan backup bench ke `_a5b`, tanpa prompt. Lulus bila `_a5o` = `_a5b` dan `_a5k` = `_a5o`
+   (CHECKSUM + aturan `tabSingles`), skema dan dbdiff `_a5o` vs `_a5b` sama, manifest berkas Karat = OE (memuat berkas
+   unggahan), `bench migrate` atas `_a5o` tanpa perubahan skema, dan `get_doc` + `as_dict()` semua dokumen DocType
+   yang tabelnya diubah Karat (logika `rt_check.py` uji bolak-balik; baris anak berinduk bukan DocType, mis.
+   DefaultValue `parenttype = '__default'`, dilewati dan dicatat `skipped`) ditambah dokumen tulisan Karat,
+   `check_password` User baru, isi berkas unggahan, dan field kustom di meta.
+5. Uji negatif (cli.md 3.7) `karat restore` ke `_a5k` dan `bench restore` ke `_a5b`: backup partial (`karat backup
+   --include ToDo`), header `version = 16.99.0`, berkas tanpa `__Auth`; masing-masing exit 1 dengan pesan upstream yang
+   sama dan DB tujuan tidak berubah.
+6. Pembersihan di trap EXIT (juga saat gagal; sisa run terputus dibersihkan di awal, pola
+   `backup_restore::bolak_balik_db`): `karat serve`, `oracle-sandbox.sh down --drop`, DB `_a5k`/`_a5b` dan semua user
+   MariaDB bernama sama, Redis Karat `<_a5k>|*`, direktori kerja. `A5_KEEP=1` membiarkan semuanya.
+
+Kunci bersama oracle hidup tidak diambil: `karat-difftest dbdiff` hanya membandingkan dua DB uji, jadi
+`KARAT_ORACLE_LOCK` diarahkan ke berkas di direktori kerja dan tahap tidak menunggu jendela eksklusif tahap difftest.
+Log di `A5_LOG_DIR` (bawaan `target/a5/<tahap>-<waktu>/`): `acceptance5.log`, keluaran setiap restore/backup,
+`checksum-*.tsv`, `*.diff`, `dbdiff-*.txt`, `files-*.txt`, `header-*.txt`, `oe-get_doc.log`, `neg-*.log`. Baris terakhir
+`acceptance:5<TAB><ok|GAGAL><TAB><metrik>` dibaca `scripts/report/ci-stats.py` lewat `scripts/ci-acceptance-map.tsv`.
+
+Di CI: tahap latar `backup-rt` (`scripts/ci.sh`, bagian `full`, berpasangan dengan `difftest` lewat `pair_of`, O8;
+`prepare_pair` membangun karat-cli dan karat-difftest). Diuji `scripts/ci-parallel-test.sh` kasus 11
+(`CI_PARALLEL_A5_REAL=1` menjalankan skrip asli dengan tahap latar tiruan berbeban CPU). 19 Des 2026 (OE s22, HEAD
+`9b54d52`): 239 detik (serve + impor snapshot 68, arah 1 76, arah 2 76, migrate + `get_doc` 10, negatif 3), 344 tabel.
+
 ## Tahap CI difftest sejak M3
 
 `scripts/ci.sh difftest` (docs/m3/plan.md S4). Selalu: pulihkan oracle + DB pristine, self-check (reset berurutan).
