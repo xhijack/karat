@@ -1,6 +1,7 @@
 //! Definition of done M4 (M4-D23 a, `CLAUDE.md` "Tidak ada `TODO` tanpa nomor issue"): penanda komentar `TODO`
 //! (pola `(//|#|/\*)\s*TODO\b`) di `crates/**/*.rs`, `scripts/`, dan `e2e/tests/` wajib memuat `#<n>` atau kata
-//! `issue` di baris yang sama. Identifier seperti `TODO_HAS_PERMISSION` (`\b` gagal sebelum `_`) dan kutipan teks
+//! `issue` di baris yang sama. M5 (M5-D23 b, S24): juga `oracle/scripts/`, `oracle/apps/karat_fixtures/`, dan
+//! `e2e/scripts/` ([`DIR_DIPINDAI`]). Identifier seperti `TODO_HAS_PERMISSION` (`\b` gagal sebelum `_`) dan kutipan teks
 //! upstream di dalam string atau doc comment (`("TODO: …`, `//! TODO` tidak cocok karena `!` bukan spasi) tidak
 //! tertangkap pola itu.
 
@@ -77,6 +78,52 @@ fn files(dir: &Path, pilih: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Direktori yang dipindai semua berkasnya (selain `crates/**/*.rs`): M4-D23 a (`scripts`, `e2e/tests`) dan M5-D23 b
+/// (`oracle/scripts`, `oracle/apps/karat_fixtures`, `e2e/scripts`). Setiap direktori wajib ada dan tidak kosong,
+/// supaya salah ketik atau pemindahan direktori tidak diam-diam mengecilkan cakupan.
+const DIR_DIPINDAI: [&str; 5] = [
+    "scripts",
+    "e2e/tests",
+    "oracle/scripts",
+    "oracle/apps/karat_fixtures",
+    "e2e/scripts",
+];
+
+/// Berkas yang dipindai di bawah akar `root`: `crates/**/*.rs` dan semua berkas [`DIR_DIPINDAI`]; juga jumlah berkas
+/// per direktori (urutan sama dengan [`DIR_DIPINDAI`]).
+fn berkas_dipindai(root: &Path) -> (Vec<PathBuf>, usize, Vec<usize>) {
+    let mut all = Vec::new();
+    files(
+        &root.join("crates"),
+        &|p| p.extension().is_some_and(|x| x == "rs"),
+        &mut all,
+    );
+    let crates = all.len();
+    let mut per_dir = Vec::new();
+    for d in DIR_DIPINDAI {
+        let sebelum = all.len();
+        files(&root.join(d), &|_| true, &mut all);
+        per_dir.push(all.len() - sebelum);
+    }
+    (all, crates, per_dir)
+}
+
+/// Pelanggaran semua berkas dipindai di bawah `root`: `<path relatif>:<baris>: <isi>`.
+fn pelanggaran_tree(root: &Path, all: &[PathBuf]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for f in all {
+        let Ok(text) = std::fs::read_to_string(f) else {
+            // Berkas biner (bukan UTF-8) bukan sumber yang memuat komentar.
+            continue;
+        };
+        for (no, line) in pelanggaran(&text) {
+            let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
+            errors.push(format!("{rel}:{no}: {line}"));
+        }
+    }
+    errors
+}
+
 /// Teks uji: `@` diganti `TODO`, supaya berkas ini sendiri tidak memuat penanda yang dipindai.
 fn t(s: &str) -> String {
     s.replace('@', "TODO")
@@ -118,37 +165,67 @@ fn pola_penanda_todo() {
     assert_eq!(pelanggaran(&text), [(2, t("// @ port"))]);
 }
 
-/// `crates/**/*.rs`, `scripts/**`, dan `e2e/tests/**` tanpa `TODO` tak bernomor (M4-D23 a).
+/// `crates/**/*.rs` dan semua berkas [`DIR_DIPINDAI`] tanpa `TODO` tak bernomor (M4-D23 a, M5-D23 b).
 #[test]
 fn tidak_ada_todo_tanpa_nomor_issue() {
     let root = root();
-    let mut all = Vec::new();
-    files(
-        &root.join("crates"),
-        &|p| p.extension().is_some_and(|x| x == "rs"),
-        &mut all,
-    );
-    let crates = all.len();
-    files(&root.join("scripts"), &|_| true, &mut all);
-    files(&root.join("e2e/tests"), &|_| true, &mut all);
+    let (all, crates, per_dir) = berkas_dipindai(&root);
     assert!(
         crates > 50,
         "berkas .rs di crates/ tidak ditemukan ({crates})"
     );
-    let mut errors = Vec::new();
-    for f in all {
-        let Ok(text) = std::fs::read_to_string(&f) else {
-            // Berkas biner (bukan UTF-8) bukan sumber yang memuat komentar.
-            continue;
-        };
-        for (no, line) in pelanggaran(&text) {
-            let rel = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
-            errors.push(format!("{rel}:{no}: {line}"));
-        }
+    for (d, n) in DIR_DIPINDAI.iter().zip(&per_dir) {
+        assert!(*n > 0, "direktori dipindai {d}/ kosong atau tidak ada");
     }
+    let errors = pelanggaran_tree(&root, &all);
     assert!(
         errors.is_empty(),
-        "penanda TODO tanpa `#<n>` atau kata `issue` (M4-D23 a, CLAUDE.md DoD):\n{}",
+        "penanda TODO tanpa `#<n>` atau kata `issue` (M4-D23 a, M5-D23 b, CLAUDE.md DoD):\n{}",
         errors.join("\n")
+    );
+}
+
+/// Cakupan M5-D23 b: pohon sementara dengan satu pelanggaran per direktori dipindai (berkas `.py`, `.sh`, `.mjs`,
+/// `.json` sembarang) dan satu berkas di luar cakupan (`oracle/compose.yaml`, `docs/`) harus melaporkan tepat berkas di
+/// dalam cakupan.
+#[test]
+fn cakupan_direktori_m5() {
+    let tmp = std::env::temp_dir().join(format!("karat-todo-registry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let tulis = |rel: &str, isi: &str| {
+        let p = tmp.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, t(isi)).unwrap();
+    };
+    tulis("crates/a/src/lib.rs", "// @ port\n// @ #1 port\n");
+    tulis("scripts/x.sh", "# @ port\n");
+    tulis("e2e/tests/a.spec.ts", "// @ port\n");
+    tulis("oracle/scripts/reset-db.sh", "echo 1 # @ port\n");
+    tulis(
+        "oracle/apps/karat_fixtures/karat_fixtures/hooks.py",
+        "x = 1\n# @: pasang\n",
+    );
+    tulis("e2e/scripts/aggregate-methods.mjs", "/* @ */\n");
+    tulis("oracle/compose.yaml", "# @ di luar cakupan\n");
+    tulis("docs/a.md", "# @ di luar cakupan\n");
+    let (all, crates, per_dir) = berkas_dipindai(&tmp);
+    let mut got: Vec<String> = pelanggaran_tree(&tmp, &all)
+        .into_iter()
+        .map(|e| e.split(':').next().unwrap_or_default().to_owned())
+        .collect();
+    got.sort();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(crates, 1);
+    assert_eq!(per_dir, [1, 1, 1, 1, 1]);
+    assert_eq!(
+        got,
+        [
+            "crates/a/src/lib.rs",
+            "e2e/scripts/aggregate-methods.mjs",
+            "e2e/tests/a.spec.ts",
+            "oracle/apps/karat_fixtures/karat_fixtures/hooks.py",
+            "oracle/scripts/reset-db.sh",
+            "scripts/x.sh",
+        ]
     );
 }
