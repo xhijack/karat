@@ -284,8 +284,8 @@ async fn readable_sort_field(
         },
     )
     .await?;
-    let hidden = plan.is_masked(&sort_field)
-        || (plan.has_permissions && !plan.is_filterable(&sort_field));
+    let hidden =
+        plan.is_masked(&sort_field) || (plan.has_permissions && !plan.is_filterable(&sort_field));
     Ok(if hidden {
         "creation".to_owned()
     } else {

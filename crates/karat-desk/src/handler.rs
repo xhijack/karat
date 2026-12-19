@@ -441,7 +441,10 @@ mod tests {
         // Dict JSON -> **args (urutan key klien).
         assert_eq!(
             kw(params, json!({"args": "{\"new_role\": \"B\", \"zz\": 1}"})),
-            vec![("new_role".to_owned(), json!("B")), ("zz".to_owned(), json!(1))]
+            vec![
+                ("new_role".to_owned(), json!("B")),
+                ("zz".to_owned(), json!(1))
+            ]
         );
         // `args` falsy -> `arg`.
         assert_eq!(
@@ -457,7 +460,10 @@ mod tests {
             kw(params, json!({"args": "[1, 2]"})),
             vec![("cur_role".to_owned(), json!([1, 2]))]
         );
-        assert_eq!(kw(params, json!({})), vec![("cur_role".to_owned(), Json::Null)]);
+        assert_eq!(
+            kw(params, json!({})),
+            vec![("cur_role".to_owned(), Json::Null)]
+        );
         // Parameter bernama `args`: dict pun posisional.
         assert_eq!(
             kw(&["args"], json!({"args": "{\"a\": 1}"})),

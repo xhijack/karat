@@ -283,7 +283,10 @@ fn replicate_role_method<'a>(
                 ));
             }
         }
-        if let Some(key) = args.keys().find(|k| !REPLICATE_PARAMS.contains(&k.as_str())) {
+        if let Some(key) = args
+            .keys()
+            .find(|k| !REPLICATE_PARAMS.contains(&k.as_str()))
+        {
             return Err(FrappeError::new(
                 ExcType::TypeError,
                 format!("Role.replicate_role() got an unexpected keyword argument '{key}'"),
