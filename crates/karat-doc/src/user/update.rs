@@ -25,6 +25,9 @@ pub const CONTACT_FIELDS: [&str; 7] = [
     "mobile_no",
 ];
 
+/// Kunci `frappe.cache` daftar user mention (`desk/search.py:get_names_for_mentions` 570; G3C-3, K-M5-50).
+pub const USERS_FOR_MENTIONS_KEY: &str = "users_for_mentions";
+
 /// Path job `frappe.core.doctype.user.user.create_contact`.
 pub const CREATE_CONTACT: &str = "frappe.core.doctype.user.user.create_contact";
 
@@ -38,12 +41,24 @@ pub const NO_OUTGOING_MSG: &str =
 pub async fn after_insert(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
     let name = doc_name(st);
     crate::notification_settings::create_notification_settings(ctx, &name).await?;
-    delete_keys(ctx, &["users_for_mentions", "enabled_users"]).await
+    delete_keys(ctx, &[USERS_FOR_MENTIONS_KEY, "enabled_users"]).await
 }
 
-/// `frappe.cache.delete_key(k)` untuk kunci site (Redis tidak terjangkau: galat diteruskan seperti cache lain).
+/// `frappe.cache.delete_key(k)` untuk kunci site (Redis tidak terjangkau: galat diteruskan seperti cache lain),
+/// diulang sesudah commit dan sesudah rollback (M5-D11 a; G3C-3, K-M5-50): `users_for_mentions` dibaca ulang dan
+/// disimpan tanpa TTL oleh `get_names_for_mentions` (`karat-desk` `search/mentions.rs`), jadi pengisi proses lain di
+/// antara pembuangan ini dan commit tidak boleh meninggalkan daftar lama.
 async fn delete_keys(ctx: &mut Ctx, keys: &[&str]) -> FrappeResult<()> {
-    ctx.site.cache.delete(keys).await.map_err(FrappeError::from)
+    use karat_core::after_commit::{AfterCommit, AfterRollback, Invalidate};
+    ctx.site
+        .cache
+        .delete(keys)
+        .await
+        .map_err(FrappeError::from)?;
+    let inv = Invalidate::Keys(keys.iter().map(|k| (*k).to_owned()).collect());
+    ctx.db.after_commit(AfterCommit::Invalidate(inv.clone()));
+    ctx.db.after_rollback(AfterRollback::Invalidate(inv));
+    Ok(())
 }
 
 /// Awalan kunci cache info User B7 (`karat_auth::user`, padanan `document_cache::User::<name>`); dicocokkan dengan
@@ -86,9 +101,9 @@ pub async fn on_update(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         set_locale_defaults(ctx, st, &name).await?;
     }
     if st.has_value_changed("enabled") {
-        delete_keys(ctx, &["users_for_mentions", "enabled_users"]).await?;
+        delete_keys(ctx, &[USERS_FOR_MENTIONS_KEY, "enabled_users"]).await?;
     } else if st.has_value_changed("allowed_in_mentions") || st.has_value_changed("user_type") {
-        delete_keys(ctx, &["users_for_mentions"]).await?;
+        delete_keys(ctx, &[USERS_FOR_MENTIONS_KEY]).await?;
     }
     if st.has_value_changed("user_type") {
         karat_auth::session::clear_sessions(ctx, &name, false, true).await?;

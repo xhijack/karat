@@ -1,0 +1,169 @@
+# Cache saran @mention (G3C-3, K-M5-50; FR-DESK-7): frappe/desk/search.py:get_names_for_mentions 564-600 membaca
+# frappe.cache.get_value("users_for_mentions", get_users_for_mentions) dan ("user_groups", get_user_groups), tanpa
+# kedaluwarsa. Kunci hanya dibuang User.after_insert (user.py 230), User.on_update bila enabled/allowed_in_mentions/
+# user_type berubah (374-377), User.on_trash, UserGroup.after_insert/on_trash (user_group.py 24/27), dan
+# frappe.clear_cache() penuh. Jadi perubahan first_name (full_name) TIDAK terlihat selama cache hangat: langkah
+# "basi" di bawah sama di oracle dan Karat (Karat dulu membaca DB tiap request, review G3 butir C15).
+# reset: menulis User, Contact (job create_contact), Version, User Group, User Group Member, Deleted Document, Has
+# Role, Notification Settings, cache Redis kedua sisi.
+name: write/timeline/mentions_cache
+as: Administrator
+milestone: M5
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+steps:
+  - name: cari Terbatas (menghangatkan users_for_mentions dan user_groups)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Terbatas }
+    expect_same: [status, body]
+
+  - name: ubah first_name user_limited (full_name tidak membuang cache)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: first_name, value: Zeta }
+    expect_same: [status, "body.message.name", "body.message.first_name", "body.message.full_name", "body.message.allowed_in_mentions"]
+    # Job create_contact (`User.on_update`, enqueue_after_commit) ditunggu sebelum langkah berikut (dbdiff stabil).
+    db_check:
+      - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
+
+  - name: cari Zeta (cache basi, [])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Zeta }
+    expect_same: [status, body]
+
+  - name: cari Terbatas (cache basi, nama lama)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Terbatas }
+    expect_same: [status, body]
+
+  - name: insert User Group (after_insert membuang user_groups saja)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User Group, name: kt-g3c3-grup, user_group_members: [{ user: user_limited@example.com }] }
+    expect_same: [status, "body.message.name", "body.message.doctype", "body.message.user_group_members[0].user"]
+
+  - name: cari kt-g3c3 (user_groups segar)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: kt-g3c3 }
+    expect_same: [status, body]
+
+  - name: cari Terbatas (users_for_mentions tetap basi)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Terbatas }
+    expect_same: [status, body]
+
+  - name: allowed_in_mentions 0 (on_update membuang users_for_mentions)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: allowed_in_mentions, value: 0 }
+    expect_same: [status, "body.message.name", "body.message.first_name", "body.message.allowed_in_mentions"]
+    db_check:
+      - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
+
+  - name: cari Terbatas sesudah pembuangan ([])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Terbatas }
+    expect_same: [status, body]
+
+  - name: cari Zeta saat allowed_in_mentions 0 ([])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Zeta }
+    expect_same: [status, body]
+
+  - name: allowed_in_mentions 1 (dibuang lagi)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: allowed_in_mentions, value: 1 }
+    expect_same: [status, "body.message.name", "body.message.allowed_in_mentions"]
+    db_check:
+      - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
+
+  - name: cari Zeta (segar)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Zeta }
+    expect_same: [status, body]
+
+  - name: ubah first_name lagi ke Yota (basi lagi)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: user_limited@example.com, fieldname: first_name, value: Yota }
+    expect_same: [status, "body.message.name", "body.message.first_name", "body.message.full_name"]
+    db_check:
+      - { table: tabContact, where: "user = 'user_limited@example.com'", columns: [name, first_name, full_name, user], settle: 5000 }
+
+  - name: cari Yota (basi, [])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Yota }
+    expect_same: [status, body]
+
+  - name: insert User System User (after_insert membuang users_for_mentions)
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: g3c3-baru@example.com, first_name: "G3C3 Baru", send_welcome_email: 0, roles: [{ role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.full_name", "body.message.user_type", "body.message.allowed_in_mentions"]
+    db_check:
+      - { table: tabContact, where: "user = 'g3c3-baru@example.com'", columns: [first_name, full_name, user], settle: 5000 }
+
+  - name: cari Yota (segar sesudah insert User)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: Yota }
+    expect_same: [status, body]
+
+  - name: cari G3C3 (User baru)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: G3C3 }
+    expect_same: [status, body]
+
+  - name: hapus User Group (on_trash membuang user_groups)
+    request:
+      method: POST
+      path: /api/method/frappe.client.delete
+      headers: { Origin: "${origin}" }
+      json: { doctype: User Group, name: kt-g3c3-grup }
+    expect_same: [status, body]
+
+  - name: cari kt-g3c3 sesudah hapus ([])
+    request:
+      method: GET
+      path: /api/method/frappe.desk.search.get_names_for_mentions
+      query: { search_term: kt-g3c3 }
+    expect_same: [status, body]

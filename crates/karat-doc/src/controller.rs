@@ -351,6 +351,8 @@ impl ControllerRegistry {
         crate::has_role::register(&mut reg);
         // Users III (M5 S18): User Permission `Ported` (users.md 2.6).
         crate::user_permission::register(&mut reg);
+        // G3-fix-u (G3C-3, K-M5-50): User Group `Ported` (`after_insert`/`on_trash` membuang cache `user_groups`).
+        crate::user_group::register(&mut reg);
         reg
     }
 

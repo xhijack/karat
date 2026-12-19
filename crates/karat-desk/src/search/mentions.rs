@@ -1,11 +1,25 @@
 //! `frappe/desk/search.py:get_names_for_mentions` (564-600, M5 S19, M5-D13): saran `@mention` editor komentar.
 //!
-//! `get_users_for_mentions` dan `get_user_groups` di-cache upstream (`frappe.cache.get_value("users_for_mentions")`,
-//! `"user_groups"`) dan dihapus setiap User/User Group berubah (`user.py` 230/374/377/674, `user_group.py` 24/27).
-//! Karat membaca DB setiap request: hasilnya sama selama invalidasi upstream lengkap (tanpa kunci Redis bersama
-//! yang perlu dijaga sinkron dengan controller User).
+//! Cache (G3C-3, K-M5-50): seperti upstream, `get_users_for_mentions` dan `get_user_groups` dibaca lewat
+//! `frappe.cache.get_value("users_for_mentions" | "user_groups", generator)`: kunci Redis Karat di prefix site
+//! (`<db>|users_for_mentions`, `<db>|user_groups`), tanpa TTL. Kunci hanya dibuang di titik upstream:
+//! `User.after_insert` (`user.py` 230), `User.on_update` bila `enabled`, `allowed_in_mentions`, atau `user_type`
+//! berubah (374-377), `User.on_trash` (674, D-4 S-DOC-21 di Karat), `UserGroup.after_insert`/`on_trash`
+//! (`user_group.py` 24/27, `karat_doc::user_group`), dan `frappe.clear_cache()` penuh (`clear_site`). Karena itu
+//! perubahan `full_name` (`first_name`/`last_name`) atau `email` TIDAK terlihat sampai salah satu titik itu, sama
+//! dengan oracle yang cache-nya hangat (review G3 butir C15).
+//!
+//! Pengisian (generator saat miss): dibaca lewat koneksi lepas autocommit (`karat_db::detached`), disimpan tanpa TTL,
+//! lalu dibaca ulang sekali; bila berbeda (commit proses lain jatuh di antara baca dan SET, sesudah pembuangannya),
+//! kunci dibuang dan hasil baca ulang dipakai (pola `karat_perm::cache::refill_checked`, G3-fix-a). Request yang
+//! transaksinya sudah menulis membaca lewat transaksinya sendiri dan tidak mengisi Redis (aturan A9, K-M5-9).
+//! Pembuangan di controller diulang sesudah commit dan sesudah rollback (M5-D11 a). Keduanya hanya membuat nilai
+//! lebih segar di jendela race, tidak terlihat di luar itu (bukan DEV).
 
 use karat_core::{BoxFuture, Ctx, ExcType, FrappeError, FrappeResult};
+// Kunci `frappe.cache` (`search.py:570-571`), dibuang controller User dan User Group.
+use karat_doc::user::update::USERS_FOR_MENTIONS_KEY;
+use karat_doc::user_group::USER_GROUPS_KEY;
 use karat_http::{Args, MethodResult, MethodSpec, Param, ParamType, Registry};
 use serde_json::{Map, Value as Json};
 
@@ -14,41 +28,85 @@ const GET_NAMES_FOR_MENTIONS: &str = "frappe.desk.search.get_names_for_mentions"
 /// `MAX_MENTIONS_PAGE_LENGTH`.
 const MAX_MENTIONS_PAGE_LENGTH: i64 = 20;
 
-/// `get_users_for_mentions()`: `frappe.get_all("User", fields=["name as id", "full_name as value", "email"],
-/// filters={name not in (Administrator, Guest), allowed_in_mentions, System User, enabled})`, urut bawaan
-/// `creation desc`.
-async fn users_for_mentions(ctx: &mut Ctx) -> FrappeResult<Vec<Map<String, Json>>> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` AS `id`, `full_name` AS `value`, `email` FROM `tabUser` \
-         WHERE `name` NOT IN ('Administrator', 'Guest') AND `allowed_in_mentions` = 1 \
-         AND `user_type` = 'System User' AND `enabled` = 1 ORDER BY `creation` DESC",
-        &[],
-    )
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| r.into_iter().map(|(k, v)| (k, v.to_json())).collect())
-        .collect())
+/// Baris hasil generator (`frappe._dict` per baris `frappe.get_all`).
+type Rows = Vec<Map<String, Json>>;
+
+/// Generator cache mention.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    /// `get_users_for_mentions()`: `frappe.get_all("User", fields=["name as id", "full_name as value", "email"],
+    /// filters={name not in (Administrator, Guest), allowed_in_mentions, System User, enabled})`, urut bawaan
+    /// `creation desc`.
+    Users,
+    /// `get_user_groups()`: `frappe.get_all("User Group", fields=["name as id", "name as value"],
+    /// update={"is_group": True})`.
+    Groups,
 }
 
-/// `get_user_groups()`: `frappe.get_all("User Group", fields=["name as id", "name as value"], update={"is_group":
-/// True})`.
-async fn user_groups(ctx: &mut Ctx) -> FrappeResult<Vec<Map<String, Json>>> {
-    let rows = karat_db::sql(
-        &mut ctx.db,
-        "SELECT `name` AS `id`, `name` AS `value` FROM `tabUser Group` ORDER BY `creation` DESC",
-        &[],
-    )
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let mut m: Map<String, Json> = r.into_iter().map(|(k, v)| (k, v.to_json())).collect();
-            m.insert("is_group".to_owned(), Json::Bool(true));
-            m
-        })
-        .collect())
+impl Source {
+    fn key(self) -> &'static str {
+        match self {
+            Source::Users => USERS_FOR_MENTIONS_KEY,
+            Source::Groups => USER_GROUPS_KEY,
+        }
+    }
+
+    fn query(self) -> &'static str {
+        match self {
+            Source::Users => {
+                "SELECT `name` AS `id`, `full_name` AS `value`, `email` FROM `tabUser` \
+                 WHERE `name` NOT IN ('Administrator', 'Guest') AND `allowed_in_mentions` = 1 \
+                 AND `user_type` = 'System User' AND `enabled` = 1 ORDER BY `creation` DESC"
+            }
+            Source::Groups => {
+                "SELECT `name` AS `id`, `name` AS `value` FROM `tabUser Group` ORDER BY `creation` DESC"
+            }
+        }
+    }
+
+    /// Jalankan generator: lewat koneksi lepas bila `detached`, selain itu di transaksi request.
+    async fn load(self, ctx: &mut Ctx, detached: bool) -> FrappeResult<Rows> {
+        let rows = if detached {
+            karat_db::detached::sql(&ctx.site, &mut ctx.db, self.query(), &[]).await?
+        } else {
+            karat_db::sql(&mut ctx.db, self.query(), &[]).await?
+        };
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut m: Map<String, Json> =
+                    r.into_iter().map(|(k, v)| (k, v.to_json())).collect();
+                if matches!(self, Source::Groups) {
+                    m.insert("is_group".to_owned(), Json::Bool(true));
+                }
+                m
+            })
+            .collect())
+    }
+}
+
+/// `frappe.cache.get_value(key, generator)` (`utils/redis_wrapper.py:_get_value_with_size` 109-142): Redis lalu
+/// generator + `set_value` tanpa kedaluwarsa (lihat dok modul untuk baca ulang dan aturan A9). Isi Redis yang rusak
+/// atau Redis tidak terjangkau diperlakukan sebagai miss.
+async fn cached(ctx: &mut Ctx, source: Source) -> FrappeResult<Rows> {
+    let key = source.key();
+    if let Ok(Some(rows)) = ctx.site.cache.get::<Rows>(key).await {
+        return Ok(rows);
+    }
+    if ctx.db.has_writes() {
+        return source.load(ctx, false).await;
+    }
+    let first = source.load(ctx, true).await?;
+    if ctx.site.cache.set(key, &first, None).await.is_err() {
+        return Ok(first);
+    }
+    let again = source.load(ctx, true).await?;
+    if again == first {
+        Ok(first)
+    } else {
+        let _ = ctx.site.cache.delete(&[key]).await;
+        Ok(again)
+    }
 }
 
 /// `min(max(cint(page_length), 1), MAX_MENTIONS_PAGE_LENGTH)`.
@@ -89,8 +147,8 @@ fn get_names_for_mentions<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, Met
             return Ok(Some(Json::Array(Vec::new())));
         }
         let page_length = clamp_page_length(args.get("page_length"));
-        let mut all = users_for_mentions(ctx).await?;
-        all.extend(user_groups(ctx).await?);
+        let mut all = cached(ctx, Source::Users).await?;
+        all.extend(cached(ctx, Source::Groups).await?);
         let needle = search_term.to_lowercase();
         let mut filtered = Vec::new();
         for mut m in all {
