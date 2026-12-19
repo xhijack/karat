@@ -658,8 +658,8 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S22..S25 = 20 27 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
-    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 27 27 6 7 43 37 28 '
+check "tabel nyata: jumlah baris S22..S25 = 20 28 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
+    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 28 27 6 7 43 37 28 '
 check "tabel nyata: setiap lajur G3-fix punya handoff sendiri" \
     test "$(for x in u j h; do awk -F'\t' -v s="G3-fix-$x" -v h="docs/m5/handoff-g3fix$x.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 3
 check "tabel nyata: G4 dan ORCH hanya punya baris *" \
