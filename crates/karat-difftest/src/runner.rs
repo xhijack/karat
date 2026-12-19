@@ -470,6 +470,14 @@ impl DdlSnapshot {
 
     /// Selisih "sebelum" → keadaan sekarang di `after`; tabel di `ddl_tables` dibaca "sebelum"-nya dari `pristine`
     /// (koneksi ke DB pristine).
+    ///
+    /// K-M5-45 (d) (P3 handoff-s16): tabel yang di-ALTER lalu kembali ke skema pristine selama skenario (ADD COLUMN +
+    /// `trim_table`, ADD/DROP UNIQUE) tidak ada di `ddl_tables`, tetapi snapshot konsisten tidak bisa dipercaya untuk
+    /// tabel itu: MariaDB 11.8 menjawab ERROR 1412 "Table definition has changed", atau (tabel yang dibangun ulang
+    /// `ALGORITHM=COPY`, tidak deterministik) mengembalikan isi **sekarang** tanpa galat. Karena itu "sebelum" setiap
+    /// tabel yang isinya saat `begin` terbukti sama dengan pristine (`CHECKSUM TABLE` saat `begin` = pristine, ukuran
+    /// kesamaan yang sama dengan deteksi tabel berubah dbdiff; sisi baru saja di-reset) dibaca dari pristine, bukan
+    /// dari snapshot. Tabel lain (mis. ditulis login persiapan sesudah reset) tetap lewat snapshot seperti sebelumnya.
     pub async fn finish(
         mut self,
         after: &mut MySqlConnection,
@@ -480,20 +488,24 @@ impl DdlSnapshot {
         let pristine_sums = dbdiff::checksum_all(pristine, None).await?;
         let mut delta = Delta::default();
         for t in self.before.changed(&now) {
+            let pristine_at_begin = matches!(
+                (self.before.tables.get(&t), pristine_sums.tables.get(&t)),
+                (Some(Some(a)), Some(Some(b))) if a == b
+            );
             let before = if ddl_tables.contains(&t) {
                 if pristine_sums.tables.contains_key(&t) {
                     db::fetch_rows(pristine, &t, None, None).await?
                 } else {
                     Vec::new()
                 }
+            } else if let Some(rows) = self.pre_rows.remove(&t) {
+                rows
+            } else if pristine_at_begin {
+                db::fetch_rows(pristine, &t, None, None).await?
+            } else if self.before.tables.contains_key(&t) {
+                db::fetch_rows(&mut self.conn, &t, None, None).await?
             } else {
-                match self.pre_rows.remove(&t) {
-                    Some(rows) => rows,
-                    None if self.before.tables.contains_key(&t) => {
-                        db::fetch_rows(&mut self.conn, &t, None, None).await?
-                    }
-                    None => Vec::new(),
-                }
+                Vec::new()
             };
             let after_rows = if now.tables.contains_key(&t) {
                 db::fetch_rows(after, &t, None, None).await?
@@ -5018,6 +5030,117 @@ steps:
         // Tabel tanpa DDL: lewat snapshot konsisten, hanya baris baru.
         let note = &delta.tables["tabNote"];
         assert_eq!((note.removed.len(), note.added.len()), (0, 1), "{note:?}");
+    }
+
+    /// K-M5-45 (d) (P3 handoff-s16): tabel yang di-ALTER lalu kembali ke skema pristine (ADD lalu DROP COLUMN dengan
+    /// `ALGORITHM=COPY`, pola `write/customize/unique_orphan` tanpa langkah akhir) tidak ada di selisih skema, dan
+    /// snapshot atasnya menjawab ERROR 1412 atau isi sekarang. "Sebelum" tabel yang isinya saat `begin` = pristine
+    /// (checksum) kini dari pristine; tabel yang isinya saat `begin` berbeda dari pristine tetap lewat snapshot (tidak
+    /// pernah isi pristine yang salah). DB sementara `<db>_k45p`/`<db>_k45t`; butuh `KARAT_TEST_SITES`, tanpa itu
+    /// dilewati.
+    #[tokio::test]
+    async fn ddl_snapshot_tabel_kembali_ke_skema_pristine() {
+        let Some(sites) = std::env::var_os("KARAT_TEST_SITES") else {
+            eprintln!("dilewati: KARAT_TEST_SITES tidak diset");
+            return;
+        };
+        let site = db::options_from_site(std::path::Path::new(&sites), "karat.localhost").unwrap();
+        let base = db::database_name(&site).unwrap();
+        let admin = match std::env::var("KARAT_TEST_ADMIN_DB") {
+            Ok(url) => db::options_from_url(&url).unwrap(),
+            Err(_) => db::options_from_url(&format!(
+                "mysql://root:karat-oracle@{}:{}",
+                site.get_host(),
+                site.get_port()
+            ))
+            .unwrap(),
+        };
+        let (p, t) = (format!("{base}_k45p"), format!("{base}_k45t"));
+        let exec = |sql: String| sqlx::raw_sql(sqlx::AssertSqlSafe(sql));
+        let setup = format!(
+            "DROP DATABASE IF EXISTS `{p}`; DROP DATABASE IF EXISTS `{t}`; CREATE DATABASE `{p}`; CREATE DATABASE `{t}`; \
+             CREATE TABLE `{p}`.`tabKT Customize` (name varchar(140) PRIMARY KEY, title varchar(140)) ENGINE=InnoDB; \
+             CREATE TABLE `{p}`.`tabNote` (name varchar(140) PRIMARY KEY) ENGINE=InnoDB; \
+             INSERT INTO `{p}`.`tabKT Customize` VALUES ('a', 'A'); INSERT INTO `{p}`.`tabNote` VALUES ('n1'); \
+             CREATE TABLE `{t}`.`tabKT Customize` LIKE `{p}`.`tabKT Customize`; CREATE TABLE `{t}`.`tabNote` LIKE `{p}`.`tabNote`; \
+             INSERT INTO `{t}`.`tabKT Customize` SELECT * FROM `{p}`.`tabKT Customize`; \
+             INSERT INTO `{t}`.`tabNote` SELECT * FROM `{p}`.`tabNote`"
+        );
+        // ADD lalu DROP COLUMN di antara `begin` dan `finish`: skema akhir = pristine. `ALGORITHM=COPY` membangun ulang
+        // tabel (snapshot 1412 atau isi sekarang); `INSTANT` tidak (snapshot tetap benar).
+        let alter_back = |alg: &str| {
+            format!(
+                "ALTER TABLE `{t}`.`tabKT Customize` ADD COLUMN custom_x int NOT NULL DEFAULT 0, ALGORITHM={alg}; \
+                 INSERT INTO `{t}`.`tabKT Customize` (name, title) VALUES ('b', 'B'); \
+                 ALTER TABLE `{t}`.`tabKT Customize` DROP COLUMN custom_x, ALGORITHM={alg}; \
+                 INSERT INTO `{t}`.`tabNote` VALUES ('n2')"
+            )
+        };
+        let topts = admin.clone().database(&t);
+        let run = |extra_before: Option<String>, alter: String| {
+            let (admin, topts, p, t, setup) = (
+                admin.clone(),
+                topts.clone(),
+                p.clone(),
+                t.clone(),
+                setup.clone(),
+            );
+            async move {
+                let mut c = db::connect(&admin).await.unwrap();
+                exec(setup).execute(&mut c).await.unwrap();
+                if let Some(sql) = extra_before {
+                    exec(sql).execute(&mut c).await.unwrap();
+                }
+                let snap = DdlSnapshot::begin(&topts).await.unwrap();
+                exec(alter).execute(&mut c).await.unwrap();
+                let schema = SchemaDumpDiff.delta(&admin, &p, &t).await.unwrap();
+                let mut after = db::connect(&topts).await.unwrap();
+                let mut pristine = db::connect(&admin.clone().database(&p)).await.unwrap();
+                let delta = snap.finish(&mut after, &mut pristine, &schema.tables).await;
+                (schema, delta)
+            }
+        };
+        let mut results = Vec::new();
+        for _ in 0..3 {
+            results.push(run(None, alter_back("COPY")).await);
+        }
+        // tabNote berbeda dari pristine saat `begin`: tetap lewat snapshot (n0 ada di "sebelum").
+        let (_, note_snap) = run(
+            Some(format!("INSERT INTO `{t}`.`tabNote` VALUES ('n0')")),
+            alter_back("COPY"),
+        )
+        .await;
+        // tabKT Customize berbeda dari pristine saat `begin` (ALTER INSTANT, snapshot benar): "sebelum" memuat `z`,
+        // bukan isi pristine (yang akan memberi dua baris tambahan).
+        let (_, kt_snap) = run(
+            Some(format!(
+                "INSERT INTO `{t}`.`tabKT Customize` VALUES ('z', 'Z')"
+            )),
+            alter_back("INSTANT"),
+        )
+        .await;
+        let mut c = db::connect(&admin).await.unwrap();
+        exec(format!(
+            "DROP DATABASE IF EXISTS `{p}`; DROP DATABASE IF EXISTS `{t}`"
+        ))
+        .execute(&mut c)
+        .await
+        .unwrap();
+        for (schema, delta) in results {
+            assert!(schema.tables.is_empty(), "{schema:?}");
+            let delta = delta.unwrap();
+            for table in ["tabKT Customize", "tabNote"] {
+                let d = &delta.tables[table];
+                assert_eq!((d.removed.len(), d.added.len()), (0, 1), "{table}: {d:?}");
+            }
+        }
+        let delta = note_snap.unwrap();
+        for table in ["tabKT Customize", "tabNote"] {
+            let d = &delta.tables[table];
+            assert_eq!((d.removed.len(), d.added.len()), (0, 1), "{table}: {d:?}");
+        }
+        let kt = &kt_snap.unwrap().tables["tabKT Customize"];
+        assert_eq!((kt.removed.len(), kt.added.len()), (0, 1), "{kt:?}");
     }
 
     #[test]

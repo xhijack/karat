@@ -5,6 +5,8 @@
 # dry_run, `model/meta.py: trim_table`), `CustomizeForm.trim_table` (DROP COLUMN, DEV-48: izin tulis Customize Form),
 # lalu Property Setter `unique` atas field standar `code` yang nilainya ganda (`KT5-DUP`): `updatedb` gagal (DUP_ENTRY
 # -> "field cannot be set as unique", `MariaDBTable.alter`), termasuk sisa Property Setter sesudah commit implisit DDL.
+# Tiga langkah terakhir (Custom Field REST dihapus, `trim_table` kedua) mengembalikan tabKT Customize ke skema pristine,
+# sehingga dbdiff isi tabel itu membaca "sebelum" dari pristine (K-M5-45 d, `runner.rs: DdlSnapshot::finish`).
 name: write/customize/unique_orphan
 as: Administrator
 milestone: M5
@@ -159,7 +161,11 @@ steps:
       path: "/api/method/frappe.desk.form.load.getdoctype?doctype=KT%20Customize"
     expect_same: [status, body]
 
-  - name: Custom Field akhir (tabel tetap tercatat ber-DDL)
+  # Sejak K-M5-45 (d) (G3-fix-h) `DdlSnapshot::finish` membaca isi "sebelum" tabel yang kembali ke skema pristine dari
+  # pristine (P3 handoff-s16: snapshot menjawab 1412 atau isi sekarang). Langkah ini dulu hanya membuat tabKT Customize
+  # tercatat ber-DDL; kini tetap ada (insert Custom Field lewat REST), dan dua langkah sesudahnya mengembalikan tabel ke
+  # skema pristine sehingga dbdiff isi tabKT Customize dibandingkan lewat jalur baru itu.
+  - name: Custom Field akhir lewat REST
     request:
       method: POST
       path: "/api/resource/Custom Field"
@@ -169,3 +175,28 @@ steps:
     db_check:
       - { table: tabCustom Field, where: "dt = 'KT Customize'" }
 
+  - name: hapus Custom Field akhir (kolom yatim tetap)
+    request:
+      method: DELETE
+      path: "/api/resource/Custom Field/KT Customize-custom_e2e_akhir"
+      headers: { Origin: "${origin}" }
+    expect_same: [status, body]
+    db_check:
+      - { table: tabCustom Field, where: "dt = 'KT Customize'" }
+
+  - name: trim_table kedua (skema kembali ke pristine)
+    request:
+      method: POST
+      path: /api/method/run_doc_method
+      headers: { Origin: "${origin}" }
+      form:
+        method: trim_table
+        docs:
+          {"name": "Customize Form", "doctype": "Customize Form", "__unsaved": 1, "doc_type": "KT Customize"}
+    expect_same: [status, body]
+
+  - name: get_orphaned_columns sesudah trim kedua
+    request:
+      method: GET
+      path: "/api/method/frappe.custom.doctype.customize_form.customize_form.get_orphaned_columns?doctype=KT%20Customize"
+    expect_same: [status, body]
