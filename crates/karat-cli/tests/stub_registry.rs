@@ -980,8 +980,12 @@ const MILESTONE_BUTIR: &[(u32, u32, Butir)] = &[
     // JOBS: judul, acuan, FR-JOB-1..3 (M5); FR-JOB-4 (M6).
     (363, 369, Butir::Milestone(5)),
     (370, 370, Butir::Milestone(6)),
-    // SDK dan CLI: M6, kecuali FR-CLI-1 (ditarik ke M5 lewat U7), FR-CLI-5, 9, 10 (M5).
-    (381, 387, Butir::Milestone(6)),
+    // SDK dan CLI: M6, kecuali FR-CLI-1 (ditarik ke M5 lewat U7), FR-CLI-5, 9, 10 (M5). Judul `:381` "(M6, kecuali
+    // `karat serve` di M0, serta FR-CLI-5, 9, dan 10 di M5)" menurut milestone terkecil butir yang masih dikerjakan,
+    // seperti judul JOBS `:363` (K-M5-77, review G4 G4A-6): M5 (`karat serve` M0 bagian dari FR-CLI-1 yang ditarik ke M5
+    // lewat U7; M0 dan M5 sama-sama <= gerbang 7b, jadi putusannya sama).
+    (381, 381, Butir::Milestone(5)),
+    (382, 387, Butir::Milestone(6)),
     (388, 388, Butir::Milestone(5)),
     (389, 391, Butir::Milestone(6)),
     (392, 392, Butir::Milestone(5)),
@@ -1462,7 +1466,8 @@ fn milestone_butir_sesuai_spec() {
         (367, "**FR-JOB-1**", Butir::Milestone(5)),
         (369, "**FR-JOB-3**", Butir::Milestone(5)),
         (370, "**FR-JOB-4**", Butir::Milestone(6)),
-        (381, "FR-CLI-5, 9, dan 10 di M5", Butir::Milestone(6)),
+        (381, "FR-CLI-5, 9, dan 10 di M5", Butir::Milestone(5)),
+        (383, "**FR-SDK-1**", Butir::Milestone(6)),
         (388, "**FR-CLI-1**", Butir::Milestone(5)),
         (389, "**FR-CLI-2**", Butir::Milestone(6)),
         (392, "**FR-CLI-5**", Butir::Milestone(5)),
@@ -1510,8 +1515,13 @@ fn milestone_butir_sesuai_spec() {
 fn aturan_7b_registri_uji() {
     let adr = parse_adr(&adr_uji("| S-TES-50 | Phone | biaya | disetujui |\n", "")).unwrap();
     // (baris "Dihapus di", gerbang terkecil yang menolaknya; None = tidak pernah ditolak 7b sampai M9).
-    let kasus: [(&str, Option<u32>); 16] = [
+    let kasus: [(&str, Option<u32>); 19] = [
         ("M6 (`SPEC.md:411`)", Some(5)),
+        // K-M5-77 G4A-6: judul SDK dan CLI `:381` memuat butir M5 (FR-CLI-5/9/10), jadi tidak menahan apa pun di M5;
+        // FR-SDK (`:383-387`) tetap M6.
+        ("M6 (`SPEC.md:381`)", Some(5)),
+        ("M6 (`SPEC.md:381-387`)", Some(5)),
+        ("M6 (FR-SDK-1 `SPEC.md:383`)", Some(6)),
         ("M6 (`SPEC.md:412`)", Some(6)),
         ("M6 (FR-CLI-2 `SPEC.md:389`)", Some(6)),
         ("M6 (FR-CLI-1 `SPEC.md:388`, U7)", Some(5)),
@@ -1554,6 +1564,22 @@ fn aturan_7b_registri_uji() {
             }
         }
     }
+    // K-M5-77 G4A-6, uji negatif review G4: baris S-ZZZ-99 berjangkar judul `:381` gagal di gerbang M5 dengan pesan
+    // aturan 7b yang menyebut `SPEC.md:381` (dulu lolos karena judul diberi M6).
+    let rows = parse_registry(&format!(
+        "{HEADER}| S-ZZZ-99 | `crates/x/src/a.rs` | a | g | D-4 | M6 (`SPEC.md:381`) |\n"
+    ));
+    let errs: Vec<String> = check_jangkar(&rows, &adr, Some(5))
+        .into_iter()
+        .filter(|e| e.starts_with("S-ZZZ-99:"))
+        .collect();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("aturan 7b")
+            && errs[0].contains("M5")
+            && errs[0].contains("`SPEC.md:381`"),
+        "{errs:?}"
+    );
     // Pesan menyebut butir yang menahan: `:404-412` gagal karena `| M4 |` (`:410`), contoh `SPEC.md:410`.
     let rows = parse_registry(&format!(
         "{HEADER}| S-TES-41 | `x` | a | g | D-4 | M6 (`SPEC.md:404-412`) |\n"
