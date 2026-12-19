@@ -107,7 +107,7 @@ S23	crates/karat-doc/src/website_settings.rs	hunk: validate_redirects S-HTTP-24 
 S23	crates/karat-desk/src/nav/widgets.rs	hunk: komentar dokumen yang menyebut D-4 S-DOC-15 (ORCH pasca-G3) dan cabang DateArg::Str getdate lewat karat_core::dateutil (ORCH untuk S23)
 S23	crates/karat-meta/src/cast.rs	hunk: re-export karat_core::cast tanpa CastUnsupported (port dateutil S-META-09; ORCH untuk S23)
 S23	crates/karat-desk/Cargo.toml	hunk: fancy-regex (K-M5-54: di akhir S23 hapus bila karat-desk tetap tidak memakainya, usulan G3-fix-c)
-S23	crates/karat-core/src/error.rs	hunk: varian ExcType ParserError (dateutil.parser._parser) dan InvalidOperation (decimal) untuk galat dateutil.parser.parse yang lolos ke respons (getdate/get_datetime/get_time); ditambah S23 dengan izin orchestrator
+S23	crates/karat-core/src/error.rs	hunk: varian ExcType ParserError (dateutil.parser._parser) dan InvalidOperation (decimal) untuk galat dateutil.parser.parse yang lolos ke respons (getdate/get_datetime/get_time); ditambah S23 dengan izin orchestrator; varian PatternError (re) untuk Error Log "Broken Redirect" resolve_redirect (ORCH untuk S23)
 S23	docs/m5/handoff-s23.md
 
 # --- S24 Integrasi acceptance M5 dan registri (plan bagian 3.2 S24; port 19324/19424, OE 19724/19824, karat_m5s24) ---
