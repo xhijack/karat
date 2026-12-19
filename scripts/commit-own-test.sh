@@ -11,11 +11,13 @@
 # (G3-fix-h) memakai barisnya sendiri dan baris G<n>, bukan baris G<n>-fix. Sejak bootstrap ORCH M5 (M5-D6): tabel
 # bawaan docs/m5/owners.tsv (tabel M4 dan M3 hanya lewat COMMIT_OWN_OWNERS, tanpa jatuh diam-diam ke tabel lama), nama
 # S3b (S03B, s3b) diterima dan terpisah dari S3. Kasus 9 membaca salinan tabel nyata docs/m5/owners.tsv (gelombang 5,
-# regenerasi ORCH sesudah G4: ORCH, S26, G4, G5; tahap gelombang 1-4, G1..G3, G1-fix*, G2-fix*, G3-fix* termasuk lajur
-# G3-fix-u/j/h, tahap M4, S26a/S26b, S27, dan G6 ditolak; G4-fix memakai baris G4 dan G5-fix baris G5; ORCH, G4, dan G5
-# diterima untuk path apa pun; S26 persis dari butir "Pemilik" plan ditambah handoff dan baris plan bagian 9, ditolak di
-# path tahap yang sudah ditutup, path ORCH, dan celah yang tidak diberikan; tanpa konflik pemilik, pemeriksanya diuji
-# negatif dengan baris suntikan).
+# regenerasi ORCH sesudah G4 dan lajur G4-fix ORCH pasca-G4: ORCH, S26, G4, G5, G4-fix-h/u/j, G4-fix; tahap gelombang
+# 1-4, G1..G3, G1-fix*, G2-fix*, G3-fix* termasuk lajur G3-fix-u/j/h, tahap M4, S26a/S26b, S27, dan G6 ditolak; G4-fix*
+# memakai baris G4 dikurangi pengecualian `!` lajurnya (path S26 kecuali hunk lajur, dokumen kendali ORCH) dan G5-fix
+# baris G5; ORCH, G4, dan G5 diterima untuk path apa pun; S26 persis dari butir "Pemilik" plan ditambah handoff dan baris
+# plan bagian 9, ditolak di path tahap yang sudah ditutup, path ORCH, dan celah yang tidak diberikan; tanpa konflik
+# pemilik dan tanpa baris positif yang tertutup `!` tahapnya sendiri, kedua pemeriksa diuji negatif dengan baris
+# suntikan).
 # Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
@@ -316,12 +318,14 @@ check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 #    untuk gladi resik M5 ulang sesudah G4-fix, K-M5-66 butir 6), dan G5 `*` (perbaikan integrasi kecil S26b, plan
 #    bagian 3.3). S26a dan S26b commit dengan `-s S26`: commit-own.sh menormalkan S26a/S26b menjadi tahap tersendiri
 #    yang tidak punya baris, jadi keduanya ditolak (pola S18a/S18b M4). Tahap gelombang 1-4 (S1..S25, S3b), G1..G3,
-#    G1-fix*, G2-fix*, G3-fix*, termasuk lajur G3-fix-u/j/h, dan tahap M4 tidak punya baris. G4-fix dan G4-fix-<huruf>
-#    memakai baris G4 selama baris itu ada dan baris G4-fix belum ditambahkan (ORCH, saat rute temuan review G4
-#    diputuskan); G5-fix memakai baris G5. Path yang hanya disebut rincian tahap, syarat selesai, atau keputusan (uji
-#    runner mode laporan, kasus 7 ci-parallel-test.sh, docs/m5/gaps.md K-M5-64, berkas harga cost.py) tidak diberikan ke
-#    S26 (pola cb22615). Kasus ini terikat ke isi tabel gelombang 5; perbarui bersama regenerasi tabel berikutnya
-#    (M5-D22 c).
+#    G1-fix*, G2-fix*, G3-fix*, termasuk lajur G3-fix-u/j/h, dan tahap M4 tidak punya baris. Lajur G4-fix-h, G4-fix-u,
+#    dan G4-fix-j (ORCH pasca-G4, K-M5-79) memakai barisnya sendiri ditambah baris G4 `*`, jadi batasnya ditegakkan
+#    pengecualian `!`: satu per pola S26 kecuali hunk lajur itu (G4-fix-h scripts/ci.sh, G4-fix-u dan G4-fix-j
+#    docs/stubs.md) dan satu per dokumen kendali ORCH; G4-fix polos (tidak dipakai) mendapat semua pengecualian itu;
+#    G4-fix-<huruf> lain tetap hanya baris G4; G5-fix memakai baris G5. Path yang hanya disebut rincian tahap, syarat
+#    selesai, atau keputusan (uji runner mode laporan, kasus 7 ci-parallel-test.sh, docs/m5/gaps.md K-M5-64, berkas
+#    harga cost.py) tidak diberikan ke S26 (pola cb22615). Kasus ini terikat ke isi tabel gelombang 5; perbarui bersama
+#    regenerasi tabel berikutnya (M5-D22 c).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
 # Path milik S26 (satu contoh per baris S26; docs/bench/* juga melewati `/`).
@@ -360,7 +364,40 @@ foreign_paths=(
     scripts/ci-e2e-report-test.sh scripts/ci-parallel-test.sh docs/m5/gaps.md scripts/report/cost.py
     scripts/report/prices-20261221.json scripts/e2e-karat.sh docs/difftest.md zz/acak.txt
 )
+# Contoh path lajur G4-fix (K-M5-79): diterima untuk lajurnya (baris sendiri, hunk, atau baris `*`).
+h_ok=(
+    crates/karat-difftest/src/schema.rs crates/karat-difftest/src/suite.rs crates/karat-difftest/tests/g4fixh_isolasi.rs
+    scripts/difftest.sh scripts/harness.sh scripts/ci.sh scripts/ci-parallel-test.sh scripts/report/ci-stats.py
+    scripts/bench_summary.py scripts/bench.sh crates/karat-cli/tests/stub_registry.rs oracle/scripts/oracle_cache_clear.sh
+    docs/difftest.md docs/m5/ci.md scenarios/write/custom_field/rename_fieldname.yaml scenarios/write/auth/login_lockout.yaml
+    scenarios/write/harness/isolasi_optin.yaml docs/deviations.md docs/m5/handoff-g4fixh.md
+)
+u_ok=(
+    crates/karat-desk/src/user_admin/account.rs crates/karat-desk/src/timeline/form_utils.rs crates/karat-desk/src/form/load.rs
+    crates/karat-desk/src/handler.rs crates/karat-doc/src/ops.rs crates/karat-doc/src/guard.rs
+    crates/karat-doc/src/user/validate.rs crates/karat-doc/src/error_log.rs crates/karat-auth/src/login.rs
+    crates/karat-desk/tests/g4fixu_reset_password_db.rs scenarios/read/timeline/get_next.yaml
+    scenarios/write/role/replicate_role.yaml scenarios/auth/sign_up_disabled.yaml docs/stubs.md docs/deviations.md
+    docs/m5/users.md docs/m5/handoff-g4fixu.md
+)
+j_ok=(
+    crates/karat-core/src/pyre.rs crates/karat-doc/src/website_settings.rs crates/karat-desk/src/www/redirect.rs
+    crates/karat-desk/tests/data/redirect_regex_corpus.jsonl scenarios/write/www/redirect_ignorecase.yaml
+    crates/karat-core/src/markdown/mod.rs crates/karat-core/src/pystr.rs crates/karat-cli/src/admin/config_cmd.rs
+    crates/karat-cli/src/restore.rs crates/karat-jobs/src/queue.rs crates/karat-core/Cargo.toml Cargo.lock docs/deps.md
+    docs/stubs.md docs/deviations.md docs/m5/handoff-g4fixj.md
+)
+# Dokumen kendali ORCH yang dikecualikan dari semua G4-fix* (M5-D22 d); owners.tsv sendiri diuji terpisah di bawah.
+orch_docs=(
+    docs/m5/decisions.md docs/m5/plan.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md docs/m5/workflows.tsv
+    docs/m5/review-g4.md
+)
 real_paths=("${s26_paths[@]}" "${shared_paths[@]}" "${foreign_paths[@]}")
+declare -A seen_path=()
+for p in "${real_paths[@]}"; do seen_path[$p]=1; done
+for p in "${h_ok[@]}" "${u_ok[@]}" "${j_ok[@]}"; do
+    [[ -n ${seen_path[$p]:-} ]] || { real_paths+=("$p"); seen_path[$p]=1; }
+done
 for p in "${real_paths[@]}"; do
     mkdir -p "$(dirname "$p")"
     echo "$p" >"$p"
@@ -407,8 +444,39 @@ check "tabel nyata: G4-fix memakai baris G4" test "$(dry_real G4-fix zz/acak.txt
 check "tabel nyata: G04-FIX dinormalkan ke G4-fix" test "$(dry_real G04-FIX crates/karat-difftest/src/suite.rs)" = G4-fix
 check "tabel nyata: g4-fix-A dinormalkan ke G4-fix-a dan memakai baris G4" \
     test "$(dry_real g4-fix-A scripts/difftest.sh)" = G4-fix-a
-check "tabel nyata: G4-fix masih diterima untuk path S26 scripts/ci.sh lewat baris G4 (baris G4-fix belum ada)" \
-    test "$(dry_real G4-fix scripts/ci.sh)" = G4-fix
+check "tabel nyata: G4-fix polos ditolak untuk path S26 scripts/ci.sh (pengecualian !, K-M5-79)" \
+    rejected_real "di luar kepemilikan G4-fix" G4-fix scripts/ci.sh
+check "tabel nyata: G4-fix-a (bukan lajur K-M5-79) tetap hanya memakai baris G4" \
+    test "$(dry_real G4-fix-a scripts/ci.sh)" = G4-fix-a
+# Lajur G4-fix-h/u/j (ORCH pasca-G4, K-M5-79): diterima di path lajurnya, ditolak di path S26 yang bukan hunk-nya dan
+# di dokumen kendali ORCH; G4-fix polos ditolak di semua path S26 dan dokumen kendali ORCH.
+for p in "${h_ok[@]}"; do
+    check "tabel nyata: G4-fix-h diterima untuk $p" test "$(dry_real G4-fix-h "$p")" = G4-fix-h
+done
+for p in "${u_ok[@]}"; do
+    check "tabel nyata: G4-fix-u diterima untuk $p" test "$(dry_real G4-fix-u "$p")" = G4-fix-u
+done
+for p in "${j_ok[@]}"; do
+    check "tabel nyata: G4-fix-j diterima untuk $p" test "$(dry_real G4-fix-j "$p")" = G4-fix-j
+done
+check "tabel nyata: G04-FIX-H dinormalkan ke G4-fix-h" test "$(dry_real G04-FIX-H scripts/difftest.sh)" = G4-fix-h
+check "tabel nyata: g4-fix-U dinormalkan ke G4-fix-u" test "$(dry_real g4-fix-U crates/karat-doc/src/ops.rs)" = G4-fix-u
+for p in "${s26_paths[@]}" "${orch_docs[@]}"; do
+    if [[ $p != scripts/ci.sh ]]; then
+        check "tabel nyata: G4-fix-h ditolak untuk $p" rejected_real "di luar kepemilikan G4-fix-h" G4-fix-h "$p"
+    fi
+    if [[ $p != docs/stubs.md ]]; then
+        check "tabel nyata: G4-fix-u ditolak untuk $p" rejected_real "di luar kepemilikan G4-fix-u" G4-fix-u "$p"
+        check "tabel nyata: G4-fix-j ditolak untuk $p" rejected_real "di luar kepemilikan G4-fix-j" G4-fix-j "$p"
+    fi
+    check "tabel nyata: G4-fix polos ditolak untuk $p" rejected_real "di luar kepemilikan G4-fix" G4-fix "$p"
+done
+check "tabel nyata: G4-fix-h ditolak untuk docs/stubs.md (tanpa baris ID stub)" \
+    rejected_real "di luar kepemilikan G4-fix-h" G4-fix-h docs/stubs.md
+check "tabel nyata: G4-fix-u ditolak untuk scripts/ci.sh (hunk hanya G4-fix-h)" \
+    rejected_real "di luar kepemilikan G4-fix-u" G4-fix-u scripts/ci.sh
+check "tabel nyata: G4-fix-j ditolak untuk scripts/ci.sh (hunk hanya G4-fix-h)" \
+    rejected_real "di luar kepemilikan G4-fix-j" G4-fix-j scripts/ci.sh
 check "tabel nyata: G5-fix memakai baris G5" test "$(dry_real G5-fix zz/acak.txt)" = G5-fix
 # Kepemilikan S26 (plan bagian 3.2 "Pemilik", baris tabel bagian 9) dan file bersama `*`.
 for p in "${s26_paths[@]}" "${shared_paths[@]}"; do
@@ -422,19 +490,61 @@ done
 # sementara lalu dipulihkan.
 echo ubah >>docs/m5/owners.tsv
 check "tabel nyata: S26 ditolak untuk docs/m5/owners.tsv" rejected_real "di luar kepemilikan S26" S26 docs/m5/owners.tsv
-for st in ORCH G4 G4-fix G5; do
+for st in ORCH G4 G5; do
     check "tabel nyata: $st diterima untuk docs/m5/owners.tsv" test "$(dry_real "$st" docs/m5/owners.tsv)" = "$st"
+done
+for st in G4-fix G4-fix-h G4-fix-u G4-fix-j; do
+    check "tabel nyata: $st ditolak untuk docs/m5/owners.tsv (dokumen kendali ORCH)" \
+        rejected_real "di luar kepemilikan $st" "$st" docs/m5/owners.tsv
 done
 git checkout -q -- docs/m5/owners.tsv
 # Bentuk tabel: tahap yang ada, tanpa pengecualian `!`, tanpa kurung kurawal, jumlah baris per tahap (sidik gelombang 5).
-check "tabel nyata: tahap = * G4 G5 ORCH S26" \
-    test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | LC_ALL=C sort -u | tr '\n' ' ')" = '* G4 G5 ORCH S26 '
-check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /^!/' "$real")"
+check "tabel nyata: tahap = * G4 G4-fix G4-fix-h G4-fix-j G4-fix-u G5 ORCH S26" \
+    test "$(awk -F'\t' '!/^#/ && NF { print $1 }' "$real" | LC_ALL=C sort -u | tr '\n' ' ')" = \
+    '* G4 G4-fix G4-fix-h G4-fix-j G4-fix-u G5 ORCH S26 '
+check "tabel nyata: pengecualian ! hanya di baris G4-fix*" \
+    test -z "$(awk -F'\t' '!/^#/ && $2 ~ /^!/ && $1 !~ /^G4-fix(-[hju])?$/' "$real")"
+check "tabel nyata: G4-fix polos hanya punya pengecualian !" \
+    test -z "$(awk -F'\t' '$1 == "G4-fix" && $2 !~ /^!/' "$real")"
+# Himpunan pengecualian ! per lajur persis: pola S26 kecuali hunk lajur, ditambah dokumen kendali ORCH (K-M5-79).
+s26_pats=(
+    scripts/ci.sh e2e/scripts/run-tagged.sh scripts/check-m5-docs.sh docs/m5/report.md docs/bench.md 'docs/bench/*'
+    CHANGELOG.md CLAUDE.md docs/spec-errata.md docs/upstream-map.md docs/adr/0003-stub-m1-melewati-m4.md
+    THIRD_PARTY_NOTICES.md docs/stubs.md docs/m5/handoff-s26.md
+)
+expect_excl() { # expect_excl <pola-yang-tidak-dikecualikan...>: pola ! yang diharapkan, terurut
+    local p k skip
+    for p in "${s26_pats[@]}" "${orch_docs[@]}" docs/m5/owners.tsv; do
+        skip=0
+        for k in "$@"; do [[ $p == "$k" ]] && skip=1; done
+        ((skip)) || echo "$p"
+    done | LC_ALL=C sort | tr '\n' ' '
+}
+got_excl() { # got_excl <tahap>
+    awk -F'\t' -v s="$1" '$1 == s && $2 ~ /^!/ { print substr($2, 2) }' "$real" | LC_ALL=C sort | tr '\n' ' '
+}
+check "tabel nyata: pengecualian G4-fix-h = S26 kecuali scripts/ci.sh + dokumen kendali ORCH" \
+    test "$(got_excl G4-fix-h)" = "$(expect_excl scripts/ci.sh)"
+check "tabel nyata: pengecualian G4-fix-u = S26 kecuali docs/stubs.md + dokumen kendali ORCH" \
+    test "$(got_excl G4-fix-u)" = "$(expect_excl docs/stubs.md)"
+check "tabel nyata: pengecualian G4-fix-j = S26 kecuali docs/stubs.md + dokumen kendali ORCH" \
+    test "$(got_excl G4-fix-j)" = "$(expect_excl docs/stubs.md)"
+check "tabel nyata: pengecualian G4-fix polos = semua S26 + dokumen kendali ORCH" \
+    test "$(got_excl G4-fix)" = "$(expect_excl)"
+check "tabel nyata: hunk lajur di path S26 bercatatan hunk (G4-fix-h scripts/ci.sh, G4-fix-u/j docs/stubs.md)" \
+    test "$(awk -F'\t' '($1 == "G4-fix-h" && $2 == "scripts/ci.sh" || $1 ~ /^G4-fix-[uj]$/ && $2 == "docs/stubs.md") && $3 ~ /^hunk/' "$real" | wc -l)" = 3
+for st in G4-fix-h G4-fix-u G4-fix-j; do
+    hf=docs/m5/handoff-${st//-/}.md
+    hf=${hf/G4fix/g4fix}
+    check "tabel nyata: $st punya handoff sendiri ($hf)" \
+        test "$(awk -F'\t' -v s="$st" -v h="$hf" '$1 == s && $2 == h' "$real" | wc -l)" = 1
+done
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S26 = 14, * = 7, G4 = 1, G5 = 1, ORCH = 1" \
-    test "$(for st in S26 '*' G4 G5 ORCH; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '14 7 1 1 1 '
+check "tabel nyata: jumlah baris S26 = 14, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 39, G4-fix-u = 50, G4-fix-j = 55, G4-fix = 21" \
+    test "$(for st in S26 '*' G4 G5 ORCH G4-fix-h G4-fix-u G4-fix-j G4-fix; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done |
+        tr '\n' ' ')" = '14 7 1 1 1 39 50 55 21 '
 # Pola S26 persis: 11 path butir "Pemilik" plan bagian 3.2 S26 (`docs/bench/**` ditulis `docs/bench/*`), handoff-s26.md,
 # dan dua baris tabel plan bagian 9 (THIRD_PARTY_NOTICES.md, hunk docs/stubs.md "Akhir: S26").
 check "tabel nyata: pola S26 = Pemilik plan 3.2 + handoff-s26.md + baris plan bagian 9" \
@@ -453,14 +563,20 @@ check "tabel nyata: baris hunk file bersama bercatatan hunk" test -z "$(awk -F'\
     ($2 == "docs/stubs.md" || $2 == "docs/deviations.md") && $3 !~ /^hunk|, hunk/' "$real")"
 # Tanpa konflik pemilik: setiap path yang diklaim dua tahap atau lebih (selain `*`, ORCH, G<n>) punya paling banyak satu
 # baris tanpa catatan hunk (pemilik berkas); pola glob dicoba dengan `*` diganti `zz` (pencocokan seperti
-# commit-own.sh). Pemeriksa diuji negatif dengan baris suntikan (path pemilik berkas S26 tanpa catatan hunk, termasuk
-# baris G<n>-fix, yang tidak dikecualikan seperti G<n>). Pemeriksa belum memahami pengecualian `!`: perbarui bila ORCH
-# menambah baris G4-fix ber-`!`.
+# commit-own.sh). Baris pengecualian `!` bukan klaim: path yang tertutup `!` suatu tahap tidak dihitung sebagai milik
+# tahap itu (seperti commit-own.sh, `!` menang). Pemeriksa diuji negatif dengan baris suntikan (path pemilik berkas S26
+# tanpa catatan hunk, path lajur G4-fix lain tanpa catatan hunk). Pemeriksa kedua (self_excluded) menangkap baris
+# positif yang tertutup `!` tahapnya sendiri (baris mati).
 owner_conflicts() { # owner_conflicts <tabel>: cetak "<path>: <tahap...>" untuk setiap konflik
-    local rows=() stv=() patv=() hunkv=() r a b c i j cand all plain a_all a_plain
+    local rows=() stv=() patv=() hunkv=() exst=() expat=() r a b c i j k cand all plain a_all a_plain skip
     mapfile -t rows < <(awk -F'\t' '!/^#/ && NF && $1 != "*" && $1 != "ORCH" && $1 !~ /^G[0-9]+$/ { print $1 "\t" $2 "\t" $3 }' "$1")
     for r in "${rows[@]}"; do
         IFS=$'\t' read -r a b c <<<"$r"
+        if [[ $b == '!'* ]]; then
+            exst+=("$a")
+            expat+=("${b#!}")
+            continue
+        fi
         stv+=("$a")
         patv+=("$b")
         if [[ ${c:-} =~ ^hunk|,\ hunk ]]; then hunkv+=(1); else hunkv+=(0); fi
@@ -471,6 +587,12 @@ owner_conflicts() { # owner_conflicts <tabel>: cetak "<path>: <tahap...>" untuk 
         for j in "${!patv[@]}"; do
             # shellcheck disable=SC2053  # pola glob disengaja
             [[ $cand == ${patv[$j]} ]] || continue
+            skip=0
+            for k in "${!expat[@]}"; do
+                # shellcheck disable=SC2053  # pola glob disengaja
+                if [[ ${exst[$k]} == "${stv[$j]}" && $cand == ${expat[$k]} ]]; then skip=1; fi
+            done
+            ((skip == 0)) || continue
             [[ $all == *" ${stv[$j]} "* ]] || all+="${stv[$j]} "
             if ((hunkv[j] == 0)) && [[ $plain != *" ${stv[$j]} "* ]]; then plain+="${stv[$j]} "; fi
         done
@@ -479,6 +601,25 @@ owner_conflicts() { # owner_conflicts <tabel>: cetak "<path>: <tahap...>" untuk 
         if ((${#a_all[@]} >= 2 && ${#a_plain[@]} >= 2)); then echo "$cand:$plain"; fi
     done | sort -u
 }
+self_excluded() { # self_excluded <tabel>: cetak "<tahap> <pola>" untuk baris positif yang tertutup `!` tahapnya sendiri
+    local rows=() r a b c ex=() k cand
+    mapfile -t rows < <(awk -F'\t' '!/^#/ && NF && $1 != "*" { print $1 "\t" $2 }' "$1")
+    for r in "${rows[@]}"; do
+        IFS=$'\t' read -r a b <<<"$r"
+        [[ $b == '!'* ]] && ex+=("$a"$'\t'"${b#!}")
+    done
+    for r in "${rows[@]}"; do
+        IFS=$'\t' read -r a b <<<"$r"
+        [[ $b == '!'* ]] && continue
+        cand=${b//\*/zz}
+        for k in "${ex[@]}"; do
+            IFS=$'\t' read -r c _ <<<"$k"
+            # shellcheck disable=SC2053  # pola glob disengaja
+            if [[ $c == "$a" && $cand == ${k#*$'\t'} ]]; then echo "$a $b"; fi
+        done
+    done | sort -u
+}
+check "tabel nyata: tanpa baris positif yang tertutup pengecualian ! tahapnya sendiri" test -z "$(self_excluded "$real")"
 conflicts=$(owner_conflicts "$real")
 check "tabel nyata: tanpa konflik pemilik (path dua tahap tanpa catatan hunk)" test -z "$conflicts"
 [[ -z $conflicts ]] || printf '     konflik: %s\n' "$conflicts"
@@ -495,9 +636,20 @@ printf '%s\t%s\t%s\n' S25 'docs/*' 'suntikan uji negatif pola glob' >>"$work/own
 check "tabel nyata: pemeriksa konflik menangkap pola glob suntikan S25 docs/* (pemilik berkas S26)" \
     test "$(owner_conflicts "$work/owners-inject.tsv" | grep -c ': S26 S25 $')" -ge 1
 cp "$real" "$work/owners-inject.tsv"
-printf '%s\t%s\t%s\n' G4-fix scripts/ci.sh 'suntikan uji negatif G<n>-fix' >>"$work/owners-inject.tsv"
-check "tabel nyata: pemeriksa konflik menangkap baris suntikan G4-fix scripts/ci.sh (pemilik berkas S26)" \
-    test "$(owner_conflicts "$work/owners-inject.tsv")" = "scripts/ci.sh: S26 G4-fix "
+printf '%s\t%s\t%s\n' G4-fix-u scripts/difftest.sh 'suntikan uji negatif lajur' >>"$work/owners-inject.tsv"
+check "tabel nyata: pemeriksa konflik menangkap baris suntikan G4-fix-u scripts/difftest.sh (milik G4-fix-h)" \
+    test "$(owner_conflicts "$work/owners-inject.tsv")" = "scripts/difftest.sh: G4-fix-h G4-fix-u "
+cp "$real" "$work/owners-inject.tsv"
+printf '%s\t%s\t%s\n' G4-fix-j scripts/check-m5-docs.sh 'suntikan uji negatif baris mati' >>"$work/owners-inject.tsv"
+check "tabel nyata: pemeriksa baris mati menangkap suntikan G4-fix-j scripts/check-m5-docs.sh (tertutup !)" \
+    test "$(self_excluded "$work/owners-inject.tsv")" = "G4-fix-j scripts/check-m5-docs.sh"
+check "tabel nyata: baris tertutup ! bukan konflik pemilik (seperti commit-own.sh, ! menang)" \
+    test -z "$(owner_conflicts "$work/owners-inject.tsv")"
+cp "$real" "$work/owners-inject.tsv"
+printf '%s\t%s\t%s\n' G4-fix-u scripts/ci.sh 'suntikan uji negatif tanpa !' >>"$work/owners-inject.tsv"
+sed -i '/^G4-fix-u\t!scripts\/ci\.sh\t/d' "$work/owners-inject.tsv"
+check "tabel nyata: tanpa ! lajur, baris suntikan G4-fix-u scripts/ci.sh tertangkap konflik (pemilik berkas S26)" \
+    test "$(owner_conflicts "$work/owners-inject.tsv")" = "scripts/ci.sh: S26 G4-fix-u "
 rm -f "$work/owners-inject.tsv"
 for p in "${real_paths[@]}"; do
     rm -f "$p"
