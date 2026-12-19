@@ -50,3 +50,4 @@ wf_af18f0f5-f41	M5	*	ORCH pasca-gelombang 1, penutupan gelombang 1, Gerbang 1 M5
 wf_fdc86ea9-766	M5	*	ORCH pra-gelombang 2 (K-M5-20..29, owners G1-fix/G1-fix-b, integrasi kecil K-M5-20, pemulihan oracle sesudah review G1), lalu gelombang 2, Gerbang 2, review G2 menurut label script	karat-m5-w2-wf_fdc86ea9-766.js
 wf_a27a395f-ba5	M5	*	ORCH pra-gelombang 3 (K-M5-30..38, owners G2-fix/G2-fix-b/G2-fix-c), lalu gelombang 3 (S16-S21, G2-fix, G2-fix-b, G2-fix-c), Gerbang 3, review G3, owners gelombang 4 menurut label script	karat-m5-w3-wf_a27a395f-ba5.js
 wf_d6bd5f78-f07	M5	*	ORCH pasca-G3 (K-M5-47..59, owners G3-fix-u/j/h), lalu gelombang 4 (S22-S25, G3-fix-u, G3-fix-j, G3-fix-h), Gerbang 4, review G4, owners gelombang 5 menurut label script	karat-m5-w4-wf_d6bd5f78-f07.js
+wf_abcae2f0-6ad	M5	*	ORCH pasca-G4 (K-M5-67..81, owners G4-fix-h/u/j), lalu gelombang 5a (G4-fix-h, G4-fix-u, G4-fix-j, S26a), gladi ulang G4, dan S26b menurut label script	-
