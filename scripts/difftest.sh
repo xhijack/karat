@@ -27,7 +27,8 @@
 #                          Cargo.toml: opt-level 2, debug-assertions dan overflow-checks tetap aktif), dibangun lewat
 #                          `scripts/difftest.sh --ciopt-build` (scripts/ci.sh full menjalankannya di latar selama
 #                          self-check). Binary basi ditolak exit 2: stamp karat.stamp tidak ada, rev stamp bukan HEAD,
-#                          isi binary beda dengan stamp, atau berkas dep-info karat.d / manifest Cargo lebih baru dari stamp
+#                          isi binary beda dengan stamp, berkas dep-info karat.d / manifest Cargo lebih baru dari stamp, atau
+#                          isi/keberadaan rust-toolchain(.toml) dan .cargo/config(.toml) beda dengan saat build (E11)
 #   KARAT_CIOPT_JOBS       jumlah job cargo `--ciopt-build` (bawaan CARGO_BUILD_JOBS, lalu 2; dijalankan nice -n 19)
 #   DIFFTEST_PORT          port Karat (default 8022)
 #   DIFFTEST_DB            DB Karat (default karat_difftest)
@@ -132,15 +133,34 @@ stop_worker() {
 
 # --- O2b: binary Karat profil ciopt (M5-D4, K-M5-38/K-M5-40, docs/m5/ci.md 7.3; G2-fix-c) -------------------------
 # Stamp ${CARGO_TARGET_DIR:-target}/ciopt/karat.stamp ditulis sesudah build ciopt berhasil: `rev=<HEAD saat build
-# mulai>`, `sha256=<isi binary>`, `secs=<detik build>`. Pemakai binary (KARAT_NO_BUILD=1) menolak binary yang tidak
-# terbukti dibangun dari tree sekarang.
+# mulai>`, `sha256=<isi binary>`, `secs=<detik build>`, `cfg=<sidik konfigurasi build saat build mulai>`
+# (ciopt_cfg_sig, E11). Pemakai binary (KARAT_NO_BUILD=1) menolak binary yang tidak terbukti dibangun dari tree
+# sekarang.
 ciopt_dir() { printf '%s/ciopt\n' "${CARGO_TARGET_DIR:-target}"; }
+# ciopt_cfg_sig [ROOT]: sidik berkas konfigurasi di ROOT yang mengubah hasil build tanpa tampak di dep-info maupun
+# manifest (review G3 E11): pilihan toolchain rustup (`rust-toolchain.toml`, bentuk lama `rust-toolchain`) dan
+# konfigurasi Cargo proyek (`.cargo/config.toml`, bentuk lama `.cargo/config`: rustflags, target, profil). Satu baris
+# `<berkas>=<sha256 isi | ->` per berkas (`-` = tidak ada), dipisah spasi. Isi, bukan mtime, karena Cargo dan rustup
+# membaca isi; keberadaan ikut tercatat (berkas baru atau terhapus).
+ciopt_cfg_sig() {
+  local root="${1:-.}" f out=() files=(rust-toolchain.toml rust-toolchain .cargo/config.toml .cargo/config)
+  for f in "${files[@]}"; do
+    if [ -f "$root/$f" ]; then
+      out+=("$f=$(sha256sum <"$root/$f" | cut -d' ' -f1)")
+    else
+      out+=("$f=-")
+    fi
+  done
+  printf '%s\n' "${out[*]}"
+}
 # ciopt_stale_reason DIR REV [ROOT]: kosong (status 0) bila DIR/karat segar untuk rev REV, selain itu satu baris alasan
-# (status 1). Segar = binary dan stamp ada, rev stamp = REV, sha256 binary = stamp, dan tidak ada berkas dep-info Cargo
-# (DIR/karat.d baris pertama, sumber crate yang benar-benar dikompilasi) maupun manifest ROOT/Cargo.toml, Cargo.lock,
-# crates/*/Cargo.toml yang lebih baru dari stamp atau hilang. Diuji scripts/ci-parallel-test.sh kasus 10.
+# (status 1). Segar = binary dan stamp ada, rev stamp = REV, sha256 binary = stamp, sidik konfigurasi build stamp
+# (`cfg=`, ciopt_cfg_sig ROOT) sama dengan sekarang, dan tidak ada berkas dep-info Cargo (DIR/karat.d baris pertama,
+# sumber crate yang benar-benar dikompilasi) maupun manifest ROOT/Cargo.toml, Cargo.lock, crates/*/Cargo.toml yang lebih
+# baru dari stamp atau hilang. Stamp tanpa `cfg=` (dibangun sebelum E11) basi. Diuji scripts/ci-parallel-test.sh kasus
+# 10.
 ciopt_stale_reason() {
-  local dir="$1" rev="$2" root="${3:-.}" stamp srev ssha f deps=()
+  local dir="$1" rev="$2" root="${3:-.}" stamp srev ssha scfg cfg f deps=()
   stamp="$dir/karat.stamp"
   if [ ! -x "$dir/karat" ]; then echo "binary $dir/karat tidak ada"; return 1; fi
   if [ ! -f "$stamp" ]; then echo "stamp $stamp tidak ada (bangun lewat scripts/difftest.sh --ciopt-build)"; return 1; fi
@@ -149,6 +169,16 @@ ciopt_stale_reason() {
   ssha="$(sed -n 's/^sha256=//p' "$stamp")"
   if [ "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" != "$ssha" ]; then
     echo "isi binary $dir/karat berubah sesudah stamp"
+    return 1
+  fi
+  if ! grep -q '^cfg=' "$stamp"; then
+    echo "stamp $stamp tanpa sidik konfigurasi build cfg= (dibangun sebelum E11)"
+    return 1
+  fi
+  scfg="$(sed -n 's/^cfg=//p' "$stamp")"
+  cfg="$(ciopt_cfg_sig "$root")"
+  if [ "$scfg" != "$cfg" ]; then
+    echo "konfigurasi build (rust-toolchain, .cargo/config) berubah sesudah stamp: stamp '$scfg', sekarang '$cfg'"
     return 1
   fi
   if [ ! -f "$dir/karat.d" ]; then echo "dep-info $dir/karat.d tidak ada"; return 1; fi
@@ -161,17 +191,20 @@ ciopt_stale_reason() {
   done
   return 0
 }
-# ciopt_build: `cargo build --profile ciopt -p karat-cli` (nice -n 19, KARAT_CIOPT_JOBS) lalu stamp. Rev dicatat
-# sebelum build supaya HEAD yang berganti selama build membuat stamp basi, bukan sebaliknya.
+# ciopt_build: `cargo build --profile ciopt -p karat-cli` (nice -n 19, KARAT_CIOPT_JOBS) lalu stamp. Rev dan sidik
+# konfigurasi dicatat sebelum build supaya HEAD atau konfigurasi yang berganti selama build membuat stamp basi, bukan
+# sebaliknya.
 ciopt_build() {
-  local dir rev t0 secs
+  local dir rev cfg t0 secs
   dir="$(ciopt_dir)"
   rev="$(git rev-parse HEAD)"
+  cfg="$(ciopt_cfg_sig .)"
   t0=$SECONDS
   rm -f "$dir/karat.stamp"
   nice -n 19 cargo build -q --profile ciopt -j "${KARAT_CIOPT_JOBS:-${CARGO_BUILD_JOBS:-2}}" -p karat-cli || return 1
   secs=$((SECONDS - t0))
-  printf 'rev=%s\nsha256=%s\nsecs=%s\n' "$rev" "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" "$secs" >"$dir/karat.stamp.tmp"
+  printf 'rev=%s\nsha256=%s\nsecs=%s\ncfg=%s\n' "$rev" "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" "$secs" "$cfg" \
+    >"$dir/karat.stamp.tmp"
   mv "$dir/karat.stamp.tmp" "$dir/karat.stamp"
   echo "ciopt: $dir/karat dibangun untuk $rev dalam ${secs}s"
 }

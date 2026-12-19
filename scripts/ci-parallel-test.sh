@@ -32,7 +32,9 @@
 # 10. M5 tahap G2-fix-c (O2b, M5-D4, K-M5-38/K-M5-40): ci_profile_init (bawaan ciopt untuk `full`, dev selain itu,
 #     nilai lain ditolak, KARAT_CI_PROFILE dihapus dari env); ciopt_stale_reason dari scripts/difftest.sh menolak
 #     binary basi (stamp hilang, rev lain, isi binary berubah, sumber atau manifest lebih baru dari stamp, dep-info atau
-#     sumber hilang) dan menerima binary segar; stage_difftest (dengan difftest.sh tiruan) membangun ciopt serentak
+#     sumber hilang; G3-fix-h E11: stamp tanpa sidik cfg=, isi rust-toolchain.toml berubah atau terhapus,
+#     .cargo/config.toml atau .cargo/config baru) dan menerima binary segar (juga rust-toolchain.toml yang hanya
+#     di-touch); stage_difftest (dengan difftest.sh tiruan) membangun ciopt serentak
 #     dengan self-check, menjalankan oracle vs Karat dengan KARAT_CI_PROFILE=ciopt sesudah build selesai, mencatat
 #     `difftest:profil`, gagal bila build gagal, dan tanpa build untuk profil dev.
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
@@ -616,8 +618,10 @@ check "10a difftest saja bawaan dev" "$(prof - difftest)" "0 dev terhapus"
 check "10a env dev menang atas full" "$(prof dev full)" "0 dev terhapus"
 check "10a env ciopt untuk difftest" "$(prof ciopt difftest)" "0 ciopt terhapus"
 check "10a nilai lain ditolak" "$(prof release full | cut -d' ' -f1)" 2
-sfn="$(sed -n '/^ciopt_stale_reason() {/,/^}/p' scripts/difftest.sh)"
-grep -q '^ciopt_stale_reason() {' <<<"$sfn" || { echo "ciopt_stale_reason tidak ditemukan di scripts/difftest.sh" >&2; exit 1; }
+sfn="$(sed -n '/^ciopt_cfg_sig() {/,/^}/p; /^ciopt_stale_reason() {/,/^}/p' scripts/difftest.sh)"
+for f in ciopt_cfg_sig ciopt_stale_reason; do
+  grep -q "^$f() {" <<<"$sfn" || { echo "$f tidak ditemukan di scripts/difftest.sh" >&2; exit 1; }
+done
 # stale DIR REV ROOT: "<status>:<alasan>".
 stale() {
   (
@@ -627,13 +631,15 @@ stale() {
     echo "$r:$why"
   )
 }
-# fx_ciopt ROOT: tree tiruan (manifest, dua sumber crate) dan target ROOT/t/ciopt berisi binary, dep-info, dan stamp
-# segar untuk rev R1. Waktu berkas diatur eksplisit (sumber lebih tua dari stamp).
+# fx_ciopt ROOT: tree tiruan (manifest, rust-toolchain.toml, dua sumber crate) dan target ROOT/t/ciopt berisi binary,
+# dep-info, dan stamp segar untuk rev R1 (sidik cfg= dari ciopt_cfg_sig). Waktu berkas diatur eksplisit (sumber lebih
+# tua dari stamp).
 fx_ciopt() {
   local root="$1" dir="$1/t/ciopt"
   rm -rf "$root"
   mkdir -p "$root/crates/a/src" "$root/crates/b/src" "$dir"
   echo '[workspace]' >"$root/Cargo.toml"
+  printf '[toolchain]\nchannel = "1.100.1"\n' >"$root/rust-toolchain.toml"
   echo '# lock' >"$root/Cargo.lock"
   echo '[package]' >"$root/crates/a/Cargo.toml"
   echo '[package]' >"$root/crates/b/Cargo.toml"
@@ -642,7 +648,8 @@ fx_ciopt() {
   printf '#!/bin/sh\necho karat\n' >"$dir/karat"
   chmod +x "$dir/karat"
   printf '%s: %s %s\n' "$dir/karat" "$root/crates/a/src/main.rs" "$root/crates/b/src/lib.rs" >"$dir/karat.d"
-  printf 'rev=R1\nsha256=%s\nsecs=5\n' "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" >"$dir/karat.stamp"
+  printf 'rev=R1\nsha256=%s\nsecs=5\ncfg=%s\n' "$(sha256sum <"$dir/karat" | cut -d' ' -f1)" \
+    "$(eval "$sfn"; ciopt_cfg_sig "$root")" >"$dir/karat.stamp"
   touch -d '2026-12-01 10:00' "$root/Cargo.toml" "$root/Cargo.lock" "$root"/crates/*/Cargo.toml \
     "$root/crates/a/src/main.rs" "$root/crates/b/src/lib.rs" "$dir/karat" "$dir/karat.d"
   touch -d '2026-12-01 10:05' "$dir/karat.stamp"
@@ -681,6 +688,38 @@ check "10b dep-info hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" "1:dep-i
 fx_ciopt "$r10"
 rm "$r10/t/ciopt/karat"
 check "10b binary hilang ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" "1:binary $r10/t/ciopt/karat tidak ada"
+# E11 (review G3, G3-fix-h): konfigurasi toolchain dan Cargo proyek ikut sidik stamp (isi dan keberadaan).
+cfg_now() { (eval "$sfn"; ciopt_cfg_sig "$1"); }
+fx_ciopt "$r10"
+check "10c sidik cfg menyebut keempat berkas" "$(cfg_now "$r10" | sed 's/=[0-9a-f]\{64\}/=SHA/g')" \
+  "rust-toolchain.toml=SHA rust-toolchain=- .cargo/config.toml=- .cargo/config=-"
+sed -i '/^cfg=/d' "$r10/t/ciopt/karat.stamp"
+touch -d '2026-12-01 10:05' "$r10/t/ciopt/karat.stamp"
+check "10c stamp tanpa cfg ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:stamp $r10/t/ciopt/karat.stamp tanpa sidik konfigurasi build cfg= (dibangun sebelum E11)"
+fx_ciopt "$r10"
+old_cfg="$(cfg_now "$r10")"
+printf '[toolchain]\nchannel = "1.101.0"\n' >"$r10/rust-toolchain.toml"
+touch -d '2026-12-01 09:00' "$r10/rust-toolchain.toml"
+check "10c rust-toolchain.toml berubah (mtime lebih tua) ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+  "1:konfigurasi build (rust-toolchain, .cargo/config) berubah sesudah stamp: stamp '$old_cfg', sekarang '$(cfg_now "$r10")'"
+fx_ciopt "$r10"
+rm "$r10/rust-toolchain.toml"
+check "10c rust-toolchain.toml terhapus ditolak" "$(stale "$r10/t/ciopt" R1 "$r10" | cut -d: -f1-2)" \
+  "1:konfigurasi build (rust-toolchain, .cargo/config) berubah sesudah stamp"
+for f in .cargo/config.toml .cargo/config rust-toolchain; do
+  fx_ciopt "$r10"
+  before="$(cfg_now "$r10")"
+  mkdir -p "$r10/.cargo"
+  printf '[build]\nrustflags = ["-C", "target-cpu=native"]\n' >"$r10/$f"
+  touch -d '2026-12-01 09:00' "$r10/$f"
+  check "10c $f baru ditolak" "$(stale "$r10/t/ciopt" R1 "$r10")" \
+    "1:konfigurasi build (rust-toolchain, .cargo/config) berubah sesudah stamp: stamp '$before', sekarang '$(cfg_now "$r10")'"
+  check "10c sidik mencatat $f" "$(cfg_now "$r10" | tr ' ' '\n' | grep -c "^$f=[0-9a-f]\{64\}$")" 1
+done
+fx_ciopt "$r10"
+touch -d '2026-12-01 10:06' "$r10/rust-toolchain.toml"
+check "10c rust-toolchain.toml hanya di-touch diterima" "$(stale "$r10/t/ciopt" R1 "$r10")" "0:"
 # stage_difftest dengan difftest.sh tiruan: urutan build latar, self-check, dan oracle vs Karat.
 dfn="$(sed -n '/^history_line() {/p; /^ciopt_history() {/,/^}/p; /^stage_difftest() {/,/^}/p' scripts/ci.sh)"
 for f in history_line ciopt_history stage_difftest; do
