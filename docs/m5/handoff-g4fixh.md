@@ -152,11 +152,26 @@ G4. `karat-difftest parallel --target karat --variant p1 --n 50 --karat-url http
 
 ## Registri
 
-(diisi per butir)
+- `docs/stubs.md`: tidak ada baris yang berubah (`!docs/stubs.md` milik S26). Perubahan `MILESTONE_BUTIR` (G4A-6) hanya
+  mengubah putusan aturan 7b untuk rujukan `SPEC.md:381`; tidak ada baris registri atau ADR 0003 yang memakainya
+  (`grep -n 'SPEC.md:381' docs/stubs.md docs/adr/0003-*.md` kosong), jadi angka gerbang M5 tetap (`check-m5-docs`:
+  "0 bertoken <= M5 dan 0 aturan 7b").
+- `docs/deviations.md`: hanya teks final DEV-49 (`73c02b5`). Tidak ada DEV baru. Opt-in isolasi memakai DEV-54 dan
+  DEV-46 yang sudah ada.
 
 ## Upstream map
 
-(diisi per butir)
+Untuk S26 (`docs/upstream-map.md` milik S26): fungsi upstream yang dirujuk lajur ini.
+
+- `frappe/cache_manager.py:clear_global_cache`, `clear_doctype_cache`; `frappe/utils/redis_wrapper.py`
+  `ClientCache.erase_persistent_caches`, `run_invalidator_thread`, `_handle_persistent_cache_invalidation`;
+  `frappe/utils/telemetry/__init__.py:site_age` -> `oracle/scripts/oracle_cache_clear.py`,
+  `oracle/scripts/oracle_cache_probe.py` (harness, bukan port).
+- `frappe/database/mariadb/database.py:rename_column` -> `crates/karat-difftest/src/schema.rs` (`delta_lines`, baris
+  definisi kolom satu sisi; bukti DEV-49).
+- `frappe/sessions.py:update_user_metadata` (`last_ip`) -> `crates/karat-difftest/src/runner.rs:probe_client_ips`.
+- `frappe/model/naming.py:getseries` (P1, 500 1020 di worker dingin) -> `crates/karat-difftest/src/parallel.rs`
+  (`Plan::for_target`, `judge`).
 
 ## Skenario untuk jendela gladi ulang G4
 
@@ -166,12 +181,51 @@ G4. `karat-difftest parallel --target karat --variant p1 --n 50 --karat-url http
   `write/file/remove_attach_non_str` (DEV-46). Periksa baris `isolasi dbdiff penuh opt-in (K-M5-73 b): 2 kali, 2 LULUS`
   dan kunci `full_dbdiff_isolations` ringkasan.
 - Perilaku harness baru tanpa perubahan YAML: `write/auth/login_lockout` (probe `<CLIENT_IP>` di subset W8).
+- Yang diperiksa agen gladi di log `ci.sh full` (baru, belum pernah berjalan terhadap oracle hidup karena butuh jendela):
+  `penjaga:tengah-malam ok full: ...` sebelum jendela, `ok self-check: ...` dan `ok oracle-vs-karat: ...` saat bagian
+  mulai; baris `difftest:offset self-check|oracle-vs-karat mulai <n> selesai <n>`; di `difftest.log` dua blok
+  `oracle-cache: worker gunicorn sebelum siaran: pid … pelanggan, …` + `oracle-cache: LULUS …` (sebelum self-check dan
+  sebelum oracle vs Karat; jumlah pid = worker gunicorn oracle hidup), baris W7 `difftest:oracle-cache`; P1 Karat
+  `pemanasan serentak (dinilai, gerbang Karat): ronde 1 16/16, ronde 2 16/16 2xx`; `difftest:rincian` memuat
+  `isolasi=2x/…/0gagal`. `boot.telemetry_site_age` `desk/boot_*` diharapkan sama oracle vs Karat tanpa aturan
+  operasional (c).
 
 ## Isu terbuka
 
+- Pembersih cache baru dibuktikan di OE (image dan topologi gunicorn sama; Redis OE di container sendiri ber-network
+  host, oracle hidup di jaringan bridge). Target `live` belum pernah dijalankan karena hanya boleh di jendela; jalankan
+  pertama di gladi ulang G4. Gagalnya tertutup: worker tanpa pelanggan, galat `frappe.connect`, atau `compose exec`
+  gagal = `scripts/difftest.sh` exit 2 dan tahap `difftest` GAGAL, bukan dilewati.
+- `DIFFTEST_ORACLE_CACHE_CLEAR=0` (pengembangan) hanya dicatat di log tahap, tidak di `history.tsv`; `ci.sh` tidak
+  pernah mengisinya. Bila S26 ingin pemeriksa mesin menolaknya, baris history perlu ditambah (lajur CI).
 - Permintaan ke S26 (pemilik `scripts/check-m5-docs.sh`): run gerbang yang sah wajib `total ok`; baris `total
   harus diulang` dan `total tidak-sah` (override `KARAT_CI_MIDNIGHT_GUARD=off`) sudah tertolak karena bukan `ok`, tetapi
   pemeriksa sebaiknya juga menolak run yang memuat `penjaga:tengah-malam override` secara eksplisit.
+
+## Pemeriksaan penutup (20 Des 2026, HEAD kode `f2bc06c`)
+
+Di worktree `target/wt-g4-fix-h` (HEAD `f2bc06c`, target `target/wt-g4-fix-h-target`; tree utama memuat WIP G4-fix-u):
+
+- `scripts/heavy.sh make check`: lulus (fmt, clippy `-D warnings`, `cargo test --workspace` 2.038 lulus, 0 gagal, 4
+  ignored; `karat-difftest` lib 294, bin 7, uji integrasi lulus).
+- `CI_ALLOW_DIRTY=1 KARAT_MILESTONE=M5 KARAT_CI_DB=karat_m5g43 KARAT_CI_SITES_DIR=var/sites-karat_m5g43
+  KARAT_CI_SMOKE_PORT=19548 scripts/heavy.sh scripts/ci.sh rust`: **LULUS** (682 dtk, `20261219T211613Z`, history
+  worktree): `KARAT_STUB_GATE=M5` `stub_registry` 15/15, `cargo test` 2.038 lulus 0 gagal, `ci-parallel-test.sh` 226
+  lulus, `ci-e2e-report-test.sh` 105 lulus, `check-m4-docs` final LULUS, `check-m5-docs --self-test` 61 lulus dan mode
+  kerangka LULUS ("0 bertoken <= M5 dan 0 aturan 7b").
+- `cargo deny check`: advisories ok, bans ok, licenses ok, sources ok.
+- `python3 -I scripts/report/ci-stats.py --self-test`: 0 gagal; `python3 -I scripts/bench_summary.py selftest`: ok.
+- Self-check harness OE `--self-check --repeat 2 --milestone M5 --only write/harness/` + `rename_fieldname`,
+  `login_fail_cold_cache`, `remove_attach_non_str`, `login_lockout` dengan biner akhir: **30/30**, 188 PASS, 0 FAIL
+  (110 dtk).
+- Subset W8 OE vs Karat HEAD `--milestone M5 --full-dbdiff` di OE segar: **8/8**, 82 PASS, 0 FAIL, 5 DEV; segmen 5/5
+  LULUS; isolasi opt-in 2/2 LULUS (2,8 dtk); dbdiff penuh akhir LULUS.
+- Self-check penuh Karat vs Karat (`--self-check --self-check-target karat --milestone M5`, `DIFFTEST_RESET=karat`):
+  **680/680 lulus**, 6.880 PASS, 0 FAIL, 0 DEV (1.297 dtk; reset 220 kali, penghalang log O5 680 kali 0 gagal).
+
+Perkiraan tambahan waktu `ci.sh full` dari lajur ini: isolasi opt-in ±3 dtk, pembersih cache 2 x ±4 dtk, penjaga
+tengah malam 3 x ±0,05 dtk, probe `<CLIENT_IP>` 0 dtk di suite penuh, pemanasan P1 Karat 0 dtk (hanya penilaian):
+**±11 dtk** per run (anggaran 55 menit K-M5-60; gladi W7b 2.693 dtk).
 
 ## Lingkungan
 
@@ -184,3 +238,13 @@ G4. `karat-difftest parallel --target karat --variant p1 --n 50 --karat-url http
   (lingkungan tahap saja, bukan berkas repo).
 - `ensure_pristine_db` memakai `KARAT_DIFFTEST_BIN` (biner salinan) karena `cargo` tidak ada di PATH shell
   `harness.sh` (tanpa itu manifest pristine tidak dicek).
+- `ci.sh rust` di worktree memakai symlink `target` (ke `target/wt-g4-fix-h-target`), `var/assets`, `var/apps`, dan
+  `e2e/node_modules` (ke tree utama). `karat-env.sh` mengganti symlink `var/assets` worktree dengan salinan (penanda tag
+  worktree tidak ada); `var/assets` tree utama tidak tersentuh (135 MB, mtime tetap).
+
+Pembersihan selesai (20 Des 2026): Karat serve/worker, proksi uji, dan Karat bukti sudah berhenti; OE `g4-fix-h`
+`oracle-sandbox.sh down --drop` (DB `karat_m5g43_oe` dan user-nya dihapus, slot OE dilepas, `res-lock status` oe 1/2 dan
+2/2 bebas); DROP DATABASE `karat_m5g43`, `karat_m5g43_pristine`, DROP USER `karat_m5g43`; `flush_karat_redis
+karat_m5g43` (13 kunci); `var/sites-karat_m5g43`, `target/run-g4-fix-h`, worktree `target/wt-g4-fix-h` (symlink
+di-unlink dulu, `git worktree remove`), dan `target/wt-g4-fix-h-target` (14 GB) dihapus. Sisa hanya scratch tahap di
+luar repo.
