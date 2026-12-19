@@ -68,13 +68,17 @@ mod tests {
     const MARKER: &str = "ddl: lewat sql_ddl";
 
     /// Berkas yang DDL-nya dikirim ke biner klien `mariadb` (stdin, `karat_cli::mariadb::run_sql`) sebagai root, di
-    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3). Padanan upstream juga tidak lewat
+    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3) dan `karat drop-site` (S22 M5,
+    /// `frappe/database/mariadb/setup_db.py:drop_user_and_database` di koneksi root). Padanan upstream juga tidak lewat
     /// `Database.sql_ddl`: `frappe/database/mariadb/setup_db.py:setup_database` (`DbManager.create_user`,
     /// `drop_database`, `create_database`, `grant_all_privileges` di koneksi root) dan `install_db` ->
     /// `frappe/database/mariadb/database.py:create_auth_table`, `create_global_search_table`,
     /// `create_user_settings_table`. Berkas ini tidak dipindai, tetapi tidak boleh menjalankan SQL tulis atau DDL lewat
     /// `Tx` Karat (dicek [`tidak_ada_ddl_di_luar_sql_ddl`]: tanpa `karat_db::sql`, `karat_db::execute`, `sql_ddl`).
-    const CLIENT_DDL_FILES: [&str; 1] = ["karat-cli/src/restore.rs"];
+    const CLIENT_DDL_FILES: [&str; 2] = [
+        "karat-cli/src/restore.rs",
+        "karat-cli/src/admin/drop_site.rs",
+    ];
 
     /// Pemisah antarkata DDL: spasi/baris baru, escape `\n`/`\r`/`\t` di dalam string, sambungan `\` di akhir baris,
     /// dan batas potongan string `"..", ".."` (`concat!`).
