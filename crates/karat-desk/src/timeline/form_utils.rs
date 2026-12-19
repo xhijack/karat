@@ -258,6 +258,41 @@ fn get_next_filters(v: Option<&Json>) -> FrappeResult<Json> {
     }
 }
 
+/// G3C-1 (K-M5-49, DEV-45 diperluas; review G3 C8): `sort_field` yang tidak boleh dibaca utuh oleh session user,
+/// yaitu field ber-mask tanpa izin unmask (`meta.get_masked_fields`) atau field yang tidak ada di
+/// `Engine._get_filterable_fields` (permlevel tak terbaca), diganti diam-diam dengan `creation` (arah `sort_order`
+/// tetap), selaras dengan ORDER BY ber-mask list view (K-M5-33). Upstream (`desk/form/utils.py:get_next` 95-146)
+/// memakai `table[sort_field]` tanpa cek izin field, sehingga urutan nilai asli bocor lewat navigasi prev/next. Hanya
+/// field meta: kolom standar dan nama yang bukan field tetap jalur upstream (tidak pernah ber-mask/permlevel).
+async fn readable_sort_field(
+    ctx: &mut Ctx,
+    meta: &karat_core::DocMeta,
+    doctype: &str,
+    sort_field: String,
+) -> FrappeResult<String> {
+    if meta.get_field(&sort_field).is_none() {
+        return Ok(sort_field);
+    }
+    let user = ctx.user.clone();
+    let plan = karat_perm::query::doc_plan(
+        ctx,
+        &user,
+        karat_db::query::DocPlanRequest {
+            doctype,
+            parenttype: None,
+            ptype: None,
+        },
+    )
+    .await?;
+    let hidden = plan.is_masked(&sort_field)
+        || (plan.has_permissions && !plan.is_filterable(&sort_field));
+    Ok(if hidden {
+        "creation".to_owned()
+    } else {
+        sort_field
+    })
+}
+
 /// `get_next(doctype, value, prev, filters=None, sort_order="desc", sort_field="creation")` (83-146): nilai sort
 /// dokumen `value` dibaca tanpa cek izin; query `frappe.qb.get_query(doctype, filters, fields=["name"],
 /// ignore_permissions=False)` ditambah kondisi komposit (sort, lalu `name`), `ORDER BY` sort dan `name`, `LIMIT 1`.
@@ -275,6 +310,7 @@ fn get_next<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         let meta = karat_meta::get_meta(ctx, &doctype)
             .await
             .map_err(FrappeError::from)?;
+        let sort_field = readable_sort_field(ctx, &meta, &doctype, sort_field).await?;
         let table = karat_db::quote_ident(&karat_db::table_name(&doctype));
         let col = format!("{table}.{}", karat_db::quote_ident(&sort_field));
         let cur_sql = format!("SELECT {col} AS v FROM {table} WHERE `name` = ? LIMIT 1");

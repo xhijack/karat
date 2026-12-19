@@ -4,7 +4,12 @@
 # bool: hanya 0/1); kolom standar dan numerik tanpa IFNULL, Data `""`; query frappe.qb.get_query dengan izin dan User
 # Permission; tanpa hasil respons hanya `_server_messages` "No further records". Data seed KT Simple kt-m2-001..040
 # (creation berurutan, title/qty beragam); langkah arah "lebih baru" tidak dipakai di seed terbaru supaya dokumen e2e
-# agen lain di oracle hidup tidak ikut. Baca saja.
+# agen lain di oracle hidup tidak ikut. G3C-1 (G3-fix-u, K-M5-49, DEV-45 diperluas): `sort_field` ber-mask tanpa izin
+# unmask (KT Types `masked_note`) atau permlevel tak terbaca (`hidden_amount`, permlevel 2) bagi user_limited diganti
+# diam-diam dengan `creation` di Karat; oracle mengurutkan menurut nilai asli (`table[sort_field]` tanpa cek izin
+# field), jadi langkah itu ber-`deviation: DEV-45`. Kontrol: user_sysmgr (izin mask, System Manager) dan sort
+# `creation` user_limited identik. KT Types seed ktt-001.. (creation berurutan); arah naik dari dokumen awal saja.
+# Baca saja.
 name: read/timeline/get_next
 as: Administrator
 milestone: M5
@@ -132,3 +137,62 @@ steps:
       path: /api/method/frappe.desk.form.utils.get_next
       query: { doctype: KT Simple, value: kt-m2-010 }
     expect_same: [status, error_shape]
+
+  - name: user_limited sort masked_note asc (DEV-45, ganti creation)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: masked_note }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort masked_note asc dari NULL (DEV-45)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: masked_note }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort hidden_amount permlevel 2 asc (DEV-45, ganti creation)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: hidden_amount }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+    deviation: DEV-45
+
+  - name: user_limited sort creation asc KT Types (kontrol pengganti)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: creation }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_limited sort title asc KT Types (kontrol field terbaca)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: title }
+      headers: { Authorization: "token ktlimitedkey001:ktlimitedsec001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_sysmgr sort masked_note asc (kontrol izin mask)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-004, prev: "0", sort_order: asc, sort_field: masked_note }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
+
+  - name: user_sysmgr sort hidden_amount asc (kontrol permlevel 2)
+    request:
+      method: GET
+      path: /api/method/frappe.desk.form.utils.get_next
+      query: { doctype: KT Types, value: ktt-001, prev: "0", sort_order: asc, sort_field: hidden_amount }
+      headers: { Authorization: "token ktsysmgrkey0001:ktsysmgrsec0001", Cookie: "sid=Guest" }
+    expect_same: [status, body]
