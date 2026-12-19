@@ -323,8 +323,8 @@ check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 #    pengecualian `!`: satu per pola S26 kecuali hunk lajur itu (G4-fix-h scripts/ci.sh, G4-fix-u dan G4-fix-j
 #    docs/stubs.md) dan satu per dokumen kendali ORCH; G4-fix polos (tidak dipakai) mendapat semua pengecualian itu;
 #    G4-fix-<huruf> lain tetap hanya baris G4; G5-fix memakai baris G5. Path yang hanya disebut rincian tahap, syarat
-#    selesai, atau keputusan (uji runner mode laporan, kasus 7 ci-parallel-test.sh, docs/m5/gaps.md K-M5-64, berkas
-#    harga cost.py) tidak diberikan ke S26 (pola cb22615). Kasus ini terikat ke isi tabel gelombang 5; perbarui bersama
+#    selesai, atau keputusan (uji runner mode laporan, kasus 7 ci-parallel-test.sh, berkas harga cost.py) tidak diberikan
+#    ke S26 (pola cb22615); docs/m5/gaps.md (K-M5-64) ditambah S26a dengan izin orchestrator (commit -s ORCH). Kasus ini terikat ke isi tabel gelombang 5; perbarui bersama
 #    regenerasi tabel berikutnya (M5-D22 c).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
@@ -342,8 +342,8 @@ shared_paths=(
 )
 # Path bukan milik S26: berkas tahap gelombang 4 dan lajur G3-fix yang sudah ditutup, path ORCH, handoff tahap lain dan
 # review G4, path harness yang mungkin disentuh G4-fix, dan celah gelombang 5 yang sengaja tidak diberikan (uji runner
-# mode laporan, ci-parallel-test.sh kasus 7 bawaan MILESTONE, docs/m5/gaps.md K-M5-64, berkas harga cost.py, bawaan
-# e2e-karat.sh, docs/difftest.md).
+# mode laporan, ci-parallel-test.sh kasus 7 bawaan MILESTONE, berkas harga cost.py, bawaan e2e-karat.sh,
+# docs/difftest.md).
 foreign_paths=(
     crates/karat-cli/src/admin/set_config.rs crates/karat-desk/src/backups.rs crates/karat-http/src/pipeline.rs
     scripts/acceptance5.sh scripts/ci-acceptance-map.tsv crates/karat-cli/tests/admin.rs
@@ -361,7 +361,7 @@ foreign_paths=(
     Cargo.toml Cargo.lock deny.toml docs/deps.md scripts/res-lock.sh
     docs/m5/handoff-s25.md docs/m5/handoff-s24.md docs/m5/handoff-wave4.md docs/m5/handoff-g3fixh.md docs/m5/review-g4.md
     docs/m5/handoff-g4fix.md
-    scripts/ci-e2e-report-test.sh scripts/ci-parallel-test.sh docs/m5/gaps.md scripts/report/cost.py
+    scripts/ci-e2e-report-test.sh scripts/ci-parallel-test.sh scripts/report/cost.py
     scripts/report/prices-20261221.json scripts/e2e-karat.sh docs/difftest.md zz/acak.txt
 )
 # Contoh path lajur G4-fix (K-M5-79): diterima untuk lajurnya (baris sendiri, hunk, atau baris `*`).
@@ -392,7 +392,7 @@ orch_docs=(
     docs/m5/decisions.md docs/m5/plan.md docs/m5/interfaces.md docs/m5/handoff-keputusan.md docs/m5/workflows.tsv
     docs/m5/review-g4.md
 )
-real_paths=("${s26_paths[@]}" "${shared_paths[@]}" "${foreign_paths[@]}")
+real_paths=("${s26_paths[@]}" "${shared_paths[@]}" "${foreign_paths[@]}" docs/m5/gaps.md)
 declare -A seen_path=()
 for p in "${real_paths[@]}"; do seen_path[$p]=1; done
 for p in "${h_ok[@]}" "${u_ok[@]}" "${j_ok[@]}"; do
@@ -479,7 +479,8 @@ check "tabel nyata: G4-fix-j ditolak untuk scripts/ci.sh (hunk hanya G4-fix-h)" 
     rejected_real "di luar kepemilikan G4-fix-j" G4-fix-j scripts/ci.sh
 check "tabel nyata: G5-fix memakai baris G5" test "$(dry_real G5-fix zz/acak.txt)" = G5-fix
 # Kepemilikan S26 (plan bagian 3.2 "Pemilik", baris tabel bagian 9) dan file bersama `*`.
-for p in "${s26_paths[@]}" "${shared_paths[@]}"; do
+# docs/m5/gaps.md (K-M5-64) bukan pola S26 plan, jadi tidak ikut pengecualian `!` lajur G4-fix (baris G4 `*` tetap).
+for p in "${s26_paths[@]}" "${shared_paths[@]}" docs/m5/gaps.md; do
     check "tabel nyata: S26 diterima untuk $p" test "$(dry_real S26 "$p")" = S26
 done
 # Penolakan S26 di path tahap yang sudah ditutup, path ORCH, handoff lain, dan celah yang sengaja tidak diberikan.
@@ -542,16 +543,17 @@ done
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S26 = 14, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 39, G4-fix-u = 50, G4-fix-j = 55, G4-fix = 21" \
+check "tabel nyata: jumlah baris S26 = 15, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 39, G4-fix-u = 50, G4-fix-j = 55, G4-fix = 21" \
     test "$(for st in S26 '*' G4 G5 ORCH G4-fix-h G4-fix-u G4-fix-j G4-fix; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done |
-        tr '\n' ' ')" = '14 7 1 1 1 39 50 55 21 '
+        tr '\n' ' ')" = '15 7 1 1 1 39 50 55 21 '
 # Pola S26 persis: 11 path butir "Pemilik" plan bagian 3.2 S26 (`docs/bench/**` ditulis `docs/bench/*`), handoff-s26.md,
-# dan dua baris tabel plan bagian 9 (THIRD_PARTY_NOTICES.md, hunk docs/stubs.md "Akhir: S26").
-check "tabel nyata: pola S26 = Pemilik plan 3.2 + handoff-s26.md + baris plan bagian 9" \
+# dua baris tabel plan bagian 9 (THIRD_PARTY_NOTICES.md, hunk docs/stubs.md "Akhir: S26"), dan docs/m5/gaps.md (K-M5-64,
+# ditambah S26a dengan izin orchestrator; handoff-keputusan bagian 16).
+check "tabel nyata: pola S26 = Pemilik plan 3.2 + handoff-s26.md + baris plan bagian 9 + gaps.md K-M5-64" \
     test "$(awk -F'\t' '$1 == "S26" { print $2 }' "$real" | LC_ALL=C sort | tr '\n' ' ')" = \
     "$(printf '%s\n' scripts/ci.sh e2e/scripts/run-tagged.sh scripts/check-m5-docs.sh docs/m5/report.md docs/bench.md \
         'docs/bench/*' CHANGELOG.md CLAUDE.md docs/spec-errata.md docs/upstream-map.md \
-        docs/adr/0003-stub-m1-melewati-m4.md docs/m5/handoff-s26.md THIRD_PARTY_NOTICES.md docs/stubs.md |
+        docs/adr/0003-stub-m1-melewati-m4.md docs/m5/handoff-s26.md THIRD_PARTY_NOTICES.md docs/stubs.md docs/m5/gaps.md |
         LC_ALL=C sort | tr '\n' ' ')"
 check "tabel nyata: baris S26 dari tabel plan bagian 9 bercatatan plan bagian 9" \
     test "$(awk -F'\t' '$1 == "S26" && ($2 == "THIRD_PARTY_NOTICES.md" || $2 == "docs/stubs.md") && $3 ~ /plan bagian 9/' "$real" | wc -l)" = 2

@@ -74,6 +74,7 @@ S26	docs/adr/0003-stub-m1-melewati-m4.md	gel. 5 (plan bagian 9: S24 gel. 4, S26)
 S26	THIRD_PARTY_NOTICES.md	plan bagian 9 dan K-GATE2-14: diperiksa S26a (Notice gelombang 4 sudah diterapkan G4, M5-D22 a)
 S26	docs/stubs.md	hunk: pemeriksaan akhir keseluruhan registri (plan bagian 4 "S26 memeriksa keseluruhan", plan bagian 9 "Akhir: S26"); baris multi-tahap tetap lewat agen gerbang dari handoff (M5-D19 b)
 S26	docs/m5/handoff-s26.md
+S26	docs/m5/gaps.md	bagian baru K-M5-64 (celah harness persiapan SQL per sisi, M6) dan daftar celah penutupan M5 (S26a; handoff-keputusan bagian 16); ditambah S26 dengan izin orchestrator
 
 # --- Gerbang integrasi (tahap G<N>, scripts/commit-own.sh -s G<N>) ---
 G4	*	Gerbang 4: semua path, khusus perbaikan integrasi gerbang 4, jendela G4 (run oracle berpemulihan spec @M5, rekaman audit method, gladi sisi oracle bench S25 bila dipindah), gladi resik KARAT_MILESTONE=M5 scripts/ci.sh full, penerapan baris registri multi-tahap dan notice dari handoff, penggabungan upstream-map (M5-D22 a, b); dipertahankan di gelombang 5 untuk gladi resik M5 ulang sesudah G4-fix (K-M5-66 butir 6)
