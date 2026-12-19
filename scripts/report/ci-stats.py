@@ -7,6 +7,8 @@ Pemakaian (jalankan dengan `python3 -I`):
                              [--since STAMP] [--until STAMP] [--last N] [--budget DTK] [--add DETIK] [--json FILE]
   scripts/report/ci-stats.py acceptance --map scripts/ci-acceptance-map.tsv [--report FILE.json --target karat|oracle
                              [--mode bergerbang|laporan]] [--log FILE]... [--only N]...
+  scripts/report/ci-stats.py latensi-server --a KARAT_A.log --b KARAT_B.log [--write REGEX] [--probe REGEX]
+                             [--batas-ms 2000] [--json FILE]
   scripts/report/ci-stats.py --self-test
 
 Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
@@ -28,10 +30,22 @@ beberapa spec, cukup satu spec peta yang hilang (G1B-1). `dilewati` bila ada spe
 (mis. `requireRestoredRun` di oracle hidup); `GAGAL` menang atas keduanya. `--only N` membatasi ke
 acceptance tertentu (tahap rust hanya acceptance 3, tahap backup-rt hanya acceptance 5).
 
+Subperintah `latensi-server` (jenis log, M5-D11 e, handoff-s18 bagian 2): latensi acceptance 2 dari cap waktu sisi
+server, dibaca dari log JSON `karat serve` proses A dan B (baris span `request` NFR-4 `crates/karat-http/src/lib.rs:
+trace_request`: `timestamp` dicatat sesudah respons, jadi sesudah commit; mulai request = `timestamp - duration_ms`).
+Untuk setiap request tulis A berstatus 200 (`--write`, bawaan `permission_manager.add/update/remove/reset` dan
+`savedocs`) dan setiap user B yang meminta probe (`--probe`, bawaan `/api/resource/KT Restricted`) sebelum dan sesudah
+tulis itu: status probe B terakhir sebelum akhir request A, lalu probe B yang mulai sesudahnya sampai tulis A berikutnya.
+Latensi = mulai probe B pertama yang statusnya berubah dikurangi akhir request A; probe B di antaranya yang masih
+berstatus lama dihitung `basi`. Tulis tanpa perubahan status probe (tulis lain) atau tanpa probe sesudahnya hanya
+dicetak. Baris akhir `latensi-server<TAB><ok|GAGAL><TAB><metrik>`; GAGAL bila ada latensi > `--batas-ms` (bawaan 2.000,
+`eventually(2000 ms)` M5-D2 butir 2). Angka otoritatif hanya di jendela gerbang atau CI tanpa agen tahap (M5-D11 e).
+
 Tanpa dependency di luar pustaka standar; tanpa nilai lokal tertanam (path dari argumen, K-M5-2).
 """
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -370,6 +384,89 @@ def acceptance(a):
     return 0
 
 
+WRITE_RE = (r"^/api/method/frappe\.core\.page\.permission_manager\.permission_manager\.(add|update|remove|reset)$"
+            r"|^/api/method/frappe\.desk\.form\.save\.savedocs$")
+PROBE_RE = r"^/api/resource/KT(%20| )Restricted$"
+
+
+def read_requests(path):
+    """Baris span `request` log JSON `karat serve`: daftar (mulai, akhir, path, status, user), detik epoch, urut akhir."""
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            sp = d.get("span") or {}
+            if sp.get("name") != "request" or (d.get("fields") or {}).get("message") != "request":
+                continue
+            try:
+                # Python 3.10 `fromisoformat` hanya menerima pecahan detik 3 atau 6 digit dan tanpa `Z`.
+                ts = re.sub(r"(\.\d{6})\d+", r"\1", str(d["timestamp"])).replace("Z", "+00:00")
+                end = datetime.datetime.fromisoformat(ts).timestamp()
+                dur = float(sp.get("duration_ms") or 0.0) / 1000.0
+            except (KeyError, ValueError):
+                continue
+            out.append((end - dur, end, str(sp.get("path") or ""), sp.get("status"), str(sp.get("user") or "")))
+    out.sort(key=lambda r: r[1])
+    return out
+
+
+def server_latency(a_reqs, b_reqs, write_re=WRITE_RE, probe_re=PROBE_RE, limit_ms=2000.0):
+    """(baris laporan, data) latensi sisi server acceptance 2 (lihat docstring modul, `latensi-server`)."""
+    writes = [r for r in a_reqs if re.search(write_re, r[2]) and r[3] == 200]
+    probes = {}
+    for r in b_reqs:
+        if re.search(probe_re, r[2]):
+            probes.setdefault(r[4], []).append(r)
+    rows, lines = [], []
+    for i, w in enumerate(writes):
+        t_end = w[1]
+        t_next = writes[i + 1][1] if i + 1 < len(writes) else float("inf")
+        for user, ps in sorted(probes.items()):
+            before = [p for p in ps if p[0] < t_end]
+            after = [p for p in ps if t_end <= p[0] < t_next]
+            if not before or not after:
+                continue
+            s0 = before[-1][3]
+            changed = next((k for k, p in enumerate(after) if p[3] != s0), None)
+            row = {"write": w[2], "write_end": t_end, "user": user, "from": s0, "first_ms": (after[0][0] - t_end) * 1000}
+            if changed is None:
+                row.update({"to": s0, "latency_ms": None, "stale": None})
+                lines.append(f"- {w[2].rsplit('.', 1)[-1]} ({w[4]}) -> {user}: status probe tetap {s0} "
+                             f"({len(after)} request sebelum tulis berikutnya)")
+            else:
+                p = after[changed]
+                row.update({"to": p[3], "latency_ms": (p[0] - t_end) * 1000, "stale": changed})
+                lines.append(f"- {w[2].rsplit('.', 1)[-1]} ({w[4]}) -> {user}: {s0} -> {p[3]} pada request B ke-{changed + 1} "
+                             f"sesudah commit, +{row['latency_ms']:.0f} ms" + (f", {changed} basi" if changed else ""))
+            rows.append(row)
+    lat = [r["latency_ms"] for r in rows if r["latency_ms"] is not None]
+    stale = sum(r["stale"] or 0 for r in rows)
+    bad = [x for x in lat if x > limit_ms]
+    if lat:
+        metric = (f"sisi server {len(lat)} tulis berubah, latensi p50 {statistics.median(lat):.0f} ms maks {max(lat):.0f} ms "
+                  f"(batas {limit_ms:.0f}), {stale} request B basi")
+    else:
+        metric = "sisi server: tidak ada tulis A yang mengubah status probe B"
+    res = "GAGAL" if bad else "ok" if lat else "belum ada"
+    lines.append(f"latensi-server\t{res}\t{metric}")
+    return lines, {"rows": rows, "result": res, "max_ms": max(lat) if lat else None, "stale": stale}
+
+
+def latency_cmd(a):
+    lines, data = server_latency(read_requests(a.a), read_requests(a.b), a.write, a.probe, a.batas_ms)
+    print("\n".join(lines))
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    return 1 if data["result"] == "GAGAL" else 0
+
+
 def self_test():
     fails = []
 
@@ -501,6 +598,45 @@ def self_test():
             with contextlib.redirect_stdout(buf):
                 report(ns(**kw))
             check(f"judul anggaran {kw}", want in buf.getvalue(), True)
+        # latensi-server (M5-D11 e): log JSON tiruan dua proses. Probe B user `u` 200 -> revoke di A -> request B pertama
+        # 403 (+80 ms); grant -> satu request B basi (403) lalu 200 (+300 ms); savedocs tanpa probe sesudahnya dilewati;
+        # tulis berstatus 417 diabaikan.
+        def req(ts, ms, path, status, user):
+            return json.dumps({"timestamp": ts, "level": "INFO", "fields": {"message": "request"}, "target": "karat_http",
+                               "span": {"duration_ms": ms, "method": "GET", "path": path, "queries": 1,
+                                        "site": "karat.localhost", "status": status, "user": user, "name": "request"},
+                               "spans": []})
+
+        pm = "/api/method/frappe.core.page.permission_manager.permission_manager.update"
+        kr = "/api/resource/KT%20Restricted"
+        la, lb = os.path.join(d, "a.log"), os.path.join(d, "b.log")
+        with open(la, "w") as f:
+            f.write("bukan json\n" + "\n".join([
+                req("2026-12-19T10:00:01.000000Z", 20.0, pm, 200, "Administrator"),
+                req("2026-12-19T10:00:02.000000Z", 20.0, pm, 417, "Administrator"),
+                req("2026-12-19T10:00:03.000000Z", 20.0, pm, 200, "Administrator"),
+                req("2026-12-19T10:00:05.000000Z", 20.0, "/api/method/frappe.desk.form.save.savedocs", 200, "Administrator"),
+                req("2026-12-19T10:00:05.500000123Z", 5.0, "/api/method/ping", 200, "Guest"),
+            ]) + "\n")
+        with open(lb, "w") as f:
+            f.write("\n".join([
+                req("2026-12-19T10:00:00.510000Z", 10.0, kr, 200, "u"),
+                req("2026-12-19T10:00:01.090000Z", 10.0, kr, 403, "u"),
+                req("2026-12-19T10:00:01.500000Z", 10.0, kr, 403, "u"),
+                req("2026-12-19T10:00:03.110000Z", 10.0, kr, 403, "u"),
+                req("2026-12-19T10:00:03.310000Z", 10.0, kr, 200, "u"),
+                req("2026-12-19T10:00:04.000000Z", 10.0, "/api/resource/KT%20Simple", 403, "u"),
+            ]) + "\n")
+        ra, rb = read_requests(la), read_requests(lb)
+        check("read_requests", (len(ra), len(rb), ra[0][2], round(ra[0][1] - ra[0][0], 3)), (5, 6, pm, 0.02))
+        lines, data = server_latency(ra, rb)
+        check("latensi-server baris", lines, [
+            "- update (Administrator) -> u: 200 -> 403 pada request B ke-1 sesudah commit, +80 ms",
+            "- update (Administrator) -> u: 403 -> 200 pada request B ke-2 sesudah commit, +300 ms, 1 basi",
+            "latensi-server\tok\tsisi server 2 tulis berubah, latensi p50 190 ms maks 300 ms (batas 2000), 1 request B basi",
+        ])
+        check("latensi-server batas", server_latency(ra, rb, limit_ms=250.0)[1]["result"], "GAGAL")
+        check("latensi-server probe lain", server_latency(ra, rb, probe_re=r"KT%20Simple$")[1]["result"], "belum ada")
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
@@ -510,6 +646,15 @@ def self_test():
 def main(argv):
     if argv[:1] == ["--self-test"]:
         return self_test()
+    if argv[:1] == ["latensi-server"]:
+        p = argparse.ArgumentParser(prog="ci-stats.py latensi-server")
+        p.add_argument("--a", required=True, help="log JSON karat serve proses A (penulis)")
+        p.add_argument("--b", required=True, help="log JSON karat serve proses B (pembaca)")
+        p.add_argument("--write", default=WRITE_RE)
+        p.add_argument("--probe", default=PROBE_RE)
+        p.add_argument("--batas-ms", dest="batas_ms", type=float, default=2000.0)
+        p.add_argument("--json")
+        return latency_cmd(p.parse_args(argv[1:]))
     if argv[:1] == ["acceptance"]:
         p = argparse.ArgumentParser(prog="ci-stats.py acceptance")
         p.add_argument("--map", required=True)
