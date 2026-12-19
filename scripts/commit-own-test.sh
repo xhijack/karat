@@ -319,7 +319,8 @@ check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 #    4.3) dan celah gelombang 4 yang dilaporkan cb22615 (status manifest job dan backup-rt ci-parallel-test.sh S22; uji
 #    between, validate_redirects, komentar widgets.rs, fancy-regex S23; ci-stats.py, global-setup.ts, D-4 Dock/Sidebar
 #    S24). G3-fix-j menambah tiga baris skenario G3A-1 (`read/limit_digits_4301`, `write/validate/int_digits_4301`,
-#    `write/customize/int_default_4301`) dan hunk sha2 docs/deps.md (K-M5-45 e) dengan izin orchestrator. Kasus ini
+#    `write/customize/int_default_4301`) dan hunk sha2 docs/deps.md (K-M5-45 e) dengan izin orchestrator. S22 menambah
+#    hunk CLIENT_DDL_FILES crates/karat-db/src/schema/ddl.rs (drop_site.rs) dengan izin orchestrator. Kasus ini
 #    terikat ke isi tabel gelombang 4; perbarui bersama regenerasi tabel berikutnya (M5-D22 c).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
@@ -471,7 +472,7 @@ for case in \
     "S24 e2e/tests/desk-slice.spec.ts" "S24 e2e/tests/www-login.spec.ts" "S24 e2e/playwright.config.ts" \
     "S25 scripts/bench.sh" "S25 scripts/bench_summary.py" "S25 scenarios/read/bench/points.yaml" \
     "S25 scenarios/read/bench/t11_customized.yaml" "S25 docs/bench.md" "S25 Makefile" \
-    "S22 crates/karat-jobs/src/manifest.rs" "S22 scripts/ci-parallel-test.sh" \
+    "S22 crates/karat-jobs/src/manifest.rs" "S22 scripts/ci-parallel-test.sh" "S22 crates/karat-db/src/schema/ddl.rs" \
     "S23 crates/karat-db/src/query/filters/tests.rs" "S23 crates/karat-doc/src/website_settings.rs" \
     "S23 crates/karat-desk/src/nav/widgets.rs" "S23 crates/karat-desk/Cargo.toml" \
     "S24 scripts/report/ci-stats.py" "S24 e2e/tests/global-setup.ts" "S24 crates/karat-desk/src/nav/dock.rs" \
@@ -610,6 +611,11 @@ for st in "${wave4[@]}"; do
         check "tabel nyata: $st ditolak untuk $p" rejected_real "di luar kepemilikan $st" "$st" "$p"
     done
 done
+# Hunk CLIENT_DDL_FILES ddl.rs (S22, izin orchestrator): tahap gelombang 4 lain ditolak.
+for st in S23 S24 S25; do
+    check "tabel nyata: $st ditolak untuk crates/karat-db/src/schema/ddl.rs (hunk milik S22 dan G3-fix-j)" \
+        rejected_real "di luar kepemilikan $st" "$st" crates/karat-db/src/schema/ddl.rs
+done
 # Celah cb22615: hanya tahap penerimanya (ORCH pasca-G3).
 for case in \
     "S22 crates/karat-jobs/src/manifest.rs" "S22 scripts/ci-parallel-test.sh" "S23 crates/karat-db/src/query/filters/tests.rs" \
@@ -661,8 +667,8 @@ check "tabel nyata: tanpa pengecualian !" test -z "$(awk -F'\t' '!/^#/ && $2 ~ /
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S22..S25 = 20 32 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
-    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '20 32 27 6 7 43 37 28 '
+check "tabel nyata: jumlah baris S22..S25 = 21 32 27 6, * = 7, G3-fix-u/j/h = 43 37 28" \
+    test "$(for st in "${wave4[@]}" '*' G3-fix-u G3-fix-j G3-fix-h; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done | tr '\n' ' ')" = '21 32 27 6 7 43 37 28 '
 check "tabel nyata: setiap lajur G3-fix punya handoff sendiri" \
     test "$(for x in u j h; do awk -F'\t' -v s="G3-fix-$x" -v h="docs/m5/handoff-g3fix$x.md" '$1 == s && $2 == h' "$real"; done | wc -l)" = 3
 check "tabel nyata: G4 dan ORCH hanya punya baris *" \

@@ -74,6 +74,7 @@ S22	crates/karat-cli/src/main.rs	hunk: baris registrasi perintah admin (plan bag
 S22	docs/stubs.md	hunk: baris S-HTTP-06 (bagian /backups*) dan bagian set-maintenance-mode S-HTTP-05 (plan bagian 4.1); baris S-JOB-03 bagian notifikasi backup berkas (plan bagian 4.2)
 S22	crates/karat-jobs/src/manifest.rs	hunk: status job delete_downloadable_backups (syarat selesai S22; ORCH pasca-G3, celah cb22615)
 S22	scripts/ci-parallel-test.sh	hunk: tahap backup-rt (syarat selesai S22; ORCH pasca-G3, celah cb22615; hunk ciopt_stale_reason: G3-fix-h; baca-ubah-mv di bawah flock, M5-D22 f)
+S22	crates/karat-db/src/schema/ddl.rs	hunk: entri karat-cli/src/admin/drop_site.rs di CLIENT_DDL_FILES uji tidak_ada_ddl_di_luar_sql_ddl (drop_user_and_database lewat klien mariadb root, padanan frappe/database/mariadb/setup_db.py:drop_user_and_database; hunk uji G3A-1: G3-fix-j); ditambah S22 dengan izin orchestrator
 S22	docs/m5/handoff-s22.md
 
 # --- S23 dateutil, sqlparse.format, regex Python redirect (U3, K-M5-39; plan bagian 3.2 S23; port 19323, karat_m5s23) ---
