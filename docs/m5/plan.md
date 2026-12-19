@@ -250,6 +250,8 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-63**: tautan/gambar markdown S-DESK-09, dua sisa D-4 K-M5-52, `cint` panjang (S-DOC-20) ke G4-fix gelombang 5.
   - **K-M5-64**: tanpa fixture v6; persiapan per sisi di difftest menjadi celah harness M6.
   - **K-M5-65**: DEV-57 untuk `set-config -p`; `started_ids` M6; refaktor penjaga A9 M7.
+  - **K-M5-66**: G4 partial (gladi M5 gagal oleh G4-A/G4-B, waktu 44,9 menit); review G4 jalan; G4-A isolasi dbdiff
+    skenario ber-DEV dan G4-B `clear_cache` oracle plus penjaga tengah malam di G4-fix; gladi ulang G4 sebelum S26b.
 
 ## 0. Ringkasan
 
