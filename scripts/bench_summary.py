@@ -13,7 +13,9 @@ Subperintah (semua tanpa dependency di luar pustaka standar Python 3):
 
   summary --runs RUNS.jsonl --env ENV.txt --mem MEM.tsv --body BODY.tsv --tsv OUT.tsv --md OUT.md
       Median rps dan p99 per (titik, c, sisi) dari semua putaran (urutan O/K berselang-seling), rasio K/O, CPU per
-      request per komponen, dan memori. Menulis TSV kecil (docs/bench/<stamp>.tsv) dan ringkasan Markdown.
+      request per komponen, dan memori. Menulis TSV kecil (docs/bench/<stamp>.tsv) dan ringkasan Markdown. Baris
+      memori yang dinilai NFR-2 (idle M4-D15 dan titik proses M5a-M5d, plan M5 bagian 3.2 S25) mendapat putusan
+      "< 150 MB per proses" (SPEC.md:461; MB = 1000 kB seperti docs/bench.md); baris lain informasi.
 
   selftest
       Uji asap tanpa server: median, rasio, dan bentuk TSV dari data sintetis (dipakai `bench.sh --dry-run`).
@@ -23,6 +25,7 @@ import json
 import os
 import statistics
 import sys
+import tempfile
 
 CLK = os.sysconf("SC_CLK_TCK")
 
@@ -224,6 +227,24 @@ def aggregate(runs):
     return agg
 
 
+# Titik memori yang dinilai "< 150 MB per proses" (SPEC.md:461): idle (definisi M4-D15) dan titik proses M5 (plan M5
+# bagian 3.2 S25: M5a worker, M5b schedule, M5c dev, M5d serve sesudah siklus Custom Field). M1-M4, M5d-pre, dan M5d-1
+# hanya informasi (M4 kasus terburuk bukan definisi idle, docs/bench.md bagian 10).
+MEM_JUDGED = ("idle", "M5a", "M5b", "M5c", "M5d")
+MEM_LIMIT_KB = 150_000
+
+
+def mem_verdict(point, vmrss_kb):
+    """Putusan "< 150 MB" untuk satu baris memori: "ya", "TIDAK", atau "" (tidak dinilai / tidak terbaca)."""
+    if point not in MEM_JUDGED:
+        return ""
+    try:
+        kb = int(vmrss_kb)
+    except (TypeError, ValueError):
+        return "TIDAK"  # proses mati atau tidak terbaca: tidak lulus diam-diam
+    return "ya" if kb < MEM_LIMIT_KB else "TIDAK"
+
+
 def cmd_summary(args):
     o = parse_opts(args)
     runs = read_jsonl(o["runs"])
@@ -304,14 +325,21 @@ def cmd_summary(args):
         )
     if mem:
         tsv.append("")
-        tsv.append("# memori\t" + "\t".join(mem[0].keys()))
+        tsv.append("# memori\t" + "\t".join(mem[0].keys()) + "\tlt_150mb")
         for m in mem:
-            tsv.append("mem\t" + "\t".join(m.values()))
-        md += ["", "| Memori | Proses | VmRSS kB | VmHWM kB | RssAnon kB | VmSwap kB | Keterangan |", "| --- | --- | --- | --- | --- | --- | --- |"]
+            tsv.append("mem\t" + "\t".join(m.values()) + "\t" + mem_verdict(m.get("point"), m.get("vmrss_kb")))
+        md += [
+            "",
+            "| Memori | Proses | VmRSS kB | VmHWM kB | RssAnon kB | VmSwap kB | CPU ms (jendela dtk) | < 150 MB | Keterangan |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
         for m in mem:
+            cpu = m.get("cpu_ms") or ""
+            win = f" ({m.get('window_s')})" if cpu and m.get("window_s") else ""
             md.append(
                 f"| {m.get('point', '')} | {m.get('proc', '')} | {m.get('vmrss_kb', '')} | {m.get('vmhwm_kb', '')} "
-                f"| {m.get('rssanon_kb', '')} | {m.get('vmswap_kb', '')} | {m.get('note', '')} |"
+                f"| {m.get('rssanon_kb', '')} | {m.get('vmswap_kb', '')} | {cpu}{win} "
+                f"| {mem_verdict(m.get('point'), m.get('vmrss_kb'))} | {m.get('note', '')} |"
             )
     if body:
         md += ["", "| Titik | Status O/K | Byte O/K | md5 sama |", "| --- | --- | --- | --- |"]
@@ -352,6 +380,38 @@ def cmd_selftest(_args):
     assert d["karat"]["cpu_s"] == 1.0 and d["karat"]["missing"] == ["2"], d
     assert d["_system_busy_s"] == 1.0 and d["_system_total_s"] == 2.0
     assert med([3, None, 1, 2]) == 2
+    assert mem_verdict("M5a", "41000") == "ya" and mem_verdict("M5d", "150000") == "TIDAK"
+    assert mem_verdict("M5c", "") == "TIDAK" and mem_verdict("M4", "190000") == "" and mem_verdict("M5d-1", "9") == ""
+    assert mem_verdict("idle", "103304") == "ya"
+    # Ringkasan ujung ke ujung dengan baris memori M5 (kolom cpu_ms/window_s) di direktori sementara.
+    with tempfile.TemporaryDirectory() as d:
+        runs_p, env_p, mem_p, body_p = (os.path.join(d, n) for n in ("r.jsonl", "env.txt", "mem.tsv", "body.tsv"))
+        with open(runs_p, "w") as f:
+            for r in runs:
+                f.write(json.dumps(r) + "\n")
+        with open(env_p, "w") as f:
+            f.write("stamp: selftest\n")
+        with open(mem_p, "w") as f:
+            f.write("point\tproc\tpid\tvmrss_kb\tvmhwm_kb\trssanon_kb\tvmswap_kb\tcpu_ms\twindow_s\tnote\n")
+            f.write("M5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\n")
+            f.write("M5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\n")
+        with open(body_p, "w") as f:
+            f.write("point\tstatus_o\tstatus_k\tbytes_o\tbytes_k\tmd5_o\tmd5_k\tsame\n")
+        out_t, out_m = os.path.join(d, "o.tsv"), os.path.join(d, "o.md")
+        saved = sys.stdout
+        sys.stdout = open(os.devnull, "w")
+        try:
+            cmd_summary(["--runs", runs_p, "--env", env_p, "--mem", mem_p, "--body", body_p, "--tsv", out_t, "--md", out_m])
+        finally:
+            sys.stdout.close()
+            sys.stdout = saved
+        with open(out_t) as f:
+            t = f.read()
+        with open(out_m) as f:
+            m = f.read()
+        assert "mem\tM5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\tya" in t, t
+        assert "mem\tM5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\tTIDAK" in t, t
+        assert "| M5b | schedule | 30000 | 31000 | 9000 | 0 | 40 (60) | ya | idle |" in m, m
     print("bench_summary selftest: ok")
 
 

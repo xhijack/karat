@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Bench NFR-2 (SPEC.md:461, SPEC.md:549; M4-D15, K-G1-1; protokol docs/bench.md, riset docs/m4/bench.md 5.4 dan 7.1).
+# Bench NFR-2 (SPEC.md:461, SPEC.md:549, SPEC.md:592; M4-D15, K-G1-1; M5: plan M5 bagian 3.2 S25, M5-D24; protokol
+# docs/bench.md, riset docs/m4/bench.md 5.4 dan 7.1).
 #
-#   scripts/bench.sh [opsi]            (make bench ARGS="...")
+#   scripts/res-lock.sh run release --label bench -- scripts/heavy.sh scripts/bench.sh [opsi]
+#   make bench ARGS="..."              (baris Makefile memakai pembungkus yang sama)
+#
+# Kerja paralel M5 (M5-D24, K-M5-59): pengukuran memegang slot `release` (eksklusif, juga dipakai build release) lalu
+# kunci giliran `scripts/heavy.sh`, urutan selalu release -> heavy seperti build release, supaya tidak ada build atau uji
+# berat agen lain selama run dan kedua kunci tidak saling menunggu. Skrip tidak mengambil slot itu sendiri (fd `run`
+# tidak diwariskan; mengambil ulang dari dalam akan menunggu diri sendiri). `--mem M3` mengambil slot `playwright`.
 #
 # Membandingkan oracle (http://127.0.0.1:8020, Host oracle.localhost) dengan `karat serve` build release:
 #   - prasyarat: oha 1.17.0 terpatok sha256 (target/tools/oha), binary release dari CARGO_TARGET_DIR di /mnt
@@ -18,13 +25,19 @@
 #   - akuntansi CPU per request dari /proc (gunicorn, nginx, mariadbd, redis, docker-proxy, karat) lewat
 #     scripts/bench_summary.py, memori M1 (baru start), M2 (sesudah semua titik), idle (diam 60 dtk), M3 (opsional:
 #     sesudah E2E desk-user-limited TARGET=karat), M4 (opsional: getdoctype semua DocType non-child);
+#   - memori proses M5 (opsional, `--mem`; dinilai "< 150 MB per proses" SPEC.md:461): M5a `karat worker` idle dan M5b
+#     `karat schedule` idle (dinyalakan bersama seperti topologi `bench start`; VmRSS dan CPU di jendela diam
+#     BENCH_IDLE_S sesudah BENCH_SETTLE_S), M5d (sesudah M5a/M5b, worker dan scheduler masih hidup): VmRSS `karat serve`
+#     sebelum, sesudah siklus pertama, dan sesudah BENCH_M5D_CYCLES siklus tambah/hapus Custom Field `bench_m5d` di KT
+#     Customized (token user_sysmgr; siklus = POST Custom Field, getdoc, DELETE Custom Field, getdoc), lalu M5c `karat
+#     dev` idle sendirian di BENCH_PORT_B sesudah worker dan scheduler dimatikan (scheduler dev tidak berebut lease);
 #   - data mentah (oha JSON, sampel /proc, log Karat, env) di target/bench/<stamp>/, ringkasan TSV di
 #     docs/bench/<stamp>.tsv, ringkasan Markdown di target/bench/<stamp>/summary.md.
 #
 # Opsi:
 #   --dry-run          cek prasyarat (oha, binary, skrip) dan selftest ringkasan, tanpa server dan tanpa oracle
-#   --points LIST      core (bawaan: T1 c=1,8,32; T3 c=8; T7 c=1 n=2000 dan c=8), all (T1..T10), atau daftar
-#                      dipisah koma (mis. T1,T3)
+#   --points LIST      core (bawaan: T1 c=1,8,32; T3 c=8; T7 c=1 n=2000 dan c=8), m5 (T11, T12), all (T1..T12),
+#                      none (tanpa titik throughput: hanya memori, sisi karat), atau daftar dipisah koma (mis. T1,T11)
 #   --rounds N         jumlah putaran (bawaan 3)
 #   --duration D       durasi run oha (bawaan 10s)
 #   --sides LIST       oracle,karat (bawaan), atau salah satunya
@@ -32,19 +45,24 @@
 #                      dibatasi 20 dtk; angka bersifat indikatif
 #   --topology a|b     a (bawaan, resmi): DB Karat langsung ke IP container MariaDB (setara gunicorn -> db);
 #                      b: lewat docker-proxy 127.0.0.1:3320 (setelan CI dan karat-env.sh)
-#   --mem-m3           memori M3 sesudah satu run E2E desk-user-limited.spec.ts TARGET=karat (butuh e2e/node_modules)
-#   --mem-m4           memori M4 sesudah getdoctype semua DocType non-child (kasus terburuk)
-#   --no-idle          lewati diam 60 dtk untuk memori idle
+#   --mem LIST         titik memori opsional dipisah koma: M3, M4, M5a, M5b, M5c, M5d, atau m5 (= M5a..M5d)
+#   --mem-m3           sama dengan --mem M3: memori sesudah satu run E2E desk-user-limited.spec.ts TARGET=karat
+#                      (butuh e2e/node_modules; slot playwright res-lock)
+#   --mem-m4           sama dengan --mem M4: memori sesudah getdoctype semua DocType non-child (kasus terburuk)
+#   --no-idle          lewati diam 60 dtk untuk memori idle (jendela M5a-M5c tetap BENCH_IDLE_S)
 #   --karat-only       sama dengan --sides karat (tanpa beban ke oracle; rasio tidak dihitung)
 #
 # Env:
 #   BENCH_BIN          binary release (bawaan /mnt/01DBBA1D2B3C1F60/karat-release/release/karat)
 #   BENCH_BUILD=1      bangun dulu: CARGO_TARGET_DIR=$BENCH_TARGET_DIR cargo build --release --locked -p karat-cli
+#                      (pemanggil memegang slot release, lihat di atas)
 #   BENCH_TARGET_DIR   (bawaan /mnt/01DBBA1D2B3C1F60/karat-release)
-#   BENCH_DB           DB Karat (bawaan karat_m4s17)    BENCH_SITES_DIR (bawaan var/sites-$BENCH_DB)
-#   BENCH_PORT         port Karat (bawaan 18317)        BENCH_POOL (bawaan 8 = gunicorn 2 x 4, K18)
+#   BENCH_DB           DB Karat (bawaan karat_m5s25)    BENCH_SITES_DIR (bawaan var/sites-$BENCH_DB)
+#   BENCH_PORT         port Karat (bawaan 19325)        BENCH_POOL (bawaan 8 = gunicorn 2 x 4, K18)
+#   BENCH_PORT_B       port `karat dev` M5c (bawaan BENCH_PORT + 100)
 #   BENCH_LOAD_MAX     (2.5)  BENCH_LOAD_WAIT_MAX (900)  BENCH_OUT (target/bench)  BENCH_STAMP (UTC sekarang)
-#   BENCH_OHA          (target/tools/oha)  BENCH_TSV_DIR (docs/bench)  BENCH_IDLE_S (60)
+#   BENCH_OHA          (target/tools/oha)  BENCH_TSV_DIR (docs/bench)  BENCH_IDLE_S (60)  BENCH_SETTLE_S (5)
+#   BENCH_M5D_CYCLES   (50)  KARAT_JOBS_BACKEND (bawaan redis, M5-D9 g; worker/schedule/dev membutuhkannya)
 #   BENCH_KEEP_DB=1    jangan DROP DB/sites/Redis Karat di akhir (bawaan: dibiarkan; pembersihan tahap terpisah)
 #
 # Exit: 0 selesai, 2 prasyarat/konfigurasi salah, 3 dibatalkan penjaga beban, 4 kesetaraan body gagal semua titik.
@@ -56,7 +74,7 @@ OHA_SHA256=85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2
 OHA_URL="https://github.com/hatoo/oha/releases/download/v${OHA_VERSION}/oha-linux-amd64"
 
 dry_run=0 points=core rounds="${BENCH_ROUNDS:-3}" duration="${BENCH_DURATION:-10s}" sides=oracle,karat
-polite=0 topology=a mem_m3=0 mem_m4=0 idle=1
+polite=0 topology=a idle=1 mem_list=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
@@ -66,8 +84,9 @@ while [ $# -gt 0 ]; do
     --sides) sides="$2"; shift ;;
     --polite) polite=1 ;;
     --topology) topology="$2"; shift ;;
-    --mem-m3) mem_m3=1 ;;
-    --mem-m4) mem_m4=1 ;;
+    --mem) mem_list="$mem_list,$2"; shift ;;
+    --mem-m3) mem_list="$mem_list,M3" ;;
+    --mem-m4) mem_list="$mem_list,M4" ;;
     --no-idle) idle=0 ;;
     --karat-only) sides=karat ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
@@ -81,11 +100,25 @@ case "$topology" in a | b) ;; *) echo "--topology harus a atau b" >&2; exit 2 ;;
 case ",$sides," in *,oracle,* | *,karat,*) ;; *) echo "--sides harus memuat oracle dan/atau karat" >&2; exit 2 ;; esac
 if [ "$polite" = 1 ] && [ "${duration%s}" -gt 20 ]; then duration=20s; fi
 
+# Titik memori opsional (`--mem`): M3, M4, M5a..M5d; `m5` = keempat titik M5 (plan M5 bagian 3.2 S25).
+declare -A MEM=()
+IFS=',' read -r -a _mem_items <<<"$mem_list"
+for m in "${_mem_items[@]}"; do
+  case "${m^^}" in
+    '') ;;
+    M3 | M4 | M5A | M5B | M5C | M5D) MEM[${m^^}]=1 ;;
+    M5) MEM[M5A]=1 MEM[M5B]=1 MEM[M5C]=1 MEM[M5D]=1 ;;
+    *) echo "--mem: titik tidak dikenal '$m' (M3, M4, M5a, M5b, M5c, M5d, m5)" >&2; exit 2 ;;
+  esac
+done
+want_mem() { [ -n "${MEM[$1]:-}" ]; }
+
 bin="${BENCH_BIN:-/mnt/01DBBA1D2B3C1F60/karat-release/release/karat}"
 target_dir="${BENCH_TARGET_DIR:-/mnt/01DBBA1D2B3C1F60/karat-release}"
-db="${BENCH_DB:-karat_m4s17}"
+db="${BENCH_DB:-karat_m5s25}"
 sites="${BENCH_SITES_DIR:-var/sites-$db}"
-port="${BENCH_PORT:-18317}"
+port="${BENCH_PORT:-19325}"
+port_b="${BENCH_PORT_B:-$((port + 100))}"
 pool="${BENCH_POOL:-8}"
 load_max="${BENCH_LOAD_MAX:-2.5}"
 load_wait_max="${BENCH_LOAD_WAIT_MAX:-900}"
@@ -94,12 +127,24 @@ stamp="${BENCH_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
 out="${BENCH_OUT:-target/bench}/$stamp"
 tsv_dir="${BENCH_TSV_DIR:-docs/bench}"
 idle_s="${BENCH_IDLE_S:-60}"
+settle_s="${BENCH_SETTLE_S:-5}"
+m5d_cycles="${BENCH_M5D_CYCLES:-50}"
+export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-redis}"
+for v in idle_s settle_s m5d_cycles port_b; do
+  case "${!v}" in '' | *[!0-9]*) echo "$v bukan bilangan bulat: '${!v}'" >&2; exit 2 ;; esac
+done
+if { want_mem M5A || want_mem M5B || want_mem M5C; } && [ "$KARAT_JOBS_BACKEND" != redis ]; then
+  echo "--mem M5a/M5b/M5c butuh KARAT_JOBS_BACKEND=redis (karat worker/schedule/dev)" >&2
+  exit 2
+fi
 summary_py=(python3 -I scripts/bench_summary.py)
 
 # --- Titik ukur (docs/bench.md bagian 2; skenario scenarios/read/bench/*). Format: id|c|auth|path ---------------
 # c: daftar dipisah koma; `1n2000` = c=1 dengan -n 2000 (p99 NFR-2) alih-alih durasi.
 # auth: admin (sesi Administrator), limited/perm (sesi user uji), token (user_limited API key), guest.
 T2_PATH='/api/resource/KT%20Simple?fields=%5B%22*%22%5D&filters=%5B%5B%22name%22%2C%22like%22%2C%22kt-%25%22%5D%5D&limit=20'
+# fields ["name","title","status","custom_note","custom_score","custom_grade"], filters [["name","like","kt5-%"]].
+T12_PATH='/api/resource/KT%20Customized?fields=%5B%22name%22%2C%22title%22%2C%22status%22%2C%22custom_note%22%2C%22custom_score%22%2C%22custom_grade%22%5D&filters=%5B%5B%22name%22%2C%22like%22%2C%22kt5-%25%22%5D%5D&limit=20'
 GETDOC='/api/method/frappe.desk.form.load.getdoc'
 POINTS_ALL=(
   "T1|1,8,32|admin|/api/resource/KT%20Simple"
@@ -112,17 +157,28 @@ POINTS_ALL=(
   "T8|1,8|admin|$GETDOC?doctype=KT%20Parent&name=KTP-00005"
   "T9|1,8|limited|$GETDOC?doctype=KT%20Simple&name=kt-simple-seed-1"
   "T10|8|guest|/api/method/ping"
+  # M5 (plan M5 bagian 3.2 S25; scenarios/read/bench/{getdoc_customized,list_custom_fields}.yaml): meta gabungan
+  # Custom Field + Property Setter (fixture v5 F2) di getdoc dan di validasi kolom list.
+  "T11|1,8|admin|$GETDOC?doctype=KT%20Customized&name=kt5-customized-1"
+  "T12|8|admin|$T12_PATH"
 )
 case "$points" in
   core) want=",T1,T3,T7," ;;
-  all) want=",T1,T2,T3,T4,T5,T6,T7,T8,T9,T10," ;;
+  m5) want=",T11,T12," ;;
+  all) want=",T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12," ;;
+  none) want="" ;;
   *) want=",$points," ;;
 esac
 POINTS=()
 for p in "${POINTS_ALL[@]}"; do
   case "$want" in *",${p%%|*},"*) POINTS+=("$p") ;; esac
 done
-[ "${#POINTS[@]}" -gt 0 ] || { echo "--points tidak memilih titik: $points" >&2; exit 2; }
+if [ "$points" = none ]; then
+  [ "${#MEM[@]}" -gt 0 ] || { echo "--points none butuh --mem (tidak ada yang diukur)" >&2; exit 2; }
+  sides=karat # tanpa titik throughput oracle tidak dibebani; kunci bersama oracle tidak diambil
+else
+  [ "${#POINTS[@]}" -gt 0 ] || { echo "--points tidak memilih titik: $points" >&2; exit 2; }
+fi
 
 # --- Prasyarat ---------------------------------------------------------------------------------------------------
 check_oha() {
@@ -155,7 +211,7 @@ bash -n "$0"
 "${summary_py[@]}" selftest
 if [ "$dry_run" = 1 ]; then
   echo "dry-run: oha $OHA_VERSION ok, binary $bin ok, ${#POINTS[@]} titik (${points}), putaran $rounds, durasi $duration," \
-    "sisi $sides, topologi $topology, mode sopan $polite"
+    "sisi $sides, topologi $topology, mode sopan $polite, memori opsional [${!MEM[*]}], DB $db, port $port/$port_b"
   for p in "${POINTS[@]}"; do echo "  $p"; done
   exit 0
 fi
@@ -165,6 +221,7 @@ source scripts/harness.sh
 _check_db_name "$db"
 oracle_running || { echo "oracle belum jalan (make oracle-up)" >&2; exit 2; }
 port_in_use "$port" && { echo "port $port sudah dipakai proses lain" >&2; exit 2; }
+if want_mem M5C && port_in_use "$port_b"; then echo "port $port_b (karat dev M5c) sudah dipakai proses lain" >&2; exit 2; fi
 # M4-D21 a: kunci bersama oracle selama pengukuran (jendela eksklusif gerbang menunggu kita selesai).
 case ",$sides," in *,oracle,*) oracle_lock_shared || exit 2 ;; esac
 
@@ -197,8 +254,22 @@ fi
 
 KARAT_PID=
 sessions=()
+declare -A BG=() # nama -> pid proses Karat tambahan (worker, schedule, dev; M5a-M5c)
+stop_bg() { # nama: SIGTERM, tunggu <= 45 dtk (grace worker 30 dtk), lalu SIGKILL
+  local pid="${BG[$1]:-}" i
+  [ -n "$pid" ] || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  for i in $(seq 1 90); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "PERINGATAN: $1 (pid $pid) tidak berhenti dalam 45 dtk; SIGKILL" >&2
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  wait "$pid" 2>/dev/null || true
+  unset "BG[$1]"
+}
 cleanup() {
-  local s side user sid
+  local s side user sid n
+  for n in "${!BG[@]}"; do stop_bg "$n"; done
   for s in "${sessions[@]}"; do
     IFS='|' read -r side user sid <<<"$s"
     if [ "$side" = oracle ]; then
@@ -219,23 +290,38 @@ cleanup() {
 trap cleanup EXIT
 
 bind="127.0.0.1:$port"
-[ "$mem_m3" = 1 ] && bind="$bind,[::1]:$port"
+want_mem M3 && bind="$bind,[::1]:$port"
+# Proses Karat (serve, worker, schedule, dev) tidak mewarisi fd kunci bersama oracle (pola start_karat).
+karat_env=(env -u KARAT_DB_MAX_CONNECTIONS "${db_env[@]}" KARAT_SITES="$sites" KARAT_ASSETS="${KARAT_ASSETS:-var/assets}"
+  KARAT_APPS="${KARAT_APPS:-var/apps}" KARAT_JOBS_BACKEND="$KARAT_JOBS_BACKEND")
 (
   [ -z "${_ORACLE_SHARED_FD:-}" ] || exec {_ORACLE_SHARED_FD}>&-
-  exec env "${db_env[@]}" KARAT_BIND="$bind" KARAT_SITES="$sites" KARAT_ASSETS="${KARAT_ASSETS:-var/assets}" \
-    KARAT_APPS="${KARAT_APPS:-var/apps}" KARAT_DB_MAX_CONNECTIONS="$pool" "$bin" serve
+  exec "${karat_env[@]}" KARAT_BIND="$bind" KARAT_DB_MAX_CONNECTIONS="$pool" "$bin" serve
 ) >"$log" 2>&1 &
 KARAT_PID=$!
 wait_ping "http://127.0.0.1:$port" karat.localhost
 
 mem_tsv="$out/mem.tsv"
-printf 'point\tproc\tpid\tvmrss_kb\tvmhwm_kb\trssanon_kb\tvmswap_kb\tnote\n' >"$mem_tsv"
-mem_of() { # point proc pid note
+printf 'point\tproc\tpid\tvmrss_kb\tvmhwm_kb\trssanon_kb\tvmswap_kb\tcpu_ms\twindow_s\tnote\n' >"$mem_tsv"
+mem_of() { # point proc pid note [cpu_ms window_s]
   local st
-  st="$(cat "/proc/$3/status" 2>/dev/null)" || return 0
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" \
+  st="$(cat "/proc/$3/status" 2>/dev/null)" || {
+    printf '%s\t%s\t%s\t\t\t\t\t\t\t%s\n' "$1" "$2" "$3" "PROSES TIDAK ADA; $4" >>"$mem_tsv"
+    return 0
+  }
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" \
     "$(awk '/^VmRSS/{print $2}' <<<"$st")" "$(awk '/^VmHWM/{print $2}' <<<"$st")" \
-    "$(awk '/^RssAnon/{print $2}' <<<"$st")" "$(awk '/^VmSwap/{print $2}' <<<"$st")" "$4" >>"$mem_tsv"
+    "$(awk '/^RssAnon/{print $2}' <<<"$st")" "$(awk '/^VmSwap/{print $2}' <<<"$st")" "${5:-}" "${6:-}" \
+    "$4" >>"$mem_tsv"
+}
+clk_tck="$(getconf CLK_TCK)"
+proc_ticks() { # pid -> utime+stime (tick) dari /proc/<pid>/stat; kosong bila proses tidak ada
+  local s
+  s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 0
+  s="${s##*) }"
+  # shellcheck disable=SC2086
+  set -- $s
+  echo $((${12} + ${13}))
 }
 oracle_mem() { local p; for p in $(container_pids karat-oracle-backend-1); do mem_of "$1" gunicorn "$p" "$2"; done; }
 mem_of M1 karat "$KARAT_PID" "baru start + ping"
@@ -257,6 +343,9 @@ case ",$sides," in *,oracle,*) oracle_mem M1 "sebelum titik" ;; esac
   echo "polite: $polite"
   echo "sides: $sides"
   echo "points: $points"
+  echo "mem: ${!MEM[*]}"
+  echo "jobs_backend: $KARAT_JOBS_BACKEND"
+  echo "idle_s: $idle_s settle_s: $settle_s m5d_cycles: $m5d_cycles port_b: $port_b"
   echo "load_max: $load_max"
   echo "karat_log: $log"
   echo "db: $db ($sites)"
@@ -326,7 +415,7 @@ for p in "${POINTS[@]}"; do
     "${md[oracle]}" "${md[karat]}" "$same" >>"$body_tsv"
   unset st sz md
 done
-[ "${#SKIP[@]}" -lt "${#POINTS[@]}" ] || { echo "semua titik beda; batal" >&2; exit 4; }
+[ "${#POINTS[@]}" -eq 0 ] || [ "${#SKIP[@]}" -lt "${#POINTS[@]}" ] || { echo "semua titik beda; batal" >&2; exit 4; }
 mysql_count() {
   mysql -h127.0.0.1 -P"$ORACLE_DB_PORT" -uroot -p"$ORACLE_DB_ROOT_PASSWORD" -N -e "SELECT COUNT(*) FROM \`$2\`" "$1" 2>/dev/null || echo '?'
 }
@@ -369,7 +458,7 @@ groups_json() { # side -> berkas kelompok PID
 }
 runs="$out/runs.jsonl"
 aborted=0
-for ((r = 1; r <= rounds; r++)); do
+for ((r = 1; r <= rounds && ${#POINTS[@]} > 0; r++)); do
   if ! wait_load "putaran $r"; then aborted=1; break; fi
   for p in "${POINTS[@]}"; do
     IFS='|' read -r id clist auth path <<<"$p"
@@ -411,14 +500,16 @@ if [ "$idle" = 1 ]; then
   sleep "$idle_s"
   mem_of idle karat "$KARAT_PID" "sesudah titik dan diam ${idle_s} dtk (definisi idle M4-D15 tanpa E2E)"
 fi
-if [ "$mem_m3" = 1 ]; then
-  if (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" npx playwright test --project=desk \
-    tests/desk-user-limited.spec.ts) >"$out/e2e-m3.log" 2>&1; then note="E2E desk-user-limited lulus"; else
+if want_mem M3; then
+  # Slot playwright (M5-D24); urutan kunci release -> heavy -> playwright (handoff-s25 bagian 2).
+  if (cd e2e && ../scripts/res-lock.sh run playwright --label "bench-M3-$stamp" -- env TARGET=karat \
+    KARAT_URL="http://karat.localhost:$port" npx playwright test --project=desk tests/desk-user-limited.spec.ts) \
+    >"$out/e2e-m3.log" 2>&1; then note="E2E desk-user-limited lulus"; else
     note="E2E desk-user-limited GAGAL (lihat e2e-m3.log)"; fi
   sleep "$idle_s"
   mem_of M3 karat "$KARAT_PID" "$note, lalu diam ${idle_s} dtk"
 fi
-if [ "$mem_m4" = 1 ]; then
+if want_mem M4; then
   [ -n "${SID[karat|admin]:-}" ] || login karat admin
   codes="$out/m4-getdoctype-codes.txt"
   : >"$codes"
@@ -432,15 +523,108 @@ if [ "$mem_m4" = 1 ]; then
     done
   mem_of M4 karat "$KARAT_PID" "sesudah getdoctype $(wc -l <"$codes") DocType non-child ($(grep -c '^200' "$codes" || true) x 200)"
 fi
+
+# --- Memori proses M5 (plan M5 bagian 3.2 S25; dinilai "< 150 MB per proses" SPEC.md:461) -------------------------
+start_bg() { # nama perintah... : proses Karat tambahan (binary release yang sama), log $out/<nama>.log
+  local name="$1"
+  shift
+  (
+    [ -z "${_ORACLE_SHARED_FD:-}" ] || exec {_ORACLE_SHARED_FD}>&-
+    exec "${karat_env[@]}" "$@"
+  ) >"$out/$name.log" 2>&1 &
+  BG[$name]=$!
+  echo "$(date -u +%FT%TZ) start $name pid ${BG[$name]}: $*" >>"$out/events.txt"
+}
+bg_note() { # nama -> keterangan bila proses sudah mati
+  local pid="${BG[$1]:-}"
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    echo "$1 MATI sebelum diukur (lihat $1.log): $(tail -n 3 "$out/$1.log" 2>/dev/null | tr '\n\t' '  ')" >&2
+    printf 'MATI (lihat %s.log); ' "$1"
+  fi
+}
+measure_idle() { # titik=nama... : diam BENCH_SETTLE_S, lalu jendela diam BENCH_IDLE_S bersama; VmRSS + CPU jendela
+  local pair pt n pid t1 cpu
+  local -A t0=()
+  sleep "$settle_s"
+  for pair in "$@"; do
+    n="${pair#*=}" pid="${BG[${pair#*=}]:-}"
+    t0[$n]="$([ -z "$pid" ] || proc_ticks "$pid")"
+  done
+  sleep "$idle_s"
+  for pair in "$@"; do
+    pt="${pair%%=*}" n="${pair#*=}" pid="${BG[${pair#*=}]:-}" cpu=
+    t1="$([ -z "$pid" ] || proc_ticks "$pid")"
+    [ -z "${t0[$n]}" ] || [ -z "$t1" ] || cpu=$(((t1 - t0[$n]) * 1000 / clk_tck))
+    mem_of "$pt" "$n" "${pid:--}" "$(bg_note "$n")${NOTE[$pt]:-}; diam ${settle_s} + ${idle_s} dtk" "$cpu" "$idle_s"
+  done
+}
+declare -A NOTE=()
+sched_flag="$(mysql -h127.0.0.1 -P"$ORACLE_DB_PORT" -uroot -p"$ORACLE_DB_ROOT_PASSWORD" -N -e \
+  "SELECT value FROM tabSingles WHERE doctype = 'System Settings' AND field = 'enable_scheduler'" "$db" 2>/dev/null ||
+  echo '?')"
+NOTE[M5a]="karat worker idle (antrean short,default,long kosong, concurrency 1)"
+NOTE[M5b]="karat schedule idle (enable_scheduler ${sched_flag:-?} dari snapshot; tick bawaan 60 dtk)"
+NOTE[M5c]="karat dev idle sendirian (web + worker + scheduler satu proses, port $port_b, sesudah ping)"
+idle_pairs=()
+if want_mem M5A; then start_bg worker "$bin" worker; idle_pairs+=(M5a=worker); fi
+if want_mem M5B; then start_bg schedule "$bin" schedule; idle_pairs+=(M5b=schedule); fi
+[ "${#idle_pairs[@]}" -eq 0 ] || measure_idle "${idle_pairs[@]}"
+
+if want_mem M5D; then
+  # Upstream frappe/custom/doctype/custom_field/custom_field.py: on_update (clear_cache(doctype=dt) + updatedb; kolom
+  # sudah ada sesudah siklus 1 sehingga tanpa DDL) dan on_trash (Property Setter field, DocType Layout, clear_cache;
+  # kolom tidak dibuang). Token user_sysmgr (System Manager, DocPerm Custom Field) supaya tanpa CSRF sesi.
+  [ -n "${BG[worker]:-}" ] || start_bg worker "$bin" worker # job hapus (antrean Redis) dikerjakan seperti topologi
+  m5d_codes="$out/m5d-codes.txt"
+  : >"$m5d_codes"
+  tok_sysmgr='token ktsysmgrkey0001:ktsysmgrsec0001'
+  cf_body='{"dt":"KT Customized","fieldname":"bench_m5d","label":"Bench M5d","fieldtype":"Data","insert_after":"custom_note"}'
+  getdoc_cz="$GETDOC?doctype=KT%20Customized&name=kt5-customized-1"
+  kreq() { # metode path [body JSON]
+    local a=(-s -o /dev/null -m 60 -w '%{http_code}' -X "$1" -H 'Host: karat.localhost' -H "Authorization: $tok_sysmgr")
+    [ -z "${3:-}" ] || a+=(-H 'Content-Type: application/json' --data "$3")
+    printf '%s\t%s %s\n' "$(curl "${a[@]}" "http://127.0.0.1:$port$2" || true)" "$1" "$2" >>"$m5d_codes"
+  }
+  m5d_cycle() {
+    kreq POST '/api/resource/Custom%20Field' "$cf_body"
+    kreq GET "$getdoc_cz"
+    kreq DELETE '/api/resource/Custom%20Field/KT%20Customized-bench_m5d'
+    kreq GET "$getdoc_cz"
+  }
+  kreq GET "$getdoc_cz"
+  mem_of M5d-pre karat "$KARAT_PID" "serve sebelum siklus Custom Field (sesudah satu getdoc KT Customized)"
+  m5d_cycle
+  mem_of M5d-1 karat "$KARAT_PID" "serve sesudah siklus 1 (pemanasan jalur Custom Field)"
+  for ((i = 2; i <= m5d_cycles; i++)); do m5d_cycle; done
+  ok="$(grep -c '^2' "$m5d_codes" || true)"
+  mem_of M5d karat "$KARAT_PID" \
+    "serve sesudah $m5d_cycles siklus tambah/hapus Custom Field KT Customized-bench_m5d ($ok/$(wc -l <"$m5d_codes") respons 2xx)"
+fi
+for n in worker schedule; do stop_bg "$n"; done
+
+if want_mem M5C; then
+  start_bg dev "$bin" dev --port "$port_b" --db-max-connections 4
+  for i in $(seq 1 60); do
+    kill -0 "${BG[dev]}" 2>/dev/null || break
+    curl -fsS -m 2 -H 'Host: karat.localhost' "http://127.0.0.1:$port_b/api/method/ping" 2>/dev/null | grep -q pong && break
+    sleep 0.5
+  done
+  measure_idle M5c=dev
+  stop_bg dev
+fi
 {
   echo "karat_5xx: $(grep -c '"status":5[0-9][0-9]' "$log" || true)"
   echo "karat_m1_log: $(grep -c 'Karat M1:' "$log" || true)"
+  for n in worker schedule dev; do
+    [ ! -f "$out/$n.log" ] || echo "karat_m1_log_$n: $(grep -c 'Karat M1:' "$out/$n.log" || true)"
+  done
+  [ ! -f "$out/m5d-codes.txt" ] || echo "m5d_non2xx: $(grep -vc '^2' "$out/m5d-codes.txt" || true)"
   echo "aborted: $aborted"
 } >>"$out/env.txt"
 
 cleanup
 trap - EXIT
-gzip -f "$log"
+for f in "$log" "$out"/worker.log "$out"/schedule.log "$out"/dev.log; do [ ! -f "$f" ] || gzip -f "$f"; done
 "${summary_py[@]}" summary --runs "$runs" --env "$out/env.txt" --mem "$mem_tsv" --body "$body_tsv" \
   --tsv "$tsv_dir/$stamp.tsv" --md "$out/summary.md"
 cat "$out/summary.md"
