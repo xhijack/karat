@@ -4,8 +4,8 @@
 //! Tanpa site. App = `sorted(frappe.get_all_apps())`: Karat membaca app dari direktori source `--apps` (`var/apps`,
 //! setiap `<app>/<app>/__init__.py`; D-CLI-5) karena direktori sites Karat tidak memuat `apps.txt` bench. `commit` =
 //! 7 karakter HEAD git source app dan `branch` = `get_app_branch` (keduanya `""` karena source app tanpa `.git`, sama
-//! dengan container oracle; STUB S-BOOT-19 untuk `branch` di boot), `version` = `<branch>_version` hooks (tidak
-//! pernah ada) atau `__version__`. Versi binary Karat lewat `karat --version`.
+//! dengan container oracle; baris registri S-BOOT-19, seperti `branch` di boot), `version` = `<branch>_version`
+//! hooks (tidak pernah ada) atau `__version__`. Versi binary Karat lewat `karat --version`.
 
 use crate::{CliError, GlobalOpts};
 use std::path::Path;
@@ -56,6 +56,8 @@ pub fn app_infos(apps: &Path) -> Result<Vec<AppInfo>, CliError> {
         let Some(version) = karat_desk::boot::versions::parse_version(&text) else {
             continue;
         };
+        // STUB S-BOOT-19: `commit` (`git rev-parse --short HEAD`) dan `branch` (`get_app_branch`) tidak menjalankan
+        // git; `""` sama dengan oracle karena source app (D-3) tanpa `.git`.
         out.push(AppInfo {
             commit: String::new(),
             app,

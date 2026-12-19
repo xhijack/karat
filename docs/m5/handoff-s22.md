@@ -27,36 +27,198 @@ HEAD; bukti acceptance 5 diambil atas HEAD itu. K-M5-52: perintah admin yang men
 | 5. Uji `crates/karat-cli/tests/admin.rs` (golden [C] cli.md 3.4-3.6) | `golden_tanpa_db` dan `admin_db` (restore ke `karat_m5s22_a5ad`, 49 detik) lulus | selesai (959a5e9) |
 | 6. `scripts/acceptance5.sh` (dua arah, uji negatif) lulus dua kali berturut-turut | lulus dua kali berturut-turut di OE s22 atas skrip `9b54d52`: 239 detik (`target/a5/s22-lulus-a`) dan 236 detik (`target/a5/s22-lulus-b`), `acceptance:5 ok ... 344 tabel, negatif 3x2`, pembersihan lengkap (bagian Cara uji) | selesai (9b54d52) |
 | 7. Tahap `backup-rt` di `scripts/ci.sh` dan `scripts/ci-parallel-test.sh`, baris peta acceptance | `stage_backup-rt` (`acceptance5.sh --ci`), `prepare_pair backup-rt`, urutan `full` `... difftest e2e-karat backup-rt rust-db`; `ci-parallel-test.sh` kasus 11 (stage asli + `acceptance5.sh` tiruan, tahap latar berbeban CPU) dan 5f: 182 lulus. Baris peta acceptance 5 sudah ada sejak S3 (tidak diubah). Bukti `CI_PARALLEL_A5_REAL=1` belum | sebagian (commit ini) |
-| 8. Registri (S-HTTP-06, S-HTTP-05 bagian `set-maintenance-mode`, S-JOB-03), `docs/difftest.md` bagian acceptance 5 | S-HTTP-06 kini hanya `.well-known` (M7), S-HTTP-05 hanya FR-CLI-12 (M6; komentar STUB `pipeline.rs:setup_maintenance` diselaraskan), S-JOB-03 Lokasi + `admin/backups_page.rs:backup_files_and_notify_user` (memperbaiki aturan 3 `stub_registry` yang patah sejak `45ef2d7`); bagian "Acceptance 5" `docs/difftest.md` | selesai (commit ini) |
+| 8. Registri (S-HTTP-06, S-HTTP-05 bagian `set-maintenance-mode`, S-JOB-03), `docs/difftest.md` bagian acceptance 5 | S-HTTP-06 kini hanya `.well-known` (M7), S-HTTP-05 hanya FR-CLI-12 (M6; komentar STUB `pipeline.rs:setup_maintenance` diselaraskan), S-JOB-03 Lokasi + `admin/backups_page.rs:backup_files_and_notify_user` (memperbaiki aturan 3 `stub_registry` yang patah sejak `45ef2d7`); bagian "Acceptance 5" `docs/difftest.md` (`817266a`). S-BOOT-19 Lokasi + `admin/version.rs:app_infos` (aturan 3, commit ini) | selesai (817266a, commit ini) |
 | 9. Handoff lengkap, cek akhir, pembersihan | belum | |
 
 ## 1. Antarmuka nyata
 
-(diisi saat butir selesai)
+Perintah CLI (varian `Command` di `crates/karat-cli/src/lib.rs`, dispatch ke `crates/karat-cli/src/admin/`; opsi
+global `--site`, `--sites`, `--apps`, `--verbose`, `--force` seperti `bench`):
+
+| Perintah | Fungsi Karat | Upstream |
+| --- | --- | --- |
+| `set-admin-password [PASSWORD] [--logout-all-sessions]` | `admin::user::{set_admin_password, set_user_password}` | `commands/site.py:set_admin_password`, `set_user_password`; `utils/password.py:update_password` |
+| `add-system-manager EMAIL [--first-name] [--last-name] [--password] [--send-welcome-email]` | `admin::user::{add_system_manager_cmd, add_system_manager}` | `commands/site.py:add_system_manager`, `utils/user.py:add_system_manager` |
+| `set-config KEY VALUE [-g] [-p]` | `admin::config_cmd::{set_config, config_value_json}`, `admin::literal::literal_eval` (JSON teks) | `commands/site.py:set_config`, `installer.py:update_site_config`, `ast.literal_eval` |
+| `clear-cache` | `admin::clear_cache` (`karat_meta::cache::clear_site_cache`) | `commands/utils.py:clear_cache`, `frappe.clear_cache` |
+| `set-maintenance-mode on\|off` | `admin::config_cmd::set_maintenance_mode` | `commands/site.py:set_maintenance_mode` |
+| `drop-site SITE [--db-root-username] [--db-root-password] [--archived-sites-path] [--no-backup]` (+ `--force` global) | `admin::drop_site::{drop_site, drop_user_and_database, archive_target}`, backup lewat `admin::scheduled::{Job, run_blocking}` | `commands/site.py:drop_site`, `_drop_site`, `move`; `database/mariadb/setup_db.py:drop_user_and_database` |
+| `version [-f plain\|table\|json\|legacy]` | `admin::version::{app_infos, render, version}` | `commands/utils.py:get_version` |
+
+Method dan job (registri komposisi karat-cli, sama untuk `serve` dan `worker`):
+
+| Nama | Pemilik | Catatan |
+| --- | --- | --- |
+| rute `/backups*` (`WebMatch::Prefix("/backups")`, dispatch `pipeline.rs` seperti `/private/files/`) | `karat_desk::backups::download_backup` | `utils/response.py:download_backup`, `check_path_safety`, `send_private_file` (X-Accel) |
+| `frappe.desk.page.backups.backups.get_backup_files` | `karat_desk::backups` | `only_for` System Manager |
+| `frappe.utils.backups.fetch_latest_backups(partial=False)` | `karat_desk::backups` | `get_recent_backup(older_than=720)` |
+| `frappe.utils.backups.get_backup_encryption_key` | `karat_cli::admin::backups_page` | U5 K7: kunci dibaca ulang dari disk, dibangkitkan (`fernet_key`) dan ditulis sekali bila belum ada |
+| `frappe.desk.page.backups.backups.schedule_files_backup(user_email)` | `karat_cli::admin::backups_page` | enqueue antrean `long` kecuali job yang sama antre/berjalan |
+| job `frappe.desk.page.backups.backups.backup_files_and_notify_user` | `karat_cli::admin::backups_page` | backup dengan berkas, lalu email D-4 S-JOB-03 / `OutgoingEmailError` |
+| job `frappe.desk.page.backups.backups.delete_downloadable_backups` (`hourly_maintenance`) | `karat_desk::backups` | manifest `karat-jobs` Ported |
+
+Skrip: `scripts/acceptance5.sh [--ci]` (env `A5_STAGE`, `A5_DB`, `A5_KARAT_PORT`, `A5_OE_HTTP_PORT`,
+`A5_OE_REDIS_PORT`, `A5_LOG_DIR`, `A5_KARAT_SITES`, `A5_KEEP`, `KARAT_NO_BUILD`; rincian `docs/difftest.md` bagian
+"Acceptance 5"); `scripts/ci.sh` `stage_backup-rt`, arm `prepare_pair backup-rt`, urutan `full`;
+`scripts/ci-parallel-test.sh` kasus 11 (`CI_PARALLEL_A5_REAL=1`, `CI_PARALLEL_A5_LOAD_SECS`).
 
 ## 2. Cara uji
 
-(diisi saat butir selesai)
+```bash
+export PATH=$HOME/.cargo/bin:$PATH
+# Unit
+scripts/heavy.sh cargo test -p karat-cli --lib            # 58 lulus (admin 9: literal_eval, version, drop-site)
+scripts/heavy.sh cargo test -p karat-desk --lib backups   # 7 lulus
+scripts/heavy.sh cargo test -p karat-jobs --lib manifest  # status delete_downloadable_backups Ported
+# Integrasi (golden [C] cli.md 3.4-3.6; admin_db memulihkan <db>_a5ad dari backup DB tahap lalu membuangnya)
+KARAT_TEST_SITES=$PWD/var/sites-karat_m5s22 KARAT_TEST_DB_ROOT_PASSWORD=karat-oracle \
+  scripts/heavy.sh cargo test -p karat-cli --test admin   # 2 lulus, ±49 detik
+# Acceptance 5 (OE tahap; port/DB tahap S22)
+KARAT_NO_BUILD=1 A5_STAGE=s22 A5_DB=karat_m5s22 A5_KARAT_PORT=19322 A5_OE_HTTP_PORT=19722 A5_OE_REDIS_PORT=19822 \
+  scripts/heavy.sh scripts/acceptance5.sh                  # ±4 menit, baris terakhir acceptance:5 ok
+scripts/acceptance5.sh --ci                                # port dan DB CI (8024/8025/16398, karat_citest_a5*)
+# Tahap CI
+scripts/ci-parallel-test.sh                                # kasus 1-11, tiruan
+CI_PARALLEL_A5_REAL=1 KARAT_NO_BUILD=1 A5_STAGE=s22 A5_DB=karat_m5s22 A5_KARAT_PORT=19322 A5_OE_HTTP_PORT=19722 \
+  A5_OE_REDIS_PORT=19822 scripts/heavy.sh scripts/ci-parallel-test.sh   # kasus 11 dengan acceptance5.sh asli
+```
+
+Bukti acceptance 5 (19 Des 2026, skrip `9b54d52`, OE s22): dua run berturut-turut lulus, 239 dan 236 detik:
+
+| Langkah | Hasil run b |
+| --- | --- |
+| 1. OE serve + impor snapshot + `bench backup --with-files` | 50 detik |
+| 2. `karat restore` ‖ `bench restore` | CHECKSUM 344 tabel sama kecuali `tabSingles`, `tabSingles` sama menurut aturan, skema sama, dbdiff penuh 344 tabel berbeda 0, manifest = `fixtures/files-v4.sha256` (6 berkas); 90 detik |
+| 2b. `karat serve` | login Administrator `admin`, `getdoc kt5-customized-1` (`custom_note` "catatan kustom 1", `custom_score` 10, `custom_grade` "A"), `get_password ktt-001` sama dengan OE, token `user_limited`, sha256 `kt4-private.txt` cocok |
+| 3. tulisan Karat | Custom Field `KT Customize-custom_a5_catatan_<n>`, KT Customize ber-nama hash, User `a5-<n>@example.com` (login), File privat; 14 tabel berubah (`__Auth`, Activity Log, Comment, Custom Field, DefaultValue, DocShare, File, KT Customize, Notification Settings, Notification Type Preference, Permission Log, Sessions, User, User Social Login); 0 baris `Karat M1:` |
+| 4. backup + `bench restore` ‖ `bench restore` | header metadata Karat = bench = OE (`version = 16.63.1`, `branch = N/A`); `_a5o` = `_a5b` dan `_a5k` = `_a5o` (CHECKSUM + aturan), skema dan dbdiff sama, 7 berkas termasuk unggahan; 76 detik |
+| 4b. `bench migrate` + `get_doc` | skema 7.408 baris sama sebelum/sesudah; `get_doc` 131 dokumen tanpa gagal, `check_password` User baru, nilai field kustom, isi berkas; dilewati `__Auth`, `Sessions`, `DefaultValue:__default` |
+| 5. negatif | partial, versi 16.99.0, tanpa `__Auth`: Karat dan bench exit 1 dengan pesan yang sama; `_a5k`/`_a5b` tidak berubah |
+
+Asap method page Karat-saja (19 Des 2026, `karat serve` 19322 + `karat worker`, `KARAT_JOBS_BACKEND=redis`, DB
+`karat_m5s22`, token `user_sysmgr`): `get_backup_encryption_key` dua kali (GET dan POST) memberi kunci yang sama dan
+`site_config.json` memuat `backup_encryption_key` sekali; `schedule_files_backup` pertama "Queued for backup. ...",
+kedua "Backup job is already queued. ..."; tanpa `user_email` 500; worker menjalankan job: 4 berkas di
+`private/backups`, lalu job gagal `OutgoingEmailError: Please setup default outgoing Email Account from Settings >
+Email Account` (fixture tanpa Email Account, sama dengan `frappe.sendmail` upstream); sesudah job selesai
+`schedule_files_backup` kembali "Queued..."; 0 baris `Karat M1:` di log serve/worker. Berkas backup, config, dan Redis
+dikembalikan sesudahnya.
 
 ## 3. Skenario
 
-(diisi saat butir selesai)
+Tujuh skenario, semua `milestone: M5`:
+
+| Skenario | Langkah | Bukti |
+| --- | --- | --- |
+| `read/backups/route_forbidden`, `route_admin_missing`, `route_admin_indexerror` | 25 | self-check oracle hidup lulus (penjaga counter 94 entri sama); oracle hidup vs Karat HEAD `bf19bff` 23 FAIL (501 D-4), sesudah `8125ae6` 25/25 PASS |
+| `desk/backups/page_admin`, `page_limited`, `page_load` | 14 | self-check OE s22 lulus; OE vs Karat 14 PASS |
+| `write/backups/route_traversal` (`isolation: reset`, Error Log MyISAM) | 3 + dbdiff | self-check OE s22 (`DIFFTEST_RESET=all DIFFTEST_PRISTINE_DB=karat_m5s22_pristine`) lulus; OE vs Karat (`DIFFTEST_RESTORE=all`) PASS |
+
+Langkah `..` yang naik melewati akar site (`/backups/../../../site_config.json`) ada di `read/backups/route_admin_missing`,
+bukan `write/`: nginx oracle hidup menolaknya 400 (`ngx_http_parse_complex_uri`) sebelum Frappe, sehingga tidak ada
+Error Log; OE tanpa nginx menjawab 403 + Error Log. Konsekuensinya `read/backups/route_admin_missing` hanya cocok
+terhadap oracle hidup (header skenario menyebutnya), dan Karat meniru jawaban nginx di depan dispatch.
+
+**Prosedur jendela G4** (oracle hidup; `desk/` dan `write/` tidak pernah dijalankan ke oracle hidup di luar jendela):
+
+```bash
+# di dalam jendela G4 (oracle_window_begin), sesudah pemulihan oracle
+DIFFTEST_RESTORE=all scripts/difftest.sh --self-check --only desk/backups/ --only write/backups/
+DIFFTEST_RESTORE=all scripts/difftest.sh --only desk/backups/ --only write/backups/   # oracle vs Karat
+```
+
+Perkiraan 3 menit di dalam jendela (14 langkah `desk/` tanpa tulisan DB; satu skenario reset dengan pemulihan cepat
+O1). Efek ke oracle hidup: `fetch_latest_backups` membuat direktori kosong `private/backups` (tidak masuk manifest
+berkas `public/files`/`private/files`), `route_traversal` menulis Error Log (dipulihkan reset). Metode yang menulis
+config/antrean oracle (`get_backup_encryption_key` sukses, `schedule_files_backup` sukses) sengaja tidak ada di
+skenario; diuji asap Karat-saja (bagian 2) dan acceptance 5.
 
 ## Registri
 
-(diisi saat butir selesai)
+- **S-HTTP-06** (`docs/stubs.md`, `817266a`): `/backups*` dihapus dari baris (nyata, `karat_desk::backups`); baris
+  tinggal `GET /.well-known/*`, "Dihapus di" M7 (`SPEC.md:81`). Komentar `// STUB S-HTTP-06.` `pipeline.rs:run` tetap
+  di cabang `.well-known`.
+- **S-HTTP-05**: bagian `set-maintenance-mode` dihapus (perintah nyata); baris tinggal FR-CLI-12, "Dihapus di" M6
+  (`SPEC.md:399`); komentar STUB `pipeline.rs:setup_maintenance` diselaraskan.
+- **S-JOB-03**: Lokasi kini juga `crates/karat-cli/src/admin/backups_page.rs:backup_files_and_notify_user` (email "File
+  backup is ready", D-4 bila Email Account keluar ada). Komentar STUB itu sudah ada sejak `45ef2d7` tanpa Lokasi, jadi
+  aturan 3 `stub_registry` patah di `45ef2d7`..`9b54d52` dan diperbaiki `817266a` (bagian Notice).
+- **S-BOOT-19**: Lokasi ditambah `crates/karat-cli/src/admin/version.rs:app_infos` (`commit`/`branch` `karat version`
+  selalu `""`, git tidak dijalankan; sama dengan oracle karena source app D-3 tanpa `.git`). Komentar doc `version.rs`
+  sejak `45ef2d7` memuat token `STUB S-BOOT-19` tanpa Lokasi (aturan 3 patah); kini komentar STUB ada di titik kode dan
+  terdaftar.
+- `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` sesudah perbaikan: sinkron dua arah lulus;
+  `aturan_7_8_9_registri` masih gagal untuk S-DOC-15, S-META-09, S-QUERY-05, S-WWW-09 (baris yang dihapus tahap lain
+  tetapi masih di tabel ADR 0003 "Pengecualian biaya bernama"/"Registri yang bertahan melewati M4" tanpa tanda "baris
+  dihapus"); bukan baris S22, milik pemilik ADR 0003 (S24/ORCH).
+- Metode baru terdaftar (untuk audit method G4 dan S-HTTP-02): `frappe.desk.page.backups.backups.get_backup_files`,
+  `frappe.utils.backups.fetch_latest_backups`, `frappe.utils.backups.get_backup_encryption_key`,
+  `frappe.desk.page.backups.backups.schedule_files_backup`; job `backup_files_and_notify_user` (antrean long) dan
+  `delete_downloadable_backups` (manifest Ported). Tidak ada baris registri baru, tidak ada DEV baru dari S22.
 
 ## Notice
 
-(diisi saat butir selesai)
+1. **K-M5-52** (aturan umum ADR 0003): `set-admin-password --logout-all-sessions` memanggil `update_password` langsung
+   (bukan controller User): tidak ada email Security Alert, tidak ada D-4 di jalurnya; `clear_sessions` commit per sesi
+   seperti upstream. `add-system-manager` lewat controller User (`insert`, `add_roles`, `update_password` tanpa
+   `logout_all_sessions`) tanpa commit tengah; D-4 S-AUTH-13 (email selamat datang dengan Email Account keluar) jatuh
+   sebelum commit apa pun dan `SiteRunner` me-rollback seluruh perintah.
+2. **`set-config -p` dengan teks bukan literal**: `ast.literal_eval` upstream membedakan `SyntaxError` (teks tidak
+   terurai, mis. `abc def`) dan `ValueError: malformed node or string` (ekspresi bukan literal, mis. `abc`); Karat
+   (`admin::literal`) melaporkan keduanya sebagai `ValueError: malformed node or string`, exit 1 sama. Calon DEV kecil
+   untuk ORCH/G4 (keluaran galat CLI, tidak terlihat lewat HTTP); belum dicatat di `docs/deviations.md` (milik ORCH).
+3. **Penanda job berjalan `schedule_files_backup`**: upstream `get_jobs(site, queue="long")` membaca antrean dan
+   registri started RQ. `karat_jobs::queue::SiteQueue` belum punya daftar id `started:<antrean>` publik, jadi job
+   `backup_files_and_notify_user` menulis penanda cache `<db>|karat:backups:files_job` (TTL batas waktu antrean long,
+   status job diperiksa ulang sehingga penanda basi tidak memblokir). **Permintaan ke pemilik karat-jobs**:
+   `SiteQueue::started_ids(queue)` supaya penanda bisa diganti pembacaan registri.
+4. `version` membaca `__version__` dari `<apps>/<app>/<app>/__init__.py` di `var/apps` (D-CLI-5), urut nama seperti
+   `sorted(get_all_apps())`; branch dan commit kosong seperti image oracle (tanpa `.git`).
+5. `drop-site` tanpa `--archived-sites-path` memindahkan ke `<sites>/../archived/sites` (upstream
+   `../archived/sites` relatif cwd bench = direktori sites), nama ganda diberi akhiran 1, 2, ... (`move`).
+6. `scripts/karat-env.sh` tidak membuat `private/backups`; `fetch_latest_backups` membuatnya seperti
+   `BackupGenerator.__init__`, jadi skenario `desk/backups/page_admin` memanggilnya lebih dulu.
+7. `acceptance5.sh` memakai `rt_check.py` dengan satu perbaikan: baris anak yang `parenttype`-nya bukan DocType
+   (DefaultValue `__default`, ditulis Frappe sendiri lewat `frappe/defaults.py:set_default`) dilewati dan dicatat
+   `skipped`. `scripts/roundtrip.sh` (bukan milik S22) masih akan gagal `ImportError ... __default` bila suite mengubah
+   `tabDefaultValue` (mis. User baru); **saran ke pemilik roundtrip.sh**: perbaikan yang sama.
+8. `karat-difftest dbdiff` selalu mengambil kunci bersama oracle hidup; acceptance 5 mengarahkan `KARAT_ORACLE_LOCK` ke
+   berkas di direktori kerjanya karena hanya membandingkan dua DB uji. Bila pemilik karat-difftest lebih suka, dbdiff
+   bisa melewati kunci saat kedua DB bukan DB oracle hidup.
+9. Waktu: restore serentak dua arah masing-masing ±75-90 detik (impor MariaDB bersaing); serial tidak lebih cepat
+   (±35 + ±40 detik). Run berada di ±4 menit, di atas perkiraan ±3 menit plan; tahap latar, tidak di jalur kritis
+   difftest (±20 menit).
 
 ## Upstream map
 
-(diisi saat butir selesai)
+| Upstream (v16.63.1) | Karat |
+| --- | --- |
+| `frappe/commands/site.py`: `set_admin_password`, `set_user_password`, `add_system_manager`, `set_config`, `set_maintenance_mode`, `drop_site`, `_drop_site`, `move` | `crates/karat-cli/src/admin/{user,config_cmd,drop_site}.rs` |
+| `frappe/commands/utils.py`: `clear_cache`, `get_version` | `crates/karat-cli/src/admin/{mod,version}.rs` |
+| `frappe/utils/user.py:add_system_manager` | `admin/user.rs:add_system_manager` |
+| `frappe/utils/password.py:update_password`; `frappe/sessions.py:clear_sessions` | `karat_auth::password::update_password`, `karat_auth::session::clear_sessions` (dipakai) |
+| `frappe/installer.py:update_site_config` | `karat_core::config::{update_site_config, update_common_site_config}` (dipakai) |
+| `ast.literal_eval` (subset literal) | `admin/literal.rs:literal_eval` |
+| `frappe/database/mariadb/setup_db.py:drop_user_and_database` | `admin/drop_site.rs:drop_user_and_database` |
+| `frappe/utils/response.py:download_backup`; `frappe/core/doctype/file/utils.py:check_path_safety` | `crates/karat-desk/src/backups.rs:download_backup` |
+| `frappe/desk/page/backups/backups.py`: `get_backup_files`, `delete_downloadable_backups`, `cleanup_old_backups`, `schedule_files_backup`, `backup_files_and_notify_user` | `karat-desk/src/backups.rs`, `karat-cli/src/admin/backups_page.rs` |
+| `frappe/utils/backups.py`: `fetch_latest_backups`, `get_recent_backup`, `get_backup_encryption_key`, `get_or_generate_backup_encryption_key` | `karat-desk/src/backups.rs`, `admin/backups_page.rs` |
 
 ## Ukuran
 
-(diisi saat butir selesai)
+| Bagian | Produksi | Uji | Plan (bagian 8) |
+| --- | --- | --- | --- |
+| `crates/karat-cli/src/admin/*` | 1.592 | 263 unit | - |
+| `crates/karat-desk/src/backups.rs` | 533 | 167 unit | - |
+| hunk `lib.rs` (cli, desk), `pipeline.rs`, `manifest.rs` | ±60 | - | - |
+| `crates/karat-cli/tests/admin.rs` | - | 554 | - |
+| **Rust** | **±2.185** | **984** | 1.500-2.000 / 800-900 |
+| `scripts/acceptance5.sh` (±200 baris Python tertanam) | 740 | - | ±350 |
+| hunk `ci.sh`, `ci-parallel-test.sh` | 26 | 104 | - |
+| Skenario | 7 (42 langkah) | | 7 |
+
+Produksi Rust ±9% di atas batas atas perkiraan, acceptance5.sh ±2x perkiraan (dua arah penuh + uji negatif + klien
+HTTP dan pemeriksa get_doc tertanam); tidak lewat 3x (aturan berhenti CLAUDE.md).
 
 ## Lingkungan
 
