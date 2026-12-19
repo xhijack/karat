@@ -26,9 +26,9 @@ HEAD; bukti acceptance 5 diambil atas HEAD itu. K-M5-52: perintah admin yang men
 | 4. Perintah admin `set-admin-password`, `add-system-manager` (K-M5-52), `drop-site` | `admin/{user,drop_site,scheduled}.rs` + unit argumen; K-M5-52 diperiksa: tidak ada D-4 di jalur `set-admin-password` (tanpa controller User), `add-system-manager` tanpa commit tengah (bagian Notice) | selesai (45ef2d7) |
 | 5. Uji `crates/karat-cli/tests/admin.rs` (golden [C] cli.md 3.4-3.6) | `golden_tanpa_db` dan `admin_db` (restore ke `karat_m5s22_a5ad`, 49 detik) lulus | selesai (959a5e9) |
 | 6. `scripts/acceptance5.sh` (dua arah, uji negatif) lulus dua kali berturut-turut | lulus dua kali berturut-turut di OE s22 atas skrip `9b54d52`: 239 detik (`target/a5/s22-lulus-a`) dan 236 detik (`target/a5/s22-lulus-b`), `acceptance:5 ok ... 344 tabel, negatif 3x2`, pembersihan lengkap (bagian Cara uji) | selesai (9b54d52) |
-| 7. Tahap `backup-rt` di `scripts/ci.sh` dan `scripts/ci-parallel-test.sh`, baris peta acceptance | `stage_backup-rt` (`acceptance5.sh --ci`), `prepare_pair backup-rt`, urutan `full` `... difftest e2e-karat backup-rt rust-db`; `ci-parallel-test.sh` kasus 11 (stage asli + `acceptance5.sh` tiruan, tahap latar berbeban CPU) dan 5f: 182 lulus. Baris peta acceptance 5 sudah ada sejak S3 (tidak diubah). Bukti `CI_PARALLEL_A5_REAL=1` run 1: 11r lulus, acceptance 5 223 detik di bawah beban (bagian Cara uji); run bersih tanpa `KARAT_NO_BUILD` terekspor menyusul | sebagian (817266a, commit ini) |
+| 7. Tahap `backup-rt` di `scripts/ci.sh` dan `scripts/ci-parallel-test.sh`, baris peta acceptance | `stage_backup-rt` (`acceptance5.sh --ci`), `prepare_pair backup-rt`, urutan `full` `... difftest e2e-karat backup-rt rust-db`; `ci-parallel-test.sh` kasus 11 (stage asli + `acceptance5.sh` tiruan, tahap latar berbeban CPU) dan 5f: 182 lulus. Baris peta acceptance 5 sudah ada sejak S3 (tidak diubah). Bukti `CI_PARALLEL_A5_REAL=1`: run 2 175 lulus 0 gagal, acceptance 5 239 detik di bawah beban tiga tahap tiruan berbeban CPU (bagian Cara uji); bukti `ci.sh full` di gladi resik G4 | selesai (817266a, eca8b28, commit ini) |
 | 8. Registri (S-HTTP-06, S-HTTP-05 bagian `set-maintenance-mode`, S-JOB-03), `docs/difftest.md` bagian acceptance 5 | S-HTTP-06 kini hanya `.well-known` (M7), S-HTTP-05 hanya FR-CLI-12 (M6; komentar STUB `pipeline.rs:setup_maintenance` diselaraskan), S-JOB-03 Lokasi + `admin/backups_page.rs:backup_files_and_notify_user` (memperbaiki aturan 3 `stub_registry` yang patah sejak `45ef2d7`); bagian "Acceptance 5" `docs/difftest.md` (`817266a`). S-BOOT-19 Lokasi + `admin/version.rs:app_infos` (aturan 3, cbbfc94) | selesai (817266a, cbbfc94) |
-| 9. Handoff lengkap, cek akhir, pembersihan | belum | |
+| 9. Handoff lengkap, cek akhir, pembersihan | handoff lengkap; `cargo fmt --all -- --check` lulus, `cargo clippy --workspace --all-targets -- -D warnings` lulus (`make check`), `cargo deny check` lulus (advisories, bans, licenses, sources ok); `cargo test --workspace --no-fail-fast` 2017 lulus, **2 gagal akibat S22 `45ef2d7` di file milik tahap lain** (`oracle_methods.rs` S24, `ddl.rs` ORCH/G4): patch teruji ada di Notice 12, menunggu pemilik; `stub_registry` M4 aturan 7-9 gagal karena baris S23 (Notice 13). Pembersihan: DB/user `karat_m5s22*`, `var/sites-karat_m5s22`, Redis, OE, scratch (bagian Lingkungan) | sebagian (commit ini) |
 
 ## 1. Antarmuka nyata
 
@@ -115,7 +115,10 @@ tiruan masing-masing memakai dua inti sibuk selama 150 detik (`FAKE_LOAD=1`), `b
 `scripts/acceptance5.sh` asli (OE s22). Run 1: semua cek 11r lulus (`failed` 0, `backup-rt` tumpang tindih dengan
 ketiga tahap lain, riwayat `difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok`, `acceptance:5 ok`), acceptance 5 lulus
 223 detik di bawah beban (dinding 253 detik); total 172 lulus, 3 gagal, ketiganya kasus 3a/5 karena run itu dipanggil
-dengan `KARAT_NO_BUILD=1` terekspor (kesalahan pemanggilan, lihat catatan di atas).
+dengan `KARAT_NO_BUILD=1` terekspor (kesalahan pemanggilan, lihat catatan di atas). Run 2 (perintah di atas, tanpa
+`KARAT_NO_BUILD` terekspor): **175 lulus, 0 gagal** (kasus 1-10 dan 11r; 11a-11c tiruan hanya di mode bawaan, 182
+lulus), acceptance 5 lulus 239 detik di bawah beban (dinding 11r 266 detik), DB `karat_m5s22_a5*`, OE, dan direktori
+kerja bersih sesudahnya. Bukti konkurensi `ci.sh full` dengan tahap asli: gladi resik G4.
 
 ## 3. Skenario
 
@@ -210,6 +213,89 @@ skenario; diuji asap Karat-saja (bagian 2) dan acceptance 5.
     difftest/e2e asli; bukti konkurensi penuh di gladi resik G4 (`ci.sh full`). Bila systemd-oomd bereaksi,
     `backup-rt` bisa dikeluarkan dari `pair_of difftest` dan dijalankan serial sesudahnya (+±4 menit dinding) tanpa
     mengubah `stage_backup-rt`.
+12. **Uji workspace merah karena S22, perbaikan di file tahap lain (permintaan path ke ORCH/G4 dan S24)**:
+    `cargo test --workspace` (`make check`, tahap `rust` `ci.sh`) di HEAD gagal di dua uji, keduanya akibat
+    `45ef2d7` dan baru terlihat di cek akhir (S22 sebelumnya hanya menjalankan uji `-p karat-cli` lib/`admin` dan
+    `-p karat-desk`):
+    - `karat-cli --test oracle_methods` `registri_sama_dengan_karat_serve`: cermin `registry()` uji belum memuat
+      `admin::register` yang ditambahkan ke `crates/karat-cli/src/lib.rs:registry` (uji itu sendiri meminta "perbarui
+      uji ini"). Pemilik `crates/karat-cli/tests/oracle_methods.rs`: S24.
+    - `karat-db --lib` `schema::ddl::tests::tidak_ada_ddl_di_luar_sql_ddl`: `admin/drop_site.rs:drop_user_and_database`
+      mengirim `DROP DATABASE`/`DROP USER` ke biner klien `mariadb` sebagai root (`mariadb::run_sql`), kelas yang sama
+      dengan `karat-cli/src/restore.rs` (`CLIENT_DDL_FILES`; upstream `setup_db.py:drop_user_and_database` juga di
+      koneksi root, bukan `Database.sql_ddl`); `drop_site.rs` tidak memakai `karat_db::sql`/`execute`/`sql_ddl`.
+      Pemilik `crates/karat-db/src/schema/ddl.rs`: bukan S22 (baris G3-fix-j; ORCH/G4).
+
+    `scripts/commit-own.sh -s S22 --dry-run` menolak kedua path ("di luar kepemilikan S22"), jadi S22 tidak
+    meng-commit-nya. Kedua patch di bawah diperiksa dengan diterapkan sementara di working tree lalu dibalik
+    (`git apply -R`, working tree bersih): `cargo fmt --check` lulus, `cargo test -p karat-db --lib schema::ddl` 3
+    lulus, `cargo test -p karat-cli --test oracle_methods` 4 lulus (juga dengan `KARAT_STUB_GATE=M4`). Tanpa patch:
+    `cargo test --workspace --no-fail-fast` 2017 lulus, 2 gagal (dua uji di atas), 4 diabaikan.
+
+    Patch `crates/karat-cli/tests/oracle_methods.rs` (S24):
+
+    ```diff
+    diff --git a/crates/karat-cli/tests/oracle_methods.rs b/crates/karat-cli/tests/oracle_methods.rs
+    index 9c2481d..f6f61d9 100644
+    --- a/crates/karat-cli/tests/oracle_methods.rs
+    +++ b/crates/karat-cli/tests/oracle_methods.rs
+    @@ -37,12 +37,13 @@ fn root() -> PathBuf {
+
+     /// Crate fitur yang `register`-nya dipanggil `crates/karat-cli/src/lib.rs:registry`, urut. Disinkronkan dengan
+     /// source oleh [`registri_sama_dengan_karat_serve`].
+    -const REGISTER: [&str; 6] = [
+    +const REGISTER: [&str; 7] = [
+         "karat_sdk",
+         "karat_auth",
+         "karat_meta",
+         "karat_desk",
+         "karat_realtime",
+    +    "admin",
+         "karat_jobs::manifest",
+     ];
+
+    @@ -58,6 +59,8 @@ fn registry() -> Registry {
+         karat_doc::submission_queue::register_http(&mut reg);
+         karat_desk::register(&mut reg);
+         karat_realtime::register(&mut reg);
+    +    // M5 S22: method page backups dan job `backup_files_and_notify_user` (sebelum `register_unported`, seperti lib.rs).
+    +    karat_cli::admin::register(&mut reg);
+         // M5 S20: job NoOp terjaga `scheduler_events` (S-JOB-02) lalu handler D-4 Unported (S-JOB-01), seperti lib.rs.
+         karat_jobs::manifest::register(&mut reg);
+         karat_jobs::manifest::register_unported(&mut reg);
+    ```
+
+    Patch `crates/karat-db/src/schema/ddl.rs` (ORCH/G4):
+
+    ```diff
+    diff --git a/crates/karat-db/src/schema/ddl.rs b/crates/karat-db/src/schema/ddl.rs
+    index 4205f3c..99ba5d2 100644
+    --- a/crates/karat-db/src/schema/ddl.rs
+    +++ b/crates/karat-db/src/schema/ddl.rs
+    @@ -68,13 +68,17 @@ mod tests {
+         const MARKER: &str = "ddl: lewat sql_ddl";
+
+         /// Berkas yang DDL-nya dikirim ke biner klien `mariadb` (stdin, `karat_cli::mariadb::run_sql`) sebagai root, di
+    -    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3). Padanan upstream juga tidak lewat
+    +    /// luar `Tx` Karat dan pipeline request: `karat restore` (S21 M5; dicatat G3) dan `karat drop-site` (S22 M5,
+    +    /// `frappe/database/mariadb/setup_db.py:drop_user_and_database` di koneksi root). Padanan upstream juga tidak lewat
+         /// `Database.sql_ddl`: `frappe/database/mariadb/setup_db.py:setup_database` (`DbManager.create_user`,
+         /// `drop_database`, `create_database`, `grant_all_privileges` di koneksi root) dan `install_db` ->
+         /// `frappe/database/mariadb/database.py:create_auth_table`, `create_global_search_table`,
+         /// `create_user_settings_table`. Berkas ini tidak dipindai, tetapi tidak boleh menjalankan SQL tulis atau DDL lewat
+         /// `Tx` Karat (dicek [`tidak_ada_ddl_di_luar_sql_ddl`]: tanpa `karat_db::sql`, `karat_db::execute`, `sql_ddl`).
+    -    const CLIENT_DDL_FILES: [&str; 1] = ["karat-cli/src/restore.rs"];
+    +    const CLIENT_DDL_FILES: [&str; 2] = [
+    +        "karat-cli/src/restore.rs",
+    +        "karat-cli/src/admin/drop_site.rs",
+    +    ];
+
+         /// Pemisah antarkata DDL: spasi/baris baru, escape `\n`/`\r`/`\t` di dalam string, sambungan `\` di akhir baris,
+         /// dan batas potongan string `"..", ".."` (`concat!`).
+    ```
+13. Di luar S22: `KARAT_STUB_GATE=M4 cargo test -p karat-cli --test stub_registry` gagal di `aturan_7_8_9_registri`
+    karena S-DOC-15, S-META-09, S-QUERY-05, S-WWW-09 (baris S23) masih ada di dua tabel ADR 0003 padahal barisnya sudah
+    tidak ada di `docs/stubs.md`; 12 uji lain lulus, aturan 3/4 untuk baris S22 lulus.
 
 ## Upstream map
 
@@ -254,3 +340,16 @@ HTTP dan pemeriksa get_doc tertanam); tidak lewat 3x (aturan berhenti CLAUDE.md)
 - Mulai 19 Des 2026 ±15.20 WIB. Working tree bersama memuat WIP tahap lain yang belum di-commit (S23:
   `crates/karat-core/src/{lib.rs,pyre.rs}`, `crates/karat-desk/src/www/redirect.rs`, `crates/karat-doc/src/website_settings.rs`,
   `docs/stubs.md`); tidak disentuh S22.
+- OE: OE s22 (`karat_m5s22_oe`, HTTP 19722, Redis 19822) untuk self-check `desk/backups/*` dan
+  `write/backups/route_traversal`, diturunkan `down --drop` sebelum run acceptance; tiap run `acceptance5.sh`
+  memegang satu slot `oe` (`res-lock.sh`) lewat `oracle-sandbox.sh serve` dan melepasnya di trap. Tujuh run asli
+  (tiga gagal karena bug skrip, dua lulus berturut-turut, dua di kasus 11r): semua dibersihkan trap (DB dan user
+  `karat_m5s22_a5k/_a5o/_a5b`, `target/oe/s22`, kunci Redis `karat_m5s22_a5k|*`), diperiksa sesudah run. Log tetap di
+  `target/a5/s22-*` (5,7 MB, tidak di-commit).
+- `scripts/heavy.sh` banyak menunggu build/bench release dan `make check` S25 (pertama ±20 menit untuk
+  `stub_registry`). Satu exit 137: kompilasi `cargo test --workspace` dari `make check` S22 dibunuh systemd-oomd
+  (19 Des ±17.52 WIB, bersamaan dengan unit Chrome), diulang dengan `CARGO_BUILD_JOBS=1` (K-M5-59); `fmt` dan `clippy`
+  `make check` itu sudah lulus sebelum terbunuh.
+- Akhir tahap: DB `karat_m5s22`, `karat_m5s22_pristine`, user `karat_m5s22`, `var/sites-karat_m5s22`, kunci Redis
+  `karat_m5s22|*`, dan scratch dibuang; tidak ada container, slot `res-lock`, sesi, atau dokumen oracle `e2e-` milik
+  S22 yang tersisa (dokumen probe di butir insiden di atas sudah dihapus).
