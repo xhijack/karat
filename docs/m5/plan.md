@@ -243,6 +243,7 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-57**: GHSA sisi upstream G3C-1 sebagai perluasan draf DEV-45 di luar repo.
   - **K-M5-58**: O5 dikerjakan G3-fix-h; opsi B/C tetap menunggu user; U3 dibawa lagi hanya bila S23 > 1,5x perkiraan.
   - **K-M5-59**: `scripts/heavy.sh` wajib untuk perintah berat (scope systemd dan kunci giliran bersama).
+  - **K-M5-60** (keputusan user 19 Des): anggaran CI gerbang M5 (M5-D4) 55 menit, opsi C ADR 0009; O6 tidak diambil.
 
 ## 0. Ringkasan
 

@@ -5,6 +5,8 @@
   gerbang G2 M5 untuk ORCH, 15 Desember 2026 (M5-D4 "Cadangan"). **G3 (19 Desember 2026): proyeksi sesudah opsi A
   tetap > 45 menit** (±48-51 menit, bagian "Pengukuran G3"); usulan O5 ditulis, keputusan B atau C kembali ke ORCH dan
   user (agen gerbang tidak memutuskan).
+  **Diputuskan user 19 Desember 2026 (K-M5-60): opsi C, anggaran gerbang M5 55 menit; O6 tidak diambil; O5 tetap
+  dikerjakan (G3-fix-h, K-M5-58).**
 - Konteks keputusan: M5-D4 (anggaran CI 45 menit, dinilai terhadap run terlama dari tiga run penutupan), `docs/m5/ci.md`
   bagian 7.1 (O6) dan 6.1, `docs/m5/handoff-wave2.md` bagian 6 (angka G2).
 
