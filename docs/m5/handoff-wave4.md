@@ -20,7 +20,7 @@ regenerasi `owners.tsv` dijalankan orchestrator sesudah dokumen ini (tidak diker
 | (2) Di luar kunci: uji acceptance 3 x3, spec `@M5` `TARGET=karat --repeat-each=3` dua proses, self-check Karat-vs-Karat, acceptance 5 x2 | belum | |
 | (3) Jendela G4 | belum | |
 | (4) Notice, registri multi-tahap, Upstream map | selesai 21.10 (satu commit, M5-D22 a): `THIRD_PARTY_NOTICES.md` (python-dateutil 2.9.0.post0, sqlparse 0.6.0, Pygments 2.21.0 atribusi asal, tambahan CPython gelombang 4; teks lisensi dari image oracle, alamat email dibuang, K-M5-2); `docs/deps.md` (fancy-regex, data dan pustaka Python yang ditiru: pytz, python-dateutil, sqlparse, K-M5-61 d); `docs/stubs.md` 10 baris (S-DESK-05, S-DESK-09 jujur K-M5-63 a, S-DOC-08, S-DOC-10, S-DOC-12, S-DOC-21, S-HTTP-02, S-HTTP-21, S-HTTP-24 tanpa (d), S-PERM-01); DEV-57 `docs/deviations.md`; komentar dua skenario `write/`; `docs/upstream-map.md` baris S22, S23, G3-fix-u/G3-fix-j; `check-m5-docs.sh` kerangka LULUS (7 peringatan milik S26) | (commit ini) |
-| (5) `interfaces.md` dicocokkan dengan HEAD | belum | |
+| (5) `interfaces.md` dicocokkan dengan HEAD | selesai 21.20: bagian 14 baru `docs/m5/interfaces.md` (perubahan tanda tangan lintas tahap `run_method_on` kwargs, `cast::cast` `FrappeResult`, `DefaultsFile::create`/`run_sql`, `match_rules` -> `Resolved`; nama publik per tahap G3-fix-j, G3-fix-u, G3-fix-h, S22, S23; S24/S25 tanpa API Rust); 112 nama diperiksa ada di HEAD (skrip pencocok di scratch) | (commit ini) |
 | (6) Butir unchecked review G3 (review-g3.md 4.4) | belum | |
 | (7) Pemantauan ambang 3x dan proyeksi milestone | belum | |
 | (8) Handoff gelombang 4 lengkap | belum | |

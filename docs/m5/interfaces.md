@@ -628,3 +628,54 @@ HEAD, diperiksa satu per satu).
   `karat_http::pipeline::{setup_maintenance, setup_read_only_mode}` (mode baca-saja, `4482af0`, `3c7fb8a`).
 - ORCH pra-G3: `karat_desk::form::load::run_onload` dibuang (K-M5-43); `make_new_doc` privat di `karat_doc::defaults` kini
   selalu memasang `__unsaved` (K-M5-44; bukan kontrak, pengaruhnya lewat `DocState::new_doc`/`ops::new_doc_with`).
+
+## 14. Tambahan aditif gelombang 4 di HEAD (dicocokkan G4, 19 Des 2026)
+
+Dicocokkan agen gerbang G4 dengan HEAD `948e296` (skrip grep scratch `m5-g4/chk_names.py`: setiap nama Rust bertanda
+`::` di bagian "Antarmuka nyata" handoff gelombang 4 dicari sebagai `fn`/`struct`/`enum`/`trait`/`type`/`const`/`mod`
+atau varian enum di `crates/`; 112 nama, semuanya ada; empat yang tidak berbentuk definisi biasa diperiksa tangan:
+varian `ExcType` lewat makro di `karat-core/src/error.rs`, field `Resolved::broken`, field `Options::barrier` harness, dan
+`sha2::Sha224` crate eksternal). Signature lintas tahap yang berubah di gelombang 4:
+
+- `karat_doc::ops::run_method_on(ctx, st, method, kwargs: Map<String, Json>)` (G3-fix-u K-M5-45 a, `793285d`; parameter
+  `kwargs` baru, pemanggil REST v1/v2 dan `run_doc_method` ikut);
+- `karat_core::cast::cast(fieldtype, &Value, &ParseEnv) -> FrappeResult<Value>` (S23, dulu `Result<_, CastUnsupported>`;
+  `CastUnsupported` dihapus; re-export `karat_meta::cast`);
+- `karat_cli::mariadb::DefaultsFile::create(password)` dan `run_sql(p, db_name, sql)` tanpa argumen direktori,
+  `ClientCommand::new` tanpa `tmp_dir` (G3-fix-j G3E-1/G3E-3, `f211c97`; berkas opsi DEV-51 di `<TMPDIR>/karat-my-<acak>/`);
+- `karat_desk::www::redirect::match_rules` mengembalikan `Resolved { matched, broken }` (S23).
+
+Nama yang boleh dipakai gelombang 5 tanpa menebak (semua ada di HEAD; rincian dan padanan upstream di bagian "Antarmuka
+nyata" handoff penyedia):
+
+- S20/S21 sesudah G3-fix-j (`handoff-g3fixj.md` "Antarmuka nyata"; melengkapi baris S20/S21 bagian 13):
+  `karat_jobs::scheduler::{slot_pattern(db) -> String, ended_key(db) -> String}`, `SchedRedis::{ended_seq, purge_slots}`
+  (hanya prefix DB sendiri), field `SiteSnapshot.ended_seq`, kunci Redis `<db>|karat:sched:ended`, nilai kunci slot
+  `<slot>:<n>`; modul `karat_cli::signals` (`install`, `spawn`/`spawn_in`, `output`/`output_in`, `guarded`/`guarded_in`,
+  `fire`, `sig_ignored`, `exit`, `Sig`, `Registry`, `Guard`, `Tracked`); `karat_core::pystr::PY_INT_MAX_STR_DIGITS`
+  (4.300; `py_int_str`, `cint`, `cint_str`, `cint_big`, `cint_str_big` jatuh ke `float` di atasnya, G3A-1);
+  `karat_doc::submission_queue::sha224_hex` lewat `sha2::Sha224` (signature tetap).
+- G3-fix-u (`handoff-g3fixu.md` "Antarmuka nyata"): `karat_doc::user::update::{security_alert_d4,
+  USERS_FOR_MENTIONS_KEY}`, `karat_doc::user::validate::user_type_d4_precheck`, `karat_doc::user_group::{register,
+  USER_GROUPS_KEY}` (controller User Group `Ported`), `karat_doc::ops::{method_params, doc_method_params}`,
+  `karat_doc::naming::set_new_name_with_autoname(ctx, st, meta)`; perilaku `karat_perm::fields::masked_fields` (cek ulang
+  `needs_recheck`, tanpa SET bila transaksi sudah menulis); API `karat_core::markdown::{markdown, md_to_html, is_html}`
+  tetap.
+- G3-fix-h (`handoff-g3fixh.md` "Antarmuka nyata"): `karat_http::log_barrier::{HEADER, ENV, MESSAGE, WAIT, MAX_ID,
+  enabled, requested, mark}`; harness `logattr::{BARRIER_PATH, BARRIER_HEADER, BARRIER_MESSAGE, BARRIER_TIMEOUT,
+  barrier_mark, barrier_failure}`, `HarnessStats::{log_barrier_count, log_barrier_seconds, log_barrier_failures}`, CLI
+  `--log-barrier`/env `DIFFTEST_LOG_BARRIER`, `runner::DdlSnapshot::finish` (isi "sebelum" dari pristine); penjaga uji
+  `A9Keys` per crate (`pub(crate)`, bukan kontrak).
+- S22 (`handoff-s22.md` bagian 1): `karat_cli::admin::{user, config_cmd, literal, drop_site, version, backups_page,
+  scheduled, clear_cache}` (perintah `set-admin-password`, `add-system-manager`, `set-config`, `clear-cache`,
+  `set-maintenance-mode`, `drop-site`, `version`), `karat_desk::backups` (rute `/backups*`, `get_backup_files`,
+  `fetch_latest_backups`, job `delete_downloadable_backups`); `scripts/acceptance5.sh`, tahap CI `backup-rt`.
+- S23 (`handoff-s23.md` bagian 1): `karat_core::dateutil::{parse, Parsed, TzInfo, ParseEnv, DateutilError}`,
+  `dateutil::data::{getdate, get_datetime, get_timedelta, to_timedelta, get_time, parse_timedelta,
+  convert_type_for_between_filters}`, `dateutil::iso::{date_fromisoformat, time_fromisoformat, datetime_fromisoformat}`;
+  `karat_core::sqlparse::{format, sanitize_column}`; `karat_core::pyre::{compile, Pattern, TItem, PyReError}`;
+  `ExcType::{ParserError, DecimalException, InvalidOperation, PatternError}`; `karat_desk::www::redirect::{PyRegex,
+  RedirectRule, Matched, Resolved, match_rules, resolve_redirect}` (cache Redis `<db>|website_redirects`).
+- S24 dan S25: tanpa antarmuka Rust produksi baru (aturan 7b `stub_registry.rs`, `scripts/check-m5-docs.sh`,
+  `oracle_methods.rs` `REKAMAN`/`ADMIN_M5`, helper E2E `routeOeSocketIo`/`oeSocketIoPort`/`oeWithoutSocketIo`,
+  `scripts/bench.sh --points m5 --mem m5`, `scripts/bench_summary.py`).
