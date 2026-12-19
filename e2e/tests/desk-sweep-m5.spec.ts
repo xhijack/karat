@@ -25,6 +25,9 @@
 // - Kotak komentar: `@` -> `frappe.desk.search.get_names_for_mentions` (form/controls/text_editor.js).
 // - Form KT Queued Submit (`queue_in_background`, F12): `form.js` memanggil
 //   `frappe.core.doctype.submission_queue.submission_queue.get_latest_submissions`.
+// - Halaman www yang ditautkan `/me` (`www/me.html`, plan bagian 7 baris A7): `/update-password` (M5 S18) dibuka dan
+//   indikator kekuatan `test_password_strength` dipicu tanpa kirim; `/third_party_apps` (S-WWW-12 c, M7) dan
+//   `/update-profile/<user>` (Web Form, S-WWW-12 d, Permanen) hanya diperiksa ada.
 //
 // Oracle hidup hanya baca (M5-D5): tes baca berjalan di semua target; tes tulis memanggil `requireRestoredRun()`
 // (Karat dan OE selalu; oracle hidup hanya di jendela berpemulihan). Sisa tulisan di DB target yang dipulihkan:
@@ -50,8 +53,9 @@ import {
 declare const cur_frm: any;
 
 /**
- * Tombol M5 yang menuju jalur M6/M7 (K-M5-8: D-4 berjangkar, didaftar spec sapuan, tidak diklik). `stub` = baris
- * `docs/stubs.md` yang menjawabnya di Karat; `jangkar` = milestone dan baris SPEC/keputusan.
+ * Tombol M5 yang menuju jalur M6/M7 atau non-goal permanen (K-M5-8: D-4 berjangkar, didaftar spec sapuan, tidak
+ * diklik). `stub` = baris `docs/stubs.md` yang menjawabnya di Karat; `jangkar` = milestone dan baris SPEC/keputusan;
+ * `kunci` (bila ada) = teks yang wajib ada di baris stub itu.
  */
 export const JALUR_M6_M7 = [
   {
@@ -82,7 +86,30 @@ export const JALUR_M6_M7 = [
     stub: "S-HTTP-02",
     jangkar: "M6 editor Dock/sidebar (K-b, M4-D19; review-g0 R0B-3, K-M5-8)",
   },
-] as const;
+  {
+    layar: "/me (tautan halaman www, plan bagian 7 carry-over A7)",
+    tombol: "Manage 3rd party apps",
+    method: "TemplatePage www/third_party_apps.html (`third_party_apps.py:get_context`)",
+    stub: "S-WWW-12",
+    jangkar: "M7 OAuth provider (SPEC.md:81), S-WWW-12 bagian (c)",
+    kunci: "/third_party_apps",
+  },
+  {
+    layar: "/me (tautan halaman www)",
+    tombol: "Edit Profile",
+    method: "WebFormPage `edit-profile` (route `update-profile`)",
+    stub: "S-WWW-12",
+    jangkar: "Permanen non-goal modul website web form (SPEC.md:74), S-WWW-12 bagian (d)",
+    kunci: "WebFormPage",
+  },
+] as const satisfies readonly {
+  layar: string;
+  tombol: string;
+  method: string;
+  stub: string;
+  jangkar: string;
+  kunci?: string;
+}[];
 
 // List DocType M5 (tabel controller `SPEC.md:411` dan DocType pendampingnya) yang dibuka Administrator. Rute v16 bisa
 // berprefiks workspace (`/desk/system/error-log`), jadi URL hanya dicocokkan pada slug.
@@ -326,6 +353,28 @@ test("sapuan A7 user_limited: form User sendiri, Change Password, mention @, ToD
     await typeMention(page);
   });
 
+  await test.step("/me: tautan www, Reset Password -> /update-password dan indikator kekuatan (tanpa kirim)", async () => {
+    // `www/me.html`: Edit Profile (`/update-profile/<user>`), Reset Password (`/update-password`), Manage 3rd party
+    // apps (`/third_party_apps`). Edit Profile dan Manage 3rd party apps di luar M5: hanya diperiksa ada (`JALUR_M6_M7`).
+    const res = await page.goto("/me");
+    expect(res?.status()).toBe(200);
+    for (const href of ["/update-password", "/third_party_apps", `/update-profile/${LIMITED}`]) {
+      await expect(page.locator(`a[href="${href}"]`)).toHaveCount(1);
+    }
+    await page.locator('a[href="/update-password"]').click();
+    await expect(page).toHaveURL(/\/update-password$/);
+    await expect(page).toHaveTitle(/Set Password/);
+    // `update-password.html`: handler `input` `#new_password` dipasang di `frappe.ready`, lalu `test_password_strength`
+    // (setTimeout 200 ms, baca) memanggil `user.test_password_strength`. Di halaman www `frappe.call` mengirim POST
+    // ke `frappe.request.url` "/" dengan `cmd` di body (`request.js`), bukan `/api/method/`.
+    await page.waitForFunction(() => typeof (window as any).test_password_strength === "function");
+    const strength = page.waitForResponse((r) =>
+      (r.request().postData() ?? r.url()).includes("cmd=frappe.core.doctype.user.user.test_password_strength"),
+    );
+    await page.locator("#new_password").fill("Karat#Sapuan-A7x");
+    expect((await strength).status()).toBe(200);
+  });
+
   expect(errors).toEqual([]);
 });
 
@@ -409,6 +458,7 @@ test("sapuan A7: tombol jalur M6/M7 terdaftar sebagai D-4 di docs/stubs.md", { t
     expect(row, `${j.tombol}: baris ${j.stub} di docs/stubs.md`).toBeDefined();
     const cells = (row ?? "").split(" | ");
     expect(cells.at(-2)?.trim(), `${j.stub}: kelas D-4`).toMatch(/^D-4/);
-    expect(j.jangkar).toMatch(/^M[67] /);
+    expect(j.jangkar).toMatch(/^(M[67]|Permanen) /);
+    if ("kunci" in j) expect(row, `${j.tombol}: ${j.stub} menyebut ${j.kunci}`).toContain(j.kunci);
   }
 });
