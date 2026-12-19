@@ -27,6 +27,7 @@ pub mod realtime;
 pub mod request;
 pub mod settings;
 pub mod site;
+pub mod sqlparse;
 pub mod tx;
 pub mod urls;
 pub mod value;

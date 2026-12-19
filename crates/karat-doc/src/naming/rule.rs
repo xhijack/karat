@@ -265,28 +265,11 @@ fn left_value(
 
 /// `utils/data.py:get_filter` -> `sanitize_column(fieldname)` (`_sanitize_column`, temuan review L1c-41):
 /// `sqlparse.format(strip_comments=True, keyword_case="lower")`, buang `#...` (MariaDB), lalu nama yang cocok
-/// `^.*[,'();\n`].*` (cabang tanpa `ifnull`) ditolak `frappe.throw("Invalid field name {0}", DataError)`.
-/// Fieldname meta selalu `[a-z0-9_]` dan tidak diubah sqlparse. Nama huruf kecil ASCII dengan karakter terlarang (tanpa
-/// spasi, komentar, atau `ifnull`) juga tidak diubah sqlparse (dicek di oracle 11 Des 2026), jadi `DataError`-nya
-/// nyata. Nama lain (huruf besar yang bisa jadi kata kunci, mis. `User` -> `user`, spasi di sekitar `;`, komentar,
-/// non-ASCII) butuh lexer dan tabel kata kunci sqlparse: D-4.
+/// `^.*[,'();\n`].*` (cabang tanpa `ifnull`) ditolak `frappe.throw("Invalid field name {0}", DataError)`. Port penuh
+/// sqlparse 0.6.0 ada di `karat_core::sqlparse` (korpus emas `karat-core/tests/data/sqlparse_corpus.jsonl`), jadi nama
+/// berhuruf besar yang merupakan kata kunci (`User` -> `user`), komentar, spasi, dan non-ASCII mengikuti oracle.
 fn sanitize_column(field: &str) -> FrappeResult<String> {
-    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-    if field.chars().all(plain) {
-        return Ok(field.to_owned());
-    }
-    let bad = |c: char| matches!(c, ',' | '\'' | '(' | ')' | ';' | '`');
-    if !field.contains("ifnull") && field.chars().all(|c| plain(c) || bad(c)) {
-        return Err(FrappeError::throw(
-            ExcType::DataError,
-            format!("Invalid field name {field}"),
-        ));
-    }
-    // STUB S-META-09: field kondisi Document Naming Rule di luar `[a-z0-9_]` yang bisa diubah `sqlparse.format`
-    // (kata kunci berhuruf besar, komentar, spasi, non-ASCII) atau melewati cabang `ifnull`.
-    Err(FrappeError::not_implemented(format!(
-        "kondisi Document Naming Rule atas field {field:?} (sanitize_column/sqlparse)"
-    )))
+    karat_core::sqlparse::sanitize_column(field)
 }
 
 /// Atribut instance `Document.__dict__` induk saat `set_naming_from_document_naming_rule` yang bukan field dan bukan
@@ -683,39 +666,37 @@ mod tests {
         assert!(compare(&mixed, "=", &Value::from("[True, None, 1.5]"), Some("Link")).unwrap());
     }
 
-    /// Temuan review L1c-41: `sanitize_column` pada field kondisi.
+    /// Temuan review L1c-41: `sanitize_column` pada field kondisi (nilai dari oracle: korpus sqlparse S23 dan probe
+    /// `frappe.utils.data._sanitize_column` di image `karat-oracle:v16.63.1`, 19 Des 2026).
     #[test]
     fn sanitize_column_field_kondisi() {
-        assert_eq!(
-            sanitize_column("category").ok().as_deref(),
-            Some("category")
-        );
+        for (f, want) in [
+            ("category", "category"),
+            ("Category", "Category"),
+            ("Title", "Title"),
+            ("User", "user"),
+            ("a#b", "a"),
+            ("a b", "a b"),
+            ("x -- c", "x"),
+            ("ifnull(a,b)", "ifnull(a,b)"),
+            ("é", "é"),
+        ] {
+            assert_eq!(sanitize_column(f).ok().as_deref(), Some(want), "{f}");
+        }
         for (f, want) in [
             ("a,b", "Invalid field name a,b"),
             ("x(y)", "Invalid field name x(y)"),
             ("a;b", "Invalid field name a;b"),
             ("a'b", "Invalid field name a'b"),
             ("a`b", "Invalid field name a`b"),
+            ("a b,c", "Invalid field name a b,c"),
+            ("x,y--z", "Invalid field name x,y"),
+            ("User ;", "Invalid field name user ;"),
         ] {
             let e = sanitize_column(f).unwrap_err();
             assert_eq!(
                 (e.exc, e.message.as_str()),
                 (ExcType::DataError, want),
-                "{f}"
-            );
-        }
-        for f in [
-            "User",
-            "Title",
-            "a b,c",
-            "x,y--z",
-            "a#b",
-            "ifnull(a,b)",
-            "é",
-        ] {
-            assert_eq!(
-                sanitize_column(f).unwrap_err().exc,
-                ExcType::NotImplementedError,
                 "{f}"
             );
         }
