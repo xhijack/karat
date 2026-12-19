@@ -180,10 +180,11 @@ Penegakan:
 - Rencana M4 mencatat dua pemecahan di batas M4: S-BOOT-22 dan S-QUERY-03 (S-DOC-12 dan S-PERM-01 sudah dipecah per
   DocType di kolomnya).
 
-## Aturan umum M5: D-4 sebelum commit tengah (K-M5-52)
+## Aturan umum M5: D-4 sebelum commit tengah (K-M5-52, diperluas K-M5-70)
 
 Ditambahkan S24 (M5 gelombang 4) atas keputusan ORCH K-M5-52 (`docs/m5/decisions.md`), dari temuan review G3 G3B-1 dan
-G3B-2 (`docs/m5/review-g3.md` lensa B).
+G3B-2 (`docs/m5/review-g3.md` lensa B). Diperluas S26a (M5 gelombang 5, pemilik berkas) atas keputusan ORCH K-M5-70
+sesudah review G4 (`docs/m5/review-g4.md` G4B-1, G4B-2; bagian "Perluasan K-M5-70" di bawah).
 
 D-4 berarti fail-closed: permintaan ditolak **tanpa menulis data** (definisi kelas di bagian berikut). Upstream punya
 jalur yang meng-commit di tengah request, dan sesudah commit itu rollback tidak lagi membatalkan apa pun:
@@ -221,12 +222,62 @@ Penegakan:
   Perintah admin S22 (`set-admin-password --logout-all-sessions`, `add-system-manager`) mematuhinya
   (`docs/m5/handoff-s22.md` bagian "Notice" butir 1).
 - Review G4 lensa B memeriksa aturan ini untuk setiap controller dan perintah M5 yang memuat commit tengah.
-- Sisa yang tercatat, keduanya **belum** memenuhi aturan dan diteruskan ke G4/ORCH (`docs/m5/handoff-s24.md` bagian
-  "Isu terbuka"): (1) endpoint `update_password` sesudah `login_as`: D-4 S-AUTH-14 di `get_default_path`
-  (`karat-auth/src/apps.rs:app_permission`) dan `get_home_page` (`karat-auth/src/home.rs`) jatuh sesudah commit
-  `start_session`. Syaratnya hook app lain selain frappe yang terpasang di site, bukan data user, sehingga tidak
-  terjangkau dengan app fixture. (2) `getdoc` Error Log meng-commit `seen=1` di `onload` (`karat-doc/src/error_log.rs`)
-  sebelum `get_docinfo` bisa jatuh ke D-4 S-DESK-09 (sintaks markdown2 eksotis). Dampaknya sebatas flag "sudah dibaca".
+- Sisa yang tercatat di gelombang 4 (`docs/m5/handoff-s24.md` bagian "Isu terbuka"; K-M5-63 b), keduanya **sudah
+  diperbaiki G4-fix-u** (`3416072`, gelombang 5): (1) endpoint `update_password` sesudah `login_as`: D-4 S-AUTH-14 di
+  `get_default_path` (`karat-auth/src/apps.rs:app_permission`) dan `get_home_page` (`karat-auth/src/home.rs`) jatuh
+  sesudah commit `start_session`; kini fungsi syarat murni `karat_auth::apps::hooks_d4_precheck`,
+  `karat_auth::home::hooks_d4_precheck`, dan `karat_auth::hooks::trigger_d4_precheck` diperiksa sebelum commit
+  `Session.start` (`karat_auth::login::session_creation_d4_precheck`, `login_as_d4_precheck`). (2) `getdoc` Error Log
+  meng-commit `seen=1` di `onload` (`karat-doc/src/error_log.rs`) sebelum `get_docinfo` bisa jatuh ke D-4 S-DESK-09;
+  kini `karat_doc::error_log::onload_commits` dan `karat_desk::form::docinfo::get_docinfo_d4_precheck` diperiksa
+  `getdoc` sebelum `run_onload`.
+
+### Perluasan K-M5-70 (sesudah review G4, 20 Desember 2026)
+
+Review G4 (G4B-1, G4B-2) menemukan bahwa pagar lifecycle **berbasis konfigurasi** S-DOC-08 (D-4 karena site punya
+konfigurasi yang menjalankan kode upstream yang belum di-port saat dokumen disimpan atau di-`db_set`) juga bisa jatuh
+sesudah commit tengah atau membuka enumerasi user. Keputusan ORCH K-M5-70 memperluas aturan di atas:
+
+**Aturan (diperluas).** "D-4 di jalur yang memuat commit tengah (J1/`clear_sessions`, `start_session`/`login_as`,
+`commit_and_chain`, DDL) diperiksa sebelum commit pertama" dan "tanpa enumerasi" berlaku juga untuk pagar lifecycle
+S-DOC-08 berbasis konfigurasi, yaitu:
+
+- Notification, Webhook, Server Script, dan Automation Flow atas DocType User (`after_hooks` `run_method`, termasuk
+  `db_set` yang memicu `on_change`);
+- Notification standar "Error Log" yang di-enable (jalur `log_error` yang meng-insert Error Log);
+- User Type non-standar (pagar global `GUARD_SQL`);
+- Activity Log (`frappe/core/doctype/activity_log/feed.py:login_feed`/`logout_feed`, `add_authentication_log`).
+
+Pagar itu tidak bergantung pada dokumen yang ditulis, jadi bisa diperiksa lebih dulu tanpa dokumen ("prapemeriksaan
+tanpa dokumen"). Untuk jalur tanpa enumerasi (`reset_password`), prapemeriksaan tidak boleh bergantung pada user yang
+dituju: respons untuk user ada, tidak ada, nonaktif, dan Administrator sama (D-4 yang sama sebelum lookup user, atau
+respons generik upstream bila prapemeriksaan lolos; CWE-204).
+
+Penegakan (G4-fix-u, gelombang 5; rincian dan tabel sapuan titik commit tengah di `docs/m5/handoff-g4fixu.md` bagian
+"Sapuan D-4 sesudah commit tengah", menggantikan tabel `handoff-g3fixu.md` untuk pagar ini):
+
+- Primitif prapemeriksaan tanpa dokumen: `karat_doc::guard::precheck_save` (status controller dan semua sumber
+  `GUARD_SQL`) dan `karat_doc::dispatch::precheck_db_set` (`before_change`/`on_change` dalam urutan `run_method`).
+- `reset_password` (`frappe/core/doctype/user/user.py:reset_password` 1415-1442):
+  `crates/karat-desk/src/user_admin/account.rs:reset_password_d4_precheck` sesudah rate limit dan sebelum
+  `get_user_doc` (pagar `db_set` User, S-AUTH-13, insert Error Log), `ce6bc47`.
+- Endpoint `update_password` (`user.py:update_password` 1130-1181): `account.rs:update_password_d4_precheck` sebelum
+  `_update_password` dan `clear_sessions(force=True)` (pagar simpan User `reset_user_data`, insert Version, insert
+  Activity Log, lalu `login_as_d4_precheck` bila `login_as` akan jalan), `3416072`.
+- Login, `impersonate`, `login_as`, dan logout (`frappe/auth.py:LoginManager.post_login`/`login_as`,
+  `frappe/sessions.py:Session.start`/`delete_session`): `karat_auth::login::session_creation_d4_precheck` dengan
+  `karat_auth::hooks::trigger_d4_precheck` dan `karat_auth::feed::login_feed_d4_precheck` (pagar Activity Log lewat
+  `karat_doc::activity_log::precheck_authentication_log`) sebelum commit `Session.start`, dan sebelum commit
+  `delete_session` untuk logout, `3416072` dan `3bf847b` (K-M5-75: sesi yatim G4B-2 (b) diperbaiki di M5, tanpa baris
+  M6 di `docs/m5/gaps.md`).
+- `getdoc` Error Log: `get_docinfo_d4_precheck` sebelum commit `seen=1` (butir (2) di atas).
+- Bukti: uji DB `karat-desk --test g4fixu_account_db` (`g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08`,
+  `g4fixu_update_password_pagar_s_doc_08_sebelum_commit`, `g4fixu_getdoc_error_log_d4_sebelum_commit_seen`) dan
+  `g4fixu_login_activity_log_db`, masing-masing gagal dengan kode lama dan lulus sesudahnya; sisi oracle lewat
+  skenario OE `write/user/reset_password_guard_s_doc_08` dan `write/user/update_password_guard_s_doc_08`
+  (`milestone: M6`, karena Karat belum bisa membuat Notification lewat HTTP; pola K-M5-64).
+- Pemeriksaan ulang sesudah perbaikan (review G4 bagian 4.4 butir B6 dan B8) diisi agen gladi ulang G4 dan S26b di
+  laporan M5 (`docs/m5/report.md` bagian 7).
 
 ## Registri yang bertahan melewati M4
 
@@ -321,6 +372,12 @@ masing-masing diterima sebagai pengecualian atau harus di-port; baris yang ditol
 `docs/m4/plan.md` U4b). **Keputusan Gate 2 (13 Desember 2026): ke-13 baris disetujui user** (`docs/m4/report.md`
 bagian 14); pengecualian baru sesudah Gate 2 butuh keputusan user tersendiri. Untuk baris yang hanya sebagian menjadi pengecualian, kolom "Isi" menyebut bagiannya; bagian
 lain baris itu tetap berjangkar SPEC.
+
+**Status M5 (S26a, 20 Desember 2026):** 10 baris aktif (S-DOC-13, S-DOC-20, S-QUERY-08, S-HTTP-13, S-HTTP-19,
+S-HTTP-21, S-DESK-03, S-DESK-06, S-BOOT-29, dan S-DOC-21 yang disetujui user 16 Des 2026, U4 a, K-M5-42). Empat baris
+ber-"Dihapus di" M5 (S-DOC-15, S-META-09, S-QUERY-05, S-WWW-09) di-port S23 (U3, K-M5-39) dan tetap di tabel bertanda
+"baris dihapus" sebagai riwayat; pemeriksa mesin hanya menghitung baris aktif (`stub_registry.rs:bertanda_dihapus`,
+`scripts/check-m5-docs.sh:removed_row`, G4A-3, K-M5-78).
 
 Satu ID per baris (pengurai `stub_registry`: sel pertama harus satu ID stub).
 
