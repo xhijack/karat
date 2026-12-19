@@ -178,15 +178,13 @@ pub fn cint(v: &serde_json::Value) -> i64 {
     }
 }
 
-/// `cint(s)` (`utils/data.py`) untuk teks: `int(s)`, lalu `int(float(s))`, gagal -> 0.
+/// `cint(s)` (`utils/data.py`) untuk teks: `int(s)`, lalu `int(float(s))`, gagal -> 0. Hasil di luar i64 jenuh ke
+/// `i64::MIN`/`i64::MAX`, sehingga tanda dan "bukan nol" sama dengan `int` Python tak terbatas. Ini berlaku juga untuk
+/// teks bilangan bulat sah 310..4.300 digit: dulu nilainya 0 karena `int()` gagal di i64 lalu `float(s)` = inf
+/// (K-M5-63 c; field Check `'1'*400` kini 1 seperti oracle). Pemakai yang nilai tepatnya terlihat dari luar memakai
+/// [`cint_str_big`] dan menjawab D-4 S-DOC-20 untuk [`PyInt::Big`].
 pub fn cint_str(s: &str) -> i64 {
-    py_int_str(s)
-        .or_else(|| {
-            py_float_str(s)
-                .filter(|f| f.is_finite())
-                .map(|f| f.trunc() as i64)
-        })
-        .unwrap_or(0)
+    cint_str_big(s).saturating_i64()
 }
 
 /// Hasil `cint(x)` sebagai bilangan bulat Python tanpa batas: muat di i64, atau teks desimal kanonis (tanda `-`
@@ -589,6 +587,33 @@ mod tests {
             cint_big(&serde_json::Value::String(ones(4301))),
             PyInt::Small(0)
         );
+    }
+
+    /// K-M5-63 c: teks bilangan bulat sah 310..4.300 digit adalah `int` Python besar bukan nol (`cint('1'*400)` di
+    /// oracle), bukan `int(float(s))` = inf -> 0. Jalur i64 jenuh dengan tanda yang sama, seperti 20..309 digit.
+    #[test]
+    fn cint_i64_jenuh_untuk_int_besar() {
+        let ones = |n: usize| "1".repeat(n);
+        assert_eq!(cint_str(&ones(400)), i64::MAX);
+        assert_eq!(cint_str(&format!("-{}", ones(400))), i64::MIN);
+        assert_eq!(cint_str(&ones(310)), i64::MAX);
+        assert_eq!(cint_str(&ones(309)), i64::MAX);
+        assert_eq!(cint_str(&"9".repeat(4300)), i64::MAX);
+        assert_eq!(cint_str(&format!(" +{} ", "9".repeat(4300))), i64::MAX);
+        assert_eq!(cint_str(&format!("{}1", "1_".repeat(399))), i64::MAX);
+        assert_eq!(cint_str(&"\u{661}".repeat(400)), i64::MAX);
+        assert_eq!(cint_str("9223372036854775807"), i64::MAX);
+        assert_eq!(cint_str("9223372036854775808"), i64::MAX);
+        assert_eq!(cint_str("-9223372036854775808"), i64::MIN);
+        assert_eq!(cint_str("-9223372036854775809"), i64::MIN);
+        assert_eq!(cint(&serde_json::Value::String(ones(400))), i64::MAX);
+        // Batas lain tetap: nol di depan, lebih dari 4.300 digit (`float` = inf -> 0), float tak hingga.
+        assert_eq!(cint_str(&format!("{}1", "0".repeat(399))), 1);
+        assert_eq!(cint_str(&"0".repeat(400)), 0);
+        assert_eq!(cint_str(&ones(4301)), 0);
+        assert_eq!(cint_str("1e400"), 0);
+        assert_eq!(cint_str("-1e400"), 0);
+        assert_eq!(cint_str("1e300"), i64::MAX);
     }
 
     #[test]

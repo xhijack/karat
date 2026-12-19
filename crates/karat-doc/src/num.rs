@@ -56,15 +56,15 @@ pub fn flt_prec(v: &Value, precision: i64, method: RoundingMethod) -> f64 {
     rounded_checked(flt(v), precision, method).unwrap_or(0.0)
 }
 
-/// `cint(s)`: `int(s)`, lalu `int(float(s))`, gagal -> 0.
+/// `cint(s)`: `int(s)`, lalu `int(float(s))`, gagal -> 0. Hasil di luar i64 jenuh ke `i64::MIN`/`i64::MAX` (tanda dan
+/// "bukan nol" sama dengan `int` Python tak terbatas), termasuk teks bilangan bulat sah 310..4.300 digit yang dulu 0
+/// ([`karat_core::pystr::cint_str`], K-M5-63 c). Pemakai yang nilai tepatnya terlihat memakai [`cint_checked`].
 pub fn cint(v: &Value) -> i64 {
     match v {
         Value::Null => 0,
         Value::Int(i) => *i,
         Value::Float(f) => float_to_int(*f),
-        Value::Str(s) | Value::Json(Json::String(s)) => py_int_str(s)
-            .or_else(|| py_float_str(s).map(float_to_int))
-            .unwrap_or(0),
+        Value::Str(s) | Value::Json(Json::String(s)) => karat_core::pystr::cint_str(s),
         Value::Json(Json::Bool(b)) => i64::from(*b),
         Value::Json(Json::Number(n)) => n
             .as_i64()
@@ -77,6 +77,38 @@ pub fn cint(v: &Value) -> i64 {
 /// `int(float)`: dipotong ke nol; `inf`/`nan` gagal (OverflowError/ValueError) -> default 0.
 fn float_to_int(f: f64) -> i64 {
     if f.is_finite() { f.trunc() as i64 } else { 0 }
+}
+
+/// `int(f)` untuk float hingga berada di luar i64.
+fn float_beyond_i64(f: f64) -> bool {
+    f.is_finite()
+        && !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&f.trunc())
+}
+
+/// `cint(v)` untuk pemakai yang nilai tepatnya terlihat dari luar (mis. `utils/data.py:cast_fieldtype` Int/Check, yang
+/// mengembalikan `int` Python apa adanya). Hasil di luar i64 (teks bilangan bulat sah sampai 4.300 digit, float hingga
+/// sebesar 2^63 atau lebih, int JSON di atas `i64::MAX`) tidak bisa diwakili: D-4 S-DOC-20 (K-M5-63 c), bukan nilai
+/// jenuh [`cint`]. Teks lebih dari 4.300 digit bukan `int` Python dan tetap mengikuti [`cint`] (G3A-1).
+pub fn cint_checked(v: &Value) -> FrappeResult<i64> {
+    let beyond = match v {
+        Value::Float(f) => float_beyond_i64(*f),
+        Value::Str(s) | Value::Json(Json::String(s)) => matches!(
+            karat_core::pystr::cint_str_big(s),
+            karat_core::pystr::PyInt::Big(_)
+        ),
+        Value::Json(Json::Number(n)) => {
+            n.as_i64().is_none()
+                && (n.as_u64().is_some() || n.as_f64().is_some_and(float_beyond_i64))
+        }
+        _ => false,
+    };
+    if beyond {
+        // STUB S-DOC-20: `cint(v)` di luar i64 di jalur yang memakai nilai tepatnya (int Python tak terbatas).
+        return Err(FrappeError::not_implemented(
+            "nilai cint di luar i64 (int Python tak terbatas)",
+        ));
+    }
+    Ok(cint(v))
 }
 
 /// `round(x, ndigits)` Python untuk float: dibulatkan benar dari nilai biner eksak, seri eksak ke genap.
@@ -296,6 +328,43 @@ mod tests {
         assert_eq!(cint(&Value::from("inf")), 0);
         assert_eq!(cint(&Value::Float(2.7)), 2);
         assert_eq!(cint(&Value::Json(serde_json::json!(true))), 1);
+    }
+
+    /// K-M5-63 c: `cint('1'*400)` Python adalah int besar bukan nol. [`cint`] jenuh (field Check menjadi 1 seperti
+    /// oracle), [`cint_checked`] menjawab D-4 S-DOC-20; teks lebih dari 4.300 digit tetap 0 (G3A-1).
+    #[test]
+    fn cint_teks_int_besar() {
+        let ones = |n: usize| "1".repeat(n);
+        assert_eq!(cint(&Value::from(ones(400))), i64::MAX);
+        assert_eq!(cint(&Value::from(format!("-{}", ones(400)))), i64::MIN);
+        assert_eq!(cint(&Value::Json(Json::String(ones(4300)))), i64::MAX);
+        assert_eq!(cint(&Value::from(ones(4301))), 0);
+        for v in [
+            Value::from(ones(400)),
+            Value::from(ones(20)),
+            Value::from(format!("-{}", ones(4300))),
+            Value::Json(Json::String(ones(310))),
+            Value::Float(1e19),
+            Value::Float(-1e300),
+            Value::Json(serde_json::json!(9_223_372_036_854_775_808_u64)),
+            Value::Json(serde_json::json!(1e19)),
+        ] {
+            let err = cint_checked(&v).unwrap_err();
+            assert_eq!(err.exc, ExcType::NotImplementedError, "{v:?}");
+        }
+        for (v, want) in [
+            (Value::from(ones(4301)), 0),
+            (Value::from("9223372036854775807"), i64::MAX),
+            (Value::from("-9223372036854775808"), i64::MIN),
+            (Value::Float(-9_223_372_036_854_775_808.0), i64::MIN),
+            (Value::from(format!("{}5", "0".repeat(400))), 5),
+            (Value::from("1e400"), 0),
+            (Value::Float(f64::INFINITY), 0),
+            (Value::from("x"), 0),
+            (Value::Json(serde_json::json!(-3)), -3),
+        ] {
+            assert_eq!(cint_checked(&v).ok(), Some(want), "{v:?}");
+        }
     }
 
     /// DOC-1: `flt("inf", 2)` = 0.0 untuk Banker's dan legacy (`math.floor(inf)` -> `OverflowError` ditelan

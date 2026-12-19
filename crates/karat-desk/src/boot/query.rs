@@ -7,7 +7,7 @@
 // `database/query.py:CORE_DOCTYPES` (urutan default `creation DESC` tanpa membaca meta,
 // `database/utils.py:get_doctype_sort_info`) = `karat_core::model::QUERY_CORE_DOCTYPES`.
 use karat_core::model::is_query_core_doctype;
-use karat_core::{Ctx, FrappeResult, Value};
+use karat_core::{Ctx, FrappeError, FrappeResult, Value};
 use serde_json::{Map, Value as Json};
 
 /// Klausa `ORDER BY` default `frappe.get_all` (`qb_query.DatabaseQuery`, `db_query_compat=True`):
@@ -115,26 +115,37 @@ pub async fn single_value(ctx: &mut Ctx, doctype: &str, field: &str) -> FrappeRe
         .get_field(field)
         .map(|df| df.fieldtype().to_owned())
         .unwrap_or_default();
-    Ok(cast_fieldtype(&fieldtype, &raw))
+    cast_fieldtype(&fieldtype, &raw)
 }
 
-/// `utils/data.py:cast_fieldtype` untuk tipe yang dipakai boot.
-pub fn cast_fieldtype(fieldtype: &str, v: &Value) -> Json {
+/// `utils/data.py:cast_fieldtype` untuk tipe yang dipakai boot. Int/Check mengembalikan `cint(v)` apa adanya: teks
+/// `tabSingles` berisi bilangan bulat sah di luar i64 (sampai 4.300 digit) adalah `int` Python besar yang tidak bisa
+/// diwakili, jadi D-4 S-DOC-20 (K-M5-63 c), bukan 0 atau nilai jenuh.
+pub fn cast_fieldtype(fieldtype: &str, v: &Value) -> FrappeResult<Json> {
     let text = match v {
         Value::Null => None,
         Value::Str(s) => Some(s.clone()),
         other => Some(json_text(&other.to_json())),
     };
-    match fieldtype {
+    Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => {
             let f = karat_meta::cast::flt(text.as_deref());
             serde_json::Number::from_f64(f).map_or(Json::Null, Json::Number)
         }
-        "Int" | "Check" => Json::from(text.as_deref().map_or(0, karat_core::pystr::cint_str)),
+        "Int" | "Check" => match text.as_deref().map(karat_core::pystr::cint_str_big) {
+            None => Json::from(0),
+            Some(karat_core::pystr::PyInt::Small(i)) => Json::from(i),
+            Some(karat_core::pystr::PyInt::Big(_)) => {
+                // STUB S-DOC-20: `get_single_value` Int/Check berisi int Python di luar i64.
+                return Err(FrappeError::not_implemented(
+                    "nilai Int/Check Single di luar i64 (int Python tak terbatas)",
+                ));
+            }
+        },
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Json::String(text.unwrap_or_default()),
         _ => v.to_json(),
-    }
+    })
 }
 
 /// `frappe.utils.cint` untuk nilai JSON.
@@ -161,14 +172,39 @@ mod tests {
 
     #[test]
     fn cast_seperti_cast_fieldtype() {
-        assert_eq!(cast_fieldtype("Check", &Value::from("1")), json!(1));
-        assert_eq!(cast_fieldtype("Check", &Value::Null), json!(0));
-        assert_eq!(cast_fieldtype("Data", &Value::Null), json!(""));
+        let cast = |ft: &str, v: &Value| cast_fieldtype(ft, v).ok();
+        assert_eq!(cast("Check", &Value::from("1")), Some(json!(1)));
+        assert_eq!(cast("Check", &Value::Null), Some(json!(0)));
+        assert_eq!(cast("Data", &Value::Null), Some(json!("")));
+        assert_eq!(cast("Select", &Value::from("Solid")), Some(json!("Solid")));
+        assert_eq!(cast("Float", &Value::from("2.5")), Some(json!(2.5)));
+        assert_eq!(cast("Attach", &Value::Null), Some(Json::Null));
+    }
+
+    /// K-M5-63 c: `cast_fieldtype("Check", '1'*400)` Python = int besar (bukan 0, bukan 1): D-4 S-DOC-20. Teks lebih
+    /// dari 4.300 digit bukan `int` Python (`float` = inf -> 0, G3A-1).
+    #[test]
+    fn cast_int_besar_d4() {
+        let ones = |n: usize| "1".repeat(n);
+        for (ft, v) in [
+            ("Check", ones(400)),
+            ("Int", ones(20)),
+            ("Int", format!("-{}", ones(4300))),
+        ] {
+            let err = cast_fieldtype(ft, &Value::from(v.as_str())).unwrap_err();
+            assert_eq!(err.exc, karat_core::ExcType::NotImplementedError, "{ft}");
+        }
         assert_eq!(
-            cast_fieldtype("Select", &Value::from("Solid")),
-            json!("Solid")
+            cast_fieldtype("Check", &Value::from(ones(4301).as_str())).ok(),
+            Some(json!(0))
         );
-        assert_eq!(cast_fieldtype("Float", &Value::from("2.5")), json!(2.5));
-        assert_eq!(cast_fieldtype("Attach", &Value::Null), Json::Null);
+        assert_eq!(
+            cast_fieldtype("Int", &Value::from("9223372036854775807")).ok(),
+            Some(json!(i64::MAX))
+        );
+        assert_eq!(
+            cast_fieldtype("Int", &Value::from(" 3.9 ")).ok(),
+            Some(json!(3))
+        );
     }
 }

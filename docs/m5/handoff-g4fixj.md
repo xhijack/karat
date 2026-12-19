@@ -31,9 +31,9 @@ Butir (urut prioritas, prompt tahap):
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka handoff | selesai | `3a34979` |
-| 1. S-WWW-13 regex redirect (K-M5-68) | kode, korpus, dan uji unit selesai (`c1f1dec`); skenario `write/website_settings/redirect_subset_g4fixj` dan teks S-WWW-13 ditulis (commit ini); OE self-check dan OE vs Karat menyusul | `c1f1dec`, (commit ini) |
-| 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, dan teks S-DESK-09 (commit ini); OE menyusul | (commit ini) |
-| 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | belum | |
+| 1. S-WWW-13 regex redirect (K-M5-68) | selesai: kode, korpus, uji unit, skenario `write/website_settings/redirect_subset_g4fixj`, teks S-WWW-13; OE self-check dan OE vs Karat lulus | `c1f1dec`, `54d4032` |
+| 2. Tautan inline dan gambar markdown2 (K-M5-63 a) | selesai: kode, korpus (220 kasus baru), uji unit, langkah `read/timeline/docinfo_comments`, teks S-DESK-09; OE self-check dan OE vs Karat lulus | `54d4032` |
+| 3. `cint` 310-4.300 digit D-4 S-DOC-20 (K-M5-63 c) | selesai di path lajur: `cint` i64 jenuh (bukan 0 diam), Check nyata, `get_single_value` boot Int/Check D-4, `num::cint_checked`; escape `\|x\|`. Sisa `validate.rs:cast_fieldtype` diminta lewat ORCH (Permintaan 1) | (commit ini) |
 | 4. G4C-1 penanda job backup (K-M5-76 b) | belum | |
 | 5. G4C-2 `set-config -p` fail-closed, DEV-57 (K-M5-76 a) | belum | |
 | 6. G4C-3, G4C-4, komentar `config_cmd.rs` (K-M5-76) | belum | |
@@ -103,9 +103,37 @@ Butir 2 (K-M5-63 a):
   dipertahankan), 220 baris baru (`LINKS` + `generated_links`, benih `0x6A4F_1C63`) ditambahkan di akhir. 12 baris
   memuat hash `md5-` acak (D-4 di Karat), jadi bangkit ulang korpus juga tidak identik byte demi byte.
 
+Butir 3 (K-M5-63 c):
+
+- `karat_core::pystr::cint_str` (dan `cint` JSON, `karat_doc::num::cint`, yang kini memanggilnya untuk teks) =
+  `cint_str_big(s).saturating_i64()`. Teks bilangan bulat sah sampai 4.300 digit di luar i64 jenuh ke
+  `i64::MIN`/`i64::MAX` dengan tanda yang sama (sebelumnya 20..309 digit jenuh lewat `float`, 310..4.300 digit 0 karena
+  `float(s)` = inf). Teks lebih dari 4.300 digit tidak berubah (G3A-1: bukan `int` Python, `float` = inf -> 0).
+  Akibatnya semua pemakai `cint(x) != 0`, `> 0`, `== n` (kecil) sama dengan Python, termasuk field Check
+  (`model/document.py:get_valid_dict` `1 if cint(value) else 0`; `'1'*400` disimpan 1 seperti oracle).
+- `karat_doc::num::cint_checked(&Value) -> FrappeResult<i64>`: D-4 S-DOC-20 (`NotImplementedError` "nilai cint di luar
+  i64 (int Python tak terbatas)") untuk hasil di luar i64 (teks sah sampai 4.300 digit, float hingga di luar
+  [-2^63, 2^63), int JSON di atas `i64::MAX`), selain itu `cint`. Untuk pemakai yang nilai tepatnya terlihat.
+- `karat_desk::boot::query::cast_fieldtype(fieldtype, v) -> FrappeResult<Json>` (dulu `Json`): Int/Check memakai
+  `cint_str_big`, `PyInt::Big` dijawab D-4 S-DOC-20 (`get_single_value` mengembalikan `int` Python apa adanya).
+  Pemanggil tunggal `boot::query::single_value` (sudah `FrappeResult`).
+- Bukti oracle (OE g4-fix-j, 20 Des): `POST /api/resource/KT Types` `flag` = `'1'*400` -> `flag` 1; `'1'*4301` -> 0
+  (dokumen dihapus lagi). Bukti Karat: uji DB `crates/karat-doc/tests/g4fixj_cint_check.rs` (as_dict dan insert, 7
+  kasus), uji unit `pystr::tests::cint_i64_jenuh_untuk_int_besar` (gagal dengan `cint_str` lama: `left: 0`),
+  `num::tests::cint_teks_int_besar`, `boot::query::tests::cast_int_besar_d4`. Tidak ada skenario baru (path skenario
+  lajur hanya redirect/Website Settings).
+
 ## Registri
 
-(diisi per butir)
+- S-WWW-13 (butir 1, `54d4032`): ditulis ulang; perluasan subset G4-fix-j, sisa D-4, radius baris hasil migrasi
+  (semua path website lewat `PathResolver` termasuk `/login` dan `/app`, tanpa `/api`) dengan peringatan log dan
+  pemulihan; Guard korpus 41.639 baris, uji, skenario; "Dihapus di" `M7 hardening SPEC.md:577` (K-M5-68).
+- S-DESK-09 (butir 2, `54d4032`): tautan inline dan gambar keluar dari baris; sisa D-4 sempit (alt dengan escape atau
+  code span, URL code span); korpus 667.
+- S-DOC-20 (butir 3): Lokasi ditambah `crates/karat-doc/src/num.rs:cint_checked` dan
+  `crates/karat-desk/src/boot/query.rs:cast_fieldtype`; kalimat K-M5-63 c (jenuh, Check nyata, D-4 jalur nilai tepat,
+  sisa `validate.rs:cast_fieldtype` jujur); `|x|` di-escape `\|x\|` (review-g4 4.5). Kelas tetap D-4, "Dihapus di"
+  tetap.
 
 ## Upstream map
 
@@ -117,7 +145,14 @@ Butir 2 (K-M5-63 a):
 
 ## Permintaan ke tahap lain
 
-(diisi bila ada)
+1. **ORCH (K-M5-63 c, path di luar owners lajur):** `crates/karat-doc/src/validate.rs:418` `cast_fieldtype` cabang
+   `"Int" | "Check" => Value::Int(num::cint(value))` diganti `Value::Int(num::cint_checked(value)?)` (satu baris,
+   fungsi sudah `FrappeResult`). Pemakainya `_sync_autoname_field` (`validate.rs:473`) dan perbandingan update sesudah
+   submit (`docstatus.rs:231`, pesan "Not allowed to change ... from {old} to {new}" yang memuat nilai). Upstream
+   `utils/data.py:cast_fieldtype` mengembalikan `cint(value)` apa adanya (int besar); kini Karat menulis
+   `9223372036854775807` (sebelum G4-fix-j 0). Baris S-DOC-20 sudah menyebut sisa ini; sesudah hunk mendarat kalimat
+   "Sisa yang belum fail-closed" dihapus. Lajur ini tidak menyentuh `validate.rs` karena owners.tsv baris komentar
+   G4-fix-j: "Temuan sapuan di luar path ini diminta lewat ORCH".
 
 ## Lingkungan
 
