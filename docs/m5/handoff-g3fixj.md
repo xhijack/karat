@@ -43,7 +43,17 @@ Syarat selesai (19 Des, sesudah butir 4):
   dan 2/2 seluruh berkas sesudahnya. Bukan akibat G3-fix-j (`list.rs` hanya mengubah nilai `limit`/`offset` untuk teks
   di luar i64). Usulan ke pemilik uji (S7/S17/S18; hunk berkas kini juga G3-fix-u) dan review G4: bandingkan sebagai
   himpunan atau tambah `order_by`. Run 1 sudah memuat acceptance 3 `ok` (I0 9,7 dtk, 13/13 slot grid, enqueue 16 = SJL
-  16, percobaan 1), `backup_restore` 2/2 (`bolak_balik_db` 88 dtk), `g3fixj_signals` 2/2. Run 2 menyusul.
+  16, percobaan 1), `backup_restore` 2/2 (`bolak_balik_db` 88 dtk), `g3fixj_signals` 2/2. **Run 2 (`20261219T050659Z`)
+  LULUS** 406 dtk untuk `05f8f64-dirty` (dirty = hanya fmt berkas G3-fix-u): 1.967 uji lulus, 0 gagal (termasuk
+  `role_user_permission_dan_meta_lintas_proses`), gerbang registri stub M4, `--check` skenario, `gen --check`, drift
+  mimetypes, `check-m4-docs` final LULUS, smoke ping, acceptance 3 `ok` (I0 9,7 dtk, 13/13 slot grid, enqueue 16 = SJL
+  16, percobaan 1). Bukti acceptance 3 tiga kali tetap di G4. Run di HEAD bersama tanpa fmt lokal akan merah di
+  `cargo fmt --check` sampai G3-fix-u memformat berkasnya.
+- Pembersihan (19 Des ±12.25): worktree `target/wt-g3-fix-j` dan target-nya dihapus (symlink `var`, `reference`,
+  `e2e/node_modules` di-unlink dulu); DB `karat_m5g33`, user `karat_m5g33@'%'`/`@'10.0.2.1'`, DB OE `karat_m5g33_oe`,
+  DB `karat_m5g33_pristine` dan berkas kuncinya, `var/sites-karat_m5g33`, kunci Redis `karat_m5g33|*` (13), salinan
+  biner di scratch dihapus; tidak ada proses Karat/worker, container OE, atau penahan res-lock tersisa. Oracle hidup
+  hanya dibaca (penjaga counter/seed 94 entri tetap).
 
 Catatan untuk S22 (K-M5-47: S22 mulai sesudah G3-fix-j): perubahan `crates/karat-cli/src/restore.rs` dan
 `crates/karat-cli/src/mariadb.rs` yang dipakai `scripts/acceptance5.sh` ditulis di baris butir 1 dan 2 beserta
