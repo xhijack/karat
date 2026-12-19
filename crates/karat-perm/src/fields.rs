@@ -222,9 +222,18 @@ pub async fn filterable_fields(
 
 /// `Meta.get_masked_fields(parenttype)` untuk **session user** (perm.md jebakan 19): field ber-`mask` yang
 /// permlevel-nya di luar `get_permlevel_access("mask", parenttype)`. Administrator: kosong. Di-cache per request lalu
-/// di Redis `masked_fields::{dt}::{parenttype}::{user}` seperti upstream (M3-D14), berisi daftar fieldname; baris
-/// meta dibentuk ulang dari meta saat dibaca. Seperti upstream, kunci ini tidak diinvalidasi saat role berubah
-/// (hanya restore/flush Redis).
+/// di Redis `masked_fields::{dt}::{parenttype}::{user}` seperti upstream (M3-D14, `model/meta.py:get_masked_fields`
+/// 195-214), berisi daftar fieldname; baris meta dibentuk ulang dari meta saat dibaca. Seperti upstream, kunci ini
+/// tidak diinvalidasi saat role berubah; perubahan izin DocType membuangnya lewat `clear_doctype_cache` (`*{dt}*`,
+/// diulang sesudah commit, M5-D11 a) dan restore/flush Redis.
+///
+/// G3-fix-a (D6 review G2, review G3 4.3; pola [`cache::refill_checked`] S17, K-M5-31/K-M5-35): pengisi yang
+/// menghitung dari role/meta sebelum commit proses lain lalu menulis kunci sesudah pembuangan sesudah-commit-nya
+/// meninggalkan nilai lama tanpa TTL (mis. izin `mask` yang dicabut tetap terbuka). Sesudah SET, nilai dihitung ulang
+/// dari meta yang dibaca segar (`karat_meta::get_meta_uncached`) dan role tanpa cache request ([`masked_fresh`]); bila
+/// berbeda, kunci dibuang dan hasil hitung ulang dipakai. Commit yang jatuh sesudah hitung ulang membuang kuncinya
+/// sendiri sesudah SET ini. Request yang transaksinya sudah menulis tidak mengisi Redis (aturan A9: tidak mengisi
+/// cache bersama dari transaksi yang belum commit; meta segar di request itu dibaca lewat transaksinya sendiri).
 pub async fn masked_fields(
     ctx: &mut Ctx,
     meta: &DocMeta,
@@ -267,19 +276,29 @@ pub async fn masked_fields(
         ),
         None => {
             let access = permlevel_access(ctx, meta, "mask", parenttype, &user).await?;
-            let masked = meta
+            let mut masked = meta
                 .masked_fields(&access)
                 .into_iter()
                 .cloned()
                 .collect::<Vec<_>>();
-            let names = masked
-                .iter()
-                .filter_map(|df| {
-                    df.fieldname()
-                        .map(|f| serde_json::Value::String(f.to_owned()))
-                })
-                .collect();
-            cache::shared_set(ctx, &redis_key, &serde_json::Value::Array(names)).await;
+            if !ctx.db.has_writes() {
+                let names = masked_names(&masked);
+                let value = serde_json::Value::Array(
+                    names
+                        .iter()
+                        .cloned()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                );
+                cache::shared_set(ctx, &redis_key, &value).await;
+                if cache::needs_recheck(ctx) {
+                    let again = masked_fresh(ctx, &meta.name, key.1.as_deref(), &user).await?;
+                    if masked_names(&again) != names {
+                        let _ = ctx.site.cache.delete(&[redis_key.as_str()]).await;
+                        masked = again;
+                    }
+                }
+            }
             Arc::new(masked)
         }
     };
@@ -288,6 +307,36 @@ pub async fn masked_fields(
         c.masked.insert(key, value);
     });
     Ok(masked)
+}
+
+/// Nama field ber-mask (urutan meta).
+fn masked_names(masked: &[MetaRow]) -> Vec<String> {
+    masked
+        .iter()
+        .filter_map(|df| df.fieldname().map(str::to_owned))
+        .collect()
+}
+
+/// Hitung ulang [`masked_fields`] dari sumber segar (G3-fix-a): meta DocType (dan parent bila child) lewat
+/// `karat_meta::get_meta_uncached` (read view sesudah SET, G2D-1), role `user` tanpa cache request (hash Redis
+/// `roles` yang dijaga [`cache::refill_checked`], atau koneksi lepas).
+async fn masked_fresh(
+    ctx: &mut Ctx,
+    doctype: &str,
+    parenttype: Option<&str>,
+    user: &str,
+) -> FrappeResult<Vec<MetaRow>> {
+    let fresh = karat_meta::get_meta_uncached(ctx, doctype).await?;
+    let parent = match parenttype {
+        Some(p) if fresh.istable() => Some(karat_meta::get_meta_uncached(ctx, p).await?),
+        _ => None,
+    };
+    cache::write(ctx, |c| {
+        c.roles.remove(user);
+    });
+    let roles = roles::get_roles(ctx, user).await?;
+    let access = fresh.permlevel_access("mask", &roles, parent.as_deref());
+    Ok(fresh.masked_fields(&access).into_iter().cloned().collect())
 }
 
 /// `model/utils/mask.py:mask_field_value(field, val)`. Nilai falsy dikembalikan apa adanya.

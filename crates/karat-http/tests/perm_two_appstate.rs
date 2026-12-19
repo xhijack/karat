@@ -1682,3 +1682,188 @@ async fn s18_user_permission_serentak_di_bawah_beban() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// G3-fix-a (G3-fix-u; D6 review G2, review G3 4.3, handoff-s17 isu butir 5): race isi-sesudah-buang kunci Redis
+// `masked_fields::KT Types::::<user>` (`karat-perm/src/fields.rs:masked_fields`, `model/meta.py:get_masked_fields`
+// tanpa TTL). A mengubah izin `mask` KT User atas KT Types lewat `permission_manager.update` (`setup_custom_perms`
+// menyalin DocPerm ke Custom DocPerm, lalu `clear_doctype_cache` = buang `*KT Types*` diulang sesudah commit); B
+// membaca `masked_note` `ktt-004` sebagai user uji KT User (`0812-3456-7890` asli bila diberi `mask`, `XXXXXXXX` bila
+// tidak). Teardown menghapus Custom DocPerm KT Types (fixture tidak punya) dan membuang `*KT Types*` (A9).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// List KT Types `ktt-004` dengan `masked_note` (`/api/resource`, `fields` dan `filters` ter-encode).
+const G3FA_LIST: &str = "/api/resource/KT%20Types?fields=%5B%22name%22%2C%22masked_note%22%5D\
+                         &filters=%5B%5B%22name%22%2C%22%3D%22%2C%22ktt-004%22%5D%5D";
+
+/// Nilai asli `masked_note` `ktt-004` (fixture v2).
+const G3FA_REAL: &str = "0812-3456-7890";
+
+/// `permission_manager.update(KT Types, KT User, 0, mask, value)` di A.
+async fn g3fa_set_mask(a: &Proc, sys_token: &str, value: &str) {
+    let (status, body) = post_form(
+        a,
+        "/api/method/frappe.core.page.permission_manager.permission_manager.update",
+        sys_token,
+        &[
+            ("doctype", "KT Types"),
+            ("role", "KT User"),
+            ("permlevel", "0"),
+            ("ptype", "mask"),
+            ("value", value),
+        ],
+    )
+    .await;
+    assert_eq!(status, 200, "update mask {value}: {body}");
+}
+
+/// True bila `masked_note` yang dilihat user uji di `p` adalah nilai asli (tidak dimasker).
+async fn g3fa_unmasked(p: &Proc, token: &str) -> bool {
+    let (status, body) = get(p, G3FA_LIST, token).await;
+    assert_eq!(status, 200, "list KT Types: {body}");
+    body["data"][0]["masked_note"].as_str() == Some(G3FA_REAL)
+}
+
+/// Pulihkan izin KT Types fixture (tanpa Custom DocPerm) dan buang `*KT Types*`.
+async fn g3fa_cleanup(ctx: &mut Ctx, sysmgr: &str) {
+    ctx.db.rollback_and_chain().await.unwrap();
+    exec(
+        ctx,
+        "DELETE FROM `tabCustom DocPerm` WHERE `parent` = 'KT Types'",
+        &[],
+    )
+    .await;
+    exec(
+        ctx,
+        "DELETE FROM `tabPermission Log` WHERE `owner` = ?",
+        &[Value::from(sysmgr)],
+    )
+    .await;
+    karat_meta::cache::clear_doctype_cache(ctx, "KT Types")
+        .await
+        .unwrap();
+    commit(ctx).await;
+}
+
+/// [`g2d1_run`] dengan teardown KT Types sesudah badan (juga bila badan panik).
+async fn g3fa_run<F, Fut>(prefix: &str, body: F)
+where
+    F: FnOnce(Arc<G2d1Env>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Vec<String>> + Send + 'static,
+{
+    g2d1_run(prefix, move |env| async move {
+        let mut ctx = admin_ctx(&env.a).await;
+        g3fa_cleanup(&mut ctx, &env.sysmgr).await;
+        let res = tokio::spawn(body(env.clone())).await;
+        g3fa_cleanup(&mut ctx, &env.sysmgr).await;
+        match res {
+            Ok(stale) => stale,
+            Err(e) => match e.try_into_panic() {
+                Ok(p) => std::panic::resume_unwind(p),
+                Err(e) => panic!("badan uji G3-fix-a batal: {e}"),
+            },
+        }
+    })
+    .await;
+}
+
+/// Interleaving deterministik race G3-fix-a: request B sudah memegang meta KT Types dengan `mask` diberi (dibaca
+/// sebelum commit A), A mencabut `mask` dan meng-commit (kunci `*KT Types*` dibuang sesudah commit, pesan invalidasi
+/// tiba di B), lalu request B yang sama menghitung `masked_fields` dari meta lamanya dan mengisi Redis. Sebelum
+/// perbaikan kunci itu berisi `[]` (tanpa field ber-mask) tanpa TTL, sehingga request B berikutnya membaca nilai asli
+/// sampai invalidasi berikutnya; sesudah perbaikan hitung ulang dari meta segar membuang kunci itu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn g3fixa_masked_fields_tidak_basi_sesudah_buang() {
+    g3fa_run("g3fd", |env| async move {
+        let b_site = env.b.state.sites.get(SITE).await.unwrap();
+        let mut stale = Vec::new();
+        for iter in 0..3 {
+            g3fa_set_mask(&env.a, &env.sys_token, "1").await;
+            let t0 = Instant::now();
+            while !g3fa_unmasked(&env.b, &env.tg_token).await {
+                assert!(t0.elapsed() < Duration::from_secs(10), "grant mask tidak terlihat di B");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            // Meta request B dengan `mask` diberi (L1 B, sebelum commit A).
+            let mut bctx = user_ctx(&env.b, &env.target).await;
+            karat_http::bridge::install(&env.b.state.registry, &mut bctx);
+            let meta = karat_meta::get_meta(&mut bctx, "KT Types").await.unwrap();
+            let from = b_site.epochs.current(karat_core::cache::CacheKind::Meta);
+            g3fa_set_mask(&env.a, &env.sys_token, "0").await;
+            g2d1_wait_invalidated(&env.b, from).await;
+            let masked = karat_http::bridge::masked_fields(&mut bctx, &meta, None)
+                .await
+                .unwrap();
+            bctx.db.rollback_and_chain().await.unwrap();
+            drop(bctx);
+            if g3fa_unmasked(&env.b, &env.tg_token).await {
+                stale.push(format!(
+                    "iterasi {iter}: B membaca nilai asli sesudah revoke mask (request pengisi melihat {} field \
+                     ber-mask)",
+                    masked.len()
+                ));
+            }
+        }
+        stale
+    })
+    .await;
+}
+
+/// Varian `g2d1_revoke_serentak_di_bawah_beban` untuk field ber-mask (usulan G3-fix-a): empat task user uji terus
+/// membaca `masked_note` di B selama A memberi dan mencabut `mask`. Sesudah setiap perubahan dan jeda 1 detik, B dan
+/// A wajib sesuai (nilai asli sesudah grant, dimasker sesudah revoke). Jumlah iterasi `G2D1_ITER` (bawaan 6).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn g3fixa_revoke_mask_serentak_di_bawah_beban() {
+    let iterations: usize = std::env::var("G2D1_ITER")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    g3fa_run("g3fl", move |env| async move {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut loaders = Vec::new();
+        for _ in 0..4 {
+            let (env, stop) = (env.clone(), stop.clone());
+            loaders.push(tokio::spawn(async move {
+                let mut n = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = get(&env.b, G3FA_LIST, &env.tg_token).await;
+                    n += 1;
+                }
+                n
+            }));
+        }
+        let mut ctx = admin_ctx(&env.a).await;
+        let mut stale = Vec::new();
+        let mut changes = 0;
+        for iter in 0..iterations {
+            for (value, want, what) in [("1", true, "grant"), ("0", false, "revoke")] {
+                g3fa_set_mask(&env.a, &env.sys_token, value).await;
+                changes += 1;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let b = g3fa_unmasked(&env.b, &env.tg_token).await;
+                let a = g3fa_unmasked(&env.a, &env.tg_token).await;
+                if b != want || a != want {
+                    stale.push(format!(
+                        "iterasi {iter} {what}: B asli={b}, A asli={a} 1 detik sesudahnya (harus {want})"
+                    ));
+                    ctx.db.rollback_and_chain().await.unwrap();
+                    karat_meta::cache::clear_doctype_cache(&mut ctx, "KT Types")
+                        .await
+                        .unwrap();
+                    commit(&mut ctx).await;
+                }
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut requests = 0;
+        for l in loaders {
+            requests += l.await.unwrap();
+        }
+        eprintln!(
+            "G3-fix-a beban: {} dari {changes} perubahan mask basi, {requests} request beban di B",
+            stale.len()
+        );
+        stale
+    })
+    .await;
+}
