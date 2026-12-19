@@ -116,7 +116,8 @@ pub fn cast_valid(df: &karat_core::MetaRow, value: Value) -> FrappeResult<Value>
 }
 
 /// `cint(value)` untuk field Int dengan `int` Python tak terbatas: hasil di luar i64 tidak bisa diwakili [`Value`]
-/// (D-4).
+/// (D-4). Teks lebih dari 4.300 digit bukan `int` Python (`int()` menolaknya, [`cint_str_big`] jatuh ke `float`): hasilnya
+/// 0 atau nilai `float` biasa, tidak D-4 (G3A-1, review G3; OE `POST /api/resource/KT Simple` `qty` 4.301 digit 200).
 fn cint_exact(value: &Value) -> FrappeResult<Value> {
     let big = match value {
         Value::Float(f) => f.is_finite() && f.trunc().abs() >= 9_223_372_036_854_775_808.0,

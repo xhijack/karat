@@ -294,7 +294,9 @@ pub fn cint_big(v: &serde_json::Value) -> PyInt {
     }
 }
 
-/// `cint(s)` untuk teks tanpa saturasi: `int(s)` (digit sebanyak apa pun), lalu `int(float(s))`, gagal -> 0.
+/// `cint(s)` untuk teks tanpa saturasi: `int(s)` (sampai [`PY_INT_MAX_STR_DIGITS`] digit), lalu `int(float(s))`,
+/// gagal -> 0. Teks lebih dari 4.300 digit jatuh ke `float` seperti Python (G3A-1): nilai sebesar itu menjadi `inf` lalu
+/// 0, nol di depan memberi nilai `float` yang dibulatkan.
 pub fn cint_str_big(s: &str) -> PyInt {
     if let Some(digits) = py_int_digits(s) {
         return match digits.parse::<i64>() {
@@ -321,7 +323,13 @@ fn py_int_from_float(f: f64) -> Option<PyInt> {
     Some(PyInt::Big(format!("{t:.0}")))
 }
 
-/// Teks desimal kanonis `int(s)` (basis 10) tanpa batas ukuran, atau None bila `int(s)` gagal.
+/// `int()` Python menolak teks bilangan bulat (basis 10) yang lebih dari 4.300 digit dengan `ValueError`
+/// (`sys.int_info.default_max_str_digits`; oracle Python 3.14.8 tanpa `PYTHONINTMAXSTRDIGITS`/`-X int_max_str_digits`,
+/// review G3 G3A-1). Digit dihitung sesudah tanda, spasi tepi, dan `_` dibuang, termasuk nol di depan
+/// (`Objects/longobject.c:long_from_string_base`). Dipakai juga pemindai `json.loads` ([`crate::html::json_py`]).
+pub const PY_INT_MAX_STR_DIGITS: usize = 4300;
+
+/// Teks desimal kanonis `int(s)` (basis 10, sampai [`PY_INT_MAX_STR_DIGITS`] digit), atau None bila `int(s)` gagal.
 fn py_int_digits(s: &str) -> Option<String> {
     let ascii = to_ascii_decimal(s)?;
     let cleaned = strip_digit_underscores(ascii.trim())?;
@@ -330,7 +338,10 @@ fn py_int_digits(s: &str) -> Option<String> {
         Some(b'+') => (false, &cleaned[1..]),
         _ => (false, cleaned.as_str()),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if digits.is_empty()
+        || digits.len() > PY_INT_MAX_STR_DIGITS
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let body = digits.trim_start_matches('0');
@@ -405,13 +416,17 @@ pub fn py_float_str(s: &str) -> Option<f64> {
 }
 
 /// `int(s)` Python untuk `str` (basis 10): digit desimal dan spasi Unicode dinormalkan ([`to_ascii_decimal`]),
-/// tanda opsional, digit dengan `_` di antara digit.
+/// tanda opsional, digit dengan `_` di antara digit, paling banyak [`PY_INT_MAX_STR_DIGITS`] digit (G3A-1; nol di depan
+/// ikut dihitung, jadi `"0"*4300+"5"` gagal seperti `int()` Python dan `cint` jatuh ke `float`).
 pub fn py_int_str(s: &str) -> Option<i64> {
     let ascii = to_ascii_decimal(s)?;
     let t = ascii.trim();
     let cleaned = strip_digit_underscores(t)?;
     let digits = cleaned.trim_start_matches(['+', '-']);
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    if digits.is_empty()
+        || digits.len() > PY_INT_MAX_STR_DIGITS
+        || !digits.chars().all(|c| c.is_ascii_digit())
+    {
         return None;
     }
     cleaned.parse::<i64>().ok()
@@ -514,6 +529,68 @@ mod tests {
     }
 
     /// QRY-3: `cint` tanpa saturasi untuk LIMIT/OFFSET (nilai `int()` Python dicek di oracle).
+    /// G3A-1: batas 4.300 digit `int()` Python (nilai harapan dari Python 3.10.12 host dan oracle 3.14.8, review G3).
+    #[test]
+    fn batas_digit_int_python() {
+        let ones = |n: usize| "1".repeat(n);
+        assert_eq!(cint_str_big(&ones(4300)), PyInt::Big(ones(4300)));
+        assert_eq!(cint_str_big(&ones(4301)), PyInt::Small(0));
+        assert_eq!(
+            cint_str_big(&format!("-{}", ones(4300))),
+            PyInt::Big(format!("-{}", ones(4300)))
+        );
+        assert_eq!(cint_str_big(&format!("-{}", ones(4301))), PyInt::Small(0));
+        assert_eq!(
+            cint_str_big(&format!("+{}", ones(4300))),
+            PyInt::Big(ones(4300))
+        );
+        assert_eq!(
+            cint_str_big(&format!(" {} ", ones(4300))),
+            PyInt::Big(ones(4300))
+        );
+        assert_eq!(
+            cint_str_big(&format!("{}1", "0".repeat(4300))),
+            PyInt::Small(1)
+        );
+        assert_eq!(
+            cint_str_big(&format!("{}1", "0".repeat(4299))),
+            PyInt::Small(1)
+        );
+        // Nol di depan ikut dihitung: `int()` gagal, `float` membulatkan.
+        assert_eq!(
+            cint_str_big(&format!("{}12345678901234567890123", "0".repeat(4300))),
+            PyInt::Big("12345678901234567741440".into())
+        );
+        // `_` tidak dihitung.
+        assert_eq!(
+            cint_str_big(&format!("{}1", "1_".repeat(4299))),
+            PyInt::Big(ones(4300))
+        );
+        assert_eq!(
+            cint_str_big(&format!("{}1", "1_".repeat(4300))),
+            PyInt::Small(0)
+        );
+        // Digit Unicode dihitung sesudah dinormalkan.
+        assert_eq!(cint_str_big(&"\u{661}".repeat(4301)), PyInt::Small(0));
+        assert_eq!(
+            cint_str_big(&"\u{661}".repeat(4300)),
+            PyInt::Big(ones(4300))
+        );
+        // Jalur i64 (`cint`): `int()` gagal lalu `float`.
+        assert_eq!(py_int_str(&format!("{}5", "0".repeat(4299))), Some(5));
+        assert_eq!(py_int_str(&format!("{}5", "0".repeat(4300))), None);
+        assert_eq!(
+            cint_str(&format!("{}12345678901234567", "0".repeat(4300))),
+            12_345_678_901_234_568
+        );
+        assert_eq!(cint_str(&ones(4301)), 0);
+        assert_eq!(cint(&serde_json::Value::String(ones(4301))), 0);
+        assert_eq!(
+            cint_big(&serde_json::Value::String(ones(4301))),
+            PyInt::Small(0)
+        );
+    }
+
     #[test]
     fn cint_big_seperti_python() {
         use serde_json::json;

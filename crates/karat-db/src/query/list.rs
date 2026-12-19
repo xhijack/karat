@@ -182,6 +182,12 @@ impl DatabaseQuery<'_> {
             Access::Perm
         };
         let distinct = args.truthy("distinct");
+        // `cint(limit)`/`cint(offset)` Python tanpa batas (QRY-3): satu sumber untuk nilai i64 query (saturasi) dan
+        // literal LIMIT/OFFSET di bawah. Dulu nilai i64 diambil dari `cint` i64 (`int(s)` gagal di luar i64 lalu
+        // `int(float(s))`), sehingga teks 310..4.300 digit (`float` = inf) menjadi 0 dan query berjalan tanpa LIMIT,
+        // padahal upstream menulis literalnya dan MariaDB menolak 1064 (G3A-1, review G3: pemanggil `cint_big`).
+        let big_limit = karat_core::pystr::cint_big(&limit);
+        let big_offset = karat_core::pystr::cint_big(&offset);
         let q = GetQuery {
             doctype: self.doctype,
             fields: &fields,
@@ -189,8 +195,8 @@ impl DatabaseQuery<'_> {
             or_filters: args.get("or_filters").filter(|f| !f.is_null()),
             order_by: args.get("order_by"),
             group_by: args.get("group_by"),
-            limit: karat_core::pystr::cint(&limit),
-            offset: karat_core::pystr::cint(&offset),
+            limit: big_limit.saturating_i64(),
+            offset: big_offset.saturating_i64(),
             distinct,
             access,
             mode: QueryMode::Compat,
@@ -202,8 +208,6 @@ impl DatabaseQuery<'_> {
         // pypika menulis LIMIT/OFFSET apa adanya; bilangan Python di atas 2^64-1 ditolak MariaDB saat query
         // dijalankan (1064 `MySQLdb.ProgrammingError` `near '<nilai>...'`, QRY-3). Karat mengirim literal yang
         // sama supaya pesan server sama; `_debug_messages` memuat teks SQL Karat (DEV-19).
-        let big_limit = karat_core::pystr::cint_big(&limit);
-        let big_offset = karat_core::pystr::cint_big(&offset);
         if big_limit.exceeds_u64() || big_offset.exceeds_u64() {
             let text = |p: &karat_core::pystr::PyInt| match p {
                 karat_core::pystr::PyInt::Small(i) => i.to_string(),
@@ -382,6 +386,48 @@ mod tests {
         assert_eq!(
             built(a).await,
             "SELECT `name` FROM `tabKT Simple` WHERE `status` = ? ORDER BY `creation` DESC"
+        );
+    }
+
+    /// G3A-1 (review G3, pemanggil `cint_big`): LIMIT/OFFSET mengikuti `cint` Python tanpa batas. Teks 310..4.300
+    /// digit (`float` = inf) dulu menjadi 0 (tanpa LIMIT, 200); kini literal seperti pypika sehingga MariaDB menolak
+    /// 1064 seperti oracle. Lebih dari 4.300 digit: `int()` gagal, `float` = inf, `cint` 0 (tanpa LIMIT/OFFSET).
+    #[tokio::test]
+    async fn limit_offset_teks_panjang() {
+        async fn sql(args: ExecuteArgs) -> String {
+            let mut env = super::super::testenv::TestEnv::new(vec![kt_simple()]);
+            let dq = DatabaseQuery {
+                doctype: "KT Simple",
+            };
+            let p = dq.prepare(&mut env, &args).await.unwrap().unwrap();
+            p.query.sql().unwrap().0
+        }
+        let base = || ExecuteArgs::new().set("fields", json!(["name"]));
+        let plain = "SELECT `name` FROM `tabKT Simple` ORDER BY `creation` DESC";
+        for n in [310, 400, 4300] {
+            let digits = "1".repeat(n);
+            assert_eq!(
+                sql(base().set("page_length", json!(digits))).await,
+                format!("{plain} LIMIT {digits}"),
+                "page_length {n} digit"
+            );
+            assert_eq!(
+                sql(base()
+                    .set("start", json!(digits))
+                    .set("page_length", json!(5)))
+                .await,
+                format!("{plain} LIMIT 5 OFFSET {digits}"),
+                "start {n} digit"
+            );
+        }
+        let digits = "1".repeat(4301);
+        assert_eq!(sql(base().set("page_length", json!(digits))).await, plain);
+        assert_eq!(
+            sql(base()
+                .set("start", json!(digits))
+                .set("page_length", json!(5)))
+            .await,
+            format!("{plain} LIMIT ?")
         );
     }
 

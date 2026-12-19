@@ -16,6 +16,8 @@
 //! batasnya ditegakkan sendiri ([`PY_JSON_MAX_DEPTH`], DEV-28).
 
 use crate::error::{ExcType, FrappeError};
+// `int()` Python menolak teks bilangan bulat lebih dari 4.300 digit: konstanta bersama dengan `cint` (G3A-1).
+use crate::pystr::PY_INT_MAX_STR_DIGITS;
 use std::fmt;
 
 /// Kedalaman nesting `[`/`{` terdalam yang masih diterima; satu tingkat lebih dalam menjadi `RecursionError`.
@@ -29,9 +31,6 @@ use std::fmt;
 /// `[{"a":` memberi jumlah yang sama, jadi satu hitungan untuk keduanya. Karat memilih batas deterministik: lolos
 /// sampai 52145, `RecursionError` mulai 52146 (DEV-28).
 pub const PY_JSON_MAX_DEPTH: usize = 52145;
-
-/// `int()` Python menolak teks bilangan bulat lebih dari 4.300 digit (`sys.int_info.default_max_str_digits`).
-const PY_INT_MAX_STR_DIGITS: usize = 4300;
 
 /// Jenis kontainer yang membuat `json.loads` melewati batas stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
