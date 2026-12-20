@@ -984,3 +984,20 @@ OE, DB, port, Redis, atau slot `res-lock`; selain git dan penyunting hanya menja
   sendiri. `rm -rf` atas scratch itu ditolak izin agen 20 Des ±02.36, tidak dicarikan jalan lain, dan dicatat di
   bagian 7.
 - Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai pola.
+
+## 18. Progres ORCH pasca-gladi (20 Des 2026)
+
+Agen "ORCH pasca-gladi" (workflow `wf_16c9fdbc-076`, mulai 10.10, awal gelombang 5b; tanpa jendela oracle, OE, DB,
+port, Redis, atau slot `res-lock`). Satu agen lain berjalan bersamaan: verifikator baca-saja "Verifikasi P (akun, Desk,
+keamanan)", yang tidak commit. Tugasnya mencatat keputusan orchestrator E1-E11 (20 Des ±10.30, sesudah gladi ulang G4
+partial, [handoff-wave4.md](handoff-wave4.md) bagian 13) tanpa memutuskan ulang. E1-E8, E10, dan E11 menjadi K-M5-82
+(a)-(j); E9 menjadi K-M5-83.
+
+- [x] **1. Keputusan dan riwayat revisi** (commit pertama tahap ini):
+  - `decisions.md` bagian baru "Keputusan ORCH sesudah gladi ulang G4 (20 Des 2026)": K-M5-82 (a)-(j) dan K-M5-83.
+    K-M5-66 butir 4 diberi "(direvisi K-M5-82 b)", dan "Perubahan keputusan" mendapat satu entri.
+  - `plan.md`: entri riwayat revisi dan kalimat gelombang 5b di bagian 3.1 butir "Gelombang 5".
+- [ ] **2. `owners.tsv` dan kasus 9.**
+- [ ] **3. E8 (deps dan notice).**
+- [ ] **4. Catatan workflow** (bagian 1, 2, 7, dan `workflows.tsv`).
+- [ ] **5. Kesehatan.**

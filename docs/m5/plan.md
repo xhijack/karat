@@ -282,6 +282,19 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-79**: lajur G4-fix-h, G4-fix-u, G4-fix-j dan antrean gelombang 5; owners dengan pengecualian `!`.
   - **K-M5-80**: GHSA: draf 10 dikoreksi, draf 11 untuk `Document.add_comment` (di luar repo).
   - **K-M5-81**: jejak `tabUser` reviewer B dipulihkan pemulihan pembuka gladi ulang G4.
+- **20 Des 2026, keputusan ORCH sesudah gladi ulang G4** (dicatat agen "ORCH pasca-gladi" di workflow
+  `wf_16c9fdbc-076`; rincian di `docs/m5/decisions.md` bagian "Keputusan ORCH sesudah gladi ulang G4 (20 Des 2026)",
+  hasil gladi di `docs/m5/handoff-wave4.md` bagian 13). Isi dokumen di luar entri ini berubah hanya di bagian 3.1 butir
+  gelombang 5 (kalimat gelombang 5b).
+  - **K-M5-82**: gladi ulang G4 partial; gladi ulang ke-2 (paling banyak tiga run) sesudah gelombang 5b, S26b sesudah
+    gladi ulang ke-2 lulus; G4-C opsi (a) `settle` Contact di `write/user/self_settings` langkah 6 (merevisi K-M5-66
+    butir 4) dan ras upstream `create_contact` sebagai calon laporan bug; batas waktu tahap latar `ci.sh` dan
+    `DIFFTEST_ORACLE_CACHE_CLEAR=0` tidak sah (G4-fix-h); hunk `cint` `validate.rs`/`settings.rs` (G4-fix-j); hunk
+    `bridge.rs` `3bf847b` disahkan; Document Naming Rule tetap M6; tafsir K-M5-68 dan K-M5-71 dikonfirmasi; deps dan
+    notice fancy-regex/pyre; `youthful_noyce` dan bench S26b; pembersihan orchestrator.
+  - **K-M5-83**: verifikasi adversarial dua lensa (P akun/Desk/keamanan, W website/core/CLI/harness) dengan skeptis,
+    aturan rute tetap (blocker/major wajib, minor kecuali > 2 jam dan bukan keamanan, REFUTED dibuang), lajur menurut
+    area; temuan di `review-g4.md` bagian 6 dan K-M5-84 dan seterusnya.
 
 ## 0. Ringkasan
 
@@ -491,6 +504,10 @@ melintasi gerbang; serah terima lewat `docs/m5/handoff-sNN.md`.
   G4-fix-u lebih dulu, lalu G4-fix-j dan S26a mengisi slot kosong. Semua major dan minor review G4 mendarat sebelum
   gladi ulang G4 di jendela gerbang (K-M5-67); sesudah gladi ulang lulus, S26b (perbaikan integrasi kecil bertag G5).
   Semula plan menulis "S26a paralel dengan G4-fix, lalu S26b".
+  Gelombang 5b (K-M5-82, K-M5-83, ORCH pasca-gladi 20 Des 2026): gladi ulang G4 partial, jadi verifikasi adversarial
+  perbaikan gelombang 5 (lensa P dan W), lalu lajur G4-fix-h (G4-C `settle`, batas waktu tahap latar `ci.sh`), G4-fix-j
+  (hunk `cint`), dan perbaikan hasil verifikasi menurut aturan rute K-M5-83, lalu gladi ulang ke-2 (paling banyak tiga
+  run), lalu S26b.
 - **Reviewer**: 2 di review pembuka, 4–5 per gerbang G1–G4.
 
 ### 3.2 Rincian tahap
