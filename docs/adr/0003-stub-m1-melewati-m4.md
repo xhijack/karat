@@ -246,7 +246,12 @@ S-DOC-08 berbasis konfigurasi, yaitu:
   `db_set` yang memicu `on_change`);
 - Notification standar "Error Log" yang di-enable (jalur `log_error` yang meng-insert Error Log);
 - User Type non-standar (pagar global `GUARD_SQL`);
-- Activity Log (`frappe/core/doctype/activity_log/feed.py:login_feed`/`logout_feed`, `add_authentication_log`).
+- Activity Log (`frappe/core/doctype/activity_log/feed.py:login_feed`/`logout_feed`, `add_authentication_log`);
+- tulisan sampingan simpan User (K-M5-84, review G4 bagian 6 VP-1, VP-2, VP-SK-1): Notification Settings
+  (`frappe/desk/doctype/notification_settings/notification_settings.py:toggle_notifications`), DocShare
+  (`User.share_with_self` -> `frappe/share.py:add_docshare`), Comment "Shared" (`DocShare.after_insert`), Version
+  (`Document.save_version`), dan File beserta Error Log (`frappe/core/doctype/file/utils.py:attach_files_to_document`,
+  `extract_images_from_html` lewat `_extract_images_from_text_editor`).
 
 Pagar itu tidak bergantung pada dokumen yang ditulis, jadi bisa diperiksa lebih dulu tanpa dokumen ("prapemeriksaan
 tanpa dokumen"). Untuk jalur tanpa enumerasi (`reset_password`), prapemeriksaan tidak boleh bergantung pada user yang
@@ -271,6 +276,16 @@ Penegakan (G4-fix-u, gelombang 5; rincian dan tabel sapuan titik commit tengah d
   `delete_session` untuk logout, `3416072` dan `3bf847b` (K-M5-75: sesi yatim G4B-2 (b) diperbaiki di M5, tanpa baris
   M6 di `docs/m5/gaps.md`).
 - `getdoc` Error Log: `get_docinfo_d4_precheck` sebelum commit `seen=1` (butir (2) di atas).
+- Jalur simpan User (K-M5-84; `frappe/core/doctype/user/user.py`), titik commit: (T1) `User.validate` ->
+  `check_enable_disable` -> `logout_user` -> `frappe/sessions.py:delete_session`; (T2) `on_update` -> `set_new_password`
+  -> `_update_password` -> `clear_sessions`; (T3) `on_update` dengan `user_type` berubah -> `clear_sessions(force=True)`;
+  (T4) endpoint `update_password`: `_update_password` lalu simpan `reset_user_data`. Tulisan sampingan di atas diperiksa
+  `karat_doc::user::side_writes::precheck` di `User.validate` sebelum `check_enable_disable` (bila simpan itu bisa
+  mencapai T1-T3) dan di `update_password_d4_precheck` sebelum `_update_password` (T4, jalur `old_password` dan `key`);
+  `savedocs` User memeriksa `get_docinfo_d4_precheck` sebelum simpan. Bukti uji DB `karat-desk --test
+  g4fixu_user_save_side_writes_db` (gagal dengan kode lama, lulus sesudahnya) dan skenario OE
+  `write/user/save_side_writes_guard_s_doc_08` (`milestone: M6`); tabel sapuan di `docs/m5/handoff-g4fixu.md` bagian
+  "Sapuan jalur simpan User umum".
 - Bukti: uji DB `karat-desk --test g4fixu_account_db` (`g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08`,
   `g4fixu_update_password_pagar_s_doc_08_sebelum_commit`, `g4fixu_getdoc_error_log_d4_sebelum_commit_seen`) dan
   `g4fixu_login_activity_log_db`, masing-masing gagal dengan kode lama dan lulus sesudahnya; sisi oracle lewat
