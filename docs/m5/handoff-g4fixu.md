@@ -258,7 +258,8 @@ sesi dan Activity Log `logout_feed` (baris User belum ditulis); di T2/T3 baris U
 | 4. Sapuan jalur simpan User umum (K-M5-84; tabel di atas) | selesai. Dua sisa ditemukan dan diperbaiki: (a) `savedocs` -> `send_updated_docs` -> `get_docinfo` sesudah simpan: `crates/karat-desk/src/form/save.rs` memanggil `docinfo::get_docinfo_d4_precheck` sebelum simpan User yang sudah ada (`commits_mid_save`; DocType lain tidak berubah urutan galatnya). Berkas tanpa pemilik lajur: baris owners hunk ditambah lewat `-s ORCH` (`2775106`, kasus 9 commit-own-test 869 lulus). (b) File dari Text Editor ber-gambar data URL (`_extract_images_from_text_editor` di `run_validate`, sesudah T1): `SideWrites::extract_images` dan `side_writes::text_editor_data_url` (regex `extract_images_from_html`, lebih kasar: data URL kosong/rusak ikut). Uji: `g4fixu_savedocs_user_docinfo_d4_sebelum_commit` (Comment tabel markdown -> 501 S-DESK-09 tanpa perubahan; kontrol komentar teks polos -> simpan berhasil, sesi terhapus) dan titik `DisableSignatureImage` x Notification atas File; keduanya GAGAL dengan kode sebelum butir ini (sesi 2 -> 0, Activity Log 0 -> 2) dan LULUS sesudahnya (berkas uji 3 lulus, 26 dtk). Unit `data_url_seperti_extract_images_from_html`. Regresi `g4fixu_account_db` (4), `g3fixu_account_db` (2), `g4fixu_login_activity_log_db` (1), `karat-doc --lib user` (31), clippy `-D warnings` karat-doc/karat-desk lulus | `e7920ef` |
 | 5. Teks yang dikoreksi: ADR 0003 bagian "Perluasan K-M5-70" (daftar "yaitu" ditambah tulisan sampingan simpan User: Notification Settings, DocShare, Comment "Shared", Version, File beserta Error Log; butir penegakan baru "Jalur simpan User" dengan titik commit T1-T4, `side_writes::precheck`, `savedocs`) dan baris S-DOC-08 `docs/stubs.md` (klaim "Sejak G4-fix-u" `update_password` dikoreksi, kalimat gelombang 5b baru). `KARAT_STUB_GATE=M5` dan `M4` `stub_registry` 15 lulus | selesai | `76b2953` |
 | 6. Bukti sisi oracle (OE) dan regresi OE vs Karat | selesai: skenario baru `write/user/save_side_writes_guard_s_doc_08` (rincian di bawah) | `3bdbc02` |
-| 7. `scripts/heavy.sh make check` di worktree `target/wt-g4-fix-u5b` (`3bdbc02`) | LULUS: fmt, clippy `-D warnings`, 2.061 uji lulus, 0 gagal, 4 diabaikan (116 biner), 12.03-12.16 WIB (13 mnt 12 dtk dari direktori target kosong, termasuk antre kunci heavy) | (commit ini) |
+| 7. `scripts/heavy.sh make check` di worktree `target/wt-g4-fix-u5b` (`3bdbc02`) | LULUS: fmt, clippy `-D warnings`, 2.061 uji lulus, 0 gagal, 4 diabaikan (116 biner), 12.03-12.16 WIB (13 mnt 12 dtk dari direktori target kosong, termasuk antre kunci heavy) | `bf0ea83` |
+| 8. `scripts/heavy.sh scripts/ci.sh rust` (`KARAT_CI_DB=karat_m5g41`, `KARAT_CI_SITES_DIR=var/sites-karat_m5g41`, `KARAT_CI_SMOKE_PORT=19546`) di worktree yang sama untuk `3bdbc02`; lingkungan dan pembersihan | **run `20261220T051739Z` LULUS 797 dtk**: 2.061 uji lulus, 0 gagal, 4 diabaikan (116 biner; `g4fixu_user_save_side_writes_db` 3 lulus 25,1 dtk), gerbang registri stub M4, `gen --check`, `check-m4-docs` final LULUS, acceptance 3 `ok` (I0 9,2 dtk, 13 slot grid, enqueue 16 = SJL 16, percobaan 1). Tanpa `CI_ALLOW_DIRTY`. Pembersihan di bagian Lingkungan | (commit ini) |
 
 ### Antarmuka nyata (gelombang 5b)
 
@@ -324,3 +325,31 @@ oracle hidup jendela gerbang reset bisa lebih lama). Total ±65 dtk; tahap `rust
   `send_updated_docs` -> `get_docinfo` (D-4 S-DESK-09/S-DOC-10) sesudah commit DDL. Di luar K-M5-84 (bukan simpan User),
   jadi `commits_mid_save` sengaja hanya User. Bila diputuskan masuk aturan ADR 0003, perluasan satu baris di
   `crates/karat-desk/src/form/save.rs:commits_mid_save` (DocType yang `on_update`-nya DDL) dengan uji yang sama polanya.
+
+### Lingkungan (gelombang 5b)
+
+- Port/DB: Karat 19541 (salinan biner debug di scratch sesi, kode `76b2953`, `KARAT_DB_MAX_CONNECTIONS=4`) + `karat
+  worker`; 19546 hanya `KARAT_CI_SMOKE_PORT`. DB `karat_m5g41` (dari `scripts/karat-env.sh`), `karat_m5g41_pristine`
+  (`ensure_pristine_db` 34 dtk, cocok `fixtures/pristine-v5.sums`), OE `karat_m5g41_oe` (tahap OE `g4-fix-u`,
+  19791/19891/19991; `serve` 41 dtk impor snapshot, `worker`; slot `oe` 2 dipegang `serve` 11.57-12.02 WIB lalu dilepas
+  `down --drop`). Redis Karat 127.0.0.1:6320 awalan `karat_m5g41|` saja, tanpa FLUSHALL. Oracle hidup tidak disentuh
+  (tanpa baca maupun tulis).
+- Uji DB lajur: `KARAT_TEST_SITES=$PWD/var/sites-karat_m5g41`; biner uji dibangun inkremental (`cargo test -p karat-desk
+  --test ...` < 2 dtk kompilasi sesudah build awal). Build `karat-cli` + `karat-difftest` debug 32 dtk.
+- `make check` dan `ci.sh rust` di worktree `target/wt-g4-fix-u5b` (`3bdbc02`; working tree bersama memuat WIP G4-fix-h di
+  `scripts/ci.sh` dan lainnya) dengan direktori target `/mnt/01DBBA1D2B3C1F60/karat-g4fixu5b-target` (symlink `target`,
+  `target/tmp` ke direktori POSIX `target/g4fixu5b-tmp`, symlink `var`, `reference`, `e2e/node_modules`); kunci heavy
+  repo utama (`git-common-dir`). Tidak ada exit 137. Tidak ada commit selama run di worktree itu (commit `bf0ea83` di
+  working tree utama, run memakai checkout `3bdbc02` terpisah). Tidak ada dependency baru (`cargo deny` tidak dijalankan
+  terpisah).
+- Pembersihan 20 Des ±12.33 WIB: Karat 19541 dan worker dihentikan (pid sendiri, sebelum `down`); OE `down --drop` (DB
+  `karat_m5g41_oe` dan user-nya, direktori kerja `target/oe/g4-fix-u`); `DROP DATABASE` `karat_m5g41`,
+  `karat_m5g41_pristine` + `DROP USER IF EXISTS` `karat_m5g41`@`'%'`/`'10.0.2.1'` (dicek kosong); berkas kunci
+  `target/locks/pristine-karat_m5g41_pristine.lock`; `var/sites-karat_m5g41`; `flush_karat_redis karat_m5g41` (14
+  kunci); worktree `target/wt-g4-fix-u5b` (symlink di-unlink dulu) dan `git worktree prune`; direktori kosong
+  `target/g4fixu5b-tmp`; salinan biner di scratch. Tidak ada slot res-lock, container OE, atau proses tahap tersisa;
+  tidak ada dokumen `e2e-`/`research-m5-` atau sesi di oracle hidup (tidak dipakai). **Belum terhapus** (perintah
+  `rm -rf` ditolak pemeriksa izin sesi, tanpa jalan lain): direktori target `/mnt/01DBBA1D2B3C1F60/karat-g4fixu5b-target`
+  (13 GB, disk `/mnt`, memuat log `ci/20261220T051739Z/rust.log` dan `ci/history.tsv` run di atas); di luar repo, aman
+  dihapus user/ORCH.
+- Disk `/` sisa 10 GB sepanjang kerja; `/mnt` sisa ±168 GB.
