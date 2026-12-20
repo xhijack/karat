@@ -68,6 +68,9 @@ pub enum PyReError {
     Raise(String),
     /// Di luar subset yang di-port (D-4); isinya uraian untuk pesan `Karat M1:`.
     Unsupported(String),
+    /// Batas eksekusi `fancy-regex` (`backtrack_limit` 1.000.000) terlampaui saat mencocokkan satu masukan: D-4 hanya
+    /// untuk masukan itu, pola tetap sah (VW-3, K-M5-85). Python 3.14 eksponensial pada masukan seperti ini.
+    Limit(String),
 }
 
 type R<T> = Result<T, PyReError>;

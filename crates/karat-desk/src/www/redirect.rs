@@ -114,6 +114,22 @@ pub struct RuleError {
     /// Indeks aturan di `rules` (hook lebih dulu, lalu baris Website Settings).
     pub index: usize,
     pub err: PyReError,
+    pub scope: RuleScope,
+}
+
+/// Jangkauan D-4 sebuah [`RuleError`] (VW-3, K-M5-85): path mana yang ikut dijawab 501.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleScope {
+    /// Pola tidak bisa dibangun (di luar subset, `re.error` di aturan pertama, OverflowError/ValueError
+    /// `re.compile`) atau `source` NULL: setiap request website yang sampai ke aturan ini, yaitu semua halaman web
+    /// kecuali yang cocok aturan sebelumnya (hook `/app/*`), ada di cache `website_redirects`, atau tidak lewat
+    /// `resolve_redirect` (`/desk`, `/api/*`, `/assets`).
+    Rule,
+    /// Pola cocok tetapi `target` NULL atau galat template `re.sub`: hanya path yang cocok dengan aturan ini.
+    Matching,
+    /// Batas eksekusi `fancy-regex` ([`PyReError::Limit`]) saat mencocokkan path ini: hanya masukan seperti ini,
+    /// pada pola yang sah dan bisa disimpan lewat UI (`(a*)*foo` dengan path 19 `a` atau lebih); bisa dipicu Guest.
+    Path,
 }
 
 /// Cocokkan `path` (sudah di-strip) dengan aturan berurutan (loop `resolve_redirect`). `Err` = pengecualian yang
@@ -125,14 +141,24 @@ pub fn match_rules(
 ) -> Result<Resolved, RuleError> {
     let mut out = Resolved::default();
     for (index, rule) in rules.iter().enumerate() {
-        let at = |err: PyReError| RuleError { index, err };
-        // `rule["source"].strip(...)`/`re.sub(pattern, None, ...)` pada NULL: AttributeError/TypeError (500) upstream.
-        let null = || {
-            at(PyReError::Unsupported(
-                "Website Route Redirect dengan source/target NULL".into(),
-            ))
+        let at = |err: PyReError| RuleError {
+            index,
+            err,
+            scope: RuleScope::Rule,
         };
-        let pattern = pyre::redirect_pattern(rule.source.as_deref().ok_or_else(null)?);
+        // Galat saat mencocokkan atau substitusi: batas eksekusi hanya untuk path ini, selain itu semua path yang
+        // cocok dengan aturan.
+        let at_match = |err: PyReError| RuleError {
+            index,
+            scope: match err {
+                PyReError::Limit(_) => RuleScope::Path,
+                _ => RuleScope::Matching,
+            },
+            err,
+        };
+        // `rule["source"].strip(...)`/`re.sub(pattern, None, ...)` pada NULL: AttributeError/TypeError (500) upstream.
+        let null = || PyReError::Unsupported("Website Route Redirect dengan source/target NULL".into());
+        let pattern = pyre::redirect_pattern(rule.source.as_deref().ok_or_else(|| at(null()))?);
         let mut to_match = path.to_owned();
         if !query_string.is_empty() && rule.match_with_query_string {
             to_match = format!("{path}?{query_string}");
@@ -154,13 +180,16 @@ pub fn match_rules(
             // OverflowError/ValueError tidak ditangkap `except re.error`.
             Err(e) => return Err(at(e)),
         };
-        if !re.is_match(&to_match).map_err(at)? {
+        if !re.is_match(&to_match).map_err(at_match)? {
             continue;
         }
         // Galat template `re.sub` di luar `try`: lolos menjadi 500.
         let location = re
-            .sub(rule.target.as_deref().ok_or_else(null)?, &to_match)
-            .map_err(at)?;
+            .sub(
+                rule.target.as_deref().ok_or_else(|| at_match(null()))?,
+                &to_match,
+            )
+            .map_err(at_match)?;
         out.matched = Some(Matched {
             location,
             status: rule.status.filter(|s| *s != 0).unwrap_or(301),
@@ -171,14 +200,16 @@ pub fn match_rules(
     Ok(out)
 }
 
-/// K-M5-68 (4): peringatan log (sekali per proses untuk setiap aturan dan galat) bila aturan yang tidak bisa
-/// dievaluasi membuat seluruh halaman web 501. Baris Website Settings seperti ini hanya bisa berasal dari data
-/// hasil migrasi (`validate_redirects` melewatkannya saat `frappe.flags.in_migrate`), karena simpan lewat Karat
-/// menolaknya sebelum tulisan.
-fn warn_unevaluable(site: &str, rule: &RedirectRule, err: &str) {
+/// K-M5-68 (4), VW-3 (K-M5-85): peringatan log (sekali per proses untuk setiap aturan, galat, dan jangkauan) bila
+/// aturan tidak bisa dievaluasi dan request dijawab 501. Teksnya mengikuti [`RuleScope`]: pola yang tidak bisa dibangun
+/// membuat semua halaman web 501, dan baris Website Settings seperti itu hanya bisa berasal dari data hasil migrasi
+/// (`validate_redirects` melewatkannya saat `frappe.flags.in_migrate`), karena simpan lewat Karat memakai build yang
+/// sama dan menolaknya sebelum tulisan. Batas eksekusi saat mencocokkan hanya mengenai path yang memicunya, dan bisa
+/// dipicu Guest pada pola sah yang disimpan lewat UI; path tidak masuk kunci, jadi path berbeda tidak membanjiri log.
+fn warn_unevaluable(site: &str, rule: &RedirectRule, err: &str, scope: RuleScope, path: &str) {
     static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let source = rule.source.as_deref().unwrap_or("NULL");
-    let key = format!("{site}\u{0}{:?}\u{0}{source}\u{0}{err}", rule.row_idx);
+    let key = format!("{site}\u{0}{:?}\u{0}{source}\u{0}{err}\u{0}{scope:?}", rule.row_idx);
     let fresh = WARNED
         .get_or_init(Mutex::default)
         .lock()
@@ -191,21 +222,42 @@ fn warn_unevaluable(site: &str, rule: &RedirectRule, err: &str) {
     if !fresh {
         return;
     }
+    let message = warn_message(rule, err, scope, path);
     match rule.row_idx {
-        Some(idx) => tracing::warn!(
-            site,
-            idx,
-            source,
-            "S-WWW-13: aturan redirect Website Settings idx {idx} (source {source:?}) tidak bisa dievaluasi Karat \
-             ({err}); semua halaman web selain /desk dan /api menjawab 501 sampai baris itu diubah atau dihapus. \
-             Pemulihan: login lewat POST /api/method/login, lalu ubah atau hapus baris route_redirects itu lewat \
-             PUT /api/resource/Website Settings/Website Settings"
+        Some(idx) => tracing::warn!(site, idx, source, "{message}"),
+        None => tracing::warn!(site, source, "{message}"),
+    }
+}
+
+/// Teks WARN [`warn_unevaluable`].
+fn warn_message(rule: &RedirectRule, err: &str, scope: RuleScope, path: &str) -> String {
+    let source = rule.source.as_deref().unwrap_or("NULL");
+    let (what, fix) = match rule.row_idx {
+        Some(idx) => (
+            format!("aturan redirect Website Settings idx {idx} (source {source:?})"),
+            "sampai baris itu diubah atau dihapus. Pemulihan: login lewat POST /api/method/login, lalu ubah atau \
+             hapus baris route_redirects itu lewat PUT /api/resource/Website Settings/Website Settings",
         ),
-        None => tracing::warn!(
-            site,
-            source,
-            "S-WWW-13: aturan hook website_redirects (source {source:?}) tidak bisa dievaluasi Karat ({err}); \
-             semua halaman web selain /desk dan /api menjawab 501 sampai hook app itu diubah"
+        None => (
+            format!("aturan hook website_redirects (source {source:?})"),
+            "sampai hook app itu diubah",
+        ),
+    };
+    match scope {
+        RuleScope::Rule => format!(
+            "S-WWW-13: {what} tidak bisa dievaluasi Karat ({err}); semua halaman web yang sampai ke aturan itu \
+             menjawab 501 (/desk, /api, /assets dan path yang cocok aturan sebelumnya seperti /app/* tidak terkena) \
+             {fix}"
+        ),
+        RuleScope::Matching => format!(
+            "S-WWW-13: {what} cocok dengan path {path:?} tetapi target-nya tidak bisa dievaluasi Karat ({err}); \
+             path yang cocok dengan aturan itu menjawab 501 {fix}"
+        ),
+        RuleScope::Path => format!(
+            "S-WWW-13: {what} melampaui batas eksekusi saat mencocokkan path {path:?} ({err}); hanya path seperti \
+             itu yang menjawab 501 (Python 3.14 eksponensial pada masukan ini, worker upstream tertahan), halaman \
+             lain tetap dilayani. Peringatan ini ditulis sekali per proses untuk aturan ini; bila path seperti itu \
+             sah, sederhanakan pola source-nya"
         ),
     }
 }
@@ -273,16 +325,20 @@ pub async fn resolve_redirect(
     }
     let resolved = match match_rules(&rules, path, &query) {
         Ok(r) => r,
-        Err(RuleError { index, err }) => {
-            let (PyReError::Pattern(e) | PyReError::Raise(e) | PyReError::Unsupported(e)) = err;
+        Err(RuleError { index, err, scope }) => {
+            let (PyReError::Pattern(e)
+            | PyReError::Raise(e)
+            | PyReError::Unsupported(e)
+            | PyReError::Limit(e)) = err;
             if let Some(rule) = rules.get(index) {
-                warn_unevaluable(&ctx.site.name, rule, &e);
+                warn_unevaluable(&ctx.site.name, rule, &e, scope, path);
             }
             // STUB S-WWW-13: pola di luar subset `pyre` yang tersimpan lewat migrasi (`\N{...}`, nama grup non-ASCII,
-            // sarang > 100, referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong,
-            // terjemahan yang ditolak `fancy-regex`) atau batas backtrack saat request, kolom NULL, dan pengecualian
-            // yang upstream biarkan menjadi 500 (OverflowError/ValueError `re.compile`, galat template `re.sub`,
-            // `re.error` di aturan pertama).
+            // sarang > 100, referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong, iterasi
+            // wajib kosong dan prefix charset flag lokal (K-M5-85), terjemahan yang ditolak `fancy-regex`), batas
+            // backtrack saat request (hanya path itu, pola sah, VW-3), kolom NULL, dan pengecualian yang upstream
+            // biarkan menjadi 500 (OverflowError/ValueError `re.compile`, galat template `re.sub`, `re.error` di
+            // aturan pertama).
             return Err(ctx.not_implemented(format!("regex redirect: {e}")));
         }
     };
@@ -388,7 +444,8 @@ mod tests {
             match_rules(&[rule("(", "/x")], "a", ""),
             Err(RuleError {
                 index: 0,
-                err: PyReError::Unsupported(_)
+                err: PyReError::Unsupported(_),
+                scope: RuleScope::Rule
             })
         ));
         // OverflowError tidak ditangkap `except re.error`.
@@ -397,7 +454,8 @@ mod tests {
             match_rules(&[first.clone(), rule("a{99999999999}", "/x")], "a", ""),
             Err(RuleError {
                 index: 1,
-                err: PyReError::Raise(_)
+                err: PyReError::Raise(_),
+                scope: RuleScope::Rule
             })
         ));
         // Galat template `re.sub` di luar `try`.
@@ -405,9 +463,71 @@ mod tests {
             match_rules(&[first, rule("/kt-t/(x)", r"/y/\g")], "kt-t/x", ""),
             Err(RuleError {
                 index: 1,
-                err: PyReError::Pattern(_)
+                err: PyReError::Pattern(_),
+                scope: RuleScope::Matching
             })
         ));
+    }
+
+    /// VW-3 (K-M5-85): batas eksekusi saat mencocokkan hanya mengenai path itu (pola sah yang lolos simpan, bisa
+    /// dipicu Guest), dan teks WARN-nya tidak menyebut semua halaman web; pola yang tidak bisa dibangun dan kolom NULL
+    /// tetap berjangkauan aturan. Ambang `(a*)*foo`: 19 `a` (review G4 W1d).
+    #[test]
+    fn jangkauan_d4_aturan_dan_teks_warn() {
+        let rule = |s: Option<&str>, t: Option<&str>| RedirectRule {
+            source: s.map(str::to_owned),
+            target: t.map(str::to_owned),
+            status: None,
+            forward_query_parameters: false,
+            match_with_query_string: false,
+            row_idx: Some(1),
+        };
+        let redos = [rule(Some("(a*)*foo"), Some("/x"))];
+        assert!(pyre::check_redirect(&Value::from("(a*)*foo"), &Value::from("/x")).is_ok());
+        let long = "a".repeat(25);
+        let e = match_rules(&redos, &long, "").unwrap_err();
+        assert!(
+            matches!(
+                e,
+                RuleError {
+                    index: 0,
+                    err: PyReError::Limit(_),
+                    scope: RuleScope::Path
+                }
+            ),
+            "{e:?}"
+        );
+        assert_eq!(
+            match_rules(&redos, "aaafoo", "")
+                .unwrap()
+                .matched
+                .map(|m| m.location),
+            Some("/x".into())
+        );
+        assert_eq!(match_rules(&redos, "login", "").unwrap().matched, None);
+        let PyReError::Limit(err) = &e.err else {
+            unreachable!()
+        };
+        let path_msg = warn_message(&redos[0], err, RuleScope::Path, &long);
+        assert!(!path_msg.contains("semua halaman web"), "{path_msg}");
+        assert!(path_msg.contains("hanya path seperti itu"), "{path_msg}");
+        assert!(path_msg.contains("idx 1"), "{path_msg}");
+        // Pola tak terbangun (baris migrasi) dan source NULL: semua halaman web.
+        for (r, path) in [
+            (rule(Some("(?i)(a)\\1"), Some("/x")), "login"),
+            (rule(None, Some("/x")), "login"),
+        ] {
+            let e = match_rules(std::slice::from_ref(&r), path, "").unwrap_err();
+            assert_eq!(e.scope, RuleScope::Rule, "{e:?}");
+            let msg = warn_message(&r, "x", e.scope, path);
+            assert!(msg.contains("semua halaman web"), "{msg}");
+        }
+        // Target NULL: hanya path yang cocok.
+        let r = rule(Some("kt-null"), None);
+        assert_eq!(match_rules(std::slice::from_ref(&r), "login", "").unwrap().matched, None);
+        let e = match_rules(std::slice::from_ref(&r), "kt-null", "").unwrap_err();
+        assert_eq!(e.scope, RuleScope::Matching, "{e:?}");
+        assert!(warn_message(&r, "x", e.scope, "kt-null").contains("path yang cocok dengan aturan itu"));
     }
 
     /// Dict cache `website_redirects` menyimpan hasil `re.sub` tanpa query; query diteruskan saat dibaca
@@ -517,7 +637,7 @@ mod tests {
                 }
                 Err(PyReError::Pattern(msg)) => json!({"err": {"exc": "PatternError", "str": msg}}),
                 Err(PyReError::Raise(msg)) => json!({"err": {"exc": "lain", "str": msg}}),
-                Err(PyReError::Unsupported(why)) => {
+                Err(PyReError::Unsupported(why) | PyReError::Limit(why)) => {
                     unsupported.push(format!("{why} <- {line}"));
                     continue;
                 }

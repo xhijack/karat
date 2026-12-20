@@ -35,7 +35,7 @@ pub struct PyRegex {
 }
 
 fn runtime(e: fancy_regex::Error) -> PyReError {
-    PyReError::Unsupported(format!("batas eksekusi fancy-regex: {e}"))
+    PyReError::Limit(format!("batas eksekusi fancy-regex: {e}"))
 }
 
 fn build(src: &str) -> Result<fancy_regex::Regex, PyReError> {

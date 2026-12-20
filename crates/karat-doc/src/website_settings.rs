@@ -108,11 +108,13 @@ fn validate_redirects(ctx: &mut Ctx, st: &DocState) -> FrappeResult<()> {
                     format!("Invalid redirect regex in row #{idx}: {e}"),
                 ));
             }
-            Err(PyReError::Unsupported(e)) => {
+            Err(PyReError::Unsupported(e) | PyReError::Limit(e)) => {
                 // STUB S-WWW-13: pola yang tidak bisa dievaluasi Karat (`\N{...}`, nama grup non-ASCII, sarang > 100,
-                // referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong, terjemahan yang
-                // ditolak `fancy-regex`), dijawab sebelum tulisan apa pun (K-M5-68 (1)): `check_redirect` memakai
-                // fungsi build dan batas yang sama dengan `resolve_redirect` saat request.
+                // referensi grup dengan IGNORECASE, grup di pengulangan terbatas yang bisa kosong, iterasi wajib
+                // kosong dan prefix charset flag lokal `sre` (VW-1, VW-2, K-M5-85), terjemahan yang ditolak
+                // `fancy-regex`), dijawab sebelum tulisan apa pun (K-M5-68 (1)): `check_redirect` memakai fungsi build
+                // dan batas yang sama dengan `resolve_redirect` saat request. `Limit` tidak muncul saat simpan (hanya
+                // build, tanpa pencocokan).
                 return Err(FrappeError::not_implemented(format!(
                     "simpan Website Settings dengan route_redirects: {e}"
                 )));

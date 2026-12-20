@@ -317,7 +317,8 @@ Butir:
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka bagian gelombang 5b | selesai | `a6f0df8` |
-| 3-4. VW-1, VW-2 (K-M5-85) di `pyre.rs` + famili korpus `g5b` (29.828 baris; korpus 71.467 baris) + posesif berhitung | selesai | commit ini |
+| 3-4. VW-1, VW-2 (K-M5-85) di `pyre.rs` + famili korpus `g5b` (29.828 baris; korpus 71.467 baris) + posesif berhitung | selesai | `3e40f30` |
+| 5. VW-3 (K-M5-85): `PyReError::Limit`, `RuleScope` (Rule/Matching/Path), teks WARN per jangkauan, baris S-WWW-13 | selesai | commit ini |
 
 ### Antarmuka nyata (gelombang 5b)
 
