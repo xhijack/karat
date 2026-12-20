@@ -803,6 +803,15 @@ waktunya habis:
   `DIFFTEST_ORACLE_COMPOSE` mengganti nama proyek compose.
 - Selisih yang masih ada setelah waktu habis dilaporkan dengan baris `masih berbeda setelah settle N ms`.
 - `--check` mewajibkan `settle` di setiap `db_check` skenario `write/delete/**`.
+- Tick scheduler oracle (gladi ulang G4, R2 `20261220T004710Z`): skenario yang memanggil `activate_scheduler`
+  (`scenario::activates_scheduler`, kini hanya `write/jobs/scheduled_job_type_stop`) membiarkan `enable_scheduler` 1
+  sampai reset skenario berikutnya. Tick `bench schedule` oracle (`frappe/utils/scheduler.py: sleep_duration`, 240 detik
+  selaras jam dinding) yang jatuh di jendela itu meng-enqueue ±40 `run_scheduled_job`, sehingga dbdiff gagal "antrean
+  job oracle belum idle" dan tulisan job hanya ada di satu sisi. Sesudah reset skenario seperti itu (scheduler mati
+  lagi; self-check: sesudah reset fase A) runner menundanya bila tick berikut kurang dari 30 detik lagi atau tick
+  terakhir belum 8 detik berlalu (`runner::scheduler_tick_wait`, paling lama 38 detik). Setiap tunda dicetak (`jeda
+  tick scheduler oracle sebelum …`) dan dijumlah di ringkasan run (`jeda tick scheduler oracle (activate_scheduler,
+  gladi ulang G4): N kali X dtk`). Tidak ada perbandingan yang dilonggarkan.
 
 **`decrypt: [kolom]`** (H7, M3-D17). Kolom berisi token Fernet (`__Auth.password`, IV dan waktu acak per sisi, DEV-2)
 didekripsi dengan `encryption_key` site (`karat_auth::crypto::fernet_decrypt`, port `utils/password.py: decrypt`)

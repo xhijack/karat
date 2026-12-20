@@ -1201,6 +1201,21 @@ pub fn step_risks(step: &Step) -> Vec<Risk> {
     out
 }
 
+/// Method yang menyalakan scheduler oracle: `frappe/utils/scheduler.py: activate_scheduler` -> `enable_scheduler`
+/// (`System Settings.enable_scheduler` 1, ter-commit sampai reset skenario berikutnya).
+pub const SCHEDULER_ACTIVATE_METHOD: &str = "frappe.utils.scheduler.activate_scheduler";
+
+/// Skenario yang memanggil [`SCHEDULER_ACTIVATE_METHOD`] (runner menunda skenario itu menjauhi tick scheduler oracle,
+/// `crate::runner::scheduler_tick_wait`).
+pub fn activates_scheduler(sc: &Scenario) -> bool {
+    sc.steps.iter().any(|st| {
+        let path = crate::guard::percent_decode(st.request.path.split('?').next().unwrap_or(""));
+        ["/api/method/", "/api/v2/method/"]
+            .iter()
+            .any(|p| path.strip_prefix(p) == Some(SCHEDULER_ACTIVATE_METHOD))
+    })
+}
+
 /// Pelanggaran langkah berisiko satu skenario: `(ddl wajib, pesan)`. `ddl: true` tanpa `reset`, langkah DDL tanpa
 /// `ddl: true`, dan langkah berisiko di skenario `shared` (M5-D5 c), termasuk `as` user fixture penulis seed.
 fn risk_problems(sc: &Scenario) -> Vec<String> {
@@ -2909,5 +2924,35 @@ steps:
             ),
             "desk/login"
         );
+    }
+
+    /// Gladi ulang G4: hanya langkah yang memanggil `activate_scheduler` (method v1/v2, query diabaikan) yang membuat
+    /// runner menjaga tick scheduler oracle.
+    #[test]
+    fn activates_scheduler_hanya_method_aktivasi() {
+        let sc = |path: &str| {
+            loaded(
+                "write/x",
+                &format!(
+                    "name: write/x\nmilestone: M5\nisolation: reset\nas: Administrator\nsteps:\n  - name: a\n    \
+                     request: {{ method: GET, path: /api/method/frappe.utils.scheduler.get_scheduler_status }}\n    \
+                     expect_same: [status]\n  - name: b\n    request: {{ method: POST, path: {path} }}\n    \
+                     expect_same: [status]\n"
+                ),
+            )
+            .scenario
+        };
+        assert!(activates_scheduler(&sc(
+            "/api/method/frappe.utils.scheduler.activate_scheduler"
+        )));
+        assert!(activates_scheduler(&sc(
+            "/api/v2/method/frappe.utils.scheduler.activate_scheduler?x=1"
+        )));
+        assert!(!activates_scheduler(&sc(
+            "/api/method/frappe.utils.scheduler.get_scheduler_status"
+        )));
+        assert!(!activates_scheduler(&sc(
+            "/api/resource/System%20Settings/System%20Settings"
+        )));
     }
 }

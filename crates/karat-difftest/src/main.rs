@@ -1041,6 +1041,10 @@ fn run(cli: &Cli) -> anyhow::Result<bool> {
         "sisi A/B (O4): {}, {} langkah serentak",
         times.sides_mode, times.concurrent_steps
     );
+    println!(
+        "jeda tick scheduler oracle (activate_scheduler, gladi ulang G4): {} kali {:.1} dtk",
+        harness.scheduler_tick_waits, harness.scheduler_tick_seconds
+    );
     if let Some((o, before)) = &live_guard {
         let now = rt.block_on(async {
             let mut conn = db::connect(o).await?;

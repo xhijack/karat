@@ -83,6 +83,42 @@ pub const DEFAULT_JOBS_SETTLE: Duration = Duration::from_millis(5000);
 /// Menunggu lebih lama tidak melonggarkan perbandingan apa pun.
 pub const DEFAULT_RESET_JOBS_SETTLE: Duration = Duration::from_secs(60);
 
+/// Tick scheduler oracle: `frappe/utils/scheduler.py: DEFAULT_SCHEDULER_TICK` (4 menit; `scheduler_tick_interval`
+/// tidak diset di `oracle/`). `sleep_duration` menyelaraskan tick ke kelipatan 4 menit jam dinding
+/// (`now.replace(second=0)` lalu `enqueue_events_for_all_sites`), jadi tick jatuh di detik Unix kelipatan 240 ditambah
+/// pecahan detik dan waktu `frappe.init`/`connect`.
+pub const ORACLE_SCHEDULER_TICK_SECS: u64 = 240;
+
+/// Gladi ulang G4 (R2 `20261220T004710Z`): skenario yang memanggil `activate_scheduler`
+/// ([`crate::scenario::activates_scheduler`], kini hanya `write/jobs/scheduled_job_type_stop`) membiarkan
+/// `enable_scheduler` 1 dari langkah aktivasi sampai reset skenario berikutnya. Tick yang jatuh di jendela itu
+/// meng-enqueue ±40 `run_scheduled_job` (`enqueue_events`: semua Scheduled Job Type snapshot jatuh tempo), sehingga dbdiff
+/// skenario gagal "antrean job oracle belum idle" dan tulisan job itu hanya ada di satu sisi. Sesudah reset skenario
+/// itu (scheduler mati lagi), runner menundanya bila tick berikut kurang dari [`SCHEDULER_TICK_BEFORE`] lagi (skenario
+/// ±5 dtk di self-check, ±3 dtk di oracle vs Karat, ditambah reset skenario berikutnya) atau tick terakhir belum
+/// [`SCHEDULER_TICK_AFTER`] berlalu. Tidak ada perbandingan yang dilonggarkan.
+pub const SCHEDULER_TICK_BEFORE: Duration = Duration::from_secs(30);
+
+/// Ekor sesudah batas tick (lihat [`SCHEDULER_TICK_BEFORE`]): scheduler membaca `enable_scheduler` ±0-2 dtk sesudah
+/// batas kelipatan 240 dtk.
+pub const SCHEDULER_TICK_AFTER: Duration = Duration::from_secs(8);
+
+/// Lama tunda skenario yang menyalakan scheduler oracle pada detik Unix `now_unix` (lihat
+/// [`SCHEDULER_TICK_BEFORE`]): `None` bila aman, selain itu sampai [`SCHEDULER_TICK_AFTER`] sesudah tick terdekat.
+pub fn scheduler_tick_wait(now_unix: f64) -> Option<Duration> {
+    let tick = ORACLE_SCHEDULER_TICK_SECS as f64;
+    let since = now_unix.rem_euclid(tick);
+    let until = tick - since;
+    let after = SCHEDULER_TICK_AFTER.as_secs_f64();
+    if since < after {
+        Some(Duration::from_secs_f64(after - since))
+    } else if until < SCHEDULER_TICK_BEFORE.as_secs_f64() {
+        Some(Duration::from_secs_f64(until + after))
+    } else {
+        None
+    }
+}
+
 pub use crate::oracle_jobs::DEFAULT_ORACLE_COMPOSE;
 
 /// Nama langkah laporan dbdiff skenario.
@@ -639,6 +675,9 @@ pub struct HarnessStats {
     /// O4 (S3b): langkah yang request kedua sisinya dikirim serentak (0 pada self-check dan `serial_sides`), bukti
     /// mode yang benar-benar berjalan untuk ringkasan TSV (`concurrent_steps`).
     pub concurrent_steps: u64,
+    /// Tunda skenario yang menyalakan scheduler oracle ([`scheduler_tick_wait`]) dan detiknya.
+    pub scheduler_tick_waits: u64,
+    pub scheduler_tick_seconds: f64,
 }
 
 /// Rincian tunggu antrean job satu run (W7, `jobs_wait_*` ringkasan TSV).
@@ -1368,8 +1407,12 @@ impl Runner {
                 return report;
             }
         };
+        // Tunda sesudah reset (scheduler mati), bukan sebelumnya: aktivasi skenario sebelumnya (mis. `--repeat`)
+        // masih ter-commit sampai reset ini.
+        let tick_guard = crate::scenario::activates_scheduler(sc);
         if reset && self.cfg.self_check {
-            self.run_sequential(l, sides, dbdiff, &mut report).await;
+            self.run_sequential(l, sides, dbdiff, tick_guard, &mut report)
+                .await;
             return report;
         }
         let db_compare = dbdiff || sc.steps.iter().any(|s| !s.db_check.is_empty());
@@ -1380,6 +1423,9 @@ impl Runner {
         if reset && let Err(e) = self.reset_pair().await {
             report.setup_error = Some(e);
             return report;
+        }
+        if tick_guard {
+            self.scheduler_tick_guard(&sc.name).await;
         }
         if sc.user() != "Guest" {
             self.touch();
@@ -1694,6 +1740,24 @@ impl Runner {
         i == 0 || self.cfg.self_check
     }
 
+    /// Tunda skenario `name` yang menyalakan scheduler oracle sampai jauh dari tick ([`scheduler_tick_wait`]).
+    async fn scheduler_tick_guard(&mut self, name: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let Some(wait) = scheduler_tick_wait(now.as_secs_f64()) else {
+            return;
+        };
+        println!(
+            "  jeda tick scheduler oracle sebelum {name} (activate_scheduler, tick {ORACLE_SCHEDULER_TICK_SECS} dtk): \
+             {:.1} dtk",
+            wait.as_secs_f64()
+        );
+        tokio::time::sleep(wait).await;
+        self.harness_stats.scheduler_tick_waits += 1;
+        self.harness_stats.scheduler_tick_seconds += wait.as_secs_f64();
+    }
+
     /// Snapshot "sebelum" dbdiff sisi `i` (`None` bila sumber selisih tiruan). Hanya membaca `self`, jadi O4 bisa
     /// membuat snapshot kedua sisi serentak.
     async fn dbdiff_begin(&self, i: usize) -> Result<Option<Snap>, String> {
@@ -1898,6 +1962,7 @@ impl Runner {
         l: &Loaded,
         initial: [Side; 2],
         dbdiff: bool,
+        tick_guard: bool,
         report: &mut ScenarioReport,
     ) {
         let mut recs = Vec::with_capacity(2);
@@ -1905,6 +1970,10 @@ impl Runner {
             if let Err(e) = self.reset_side(0).await {
                 report.setup_error = Some(format!("reset sebelum fase {}: {e}", init.target.label));
                 return;
+            }
+            // Satu tunda untuk kedua fase (fase B dan reset sesudahnya masih di dalam SCHEDULER_TICK_BEFORE).
+            if i == 0 && tick_guard {
+                self.scheduler_tick_guard(&l.scenario.name).await;
             }
             let mut side = init.clone();
             match self.record_side(l, i, &mut side, dbdiff).await {
@@ -7315,5 +7384,31 @@ steps:
         );
         let (r, _) = run(Ok(Some(HB)), true).await;
         assert_eq!(statuses(&r), [StepStatus::Fail], "{:#?}", r.steps);
+    }
+
+    /// Gladi ulang G4 (R2 `20261220T004710Z`): skenario `activate_scheduler` ditunda bila tick scheduler oracle
+    /// (kelipatan 240 dtk Unix) kurang dari 30 dtk lagi atau belum 8 dtk berlalu; selain itu tanpa tunda.
+    #[test]
+    fn scheduler_tick_wait_menjauhi_tick() {
+        let base = 1_797_729_120.0; // 2026-12-20 01:12:00 UTC, kelipatan 240.
+        assert_eq!(base % 240.0, 0.0);
+        let secs = |d: Option<Duration>| d.map(|d| (d.as_secs_f64() * 10.0).round() / 10.0);
+        // Tepat di batas tick dan sesaat sesudahnya: tunggu sampai 8 dtk sesudah tick.
+        assert_eq!(secs(scheduler_tick_wait(base)), Some(8.0));
+        assert_eq!(secs(scheduler_tick_wait(base + 3.0)), Some(5.0));
+        // Jendela aman: 8 dtk sesudah tick sampai 30 dtk sebelum tick berikut.
+        assert_eq!(scheduler_tick_wait(base + 8.0), None);
+        assert_eq!(scheduler_tick_wait(base + 100.0), None);
+        assert_eq!(scheduler_tick_wait(base + 210.0), None);
+        // Tick berikut < 30 dtk lagi: tunggu sampai 8 dtk sesudah tick berikut.
+        assert_eq!(secs(scheduler_tick_wait(base + 215.0)), Some(33.0));
+        assert_eq!(secs(scheduler_tick_wait(base + 239.5)), Some(8.5));
+        // R2: tick 01:08:00 UTC jatuh di jendela skenario; mulai 2 dtk sebelum tick kini ditunda.
+        assert_eq!(secs(scheduler_tick_wait(base - 242.0)), Some(10.0));
+        // Tunda terpanjang 38 dtk.
+        assert!((0..2400).all(|i| {
+            scheduler_tick_wait(base + f64::from(i) / 10.0)
+                .is_none_or(|d| d <= SCHEDULER_TICK_BEFORE + SCHEDULER_TICK_AFTER)
+        }));
     }
 }
