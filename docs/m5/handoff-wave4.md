@@ -9,7 +9,8 @@ anggaran 55 menit; K-M5-61..K-M5-65 rute butir gelombang 4 ke G4), dan handoff t
 Dokumen ini merangkum gelombang 4 (S22-S25, G3-fix-u, G3-fix-j, G3-fix-h) dan hasil G4. Review adversarial G4 dan
 regenerasi `owners.tsv` dijalankan orchestrator sesudah dokumen ini (tidak dikerjakan agen gerbang).
 
-**Status G4: selesai dengan satu syarat lanjut tidak terpenuhi (partial).** Langkah 0-9 dikerjakan. Gladi resik
+**Status G4: partial di gerbang (19 Des 2026); semua syarat lanjut terpenuhi sesudah gladi ulang ke-2 (20 Des 2026,
+bagian 14).** Langkah 0-9 dikerjakan. Gladi resik
 `KARAT_MILESTONE=M5 scripts/ci.sh full` `20261219T163102Z` (`99f4537`) **GAGAL** di oracle vs Karat oleh temuan gerbang
 M5 (bagian 6: tiga segmen dbdiff penuh skenario M5 ber-DEV, deterministik; `telemetry_site_age` lewat tengah malam; satu
 langkah `self_settings` tidak berulang), meskipun waktunya 2.693 dtk (44,9 menit) di dalam anggaran 55 menit (K-M5-60).
@@ -20,7 +21,9 @@ dan oracle berpemulihan enam run, self-check Karat-vs-Karat 675/675. K-M5-61 a-f
 gelombang 5 (K-M5-67): bagian 13, **PARTIAL** (20 Des 2026): tiga run gladi dipakai; R1 `20261219T235716Z` LULUS 2.713
 dtk untuk `bd652b4`, lalu perbaikan integrasi mewajibkan ulang; R2 GAGAL (ras tick scheduler oracle, diperbaiki
 `7b7fdac`); R3 GAGAL (G4-C berulang dengan bukti log worker oracle, dan acceptance 5 macet `docker exec`, diperbaiki
-sesudahnya). S26b belum boleh mulai; putusan ORCH di 13.14.
+sesudahnya). Gladi ulang ke-2 sesudah gelombang 5b (K-M5-82 a): bagian 14, **LULUS** (20 Des 2026): R1
+`20261220T070046Z` 2.915 dtk (48,6 menit) untuk HEAD kode akhir (`45f6c0f`, kode `e5b9377`), satu run; langkah akhir
+M5-D5 a bersih; semua syarat lanjut G4 terpenuhi (14.9). S26b boleh mulai (14.14).
 
 ## Progres
 
@@ -790,12 +793,12 @@ bagian ini ditulis di scratch dan di-commit sesudah run (pelajaran W7, bagian 10
 
 | Langkah | Status | Commit |
 | --- | --- | --- |
-| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim, disk | selesai 13.46 (14.3) | commit ini |
-| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur 5b | selesai 13.52 di luar jendela (14.4); self-test harness di jendela (W2) | |
-| (2) Jendela: pemulihan pembuka, skenario gelombang 5b (self-check berpemulihan, oracle vs Karat `--repeat` >= 3), gladi resik `ci.sh full` | selesai 14.49: W1-W4b, **R1 LULUS** 2.915 dtk (`20261220T070046Z`, HEAD `45f6c0f`, kode `e5b9377`); satu run gladi dipakai | `45f6c0f` |
-| (3) Langkah akhir M5-D5 a, `oracle_window_end` | selesai 14.52 (W9, W10) | |
-| (4) Bagian 14 lengkap | belum | |
-| (5) Pembersihan | belum | |
+| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim, disk | selesai 13.46 (14.3) | `bfac486` |
+| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur 5b | selesai 13.52 di luar jendela (14.4); self-test harness di jendela (W2) | `45f6c0f` |
+| (2) Jendela: pemulihan pembuka, skenario gelombang 5b (self-check berpemulihan, oracle vs Karat `--repeat` >= 3), gladi resik `ci.sh full` | selesai 14.49: W1-W4b, **R1 LULUS** 2.915 dtk (`20261220T070046Z`, HEAD `45f6c0f`, kode `e5b9377`); satu run gladi dipakai | `45f6c0f`, `cff51ec` |
+| (3) Langkah akhir M5-D5 a, `oracle_window_end` | selesai 14.52 (W9, W10) | `cff51ec` |
+| (4) Bagian 14 lengkap (history, rincian, selisih, isolasi, pembersih cache, penjaga, proyeksi, syarat lanjut, review-g4 4.4 dan bagian 6, E-18) | selesai 15.10 (14.5-14.14); run tambahan acceptance 3 x2 dan 5 x1 di luar jendela 14.54-15.06 | commit ini |
+| (5) Pembersihan | selesai 15.08 (14.15) | commit ini |
 
 ### 14.2 Progres jendela
 
@@ -849,3 +852,226 @@ Ditulis sebelum dan sesudah setiap langkah (M5-D7 d).
   perubahan kode Rust (R3: +±145 dtk di tahap `rust`).
 - Proyeksi penjaga tengah malam 13.52: `ci-stats.py tengah-malam --bagian full`: `ok` (self-check 13.52-14.28, oracle
   vs Karat 14.15-14.44 WIB; p95 5 run full, margin 300 dtk).
+
+### 14.5 Gladi resik: baris `history.tsv` dan rincian per tahap
+
+**Status: LULUS dengan satu run gladi** (batas tiga run, K-M5-82 a). Baris `target/ci/history.tsv`:
+
+```text
+20261220T070046Z	45f6c0f	total	ok	2915s
+```
+
+`45f6c0f` adalah HEAD kode akhir: commit sesudah `e5b9377` (lajur G4-fix-j terakhir) sampai `45f6c0f` hanya
+menyentuh `docs/m5/handoff-wave4.md`, dan commit sesudah run ini juga hanya dokumen (K-M5-67: commit `docs/` saja tidak
+memaksa gladi diulang). Tidak ada commit selama run; run dimulai dari tree bersih di dalam jendela `G4-ulang2-m5`,
+lingkungan CI biasa (`scratch ulang2/ci-run.sh`: tanpa `DIFFTEST_PRISTINE_DB`/`KARAT_DB_MAX_CONNECTIONS` tahap,
+`KARAT_MILESTONE=M5`, `DIFFTEST_ORACLE_CACHE_CLEAR` tidak diisi), lewat `scripts/heavy.sh`.
+
+| Tahap / bagian | R1 ke-2 `20261220T070046Z` (`45f6c0f`) | R1 gladi ulang pertama `20261219T235716Z` (`bd652b4`) | W7b `20261219T163102Z` |
+| --- | --- | --- | --- |
+| `oracle` | ok 8 | ok 8 | ok 7 |
+| `rust` ‖ `e2e-oracle` | ok 378 (tanpa kompilasi: target hangat dari `make check` langkah 1) ‖ latar 325 | ok 339 ‖ latar 315 | ok 317 ‖ latar 314 |
+| `rust`: uji, registri, dokumen | `cargo test` 2.045 lulus, 0 gagal, 4 diabaikan (uji berat ditunda ke `rust-db`); uji DB baru gelombang 5b berjalan sungguhan (`g4fixu_user_save_side_writes_db` 3 uji 26,8 dtk, `g4fixj_single_int_db` 2, `g4fixj_cint_check`); `check-m5-docs` mode draf LULUS (66 baris, 10 pengecualian aktif, DEV-1..58, "gerbang M5 0 bertoken <= M5 dan 0 aturan 7b", 69 isian S26b, 0 peringatan); `check-m4-docs` final LULUS; `stub_registry` M5 15/15; `oracle_methods` 5/5; `ci-parallel-test` 260/0; `ci-e2e-report-test` 105/0 | `check-m5-docs` draf LULUS, `stub_registry` 15/15, `oracle_methods` 5/5 | `check-m5-docs` kerangka |
+| acceptance oracle 1/2/4 | ok, p50 13/22/139 ms, maks 13/63/796 ms (acceptance 3 oracle: 3 test, 2 dilewati oleh rancangan) | ok, p50 14/20/147 ms | ok, p50 16/30/129 ms |
+| `audit` | ok 4 | ok 3 | ok 2 |
+| `difftest` ‖ `e2e-karat` ‖ `backup-rt` ‖ `rust-db` | ok 2.524 ‖ latar 394 ‖ latar 353 ‖ latar 338 | ok 2.361 ‖ 399 ‖ 356 ‖ 303 | GAGAL 2.365 ‖ 331 ‖ 308 ‖ 285 |
+| batas waktu tahap latar (K-M5-82 c) | empat baris layar `ci: batas waktu <tahap>`: `e2e-oracle` 674, `e2e-karat` 798, `backup-rt` 712, `rust-db` 656 dtk (p95 x2 dari 8/5/4/5 sampel `latar:<tahap>` ok gerbang M5); tidak ada yang menembak (baris `latar:<tahap> ok`, tanpa `GAGAL batas-waktu`); tidak ada baris `pembersih:oracle-cache override` | belum ada | belum ada |
+| `difftest:self-check` | ok 1.529 (682/682, 6.920 PASS, 0 FAIL; offset 392-1.921) | ok 1.435 (681/681) | ok 1.401 (675/675) |
+| rincian self-check | reset 224 kali 188,4 dtk; tunggu job 649 kali 350,6 dtk (memo 217); property 6,5; penjaga tick 1 kali 8,6 dtk; 5xx tiruan oracle 608 | reset 222 kali 192,4; tunggu job 643 kali 332,2; property 6,1 | reset 212 kali 173,2; tunggu job 625 kali 332,3 |
+| `difftest:oracle-vs-karat` | ok 970 (676 lulus, 0 gagal, 6 M6 di luar gerbang; 6.981 PASS, 18 FAIL, 88 DEV; offset 1.921-2.891) | ok 903 (676 lulus, 5 M6) | GAGAL 940 (669 lulus, 4 gagal) |
+| rincian oracle vs Karat (W7) | reset 230 kali 75,0 dtk; `END_PAUSE` 4,2; penghalang log O5 682 kali 4,3 dtk, 0 gagal; dbdiff penuh 55,0; isolasi 3 kali 2,8 dtk; property 8,4; tunggu job 504 kali 225,4 (memo 315); 7.812 langkah serentak; penjaga tick 0 kali | reset 228 kali 71,8; O5 681 kali 3,7; dbdiff penuh 50,7; isolasi 3 kali 2,6; tunggu job 501 kali 214,4 | reset 212 kali 66,9; dbdiff penuh 54,7; tunggu job 489 kali 218,9 |
+| dbdiff penuh | 105 titik (104 segmen + akhir), semua LULUS | 105/105 LULUS | 3 segmen GAGAL (G4-A) |
+| `ciopt` | build dingin 654 dtk di latar (kode berubah sejak stamp `7b7fdac`), tunggu 0 | dingin 639 dtk, tunggu 0 | hangat 1 |
+| P1-P4 oracle dan Karat | ok semua di kedua target; P1 Karat `pemanasan (dinilai, gerbang Karat): 200 KT-0003`, `pemanasan serentak (dinilai, gerbang Karat): ronde 1 16/16, ronde 2 16/16 2xx` | P4 GAGAL kedua target (diperbaiki `a5d10a5`) | ok semua |
+| roundtrip, `d4-log`, 5xx | roundtrip ok 20; `d4-log` tegas 8 baris di 6 skenario M6; 501=8, khusus Karat 0, tiruan 606 | ok 19; 5 baris; 501=5, 0, 606 | ok 20; 2 baris; 501=2, 0, 605 |
+| `oracle-final` | ok 4 (`.dirty` dihapus) | ok 4 | ok 4 |
+| acceptance 3 / 5 (latar) | ok I0 9,5 dtk, 12 slot grid 12 dieksekusi, enqueue 17 = SJL 17, `percobaan 1` / ok 319 dtk (dua arah, 344 tabel, negatif 3x2) | ok I0 10,0 / ok 323 | ok I0 9,5 / ok 274 |
+| acceptance Karat 1-4, H9 | ok, p50 111/23/-/153 ms, maks 111/122/-/280 ms; `e2e-karat:h9 tegas 0 isu` | ok; H9 0 isu | ok; H9 0 isu |
+| E2E | oracle 33 lulus + 2 dilewati oleh rancangan (5,3 menit); Karat 35 lulus (6,5 menit) | sama | sama |
+| penjaga tengah malam | `ok` full, self-check, oracle-vs-karat | `ok` ketiganya | belum ada |
+| total | **ok 2.915** | ok 2.713 | GAGAL 2.693 |
+
+Enam skenario di luar gerbang (semuanya `milestone: M6`, insert Document Naming Rule, Email Account, atau Notification
+D-4 S-DOC-12 di sisi Karat, diharapkan handoff lajur): `write/naming/dnr_property_setter`,
+`write/user/change_password_outgoing`, `write/user/reset_password_guard_s_doc_08`, `write/user/reset_password_outgoing`,
+`write/user/save_side_writes_guard_s_doc_08` (baru, langkah 2-4), dan `write/user/update_password_guard_s_doc_08`.
+Skenario M6 itu berjalan sesudah semua skenario bergerbang (`suite.rs:gating_first`), jadi tidak masuk segmen dbdiff
+penuh mana pun. `write/user/self_settings` (G4-C) lulus di self-check dan oracle vs Karat (langkah 6-8 PASS).
+
+**Run tambahan acceptance (Karat-saja, di luar jendela, HEAD `cff51ec`, kode sama).** Supaya syarat "acceptance 3
+tiga kali" dan "acceptance 5 dua kali" terbukti untuk kode akhir (bukan hanya warisan G4 dan gladi ulang pertama):
+
+```text
+20261220T075414Z	cff51ec	acceptance:3	ok I0 pengalihan 9,7 dtk, ... 12 slot grid: 12 dieksekusi ...; enqueue 16, SJL 16; percobaan 1
+20261220T075414Z	cff51ec	acceptance:5	ok 209 dtk, dua arah, 344 tabel, negatif 3x2
+20261220T075414Z	cff51ec	total	ok	425s
+20261220T080247Z	cff51ec	acceptance:3	ok I0 pengalihan 9,2 dtk, ... 13 slot grid: 13 dieksekusi ...; enqueue 17, SJL 17; percobaan 1
+20261220T080247Z	cff51ec	total	ok	186s
+```
+
+(`KARAT_MILESTONE=M5 scripts/heavy.sh scripts/ci.sh rust-db backup-rt`, lalu `... ci.sh rust-db`; `rust-db` 186 dtk,
+`backup-rt` 239 dtk.)
+
+### 14.6 Selisih terhadap W7b dan gladi ulang pertama
+
+- Total R1 ke-2 2.915 dtk: +222 dtk terhadap W7b (2.693) dan +202 dtk terhadap R1 gladi ulang pertama (2.713).
+  Perkiraan lajur gelombang 5b hanya ±+75 dtk (G4-fix-h ±4, G4-fix-u ±65, G4-fix-j ±5; 14.4).
+- Tahap `rust` +39 dtk (378 vs 339) tanpa kompilasi: biner uji DB baru `g4fixu_user_save_side_writes_db` 26,8 dtk dan
+  uji lib karat-desk dengan korpus regex 71.467 baris (288 uji, 34,0 dtk). Sesuai perkiraan G4-fix-u (+40 dtk).
+- Self-check +94 dtk (1.529 vs 1.435): jumlah badan skenario 1.419,5 -> 1.513,3 dtk. `write/user` +24,5 (skenario baru
+  `save_side_writes_guard_s_doc_08` ±13 dtk dan `settle` langkah 6 `self_settings`), `write/customize` +14,5,
+  `write/jobs` +11,1 (penjaga tick 8,6 dtk sebelum `scheduled_job_type_stop`); sisanya tersebar +3-7% di hampir semua
+  direktori; tunggu job +18,4 dtk; reset -4,0 dtk. Kedua run sama-sama membangun `ciopt` dingin di latar selama
+  self-check (654 vs 639 dtk), jadi itu bukan pembeda.
+- Oracle vs Karat +67 dtk (970 vs 903): badan 827,5 -> 887,9 dtk; `write/user` +9,2 (skenario baru ±6,6 dtk),
+  sisanya tersebar ±+5%; dbdiff penuh 55,0 vs 50,7 dtk dengan 104 segmen di keduanya.
+- Sisa ±+120 dtk di luar perkiraan lajur adalah perlambatan merata ±5-7% di sisi difftest yang tidak teratribusi ke
+  skenario tertentu (beban host bersama layanan produksi; load average awal 1,26; swap terpakai ±9,6 GB; container
+  `youthful_noyce` sudah tidak ada). Dicatat untuk proyeksi S26b (14.8).
+- Tahap latar (`e2e-karat` 394, `backup-rt` 353, `rust-db` 338 dtk) selesai jauh sebelum `difftest`; batas waktunya
+  (656-798 dtk) tidak tersentuh.
+
+### 14.7 Isolasi opt-in, pembersih cache oracle, penjaga tengah malam, penjaga tick, batas waktu tahap latar
+
+- **Isolasi opt-in dbdiff penuh (K-M5-73 b):** R1 tepat tiga kali, 2,8 dtk, ketiganya LULUS:
+  `write/auth/login_fail_cold_cache` (DEV-54), `write/file/remove_attach_non_str` (DEV-46),
+  `write/timeline/add_comment_dev58` (DEV-58). W4b 1 kali (DEV-54, subset). Self-check: 0 (dbdiff penuh tidak berjalan
+  di self-check). Kontrol bahwa dbdiff penuh tetap melihat residu: W4a (segmen sesudah residu skenario M6 putaran
+  sebelumnya GAGAL 8 tabel, 14.2).
+- **Pembersih cache oracle (K-M5-74):** dua blok di R1, keduanya `LULUS` dengan `worker gunicorn sebelum siaran: pid 11
+  pelanggan, pid 12 pelanggan` dan sesudah jeda 3 dtk sama: sebelum self-check `clear_global_cache` 0,48 dtk (blok 4,4
+  dtk), sebelum oracle vs Karat 0,37 dtk (blok 4,1 dtk); subset jendela W2 0,63, W3 0,36, W4b 0,35 dtk, semuanya
+  LULUS. `desk/boot_fixture_v4_misc`, `boot_user_limited`, `boot_user_perm` (G4-B) lulus di self-check dan oracle vs
+  Karat R1 dan di W4b.
+- **Penjaga tengah malam (tolak-mulai, K-M5-74):** baris `penjaga:tengah-malam ok` untuk `full` (proyeksi self-check
+  14.01-14.37, oracle vs Karat 14.24-14.53 WIB), `self-check` (14.07-14.36), dan `oracle-vs-karat` (14.32-14.53); p95 5
+  run full, margin 300 dtk; tanpa override `KARAT_CI_MIDNIGHT_GUARD=off`.
+- **Penjaga tick scheduler (`7b7fdac`):** self-check 1 kali 8,6 dtk (sebelum `write/jobs/scheduled_job_type_stop`),
+  oracle vs Karat 0 kali; `scheduled_job_type_stop` lulus di keduanya.
+- **Batas waktu tahap latar (K-M5-82 c, pertama kali di `ci.sh full` nyata):** empat baris batas tercetak (14.5);
+  penjaga berhenti begitu tahapnya selesai; baris `latar:e2e-oracle ok 325s`, `latar:e2e-karat ok 394s`,
+  `latar:backup-rt ok 353s`, `latar:rust-db ok 338s`; tidak ada `GAGAL batas-waktu`. Run gerbang tidak mengisi
+  `DIFFTEST_ORACLE_CACHE_CLEAR=0` (tidak ada baris `pembersih:oracle-cache override`, total `ok`, bukan `tidak-sah`).
+
+### 14.8 Proyeksi tiga run penutupan S26b
+
+- Terukur di HEAD kode akhir: 2.915 dtk (dengan `ciopt` dingin 654 dtk di latar selama self-check; tahap `rust` tanpa
+  kompilasi). Gladi ulang pertama: 2.697-2.713 dtk (run tanpa macet).
+- Run S26b hanya mengubah dokumen (commit stempel) bila tidak ada perbaikan kode: `ciopt` hangat (W7b: 1 dtk) dan tahap
+  `rust` tanpa kompilasi. Perkiraan wajar per run **±2.850-2.950 dtk** (47,5-49 menit). Terburuk terukur: 2.915 +
+  penjaga tick terburuk 76 dtk (harapan ±3 dtk) = ±2.990 dtk, sisa ±310 dtk (±9%) terhadap 3.300 dtk (K-M5-60,
+  dinilai terhadap run terlama dari tiga). Margin menyempit dibanding gladi ulang pertama (sisa 587 dtk); perlambatan
+  merata ±5-7% di 14.6 adalah risiko utama bila beban host naik.
+- Bila S26b mengubah kode Rust, run pertama sesudahnya membayar kompilasi profil `test` di tahap `rust` (R3 gladi ulang
+  pertama: +±145 dtk) dan `ciopt` dingin; proyeksi run itu ±3.050-3.150 dtk.
+- Penjaga tengah malam: dengan p95 6 run full yang kini memuat run 2.915 dtk (`ci-stats.py tengah-malam --bagian full
+  --now <epoch>` sesudah R1), mulai 23.06 WIB masih `ok` (oracle vs Karat berakhir 23.59.11), 23.08 sampai 23.59
+  `harus diulang`, 00.00 `ok` lagi; jadi rentang tolak-mulai ±23.07-23.59 WIB (dihitung ulang setiap run dari
+  `history.tsv`). Tiga run berturut-turut (±50 menit per run termasuk jeda) yang selesai sebelum tengah malam harus
+  dimulai paling lambat ±21.25 WIB (run ketiga mulai ±23.05), atau mulai sesudah 00.00 WIB.
+- Batas waktu tahap latar sekarang memotong macet seperti R3 gladi ulang pertama (`backup-rt` dimatikan sesudah ±712
+  dtk), jadi macet tahap latar menggagalkan run tanpa menahannya 45 menit.
+
+### 14.9 Syarat lanjut G4 (bagian 2 dan 13.10) dan butir K-M5-66/K-M5-82, satu per satu
+
+| Syarat (plan 3.3 baris G4; K-M5-60, K-M5-66, K-M5-67, K-M5-82) | Hasil gladi ulang ke-2 |
+| --- | --- |
+| Gladi resik `KARAT_MILESTONE=M5 scripts/ci.sh full` lulus <= 55 menit, tahap `rust` lulus termasuk `check-m5-docs.sh` | **Lulus.** R1 `20261220T070046Z` 2.915 dtk (48,6 menit) untuk HEAD kode akhir (`45f6c0f`, kode `e5b9377`); aturan 1-9 dan 7b, H5 (`d4-log` tegas 8 baris, semuanya M6), H9 (`e2e-karat:h9 tegas 0 isu`), spec `@M5` tegas (E2E oracle 33 + 2 dilewati oleh rancangan, Karat 35), `backup-rt` ok, acceptance 3 ok. Tahap `rust` lulus termasuk `check-m5-docs` mode draf LULUS dan `check-m4-docs` final |
+| Registri tanpa token <= M5 | **Lulus.** `KARAT_STUB_GATE=M5 stub_registry` 15/15 (langkah 1 dan tahap `rust` R1; gerbang M4 juga 15/15); `check-m5-docs`: 66 baris, 10 pengecualian aktif, 0 bertoken <= M5, 0 aturan 7b |
+| Daftar 5xx tiruan M5 (E-18) lengkap | **Lulus** (14.12): 606 langkah di 176 skenario; berlabel M5 61 langkah di 31 skenario, identik dengan gladi ulang pertama; 501 Karat 8 (semuanya M6 di luar gerbang), 5xx khusus Karat 0 |
+| Audit method hijau | **Lulus.** `oracle_methods` 5/5 di tahap `rust` R1; gelombang 5b tidak menambah spec `@M5` |
+| Gerbang flake (M5-D3) | **Lulus.** Skenario baru/berubah gelombang 5b: self-check berpemulihan W3 3/3 masing-masing; `write/user/self_settings` oracle vs Karat 10/10 (W4a 5 + W4a1 5) ditambah R1; self-test harness W2 22/22. Tidak ada skenario baru di G4-fix-j |
+| Acceptance 3 tiga kali dengan I0 terbukti | **Lulus** untuk kode akhir: R1 `rust-db` I0 9,5 dtk (12 slot, enqueue 17 = SJL 17), run tambahan `20261220T075414Z` I0 9,7 dtk (12 slot, 16 = 16), `20261220T080247Z` I0 9,2 dtk (13 slot, 17 = 17); semuanya `percobaan 1` |
+| Acceptance 5 dua kali | **Lulus** untuk kode akhir: R1 `backup-rt` 319 dtk dan `20261220T075414Z` 209 dtk (dua arah, 344 tabel, negatif 3x2) |
+| K-M5-66 (2)/K-M5-73: G4-A | **Selesai.** Dbdiff penuh 105/105 LULUS dengan tepat tiga isolasi opt-in (14.7); `rename_fieldname` (DEV-49) tidak diisolasi dan lulus segmennya |
+| K-M5-66 (3)/K-M5-74: G4-B | **Selesai.** `desk/boot_*` lulus; pembersih cache LULUS di setiap blok; penjaga tengah malam `ok` (14.7) |
+| K-M5-66 (4)/K-M5-82 b: G4-C | **Selesai.** `write/user/self_settings` dengan `settle` Contact lulus self-check W3 3/3, oracle vs Karat 10/10 di jendela, dan R1 self-check serta oracle vs Karat; tanda G4-C lama (langkah 8 `kt-simple-seed-2` vs `kt-simple-seed-1`) tidak muncul, jadi bukti log worker oracle tidak perlu dikumpulkan |
+| K-M5-66 (5): `login_lockout` langkah 20 | **Lulus** di W4b (subset) dan R1 |
+| K-M5-82 c: batas waktu tahap latar, run tidak sah override pembersih | **Selesai.** Berjalan pertama kali di `ci.sh full` nyata tanpa menembak; tidak ada override (14.7) |
+| K-M5-84..K-M5-88 (temuan verifikasi gelombang 5) | **Diperiksa ulang** (14.11) |
+
+### 14.10 Butir unchecked review-g4 4.4 (diperiksa ulang sesudah gelombang 5b)
+
+Untuk laporan M5 7.1. Memperbarui 13.11; "checked" berarti diperiksa ulang agen gladi ulang ke-2 dengan bukti di HEAD
+kode akhir.
+
+| Butir | Status | Bukti gladi ulang ke-2 |
+| --- | --- | --- |
+| B6 | **checked** (sisi Karat dan oracle); jalur Email Account keluar Karat tetap D-4 M6 | Uji DB `g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08` dan `g3fixu_reset_password_tanpa_enumerasi` ok di tahap `rust` R1 (DB sungguhan). Sisi oracle: `write/user/reset_password_guard_s_doc_08` dan `reset_password_outgoing` (M6) lulus self-check R1; oracle vs Karat keduanya "gagal di luar milestone gerbang" hanya oleh langkah 1 (insert Notification atau Email Account D-4 S-DOC-12), sama dengan 13.11 |
+| B8 (diperluas K-M5-84: VP-1, VP-2, VP-SK-1) | **checked** | Uji DB `g4fixu_user_save_side_writes_db` berjalan sungguhan di tahap `rust` R1 (3 uji, 26,8 dtk): `g4fixu_simpan_user_tulisan_sampingan_sebelum_commit` (T1 `logout_user`, T2 `_update_password`/`clear_sessions`, T3 `user_type` berubah, T4 endpoint `update_password` jalur `old_password` dan `key` termasuk pemakaian ulang kunci, x Notification atas DocShare/Notification Settings/Version/File, Webhook, Server Script), `g4fixu_savedocs_user_docinfo_d4_sebelum_commit`, `g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil` (kontrol 200); `g4fixu_update_password_pagar_s_doc_08_sebelum_commit`, `g4fixu_getdoc_error_log_d4_sebelum_commit_seen`, `g4fixu_login_pagar_activity_log_tanpa_sesi_yatim` ok. Sisi oracle: `write/user/save_side_writes_guard_s_doc_08` (M6) self-check W3 3/3 dan R1 (T1-T4 200 dengan Notification aktif, pemakaian ulang kunci 410); oracle vs Karat W4a 5/5, W4b, dan R1 tepat langkah 2-4 501 (insert Notification D-4 S-DOC-12), langkah lain PASS. ADR 0003 "Perluasan K-M5-70" memuat butir "Jalur simpan User (K-M5-84)" T1-T4 (`docs/adr/0003-stub-m1-melewati-m4.md` baris 279), dan baris S-DOC-08 `docs/stubs.md` memuat kalimat gelombang 5b |
+| B9 | **checked** (fail-safe bertanda `deviation: DEV-58`) | Uji DB `g4fixu_add_comment_semua_pintu_dev58` dan `g4fixu_add_comment_administrator_paritas` ok di R1; `write/timeline/add_comment_dev58` lulus self-check dan oracle vs Karat R1 dengan opt-in `full_dbdiff: {isolate: DEV-58}` (isolasi LULUS) |
+| B11 | **checked** | `read/timeline/get_next` (langkah `deviation: DEV-45`) lulus self-check dan oracle vs Karat R1; uji DB `g4fixu_get_next_ejaan_identifier_mariadb` ok di R1 |
+| E7 | **checked** | P1 Karat menilai pemanasan di R1: `pemanasan (dinilai, gerbang Karat): 200 KT-0003` dan `pemanasan serentak (dinilai, gerbang Karat): ronde 1 16/16, ronde 2 16/16 2xx`; oracle tetap `tidak dihitung` |
+| E9 | **checked** | Bentuk tolak-mulai; baris `penjaga:tengah-malam ok` untuk `full`, `self-check`, dan `oracle-vs-karat` di R1; proyeksi S26b di 14.8 memasukkannya (rentang tolak-mulai ±23.07-23.59 WIB) |
+| E10 | **S26b** (kode dan uji: checked, termasuk K-M5-88) | `bench_summary.py selftest` ok (13.47); data satu siklus verifikator W (`m5-verify-g5/W/m5d`, `env.txt` dengan `m5d_cycles: 1` di baris gabungan) kini diberi putusan M5d `TIDAK (siklus M5d tidak sah: 1 siklus, definisi M5d 50 siklus)` di TSV dan Markdown (sebelum gelombang 5b: "ya"). Putusan memori M5d sungguhan butuh bench resmi M5 (`scripts/bench.sh` release, `BENCH_M5D_CYCLES` >= 50), hanya S26b |
+| E13 | **checked** | Tepat tiga opt-in eksplisit (DEV-54, DEV-46, DEV-58), divalidasi loader; `isolasi dbdiff penuh opt-in (K-M5-73 b): 3 kali, 3 LULUS, 0 GAGAL`; `rename_fieldname` (DEV-49) dan `optimize_file` (DEV-35) ikut dbdiff penuh dan lulus segmennya; segmen 104/104 dan dbdiff penuh akhir LULUS di R1; dbdiff penuh tetap melihat residu yang tidak diisolasi (W4a, 14.2); uji suite K-M5-73 dan self-test harness W2 22/22 |
+| E14 | **checked** | Blok `oracle-cache` sebelum self-check dan sebelum oracle vs Karat R1 LULUS (pelanggan pid 11 dan 12 sebelum dan sesudah jeda 3 dtk; `clear_global_cache` 0,48/0,37 dtk tanpa commit); `desk/boot_*` LULUS; penjaga tengah malam `ok` |
+| E15 | **checked** | `docs/m5/ci.md` baris 371 (W1), 441, 736, 869 memakai 55 menit untuk M5 (K-M5-60); sebutan 45 menit tersisa (baris 3, 387, 573, 867) adalah riwayat anggaran M4 dan ambang cadangan O6 |
+
+### 14.11 Temuan verifikasi gelombang 5 (review-g4 bagian 6) sesudah perbaikan
+
+| Temuan (rute) | Status | Bukti di HEAD kode akhir |
+| --- | --- | --- |
+| VP-1, VP-2, VP-SK-1 (K-M5-84, G4-fix-u) | **tertutup** | B8 di 14.10: uji DB `g4fixu_user_save_side_writes_db` 3/3 sungguhan di R1; skenario OE/oracle `save_side_writes_guard_s_doc_08` |
+| VW-1, VW-2 (K-M5-85, G4-fix-j) | **tertutup** (D-4 S-WWW-13 untuk kelas itu) | `pyre::tests::g5b_iterasi_wajib_kosong_flag_lokal_posesif` (repro `(?:(?=(.))|.)+$`, `(?a:\W)x`) dan `www::redirect::tests::korpus_regex_python_sama_dengan_oracle` (71.467 baris) ok di `make check` langkah 1 dan tahap `rust` R1; `write/www/redirect_regex` dan `write/website_settings/redirect_subset_g4fixj` lulus oracle vs Karat W4b dan R1 (tidak ada D-4 baru di 31 pola skenario) |
+| VW-3 (K-M5-85) | **tertutup** | `www::redirect::tests::jangkauan_d4_aturan_dan_teks_warn` ok di R1 |
+| VW-4 (K-M5-86) | **tertutup** | Uji DB `g4fixj_single_int_db` (`g4fixj_single_int_di_luar_i64_d4`, `g4fixj_property_setter_int_di_luar_i64_d4`) dan `g4fixj_cint_check` (`cast_fieldtype_int_check_di_luar_i64`) sungguhan di tahap `rust` R1; `read/limit_digits_4301`, `write/validate/int_digits_4301`, `write/customize/int_default_4301`, `read/client/get_single_value` lulus oracle vs Karat W4b dan R1 |
+| VW-5 (K-M5-87) | **tertutup** (fail-closed) | Pemeriksaan ulang langsung `target/debug/karat set-config --sites <scratch> --site s1 -p kk <nilai>` (kode akhir): `{1: 2}`, `{"a": {True: 1}}`, `{"k": [{"x": {1.5: 0}}]}`, `"\ud800"`, `"\N{BULLET}"` semuanya exit 1 `NotImplementedError` dan `site_config.json` tidak berubah; kontrol `{"ok": 1}` exit 0 dan tertulis. Uji `admin::literal::tests::kunci_non_str_dan_surrogate_fail_closed` dan `g4fixj_set_config` ok |
+| VW-6 (K-M5-88, G4-fix-h) | **tertutup** | E10 di 14.10 (data satu siklus verifikator kini `TIDAK`) |
+
+### 14.12 E-18 untuk laporan M5 7.4 (S26b)
+
+Oracle vs Karat R1 (skrip `m5-g4/ulang2/e18.py` atas bagian oracle vs Karat `difftest.log`, daftar 144 skenario
+`milestone: M5`): **5xx tiruan oracle 606 langkah di 176 skenario**; berlabel M5 **61 langkah di 31 skenario**, identik
+dengan gladi ulang pertama (13.12; W7b 60 di 30 ditambah `auth/sign_up_disabled` #3). 501 Karat 8:
+`write/naming/dnr_property_setter#1`, `write/user/change_password_outgoing#1`,
+`write/user/reset_password_guard_s_doc_08#1`, `write/user/reset_password_outgoing#1`,
+`write/user/save_side_writes_guard_s_doc_08#2`, `#3`, `#4`, `write/user/update_password_guard_s_doc_08#1` (semuanya M6
+di luar gerbang, insert D-4 S-DOC-12). **5xx khusus Karat 0.**
+Langkah oracle vs Karat R1: 7.087 (6.981 PASS, 18 FAIL di enam skenario M6, 88 DEV), 7.812 langkah dikirim serentak
+(O4); self-check 6.920 langkah. Daftar akhir tetap diisi S26b dari tiga run penutupan.
+
+### 14.13 Langkah akhir M5-D5 a dan penutupan jendela
+
+W9 14.52 (14.2): pemulihan dan verifikasi bersih (verify-v5 0, counter 94 sama, berkas cocok, `reset-db --verify-only`
+sama, `tabSessions` 0 sebelum dan sesudah), `.dirty` dihapus, `oracle_window_end` 14.52. Jendela `G4-ulang2-m5`
+13.52-14.52 (1 jam, di bawah `ORACLE_WINDOW_MAX` 4 jam). Sesudahnya `/tmp/karat-oracle.lock.dirty`, `.window`, dan
+`.window.hold` tidak ada; oracle hidup kembali baca-saja untuk agen lain. Redis oracle hanya disentuh lewat harness di
+dalam jendela (pembersih cache, pemulihan). Run tambahan acceptance (14.5) Karat-saja dan OE `ci`, di luar jendela.
+
+### 14.14 Catatan untuk S26b dan ORCH
+
+1. **Gladi ulang ke-2 LULUS; S26b boleh mulai** (K-M5-66 butir 6, K-M5-82 a, K-M5-89 a). HEAD kode akhir `e5b9377`
+   (gladi di `45f6c0f`); commit G4 sesudahnya hanya `docs/m5/handoff-wave4.md`. Perubahan kode, harness, atau skrip CI
+   oleh S26b memaksa run penutupan dihitung ulang dari HEAD baru (K-M5-67).
+2. **Waktu CI**: sisa 385 dtk di run ini, ±310 dtk terburuk terproyeksi (14.8). Perlambatan merata ±5-7% di difftest
+   tanpa atribusi skenario (14.6); S26b mencatat beban host di awal setiap run (seperti 14.2 R1) dan melapor bila run
+   terlama mendekati 3.300 dtk.
+3. **Artefak `--repeat` dengan skenario di atas gerbang** (W4a): segmen dbdiff penuh putaran terakhir ikut melihat
+   residu skenario M6 putaran sebelumnya (`suite.rs:drive`, dalam satu putaran skenario bergerbang lebih dulu). Tidak
+   mengenai `ci.sh full` (tanpa `--repeat`). Agen yang menjalankan subset `--repeat` dengan skenario M6 sebaiknya
+   memisahkan skenario M6 atau membaca segmen itu sebagai residu di atas gerbang; catatan untuk `docs/difftest.md`
+   (pemilik S26/ORCH), tidak dikerjakan di sini.
+4. **Bukti untuk laporan M5**: 14.10 (laporan 7.1, menggantikan 13.11), 14.12 (7.4), 14.8 (bagian waktu CI), 14.11
+   (status temuan verifikasi gelombang 5, K-M5-89).
+5. **Catatan dari lajur yang masih terbuka (bukan syarat gerbang)**: putusan ORCH atas `savedocs` jalur DDL
+   (`get_docinfo` sesudah commit DDL, handoff-g4fixu "Permintaan ke tahap lain"), penolakan saat simpan Property
+   Setter Int/Check di luar i64 (handoff-g4fixj, permintaan ke ORCH), kalimat K-M5-82 (g) E7 di decisions.md,
+   `CLAUDE.md` ke K-M5-1..89, dan sisa direktori `/mnt` lajur/verifikator yang menunggu user (K-M5-89 d).
+
+### 14.15 Pembersihan (langkah 5)
+
+- Proses: tidak ada `karat serve`/`worker`, `karat-difftest`, Playwright, atau container `karat-m5-*` yang tersisa (OE
+  `ci` milik `acceptance5.sh --ci` dibersihkan skripnya sendiri); port 19540/19545/19797/19897/19997 dan 8022-8025/16398
+  bebas; semua slot `res-lock` bebas; tidak ada worktree `target/wt-*`.
+- DB `karat_m5g40` dan `karat_m5g40_pristine` serta user `karat_m5g40@'%'` dihapus (`@'10.0.2.1'` tidak ada); tidak ada
+  DB/user `karat_m5*` lain. Redis Karat `karat_m5g40|*` 8 kunci dihapus (`flush_karat_redis`); tidak ada kunci
+  `karat_m5*`. `var/sites-karat_m5g40` dihapus (tanpa symlink), juga sisa lajur `var/sites-karat_m5g42` (60 KB) dan
+  `var/sites-karat_m5r62` (816 KB) yang `rm -rf`-nya ditolak di sesi lajur/verifikator (tanpa symlink; wewenang langkah
+  5 atas `karat_m5g4*`/`karat_m5r*`). Kunci berkas `target/locks/pristine-karat_m5g40_pristine.lock` (tidak dipegang
+  proses) dihapus.
+- Disk sesudah pembersihan: `/` 11 GB bebas (90%), `/home` 36 GB bebas (72%), `/mnt` 169 GB. Tidak ada artefak besar
+  di `/`; scratch `m5-g4/ulang2` 1,4 MB (log, skrip, salinan data uji VW-5/VW-6 kecil; tanpa salinan biner).
+- Tidak disentuh (di luar repo, milik lajur/verifikator, menunggu user menurut K-M5-89 d dan handoff lajur):
+  `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-{P,P-sk,W,W-sk}`, `karat-g4fixu5b-target`, `karat-g4fixj-probe`,
+  `karat-g4fixu-target`, `karat-review-g4-{A,B,C,D}`; scratch lajur dan verifikator.
