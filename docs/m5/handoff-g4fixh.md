@@ -265,9 +265,9 @@ gelombang 5b: G4-fix-u (K-M5-84) dan G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), pal
 | --- | --- | --- |
 | 0. Kerangka bagian gelombang 5b | selesai | `591af65` |
 | 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | selesai: satu `db_check` `{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }` di langkah 6 dan komentar alasan; asersi lain tidak berubah. Self-check berpemulihan OE 3/3; OE vs Karat 45/45 (bagian "Bukti butir 1 gelombang 5b"); versi HEAD tanpa settle gagal 5/30 di langkah 8 (tanda G4-C) | `0a589a1` |
-| 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | selesai: `ci-stats.py batas-waktu` (p95 `latar:<tahap>` ok gerbang ini x2, lantai 600 dtk; < 3 sampel: tetap 1.200 dtk), `ci.sh` `bg_limit`, `stage_watchdog` (process group sendiri; TERM, `CI_KILL_GRACE`, KILL), `report_stage` `GAGAL batas-waktu`, baris `latar:<tahap> GAGAL batas-waktu <batas>s (<sumber>)`; `oracle_cache_override` (baris `pembersih:oracle-cache override ...`, total `tidak-sah`); `ci-parallel-test.sh` kasus 13 (34 cek, 21 gagal terhadap `ci.sh` HEAD), `docs/m5/ci.md` 7.13. Bukti di bagian "Bukti butir 2 gelombang 5b" | commit ini |
+| 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | selesai: `ci-stats.py batas-waktu` (p95 `latar:<tahap>` ok gerbang ini x2, lantai 600 dtk; < 3 sampel: tetap 1.200 dtk), `ci.sh` `bg_limit`, `stage_watchdog` (process group sendiri; TERM, `CI_KILL_GRACE`, KILL), `report_stage` `GAGAL batas-waktu`, baris `latar:<tahap> GAGAL batas-waktu <batas>s (<sumber>)`; `oracle_cache_override` (baris `pembersih:oracle-cache override ...`, total `tidak-sah`); `ci-parallel-test.sh` kasus 13 (34 cek, 21 gagal terhadap `ci.sh` HEAD), `docs/m5/ci.md` 7.13. Bukti di bagian "Bukti butir 2 gelombang 5b" | `fd488b8` |
 | 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | selesai: `bench.sh` menulis `idle_s`, `settle_s`, `m5d_cycles`, `port_b` di baris `env.txt` tersendiri, menolak `BENCH_M5D_CYCLES` 0 (exit 2; dulu diterima dan tetap menjalankan 1 siklus) dan memperingatkan < 50 bila `--mem M5d`; `bench_summary.py` `parse_env` (juga memecah baris gabungan lama), `m5d_cycle_invalid(m5d_non2xx, m5d_cycles)`, `mem_verdict(..., m5d_cycles)`, `M5D_MIN_CYCLES` 50; selftest baru (TSV dan Markdown). Bukti di bagian "Bukti butir 3 gelombang 5b" | `9aaadb1` |
-| 4. Pemeriksaan penutup dan pembersihan | belum | |
+| 4. Pemeriksaan penutup dan pembersihan | selesai: `make check` dan `ci.sh rust` gerbang M5 lulus untuk HEAD `bf0ea83`, `cargo deny` ok; OE, DB, Redis, berkas site, dan biner salinan dibersihkan (bagian "Pemeriksaan penutup gelombang 5b" dan "Lingkungan gelombang 5b") | commit ini |
 
 ### Bukti butir 1 gelombang 5b (20 Des 2026, OE `g4-fix-h`, Karat pribadi 19543/`karat_m5g43`)
 
@@ -362,3 +362,112 @@ Perubahan (rinci di [ci.md](ci.md) 7.13 dan komentar kepala `scripts/ci.sh`):
   tidak ada teks format yang wajib diubah. Kalimat syarat M5d di bagian 11.8 ("M5d hanya \"ya\" bila siklusnya sah
   (`m5d_non2xx` = 0, G4E-6, K-M5-77)") sebaiknya ditambah "dan `m5d_cycles` >= 50 (K-M5-88)" supaya sama dengan
   pemeriksa. Bench resmi S26b memakai bawaan 50 siklus atau lebih.
+
+### Antarmuka nyata gelombang 5b
+
+- Butir 1: hanya YAML skenario. Langkah 6 `write/user/self_settings` (`get_session_default_values` sebelum
+  `set_default`) mendapat `db_check: [{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }]`;
+  runner menunggu antrean job oracle dan Karat idle (dua bacaan nol, `docs/difftest.md` bagian `settle`) sebelum
+  membandingkan baris Contact, sehingga job `create_contact` selesai sebelum langkah 7.
+- Butir 2: `scripts/report/ci-stats.py batas-waktu --tahap <tahap> [--history F] [--milestone Mx]` ->
+  `batas-waktu<TAB><detik><TAB><sumber>`, exit 0 (history tidak ada = nilai tetap); fungsi `bg_limit(runs, stage,
+  milestone=None) -> (detik, sumber)`, konstanta `BG_LIMIT_SAMPLES` 10, `BG_LIMIT_MIN_SAMPLES` 3, `BG_LIMIT_MIN` 600,
+  `BG_LIMIT_DEFAULT` 1200. `scripts/ci.sh`: `bg_limit B` (`<detik><TAB><sumber>`, cadangan 1200),
+  `stage_watchdog B PGID BATAS`, penanda `$logdir/<B>.batas-waktu`, `oracle_cache_override TAHAP...`, penanda
+  `$logdir/override-cache-oracle`. Baris `history.tsv` baru: tahap `<B>\tGAGAL batas-waktu\t<dtk>s`, `latar:<B>\tGAGAL
+  batas-waktu <batas>s (<sumber>)\t<dtk>s`, `pembersih:oracle-cache\toverride DIFFTEST_ORACLE_CACHE_CLEAR=0 (...)\t-`,
+  dan `total\ttidak-sah` untuk override itu. Layar: `ci: batas waktu <B> <n>s (<sumber>; K-M5-82 c)` per tahap latar
+  dan `ci: LULUS untuk <rev>, TIDAK SAH untuk gerbang (<override ...>)`. Env uji `ci-parallel-test.sh`:
+  `FAKE_BG_LIMIT`, `FAKE_BG_LIMIT_<tahap>`, `FAKE_SLEEP_<tahap>`.
+- Butir 3: `env.txt` bench kini memuat `idle_s: N`, `settle_s: N`, `m5d_cycles: N`, dan `port_b: N` di baris
+  tersendiri. `scripts/bench_summary.py`: `parse_env(lines) -> dict` (memecah baris gabungan lama
+  `idle_s: ... port_b: ...` hanya bila semua tokennya pasangan kunci lama), `M5D_MIN_CYCLES` 50,
+  `m5d_cycle_invalid(m5d_non2xx, m5d_cycles=None)` (alasan dipisah `; `, None bila sah), `mem_verdict(point,
+  vmrss_kb, m5d_non2xx=None, m5d_cycles=None)`. `scripts/bench.sh`: `BENCH_M5D_CYCLES` < 1 exit 2; < 50 dengan
+  `--mem M5d` mencetak `PERINGATAN`.
+
+### Registri gelombang 5b
+
+- `docs/stubs.md` dan `docs/deviations.md`: tidak berubah (tidak ada stub, DEV, atau respons Karat baru; ketiga butir
+  hanya harness, skenario, dan skrip CI/bench).
+
+### Upstream map gelombang 5b
+
+Untuk S26 (`docs/upstream-map.md` milik S26); butir 1 adalah bukti harness, bukan port:
+
+- Ras G4-C (calon laporan bug upstream di laporan M5 bersama K-M5-65 f, K-M5-82 b):
+  `frappe/core/doctype/user/user.py:User.on_update` (enqueue `create_contact`, `enqueue_after_commit`) dan
+  `create_contact`; `frappe/model/document.py:Document._set_defaults`;
+  `frappe/model/create_new.py:set_user_and_static_default_values` -> `frappe/defaults.py:get_defaults` (mengisi
+  `client_cache` `defaults::<user>`); `frappe/defaults.py:set_default` -> `add_default` -> `_clear_cache(parent)`
+  sebelum commit request di `frappe/app.py:sync_database`. Jendela ras: dari `_clear_cache` langkah 7 sampai commit
+  request langkah 7; job yang membaca default di jendela itu menyimpan nilai lama, dan langkah 8 membaca global
+  default `kt-simple-seed-2` di oracle.
+- Butir 2 dan 3 tidak menyentuh perilaku upstream.
+
+### Skenario untuk jendela gladi ulang ke-2
+
+- Diubah: `write/user/self_settings` (langkah 6 menunggu antrean job; di log runner terlihat tunggu antrean di langkah
+  itu, ±0,5 dtk per eksekusi). Tidak ada skenario baru.
+- Yang diperiksa agen gladi di `ci.sh full`: empat baris layar `ci: batas waktu <tahap> <n>s (p95 ... x2 dari N
+  sampel latar:<tahap> ok gerbang M5; K-M5-82 c)` (perkiraan 674/798/712/656 dtk, berubah mengikuti history); tidak
+  ada baris `pembersih:oracle-cache` (run gerbang tidak boleh mengisi `DIFFTEST_ORACLE_CACHE_CLEAR=0`); baris
+  `latar:<tahap> ok`. Tahap latar yang `GAGAL batas-waktu` di gladi berarti macet nyata (bukan kebetulan lambat:
+  batasnya dua kali p95), lihat log tahap itu (`ci: GAGAL batas-waktu: ...` lalu ekor log).
+
+### Isu terbuka gelombang 5b
+
+- Penjaga batas waktu belum pernah berjalan di `ci.sh full` nyata (butuh jendela oracle); jalur `run_pair` +
+  `stage_watchdog` diuji `ci-parallel-test.sh` kasus 13 dengan fungsi yang diambil apa adanya dari `ci.sh`. Pertama
+  kali nyata di gladi ulang ke-2.
+- Tahap latar depan (`rust`, `difftest`, juga `oracle`, `audit`) tetap tanpa batas waktu (di luar K-M5-82 c).
+- Isu terbuka gelombang 5 "`DIFFTEST_ORACLE_CACHE_CLEAR=0` hanya dicatat di log tahap" **ditutup** butir 2
+  (`fd488b8`).
+- Permintaan ke S26b (dari butir 2 dan 3, tidak memblokir): kalimat `docs/bench.md` 11.8 "dan `m5d_cycles` >= 50
+  (K-M5-88)"; opsional pesan `check-m5-docs.sh --final` yang menyebut `pembersih:oracle-cache override` dan
+  `GAGAL batas-waktu` secara eksplisit (keduanya sudah tertolak lewat `total ok`).
+
+### Pemeriksaan penutup gelombang 5b (20 Des 2026, HEAD `bf0ea83`)
+
+Di tree utama (bersih; worktree dengan target terpisah tidak dipakai karena sisa disk root 11 GB, M5-D24). `bf0ea83`
+memuat ketiga butir lajur ini dan commit G4-fix-u sampai saat itu.
+
+- `scripts/heavy.sh make check`: lulus (fmt, clippy `-D warnings`, `cargo test --workspace` 2.061 lulus, 0 gagal, 4
+  ignored).
+- `KARAT_MILESTONE=M5 KARAT_CI_DB=karat_m5g43 KARAT_CI_SITES_DIR=var/sites-karat_m5g43 KARAT_CI_SMOKE_PORT=19548
+  scripts/heavy.sh scripts/ci.sh rust`: **LULUS** (`20261220T053319Z`, 526 dtk, `total ok`): `KARAT_STUB_GATE=M5`
+  `stub_registry` 15/15, `cargo test` 2.061 lulus 0 gagal, `ci-parallel-test.sh` 260 lulus 0 gagal,
+  `ci-e2e-report-test.sh` 105 lulus, `check-m4-docs` final LULUS, `check-m5-docs --self-test` 77 lulus dan mode draf
+  LULUS ("gerbang M5 0 bertoken <= M5 dan 0 aturan 7b"), `acceptance:3 ok`.
+- `scripts/heavy.sh cargo deny check`: advisories ok, bans ok, licenses ok, sources ok.
+- `python3 -I scripts/report/ci-stats.py --self-test`: 0 gagal; `python3 -I scripts/bench_summary.py selftest`: ok;
+  `bash -n` `scripts/ci.sh`, `scripts/ci-parallel-test.sh`, `scripts/bench.sh`.
+- Skenario yang diubah (`write/user/self_settings`): self-check berpemulihan OE dan OE vs Karat `--repeat` 5/20/10
+  lulus (bagian "Bukti butir 1 gelombang 5b"); `karat-difftest --check` valid (681 skenario saat itu).
+
+Perkiraan tambahan waktu `ci.sh full` dari gelombang 5b: butir 1 ±1 dtk (tunggu antrean langkah 6, self-check dan
+oracle vs Karat), butir 2 ±3 dtk (kasus 13 `ci-parallel-test.sh` di tahap `rust` dan empat panggilan
+`ci-stats.py batas-waktu`), butir 3 0 dtk: **±4 dtk** per run (anggaran 55 menit K-M5-60).
+
+### Lingkungan gelombang 5b
+
+- OE `g4-fix-h` (19793/19893/19993, DB `karat_m5g43_oe`, pristine `karat_m5g43_pristine`) dengan worker dan socket.io,
+  penjaga detak `heartbeat` lewat skrip scratch; Karat pribadi 19543 (`karat serve` + `karat worker`, pool 4) atas DB
+  `karat_m5g43`, hanya hidup selama setiap run bukti.
+- Biner salinan `target/run-g4-fix-h`: `karat` = `target/ciopt/karat` (stamp rev `7b7fdac`) dan `karat-difftest` =
+  `target/debug/karat-difftest` (R3 `7b7fdac`); crate Karat dan `karat-difftest` tidak berubah dari `7b7fdac` sampai
+  commit butir 1 (lajur ini tidak mengubah Rust; commit G4-fix-u sesudahnya tidak dipakai di bukti OE vs Karat butir 1).
+- `ensure_pristine_db` dijalankan dengan `PATH` berisi `~/.cargo/bin` dan `KARAT_DIFFTEST_BIN` biner salinan (tanpa itu
+  manifest pristine tidak dicek); manifest cocok `fixtures/pristine-v5.sums`.
+- Bukti ras butir 1 memakai `docker update --cpus 0.3` lalu `0.6` atas container worker OE milik lajur ini sendiri
+  (memperlambat job `create_contact`), dikembalikan ke `--cpus 8` (semua inti host; `--cpus 0` ditolak docker untuk
+  menghapus batas) sebelum container itu dibuang `oracle-sandbox.sh down`. Tidak ada container lain yang disentuh.
+- Uji `ci-parallel-test.sh` versi baru dan versi HEAD (bukti gagal-sebelum) dijalankan di salinan `scripts/` di scratch;
+  uji ketahanan sekali di bawah enam busy-loop (load 10 pada 8 inti) lulus.
+
+Pembersihan selesai (20 Des 2026 ±12.50): penjaga detak dihentikan; OE `g4-fix-h` `oracle-sandbox.sh down --drop`
+(DB `karat_m5g43_oe` dan user-nya dihapus, slot OE dilepas, `res-lock status` oe 1/2 dan 2/2 bebas, container
+`karat-m5-g4-fix-h-oe-*` tidak ada); Karat serve/worker tidak hidup (port 19543/19548 bebas); DROP DATABASE
+`karat_m5g43` dan `karat_m5g43_pristine`, DROP USER `karat_m5g43` (`%` dan `10.0.2.1`); `flush_karat_redis
+karat_m5g43` (14 kunci); `var/sites-karat_m5g43`, `target/run-g4-fix-h`, dan kunci `pristine-karat_m5g43_pristine`
+dihapus; salinan uji di scratch dihapus. Sisa hanya log kecil di scratch tahap di luar repo.
