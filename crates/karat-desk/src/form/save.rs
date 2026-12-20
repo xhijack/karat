@@ -71,6 +71,14 @@ fn queued_in_background(ctx: &Ctx, st: &DocState) -> bool {
     st.meta().truthy("queue_in_background") && !crate::misc::scheduler::is_scheduler_inactive(ctx)
 }
 
+/// Simpan yang bisa meng-commit di tengah request sebelum `send_updated_docs`: User yang sudah ada (titik commit
+/// `logout_user`/`_update_password`/`clear_sessions`, `karat_doc::user::side_writes`). DocType tanpa commit tengah
+/// di-rollback utuh bila docinfo jatuh ke D-4, jadi urutan galatnya tetap seperti upstream; jalur DDL (DocType dan
+/// kustomisasi) di luar sapuan K-M5-84 dicatat di `docs/m5/handoff-g4fixu.md` bagian gelombang 5b.
+fn commits_mid_save(st: &DocState) -> bool {
+    st.doc.doctype == "User" && !st.is_new()
+}
+
 /// `send_updated_docs(doc)`: docinfo (masuk respons lebih dulu), `apply_fieldlevel_read_permissions`, `as_dict()`
 /// dengan null, dan `localname` bila atribut itu ada.
 async fn send_updated_docs(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
@@ -134,6 +142,13 @@ fn savedocs<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResult> {
         // `doc.save()`, atau `doc.submit()`/`doc.cancel()` (+3 frame) untuk batas parser email (L1b-31).
         st.email_frames = st.email_frames_for(docstatus != 0);
         st.doc.set("docstatus", Value::Int(docstatus));
+        if commits_mid_save(&st) {
+            // Aturan ADR 0003 K-M5-52/K-M5-70 (sapuan jalur simpan User umum, K-M5-84): simpan User yang sudah ada bisa
+            // meng-commit di tengah (`check_enable_disable` -> `logout_user`, `_update_password`, `clear_sessions`),
+            // sedangkan `send_updated_docs` -> `get_docinfo` sesudahnya bisa jatuh ke D-4 S-DESK-09/S-DOC-10. Syarat
+            // murni yang sama dengan `getdoc` Error Log diperiksa sebelum simpan.
+            docinfo::get_docinfo_d4_precheck(ctx, &st.doc).await?;
+        }
         if docstatus == 1 {
             if action == "Submit" && queued_in_background(ctx, &st) {
                 // `queue_submission(doc, action); return`: tanpa `run_onload`, `send_updated_docs`, maupun alert

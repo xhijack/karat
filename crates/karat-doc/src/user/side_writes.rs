@@ -21,8 +21,11 @@
 //! - DocShare: `on_update` -> `share_with_self` (484-490) -> `frappe/share.py:add_docshare` (`DocShare.save`, insert
 //!   bila self-share belum ada), dan insert itu -> `DocShare.after_insert` (`docshare.py` 72-80) -> Comment "Shared"
 //!   (`Document.add_comment`, insert internal);
-//! - File: `doc_events["*"]["on_update"]` `frappe/core/doctype/file/utils.py:attach_files_to_document` (339-405) untuk
-//!   field Attach/Attach Image yang berubah ke URL file (insert File; galatnya `log_error` -> insert Error Log);
+//! - File: `Document._validate` -> `_extract_images_from_text_editor` (`frappe/utils/file_manager.py`/
+//!   `frappe/core/doctype/file/utils.py:extract_images_from_html` 255-312) untuk field Text Editor (`email_signature`)
+//!   yang memuat `<img src="data:...">` (insert File di `run_validate`, sesudah titik 1; temuan sapuan jalur simpan User
+//!   umum), dan `doc_events["*"]["on_update"]` `frappe/core/doctype/file/utils.py:attach_files_to_document` (339-405)
+//!   untuk field Attach/Attach Image yang berubah ke URL file (insert File; galatnya `log_error` -> insert Error Log);
 //! - Version: `Document.run_post_save_methods` -> `save_version` (User `track_changes`, juga Version Notification
 //!   Settings dan DocShare yang tersimpan ulang).
 //!
@@ -49,6 +52,8 @@ pub struct SideWrites<'a> {
     pub update: bool,
     /// Ada field Attach/Attach Image yang berubah ke URL file (`attach_files_to_document` meng-insert File).
     pub attach_files: bool,
+    /// Ada field Text Editor yang memuat `<img src="data:...">` (`_extract_images_from_text_editor` meng-insert File).
+    pub extract_images: bool,
 }
 
 async fn meta(ctx: &mut Ctx, doctype: &str) -> FrappeResult<Arc<DocMeta>> {
@@ -98,9 +103,12 @@ pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()> {
             guard::precheck_save(ctx, &comment, Use::InternalInsert).await?;
         }
     }
-    if w.attach_files {
+    if w.extract_images || w.attach_files {
+        // `_save_file` / `attach_files_to_document`: `File.save(ignore_permissions=True)` atas dokumen baru.
         let file = meta(ctx, "File").await?;
         guard::precheck_save(ctx, &file, Use::Save).await?;
+    }
+    if w.attach_files {
         // `except Exception: doc.log_error("Error Attaching File")`; di mode baca-saja `log_error` lewat
         // `deferred_insert` tanpa pagar.
         if !ctx.flags.read_only {
@@ -131,9 +139,43 @@ pub fn attach_url(value: &Value) -> bool {
         })
 }
 
+/// Tag `<img ... src="data:...">` yang dicari `extract_images_from_html` (`utils.py` 255-312, regex
+/// `<img[^>]*src\s*=\s*["'](?=data:)(.*?)["']`, sama dengan `crate::file::attach`). Lebih kasar dari jalur nyata: data
+/// URL dengan base64 kosong (dibiarkan upstream) atau rusak (`#broken-image`, tanpa File) ikut dihitung.
+static DATA_URL_IMG: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"<img[^>]*src[\s\x1c-\x1f]*=[\s\x1c-\x1f]*["']data:"#).ok()
+});
+
+/// Nilai Text Editor yang membuat `_extract_images_from_text_editor` meng-insert File (lihat [`DATA_URL_IMG`]). Regex
+/// yang gagal dibangun dihitung "ya" (prasyarat lebih kasar, fail-closed).
+pub fn text_editor_data_url(value: &Value) -> bool {
+    pyval::as_str(value)
+        .is_some_and(|s| !s.is_empty() && DATA_URL_IMG.as_ref().is_none_or(|re| re.is_match(s)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_url_seperti_extract_images_from_html() {
+        for (v, want) in [
+            (
+                Value::from(r#"<p><img src="data:image/png;base64,iVBORw0KGgo="></p>"#),
+                true,
+            ),
+            (
+                Value::from(r#"<img alt="x" src = 'data:image/png;base64,AAAA'>"#),
+                true,
+            ),
+            (Value::from(r#"<img src="/files/a.png">"#), false),
+            (Value::from("data:image/png;base64,AAAA"), false),
+            (Value::from(""), false),
+            (Value::Null, false),
+        ] {
+            assert_eq!(text_editor_data_url(&v), want, "{v:?}");
+        }
+    }
 
     #[test]
     fn url_lampiran_seperti_attach_files_to_document() {

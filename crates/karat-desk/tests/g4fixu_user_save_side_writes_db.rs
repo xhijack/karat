@@ -11,6 +11,9 @@
 //! 4. endpoint `update_password` (1130-1182) -> `_update_password` lalu `reset_user_data` -> `user_doc.save()`, jalur
 //!    `old_password` dan `key` (termasuk pemakaian ulang kunci sesudah 501).
 //!
+//! Sapuan jalur simpan User umum menambah File dari Text Editor ber-gambar data URL (`run_validate` sesudah titik 1)
+//! dan `savedocs` -> `get_docinfo` (D-4 S-DESK-09/S-DOC-10 sesudah simpan).
+//!
 //! Setiap kasus: 501 S-DOC-08 dan, sesudah rollback, `__Auth`, `tabSessions`, Activity Log, baris User (`modified`,
 //! `user_type`, `bio`, `enabled`, `reset_password_key`), `tabHas Role`, Notification Settings, Version, dan File tidak
 //! berubah. Kontrol tanpa konfigurasi berhasil seperti OE (`write/user/save_side_writes_guard_s_doc_08`). Baris
@@ -37,6 +40,8 @@ const NEW_PW: &str = "Karat#Baru-Sandi-27";
 const KEY: &str = "g4fixuswkey0123456789abcdef";
 const CFG: &str = "g4fixu-sw-cfg";
 const IMAGE: &str = "/files/g4fixu-sw-avatar.png";
+/// Text Editor `email_signature` dengan gambar data URL (`_extract_images_from_text_editor` di `run_validate`).
+const SIGNATURE: &str = r#"<p><img src="data:image/png;base64,iVBORw0KGgo="></p>"#;
 const SESSIONS: i64 = 2;
 
 /// Uji di berkas ini menyisipkan dan menghapus baris konfigurasi bersama; dijalankan berurutan.
@@ -211,6 +216,9 @@ enum Point {
     UserTypeRoles,
     /// `frappe.client.set_value` User `{enabled: 0, user_image}` (titik 1, File `attach_files_to_document`).
     DisableUserImage,
+    /// `frappe.client.set_value` User `{enabled: 0, email_signature}` berisi gambar data URL (titik 1, File
+    /// `_extract_images_from_text_editor` di `run_validate`; sapuan jalur simpan User umum).
+    DisableSignatureImage,
     /// Endpoint `update_password` dengan `old_password` (user sesi, VP-1 butir 1).
     EndpointOldPassword,
     /// Endpoint `update_password` dengan `key` (Guest, VP-1 butir 3).
@@ -222,7 +230,7 @@ impl Point {
     /// menyimpan.
     fn final_enabled(self) -> i64 {
         match self {
-            Point::Disable | Point::DisableUserImage => 0,
+            Point::Disable | Point::DisableUserImage | Point::DisableSignatureImage => 0,
             _ => 1,
         }
     }
@@ -371,6 +379,10 @@ async fn run(point: Point) -> Result<Option<Json>, FrappeError> {
             "frappe.client.set_value",
             set_value(json!({"enabled": 0, "user_image": IMAGE})),
         ),
+        Point::DisableSignatureImage => (
+            "frappe.client.set_value",
+            set_value(json!({"enabled": 0, "email_signature": SIGNATURE})),
+        ),
         Point::EndpointOldPassword => (
             "frappe.core.doctype.user.user.update_password",
             json!({"new_password": NEW_PW, "old_password": OLD_PW, "logout_all_sessions": 0}),
@@ -398,17 +410,21 @@ fn configs_for(point: Point) -> Vec<Config> {
         Config::WebhookDocShare,
         Config::ServerScriptVersion,
     ];
-    if point == Point::DisableUserImage {
+    if matches!(
+        point,
+        Point::DisableUserImage | Point::DisableSignatureImage
+    ) {
         out = vec![Config::NotificationFile];
     }
     out
 }
 
-const POINTS: [Point; 6] = [
+const POINTS: [Point; 7] = [
     Point::Disable,
     Point::NewPasswordBio,
     Point::UserTypeRoles,
     Point::DisableUserImage,
+    Point::DisableSignatureImage,
     Point::EndpointOldPassword,
     Point::EndpointKey,
 ];
@@ -467,7 +483,12 @@ async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
         return;
     }
     let mut failures = Vec::new();
-    for point in POINTS {
+    // `DisableSignatureImage` tanpa konfigurasi menulis berkas gambar ke direktori site; titik 1 sudah dicakup
+    // `Disable`.
+    for point in POINTS
+        .into_iter()
+        .filter(|p| *p != Point::DisableSignatureImage)
+    {
         setup(point, None).await;
         set_config(None).await;
         let before = snapshot().await;
@@ -485,7 +506,7 @@ async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
         };
         let changed = |label: &str| get(&before, label) != get(&after, label);
         let ok = match point {
-            Point::Disable | Point::DisableUserImage => {
+            Point::Disable | Point::DisableUserImage | Point::DisableSignatureImage => {
                 get(&after, "tabSessions") == format!("{:?}", Value::Int(0)) && changed("tabUser")
             }
             Point::NewPasswordBio => changed("__Auth") && changed("tabUser"),
@@ -497,6 +518,102 @@ async fn g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil() {
                 "{point:?}: efek tidak terjadi {before:?} -> {after:?}"
             ));
         }
+    }
+    cleanup().await;
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Comment tipe `Comment` atas user uji, isinya dibaca `get_docinfo` lewat `frappe.utils.markdown` sesudah simpan.
+async fn set_comment(content: Option<&str>) {
+    let mut c = new_ctx("Administrator", "System User").await.unwrap();
+    exec(
+        &mut c,
+        "DELETE FROM `tabComment` WHERE `reference_doctype` = 'User' AND `reference_name` = ?",
+        &[Value::from(SW_USER)],
+    )
+    .await;
+    if let Some(content) = content {
+        exec(
+            &mut c,
+            "INSERT INTO `tabComment` (`name`, `creation`, `modified`, `owner`, `modified_by`, `comment_type`, \
+             `reference_doctype`, `reference_name`, `content`, `comment_email`, `comment_by`) \
+             VALUES ('g4fixu-sw-cmt', NOW(6), NOW(6), 'Administrator', 'Administrator', 'Comment', 'User', ?, ?, \
+             'Administrator', 'Administrator')",
+            &[Value::from(SW_USER), Value::from(content)],
+        )
+        .await;
+    }
+    c.db.commit_and_chain().await.unwrap();
+}
+
+/// `frappe.desk.form.save.savedocs` User `enabled=0` oleh Administrator (dokumen dimuat lalu dikirim balik seperti
+/// form Desk), rollback bila galat.
+async fn savedocs_disable() -> Result<Option<Json>, FrappeError> {
+    let mut ctx = new_ctx("Administrator", "System User").await.unwrap();
+    install_request_parts(&mut ctx);
+    let loaded = karat_doc::get_doc(&mut ctx, "User", SW_USER, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut doc = karat_doc::as_dict(
+        &loaded.doc,
+        &loaded.metas,
+        karat_doc::AsDict { no_nulls: true },
+    )
+    .unwrap();
+    doc.insert("enabled".into(), json!(0));
+    ctx.db.rollback_and_chain().await.unwrap();
+    let form = json!({"doc": Json::Object(doc).to_string(), "action": "Save"});
+    let res = call(&mut ctx, "frappe.desk.form.save.savedocs", form).await;
+    if res.is_err() {
+        ctx.db.rollback_and_chain().await.unwrap();
+    } else {
+        ctx.db.commit_and_chain().await.unwrap();
+    }
+    res
+}
+
+/// Sapuan jalur simpan User umum (K-M5-84): `savedocs` memanggil `send_updated_docs` -> `get_docinfo` SESUDAH simpan,
+/// jadi D-4 S-DESK-09 (Comment markdown di luar subset, di sini tabel) jatuh sesudah commit `logout_user` titik 1.
+/// Kode lama: 501 tetapi sesi sudah terhapus dan Activity Log `logout_feed` ter-commit. Kontrol dengan komentar teks
+/// polos: simpan berhasil dan sesi terhapus seperti upstream.
+#[tokio::test]
+async fn g4fixu_savedocs_user_docinfo_d4_sebelum_commit() {
+    let _serial = SERIAL.lock().await;
+    if new_ctx("Guest", "Website User").await.is_none() {
+        eprintln!("KARAT_TEST_SITES tidak diset, dilewati");
+        return;
+    }
+    let mut failures = Vec::new();
+    setup(Point::Disable, None).await;
+    set_config(None).await;
+    set_comment(Some("a | b\n--- | ---\n1 | 2")).await;
+    let before = snapshot().await;
+    match savedocs_disable().await {
+        Err(e) if e.exc == ExcType::NotImplementedError && e.message.contains("(tabel)") => {}
+        other => failures.push(format!(
+            "tabel: jawaban {other:?}, harap 501 S-DESK-09 (tabel)"
+        )),
+    }
+    let after = snapshot().await;
+    for ((label, b), (_, a)) in before.iter().zip(&after) {
+        if a != b {
+            failures.push(format!("tabel: {label} berubah sesudah 501 ({b} -> {a})"));
+        }
+    }
+    set_comment(Some("teks biasa [1]")).await;
+    match savedocs_disable().await {
+        Ok(_) => {
+            let after = snapshot().await;
+            let sessions = after
+                .iter()
+                .find(|(l, _)| *l == "tabSessions")
+                .map(|(_, v)| v.clone());
+            if sessions != Some(format!("{:?}", Value::Int(0))) {
+                failures.push(format!("kontrol: sesi tidak terhapus {after:?}"));
+            }
+        }
+        Err(e) => failures.push(format!("kontrol: {e:?}")),
     }
     cleanup().await;
     assert!(failures.is_empty(), "{failures:#?}");

@@ -177,6 +177,7 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
                 enabled: enabled(st),
                 update: st.doc_before_save.is_some(),
                 attach_files: attach_files_changed(st),
+                extract_images: text_editor_data_url(st),
             },
         )
         .await?;
@@ -559,6 +560,22 @@ fn attach_files_changed(st: &DocState) -> bool {
         .filter_map(|f| f.fieldname())
         .any(|f| {
             st.has_value_changed(f) && st.doc.get(f).is_some_and(super::side_writes::attach_url)
+        })
+}
+
+/// Ada field Text Editor yang memuat `<img src="data:...">`: `run_validate` -> `_extract_images_from_text_editor`
+/// meng-insert File sesudah titik commit `check_enable_disable` (sapuan jalur simpan User umum, K-M5-84).
+fn text_editor_data_url(st: &DocState) -> bool {
+    st.metas
+        .parent
+        .fields
+        .iter()
+        .filter(|f| f.fieldtype() == "Text Editor")
+        .filter_map(|f| f.fieldname())
+        .any(|f| {
+            st.doc
+                .get(f)
+                .is_some_and(super::side_writes::text_editor_data_url)
         })
 }
 

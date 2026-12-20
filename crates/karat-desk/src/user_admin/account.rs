@@ -542,6 +542,7 @@ async fn update_password_d4_precheck(
             enabled,
             update: true,
             attach_files: false,
+            extract_images: false,
         },
     )
     .await?;
