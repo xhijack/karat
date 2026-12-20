@@ -3,7 +3,8 @@
 # rust), review G3 E-2 (process group tahap dan sinyal), dan difftest_bin (catatan review G1 bagian 6, B8). Tanpa
 # oracle, Karat, cargo, atau Playwright: fungsi runner (report_stage, run_stage, pair_of, prepare_pair, pair_stage,
 # run_pair, run_stages, start_group, wait_group, group_alive, kill_groups, close_window, install_traps, writes_oracle,
-# difftest_bin) diambil apa adanya dari scripts/ci.sh lalu dijalankan di direktori sementara dengan tahap tiruan.
+# difftest_bin, stage_watchdog) diambil apa adanya dari scripts/ci.sh lalu dijalankan di direktori sementara dengan
+# tahap tiruan (bg_limit tiruan: FAKE_BG_LIMIT / FAKE_BG_LIMIT_<tahap>, bawaan 600 dtk; bg_limit asli di kasus 13).
 #  1. difftest + e2e-karat berjalan bersamaan (durasi dinding < jumlah keduanya), log masing-masing terpisah, satu
 #     baris history.tsv per tahap, KARAT_NO_BUILD=1 untuk keduanya dan E2E_KARAT_FORCE=0 serta ALLOW_KARAT_DEV=1 (G3)
 #     untuk e2e-karat.
@@ -47,6 +48,12 @@
 #     diulang, override, nilai salah), kerangka tolak-mulai/total `harus diulang`/`tidak-sah` ci.sh, stage_difftest
 #     dengan penjaga tiruan (status 75, baris `harus diulang`, baris `difftest:offset`), G4A-5 stage_e2e-karat tanpa
 #     JSON di gerbang M5 gagal (M4 tetap), isolasi di `difftest:rincian`, dan oracle_cache_step scripts/difftest.sh.
+# 13. G4-fix-h gelombang 5b (K-M5-82 c; handoff-wave4 13.14 butir 6): tahap latar yang lewat batas waktu (macet, juga
+#     yang menangkap SIGTERM lalu keluar 0, atau mengabaikan SIGTERM) dimatikan beserta process group-nya, dicatat
+#     `GAGAL batas-waktu` (baris tahap dan `latar:`), dan run tidak menunggunya; tahap latar yang selesai sebelum batas
+#     (juga yang sudah selesai tetapi belum di-reap) tidak tersentuh dan penjaganya tidak menahan run; bg_limit asli
+#     dengan ci-stats.py asli; DIFFTEST_ORACLE_CACHE_CLEAR=0 dicatat `pembersih:oracle-cache override` dan total run
+#     `tidak-sah` (ekor ci.sh asli).
 # Pemakaian: scripts/ci-parallel-test.sh (exit 0 = lulus).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -70,15 +77,17 @@ fn="$(sed -n '/^writes_oracle() {/p; /^group_alive() {/p; /^history_line() {/p; 
   /^pair_of() {/,/^}/p; /^prepare_pair() {/,/^}/p; /^timed_pair_stage() {/,/^}/p; /^pair_stage() {/,/^}/p;
   /^run_pair() {/,/^}/p;
   /^run_stages() {/,/^}/p; /^difftest_bin() {/,/^}/p; /^start_group() {/,/^}/p; /^wait_group() {/,/^}/p;
-  /^kill_groups() {/,/^}/p; /^close_window() {/,/^}/p; /^install_traps() {/,/^}/p' scripts/ci.sh)"
+  /^kill_groups() {/,/^}/p; /^close_window() {/,/^}/p; /^install_traps() {/,/^}/p;
+  /^stage_watchdog() {/,/^}/p' scripts/ci.sh)"
 for f in writes_oracle group_alive history_line report_stage run_stage pair_of prepare_pair timed_pair_stage pair_stage \
   run_pair run_stages \
-  difftest_bin start_group wait_group kill_groups close_window install_traps; do
+  difftest_bin start_group wait_group kill_groups close_window install_traps stage_watchdog; do
   grep -q "^$f() {" <<<"$fn" || { echo "$f tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
 done
 
 # run_ci DIR TAHAP...: jalankan run_stages dengan tahap tiruan di DIR; cetak `failed` dan durasi dinding (detik).
-# Env tiruan: FAKE_SLEEP (detik per tahap), FAKE_RC_<tahap> (kode keluar), FAKE_PREP_RC (kode keluar persiapan).
+# Env tiruan: FAKE_SLEEP (detik per tahap; FAKE_SLEEP_<tahap> menimpanya), FAKE_RC_<tahap> (kode keluar), FAKE_PREP_RC
+# (kode keluar persiapan), FAKE_BG_LIMIT / FAKE_BG_LIMIT_<tahap> (batas waktu tahap latar, bawaan 600 dtk).
 run_ci() {
   local dir="$1"
   shift
@@ -92,8 +101,12 @@ run_ci() {
     : >target/ci/history.tsv
     ensure_karat_redis() { :; }
     cargo() { :; }
+    bg_limit() {
+      local v="FAKE_BG_LIMIT_${1//-/_}"
+      printf '%s\ttiruan %s\n' "${!v:-${FAKE_BG_LIMIT:-600}}" "$1"
+    }
     stage_fake() {
-      local name="$1" rc_var="FAKE_RC_${1//-/_}"
+      local name="$1" rc_var="FAKE_RC_${1//-/_}" sleep_var="FAKE_SLEEP_${1//-/_}"
       echo "mulai $name KARAT_NO_BUILD=${KARAT_NO_BUILD:-} E2E_KARAT_FORCE=${E2E_KARAT_FORCE:-} ALLOW_KARAT_DEV=${ALLOW_KARAT_DEV:-}"
       date +%s.%N >"$logdir/$name.start"
       if [ "${FAKE_LOAD:-0}" = 1 ]; then
@@ -102,7 +115,7 @@ run_ci() {
         timeout "${FAKE_SLEEP:-1}" sh -c 'while :; do :; done' &
         wait
       else
-        sleep "${FAKE_SLEEP:-1}"
+        sleep "${!sleep_var:-${FAKE_SLEEP:-1}}"
       fi
       date +%s.%N >"$logdir/$name.end"
       echo "selesai $name"
@@ -525,6 +538,7 @@ stage_groups=()
 oracle_window_end() { echo "jendela ditutup" >>"$SIG_TRAPLOG"; }
 ensure_karat_redis() { :; }
 cargo() { :; }
+bg_limit() { printf '600\ttiruan\n'; }
 mkdir -p scripts
 printf '#!/usr/bin/env bash\nexit 0\n' >scripts/karat-env.sh
 chmod +x scripts/karat-env.sh
@@ -1053,6 +1067,167 @@ check "12q DIFFTEST_ORACLE_CACHE_CLEAR=0" "$(DIFFTEST_ORACLE_CACHE_CLEAR=0 FAKE_
 check "12q pembersih gagal" "$(FAKE_CLEAR_RC=1 FAKE_WINDOW=1 cc12 0 karat oracle)" "1 bersih --target live|"
 check "12q dipanggil sebelum kedua run karat-difftest" \
   "$(grep -c '^  oracle_cache_step || exit 2$\|^oracle_cache_step || exit 2$' scripts/difftest.sh)" 2
+
+# --- 13. G4-fix-h gelombang 5b (K-M5-82 c): batas waktu tahap latar, override pembersih cache oracle -----------------
+# latar13 DIR TAHAP: kolom hasil baris `latar:<TAHAP>`.
+latar13() { awk -F'\t' -v n="latar:$2" '$3 == n { print $4 }' "$1/target/ci/history.tsv"; }
+# 13a-13d berjalan serentak (direktori, penanda cucu, dan hasil masing-masing terpisah) supaya kasus ini menambah
+# sedikit waktu tahap `rust` (jalur kritis `rust` || e2e-oracle).
+# 13a Macet seperti backup-rt R3 gladi ulang G4: backup-rt (cucu ber-penanda) lewat batas 1 dtk di
+#     `difftest e2e-karat backup-rt rust-db` -> dimatikan beserta cucunya, GAGAL batas-waktu, tahap lain ok, run tidak
+#     menunggu macet 30 dtk.
+mark13a="ci-bw-$$-13a"
+FAKE_BG_LIMIT_backup_rt=1 FAKE_SLEEP=2 RUN_CI_EXTRA="stage_backup-rt() { bash -c 'exec -a $mark13a sleep 30'; }" \
+  run_ci "$tmp/13a" difftest e2e-karat backup-rt rust-db >"$tmp/13a.res" &
+p13a=$!
+# 13b Tahap latar yang selesai sebelum batas tidak tersentuh, juga bila penjaganya bangun saat tahap itu sudah selesai
+#     tetapi belum di-reap (e2e-karat 0,3 dtk, batas 1 dtk, difftest 2 dtk); penjaga lain (batas 60 dtk) dihentikan
+#     begitu tahapnya selesai, jadi tidak menahan run.
+FAKE_BG_LIMIT=60 FAKE_BG_LIMIT_e2e_karat=1 FAKE_SLEEP=2 FAKE_SLEEP_e2e_karat=0.3 \
+  run_ci "$tmp/13b" difftest e2e-karat backup-rt rust-db >"$tmp/13b.res" &
+p13b=$!
+# 13c Tahap yang menangkap SIGTERM lalu keluar 0 tetap GAGAL batas-waktu.
+FAKE_BG_LIMIT=1 FAKE_SLEEP=2 RUN_CI_EXTRA="stage_e2e-karat() { trap 'exit 0' TERM; sleep 30 & wait; }" \
+  run_ci "$tmp/13c" difftest e2e-karat >"$tmp/13c.res" &
+p13c=$!
+# 13d Tahap (dan cucunya) yang mengabaikan SIGTERM dimatikan SIGKILL sesudah CI_KILL_GRACE; durasinya tetap tercatat
+#     di baris latar (trap EXIT tahap tidak berjalan pada SIGKILL, penjaga menulis durasinya).
+mark13d="ci-bw-$$-13d"
+CI_KILL_GRACE=1 FAKE_BG_LIMIT=1 FAKE_SLEEP=2 \
+  RUN_CI_EXTRA="stage_e2e-karat() { trap '' TERM; bash -c 'exec -a $mark13d sleep 30'; }" \
+  run_ci "$tmp/13d" difftest e2e-karat >"$tmp/13d.res" &
+p13d=$!
+wait "$p13a" "$p13b" "$p13c" "$p13d" || true
+d="$tmp/13a"
+read -r f dur <"$tmp/13a.res" || true
+check "13a failed" "$f" 1
+check "13a run tidak menunggu macet (< 10 dtk)" "$([ "${dur:-99}" -lt 10 ] && echo ya || echo "tidak ($dur)")" ya
+check "13a history" "$(hist "$d")" "difftest:ok e2e-karat:ok backup-rt:GAGAL batas-waktu rust-db:ok"
+check "13a baris latar" "$(latar13 "$d" backup-rt)" "GAGAL batas-waktu 1s (tiruan backup-rt)"
+check "13a latar lain tetap ok" "$(latar13 "$d" e2e-karat) $(latar13 "$d" rust-db)" "ok ok"
+check "13a cucu ber-penanda mati" "$(pgrep -fc "^$mark13a" || true)" 0
+check "13a pesan batas di layar dan log" \
+  "$(grep -c '^ci: batas waktu backup-rt 1s (tiruan backup-rt; K-M5-82 c)$' "$d/out.txt") $(grep -c \
+  '^ci: GAGAL batas-waktu: backup-rt masih berjalan sesudah 1s; process group [0-9]* dimatikan (K-M5-82 c)$' \
+  "$d/target/ci/backup-rt.log")" "1 1"
+d="$tmp/13b"
+read -r f dur <"$tmp/13b.res" || true
+check "13b failed" "$f" 0
+check "13b penjaga tidak menahan run (< 10 dtk)" "$([ "${dur:-99}" -lt 10 ] && echo ya || echo "tidak ($dur)")" ya
+check "13b history" "$(hist "$d")" "difftest:ok e2e-karat:ok backup-rt:ok rust-db:ok"
+check "13b tanpa penanda batas-waktu" "$(find "$d/target/ci" -name '*.batas-waktu' | wc -l)" 0
+d="$tmp/13c"
+read -r f _ <"$tmp/13c.res" || true
+check "13c failed" "$f" 1
+check "13c history" "$(hist "$d")" "difftest:ok e2e-karat:GAGAL batas-waktu"
+d="$tmp/13d"
+read -r f dur <"$tmp/13d.res" || true
+check "13d failed" "$f" 1
+check "13d history" "$(hist "$d")" "difftest:ok e2e-karat:GAGAL batas-waktu"
+check "13d cucu pengabai SIGTERM mati" "$(pgrep -fc "^$mark13d" || true)" 0
+check "13d baris latar berdurasi" \
+  "$(awk -F'\t' '$3 == "latar:e2e-karat" && $5 ~ /^[0-9]+s$/ { print $4 }' "$d/target/ci/history.tsv")" \
+  "GAGAL batas-waktu 1s (tiruan e2e-karat)"
+check "13d run tidak menunggu macet (< 10 dtk)" "$([ "${dur:-99}" -lt 10 ] && echo ya || echo "tidak ($dur)")" ya
+pkill -KILL -f "^$mark13a|^$mark13d" 2>/dev/null || true
+# 13e report_stage asli: penanda batas-waktu = GAGAL keras apa pun statusnya, log tahap ditampilkan.
+rs13() {
+  local dir="$tmp/13e"
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci"
+  echo "ci: GAGAL batas-waktu: tiruan" >"$dir/target/ci/e2e-karat.log"
+  (
+    cd "$dir"
+    eval "$rfn12"
+    stamp=T rev=R logdir="$dir/target/ci" failed=0 hard_failed=0 oracle_dirty=0
+    [ "$2" = penanda ] && : >"$logdir/e2e-karat.batas-waktu"
+    report_stage e2e-karat "$1" 5 >"$dir/out.txt"
+    echo "$(cut -f4 target/ci/history.tsv) $failed $hard_failed $(grep -c 'GAGAL batas-waktu: tiruan' "$dir/out.txt")"
+  )
+}
+check "13e 0 + penanda" "$(rs13 0 penanda)" "GAGAL batas-waktu 1 1 1"
+check "13e 143 + penanda" "$(rs13 143 penanda)" "GAGAL batas-waktu 1 1 1"
+check "13e 0 tanpa penanda" "$(rs13 0 -)" "ok 0 0 0"
+# 13f bg_limit asli dengan scripts/report/ci-stats.py asli (p95 x2 gerbang ini) dan cadangan nilai tetap bila ci-stats
+#     gagal.
+lfn13="$(sed -n '/^bg_limit() {/,/^}/p' scripts/ci.sh)"
+grep -q '^bg_limit() {' <<<"$lfn13" || { echo "bg_limit tidak ditemukan di scripts/ci.sh" >&2; exit 1; }
+bl13() {
+  local dir="$tmp/13f"
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci" "$dir/scripts/report"
+  [ "$1" = ada ] && cp scripts/report/ci-stats.py "$dir/scripts/report/"
+  local i
+  for i in 1 2 3 4; do
+    printf 'S%s\tr\tgerbang\tM5 difftest backup-rt\t-\nS%s\tr\tlatar:backup-rt\tok\t%ss\n' "$i" "$i" "$((300 + i * 10))"
+  done >"$dir/target/ci/history.tsv"
+  printf 'S9\tr\tgerbang\tM5 difftest backup-rt\t-\nS9\tr\tlatar:backup-rt\tGAGAL\t3081s\n' >>"$dir/target/ci/history.tsv"
+  (
+    cd "$dir"
+    eval "$lfn13"
+    MILESTONE="$2"
+    bg_limit backup-rt
+  )
+}
+check "13f p95 x2 gerbang M5" "$(bl13 ada M5)" "680	p95 340 dtk x2 dari 4 sampel latar:backup-rt ok gerbang M5"
+check "13f riwayat gerbang M4 kurang" "$(bl13 ada M4)" "1200	tetap 1200 dtk: 0 sampel latar:backup-rt ok gerbang M4 < 3"
+check "13f ci-stats.py gagal" "$(bl13 tidak M5 | cut -c1-50)" "1200	tetap 1200 dtk: ci-stats.py batas-waktu gagal"
+# 13g oracle_cache_override asli: DIFFTEST_ORACLE_CACHE_CLEAR=0 di run bertahap difftest/difftest-self dicatat dan
+#     ditandai; tahap lain, nilai 1, atau tanpa env tidak.
+ofn13="$(sed -n '/^history_line() {/p; /^oracle_cache_override() {/,/^}/p' scripts/ci.sh)"
+grep -q '^oracle_cache_override() {' <<<"$ofn13" || { echo "oracle_cache_override tidak ditemukan" >&2; exit 1; }
+oc13() {
+  local dir="$tmp/13g"
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci"
+  (
+    cd "$dir"
+    eval "$ofn13"
+    stamp=T rev=R logdir="$dir/target/ci"
+    : >target/ci/history.tsv
+    oracle_cache_override "$@" 2>/dev/null
+    echo "$([ -e "$logdir/override-cache-oracle" ] && echo penanda || echo -)|$(cut -f3,4 target/ci/history.tsv)"
+  )
+}
+check "13g =0 full" "$(DIFFTEST_ORACLE_CACHE_CLEAR=0 oc13 oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db)" \
+  "penanda|pembersih:oracle-cache	override DIFFTEST_ORACLE_CACHE_CLEAR=0 (pembersih cache worker oracle K-M5-74 dilewati; run tidak sah untuk gerbang)"
+check "13g =0 difftest-self" "$(DIFFTEST_ORACLE_CACHE_CLEAR=0 oc13 difftest-self | cut -c1-31)" "penanda|pembersih:oracle-cache	"
+check "13g =0 tanpa tahap difftest" "$(DIFFTEST_ORACLE_CACHE_CLEAR=0 oc13 rust audit)" "-|"
+check "13g =1" "$(DIFFTEST_ORACLE_CACHE_CLEAR=1 oc13 difftest)" "-|"
+check "13g tanpa env" "$(unset DIFFTEST_ORACLE_CACHE_CLEAR; oc13 difftest)" "-|"
+check "13g dipanggil di ci.sh sesudah tolak-mulai dan sebelum install_traps" \
+  "$(awk '/^if \[ "\$\*" = full \]; then$/ { f = NR } /^oracle_cache_override "\$\{stages\[@\]\}"$/ { o = NR }
+    /^install_traps$/ { i = NR } END { print (f && o && i && f < o && o < i) ? 1 : 0 }' scripts/ci.sh)" 1
+# 13h Ekor ci.sh asli (sesudah run_stages): penanda override-cache-oracle = total `tidak-sah` (exit 0, pesan menyebut
+#     env-nya), bersama override tengah malam keduanya disebut; GAGAL tetap GAGAL; tanpa penanda ok.
+tfn13="$(sed -n '/^ci_t0=\$SECONDS$/,$p' scripts/ci.sh)"
+grep -q '^exit "\$failed"$' <<<"$tfn13" || { echo "ekor ci.sh tidak ditemukan" >&2; exit 1; }
+tl13() {
+  local dir="$tmp/13h" m
+  rm -rf "$dir"
+  mkdir -p "$dir/target/ci"
+  (
+    cd "$dir"
+    eval "$fn"
+    stamp=T rev=R logdir="$dir/target/ci" failed="$1" hard_failed="$1" oracle_dirty=0 KARAT_RESTORE_LOG=/dev/null
+    stages=(difftest)
+    : >target/ci/history.tsv
+    shift
+    for m in "$@"; do : >"$logdir/$m"; done
+    run_stages() { :; }
+    close_window() { :; }
+    restore_history() { :; }
+    rc=0
+    (eval "$tfn13") >"$dir/out.txt" 2>&1 || rc=$?
+    echo "$rc $(cut -f3,4 target/ci/history.tsv | tr '\t' ' ')|$(cat "$dir/out.txt")"
+  )
+}
+check "13h override cache" "$(tl13 0 override-cache-oracle)" \
+  "0 total tidak-sah|ci: LULUS untuk R, TIDAK SAH untuk gerbang (DIFFTEST_ORACLE_CACHE_CLEAR=0)"
+check "13h dua override" "$(tl13 0 override-cache-oracle override-tengah-malam)" \
+  "0 total tidak-sah|ci: LULUS untuk R, TIDAK SAH untuk gerbang (KARAT_CI_MIDNIGHT_GUARD=off DIFFTEST_ORACLE_CACHE_CLEAR=0)"
+check "13h override cache + GAGAL" "$(tl13 1 override-cache-oracle)" "1 total GAGAL|ci: GAGAL untuk R"
+check "13h tanpa override" "$(tl13 0)" "0 total ok|ci: LULUS untuk R"
 
 # --- 11. M5 S22: tahap backup-rt (acceptance 5) asli, tahap latar lain serentak dengan beban tiruan ------------------
 bfn="$(sed -n '/^stage_backup-rt() {/,/^}/p; /^acceptance_history() {/,/^}/p' scripts/ci.sh)"

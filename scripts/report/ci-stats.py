@@ -11,6 +11,7 @@ Pemakaian (jalankan dengan `python3 -I`):
                              [--batas-ms 2000] [--json FILE]
   scripts/report/ci-stats.py tengah-malam --bagian full|self-check|oracle-vs-karat --now EPOCH [--history FILE]
                              [--margin DTK] [--milestone Mx]
+  scripts/report/ci-stats.py batas-waktu --tahap TAHAP [--history FILE] [--milestone Mx]
   scripts/report/ci-stats.py --self-test
 
 Laporan utama (Markdown ke stdout): jumlah run per milestone gerbang (baris `gerbang` history.tsv), lulus/gagal per
@@ -43,12 +44,16 @@ berstatus lama dihitung `basi`. Tulis tanpa perubahan status probe (tulis lain) 
 dicetak. Baris akhir `latensi-server<TAB><ok|GAGAL><TAB><metrik>`; GAGAL bila ada latensi > `--batas-ms` (bawaan 2.000,
 `eventually(2000 ms)` M5-D2 butir 2). Angka otoritatif hanya di jendela gerbang atau CI tanpa agen tahap (M5-D11 e).
 
+Subperintah `batas-waktu` (K-M5-82 c): batas waktu keras tahap latar `scripts/ci.sh` (`bg_limit`), dicetak
+`batas-waktu<TAB><detik><TAB><rincian>`; aturannya di komentar BG_LIMIT_* di bawah.
+
 Tanpa dependency di luar pustaka standar; tanpa nilai lokal tertanam (path dari argumen, K-M5-2).
 """
 
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import statistics
@@ -586,6 +591,47 @@ def midnight_cmd(a):
     return 0 if ok else 3
 
 
+# --- Batas waktu tahap latar (K-M5-82 c; handoff-wave4 13.14 butir 6) ------------------------------------------------
+# `scripts/ci.sh` dulu menunggu tahap latar (e2e-oracle, e2e-karat, backup-rt, rust-db) tanpa batas, sehingga macet
+# seperti backup-rt R3 gladi ulang G4 (3.081 dtk) menahan run. Batas keras per tahap = p95 (peringkat terdekat) durasi
+# tahap itu sendiri (baris `latar:<tahap>` berhasil `ok`, ditulis ci.sh sejak S3b; tahap gagal tidak dihitung supaya
+# macet lama tidak menaikkan batas) dari BG_LIMIT_SAMPLES sampel terakhir gerbang yang sama x2, dibulatkan ke atas, dan
+# tidak kurang dari BG_LIMIT_MIN (lantai untuk riwayat pendek yang kebetulan cepat). Bila sampel gerbang itu kurang
+# dari BG_LIMIT_MIN_SAMPLES: nilai tetap BG_LIMIT_DEFAULT (±3x durasi ok terlama M5: e2e-karat 399 dtk).
+BG_LIMIT_SAMPLES = 10
+BG_LIMIT_MIN_SAMPLES = 3
+BG_LIMIT_MIN = 600
+BG_LIMIT_DEFAULT = 1200
+
+
+def bg_limit(runs, stage, milestone=None):
+    """(detik, rincian) batas waktu keras tahap latar `stage` untuk gerbang `milestone` (None = semua gerbang)."""
+    vals = []
+    for r in runs:
+        if milestone and r["milestone"] != milestone:
+            continue
+        for name, result, dur in r["lines"]:
+            v = secs(dur)
+            if name == f"latar:{stage}" and result == "ok" and v is not None:
+                vals.append(v)
+    vals = vals[-BG_LIMIT_SAMPLES:]
+    gate = f"gerbang {milestone}" if milestone else "semua gerbang"
+    if len(vals) < BG_LIMIT_MIN_SAMPLES:
+        return BG_LIMIT_DEFAULT, (f"tetap {BG_LIMIT_DEFAULT} dtk: {len(vals)} sampel latar:{stage} ok {gate} "
+                                  f"< {BG_LIMIT_MIN_SAMPLES}")
+    p = p95(vals)
+    limit = max(math.ceil(2 * p), BG_LIMIT_MIN)
+    floor = f", lantai {BG_LIMIT_MIN} dtk" if limit == BG_LIMIT_MIN and 2 * p < BG_LIMIT_MIN else ""
+    return limit, f"p95 {p:.0f} dtk x2 dari {len(vals)} sampel latar:{stage} ok {gate}{floor}"
+
+
+def bg_limit_cmd(a):
+    runs = read_history(a.history) if os.path.exists(a.history) else []
+    limit, detail = bg_limit(runs, a.tahap, a.milestone)
+    print(f"batas-waktu\t{limit}\t{detail}")
+    return 0
+
+
 def self_test():
     fails = []
 
@@ -802,6 +848,43 @@ def self_test():
         check("bawaan tanpa history", midnight_projection([], "M5"), (MIDNIGHT_DEFAULT, 0))
         check("bagian salah", midnight_cmd(argparse.Namespace(history=hist, bagian="x", now=0.0, margin=1.0,
                                                                milestone=None)), 2)
+    # K-M5-82 c: batas waktu tahap latar. Sampel hanya `latar:<tahap>` ok gerbang yang sama, 10 terakhir; GAGAL (macet
+    # 3.081 dtk) dan gerbang lain tidak dihitung; riwayat < 3 sampel = nilai tetap; lantai 600 dtk.
+    with tempfile.TemporaryDirectory() as d:
+        hist = os.path.join(d, "history.tsv")
+        rows = []
+        for i, v in enumerate([307, 308, 356, 344]):
+            rows += [(f"M{i}", "r", "gerbang", "M5 difftest e2e-karat backup-rt", "-"),
+                     (f"M{i}", "r", "latar:backup-rt", "ok", f"{v}s"), (f"M{i}", "r", "latar:e2e-karat", "ok", "350s")]
+        rows += [("G", "r", "gerbang", "M5 difftest e2e-karat backup-rt", "-"),
+                 ("G", "r", "latar:backup-rt", "GAGAL", "3081s"),
+                 ("G", "r", "latar:backup-rt", "GAGAL batas-waktu 712s", "900s")]
+        for i, v in enumerate([5, 131, 134, 145]):
+            rows += [(f"Q{i}", "r", "gerbang", "M4 difftest e2e-karat rust-db", "-"),
+                     (f"Q{i}", "r", "latar:rust-db", "ok", f"{v}s")]
+        rows += [(f"R{i}", "r", "latar:rust-db", "ok", "200s") for i in range(2)]  # run tanpa baris gerbang
+        rows += [(f"S{i}", "r", "gerbang", "M5 difftest rust-db", "-") for i in range(12)]
+        rows += [(f"S{i}", "r", "latar:rust-db", "ok", f"{100 * (i + 1)}s") for i in range(12)]
+        with open(hist, "w") as f:
+            for r in rows:
+                f.write("\t".join(r) + "\n")
+        runs = read_history(hist)
+        check("batas backup-rt M5", bg_limit(runs, "backup-rt", "M5"),
+              (712, "p95 356 dtk x2 dari 4 sampel latar:backup-rt ok gerbang M5"))
+        # M4 rust-db: p95 145 x2 = 290 < lantai 600.
+        check("batas lantai", bg_limit(runs, "rust-db", "M4"),
+              (600, "p95 145 dtk x2 dari 4 sampel latar:rust-db ok gerbang M4, lantai 600 dtk"))
+        # 12 sampel M5 100..1200: 10 terakhir 300..1200, p95 1200 -> 2400.
+        check("batas 10 sampel terakhir", bg_limit(runs, "rust-db", "M5")[0], 2400)
+        check("batas sampel kurang", bg_limit(runs, "e2e-oracle", "M5"),
+              (1200, "tetap 1200 dtk: 0 sampel latar:e2e-oracle ok gerbang M5 < 3"))
+        check("batas gerbang lain tidak dihitung", bg_limit(runs, "e2e-karat", "M4")[0], 1200)
+        check("batas semua gerbang", bg_limit(runs, "e2e-karat")[0], 700)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = bg_limit_cmd(argparse.Namespace(history=os.path.join(d, "tidak-ada.tsv"), tahap="rust-db",
+                                                 milestone="M5"))
+        check("batas tanpa history", (rc, buf.getvalue().split("\t")[:2]), (0, ["batas-waktu", "1200"]))
     for f in fails:
         print("GAGAL:", f, file=sys.stderr)
     print(f"ci-stats --self-test: {'0 gagal' if not fails else str(len(fails)) + ' gagal'}")
@@ -828,6 +911,12 @@ def main(argv):
         p.add_argument("--margin", type=float, default=MIDNIGHT_MARGIN)
         p.add_argument("--milestone")
         return midnight_cmd(p.parse_args(argv[1:]))
+    if argv[:1] == ["batas-waktu"]:
+        p = argparse.ArgumentParser(prog="ci-stats.py batas-waktu")
+        p.add_argument("--history", default="target/ci/history.tsv")
+        p.add_argument("--tahap", required=True)
+        p.add_argument("--milestone")
+        return bg_limit_cmd(p.parse_args(argv[1:]))
     if argv[:1] == ["acceptance"]:
         p = argparse.ArgumentParser(prog="ci-stats.py acceptance")
         p.add_argument("--map", required=True)

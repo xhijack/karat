@@ -263,10 +263,10 @@ gelombang 5b: G4-fix-u (K-M5-84) dan G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), pal
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka bagian gelombang 5b | selesai | commit ini |
-| 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | selesai: satu `db_check` `{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }` di langkah 6 dan komentar alasan; asersi lain tidak berubah. Self-check berpemulihan OE 3/3; OE vs Karat 45/45 (bagian "Bukti butir 1 gelombang 5b"); versi HEAD tanpa settle gagal 5/30 di langkah 8 (tanda G4-C) | commit ini |
-| 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | belum | |
-| 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | selesai: `bench.sh` menulis `idle_s`, `settle_s`, `m5d_cycles`, `port_b` di baris `env.txt` tersendiri, menolak `BENCH_M5D_CYCLES` 0 (exit 2; dulu diterima dan tetap menjalankan 1 siklus) dan memperingatkan < 50 bila `--mem M5d`; `bench_summary.py` `parse_env` (juga memecah baris gabungan lama), `m5d_cycle_invalid(m5d_non2xx, m5d_cycles)`, `mem_verdict(..., m5d_cycles)`, `M5D_MIN_CYCLES` 50; selftest baru (TSV dan Markdown). Bukti di bagian "Bukti butir 3 gelombang 5b" | commit ini |
+| 0. Kerangka bagian gelombang 5b | selesai | `591af65` |
+| 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | selesai: satu `db_check` `{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }` di langkah 6 dan komentar alasan; asersi lain tidak berubah. Self-check berpemulihan OE 3/3; OE vs Karat 45/45 (bagian "Bukti butir 1 gelombang 5b"); versi HEAD tanpa settle gagal 5/30 di langkah 8 (tanda G4-C) | `0a589a1` |
+| 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | selesai: `ci-stats.py batas-waktu` (p95 `latar:<tahap>` ok gerbang ini x2, lantai 600 dtk; < 3 sampel: tetap 1.200 dtk), `ci.sh` `bg_limit`, `stage_watchdog` (process group sendiri; TERM, `CI_KILL_GRACE`, KILL), `report_stage` `GAGAL batas-waktu`, baris `latar:<tahap> GAGAL batas-waktu <batas>s (<sumber>)`; `oracle_cache_override` (baris `pembersih:oracle-cache override ...`, total `tidak-sah`); `ci-parallel-test.sh` kasus 13 (34 cek, 21 gagal terhadap `ci.sh` HEAD), `docs/m5/ci.md` 7.13. Bukti di bagian "Bukti butir 2 gelombang 5b" | commit ini |
+| 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | selesai: `bench.sh` menulis `idle_s`, `settle_s`, `m5d_cycles`, `port_b` di baris `env.txt` tersendiri, menolak `BENCH_M5D_CYCLES` 0 (exit 2; dulu diterima dan tetap menjalankan 1 siklus) dan memperingatkan < 50 bila `--mem M5d`; `bench_summary.py` `parse_env` (juga memecah baris gabungan lama), `m5d_cycle_invalid(m5d_non2xx, m5d_cycles)`, `mem_verdict(..., m5d_cycles)`, `M5D_MIN_CYCLES` 50; selftest baru (TSV dan Markdown). Bukti di bagian "Bukti butir 3 gelombang 5b" | `9aaadb1` |
 | 4. Pemeriksaan penutup dan pembersihan | belum | |
 
 ### Bukti butir 1 gelombang 5b (20 Des 2026, OE `g4-fix-h`, Karat pribadi 19543/`karat_m5g43`)
@@ -295,6 +295,53 @@ belum selesai saat dbdiff akhir) yang juga ditutup settle. Pembatas CPU worker O
 uji. Biaya ci full: tunggu antrean di langkah 6 menggeser tunggu yang tadinya jatuh di dbdiff akhir skenario; rata-rata
 skenario 3,9 dtk (baru) vs 3,4-3,5 dtk (HEAD) di OE vs Karat, jadi **±0,5 dtk** per eksekusi, ±1 dtk per `ci.sh full`
 (self-check dan oracle vs Karat).
+
+### Bukti butir 2 gelombang 5b (E3, K-M5-82 c)
+
+Perubahan (rinci di [ci.md](ci.md) 7.13 dan komentar kepala `scripts/ci.sh`):
+
+- `scripts/report/ci-stats.py batas-waktu --tahap <tahap> [--milestone Mx] [--history F]` mencetak
+  `batas-waktu<TAB><detik><TAB><sumber>`. Sampel = baris `latar:<tahap>` berhasil `ok` (durasi tahap latar itu sendiri,
+  ditulis ci.sh sejak S3b) dari run bergerbang sama, 10 terakhir; tahap gagal (termasuk macet R3 3.081 dtk dan
+  `GAGAL batas-waktu`) tidak dihitung. Batas = ceil(2 x p95 peringkat terdekat), lantai 600 dtk; sampel < 3 = nilai
+  tetap 1.200 dtk.
+- `scripts/ci.sh`: `bg_limit` (memanggil ci-stats; gagal = 1.200 dtk dengan catatan), `stage_watchdog` (dimulai
+  `run_pair` lewat `start_group` tepat sesudah tahap latar, process group sendiri; sesudah batas, bila pemimpin group
+  tahap masih hidup dan bukan zombie: penanda `$logdir/<tahap>.batas-waktu`, SIGTERM ke group, tunggu
+  `CI_KILL_GRACE`, SIGKILL, tulis `.secs` bila trap EXIT tidak sempat), `run_pair` (cetak batas, hentikan penjaga
+  begitu tahapnya selesai, biarkan penjaga yang sudah menembak selesai; baris `latar:` `GAGAL batas-waktu <batas>s
+  (<sumber>)`), `report_stage` (penanda = `GAGAL batas-waktu`, `failed` dan `hard_failed`, apa pun status keluarnya),
+  `oracle_cache_override` (dipanggil sesudah tolak-mulai tengah malam dan sebelum `install_traps`; hanya bila tahap
+  run memuat `difftest`/`difftest-self`), dan ekor run: penanda `override-cache-oracle` = total `tidak-sah` (baris
+  12g yang lama tetap), pesan menyebut override yang aktif.
+- Batas dari `target/ci/history.tsv` 20 Des 2026 ±12.00: gerbang M5 `e2e-oracle` 674 dtk (p95 337, 8 sampel),
+  `e2e-karat` 798 dtk (p95 399, 5 sampel), `backup-rt` 712 dtk (p95 356, 4 sampel), `rust-db` 656 dtk (p95 328, 5
+  sampel); gerbang M4 600 dtk (lantai) kecuali `backup-rt` 1.200 dtk (tetap, 0 sampel). Macet R3 (`backup-rt` 3.081
+  dtk) akan dimatikan di ±712 dtk sejak tahap itu mulai, jauh sebelum `difftest` (±2.360 dtk) selesai, jadi run gladi
+  tidak lagi tertahan; tahap itu GAGAL dan run GAGAL (bukan `harus diulang`).
+- Tafsir: "p95 x2" dipakai apa adanya dengan dua tambahan yang terdokumentasi, yaitu lantai 600 dtk (riwayat pendek
+  yang kebetulan cepat, mis. `rust-db` M4 5-145 dtk, tidak boleh membunuh tahap yang wajar lebih lama di gerbang
+  berikutnya) dan sampel hanya dari gerbang yang sama (suite M4 dan M5 berbeda). Tahap latar depan (`rust`,
+  `difftest`) tidak diberi batas (di luar K-M5-82 c).
+- Uji: `scripts/ci-parallel-test.sh` **260 lulus, 0 gagal** (dulu 226; kasus 13 baru 34 cek: macet `backup-rt` di
+  `difftest e2e-karat backup-rt rust-db` dimatikan beserta cucu ber-penanda dan run selesai ±2 dtk, bukan 30 dtk; tahap selesai
+  sebelum batas tetapi belum di-reap tidak tersentuh; penjaga batas 60 dtk tidak menahan run; tahap yang menangkap
+  SIGTERM lalu keluar 0 tetap `GAGAL batas-waktu`; tahap dan cucu pengabai SIGTERM mati oleh SIGKILL sesudah
+  `CI_KILL_GRACE` dengan durasi tetap tercatat; `report_stage`; `bg_limit` asli dengan ci-stats asli dan cadangan
+  1.200; `oracle_cache_override`; ekor ci.sh asli untuk total `tidak-sah`). Terhadap `ci.sh` dan `ci-stats.py` HEAD
+  (`9aaadb1`, pemeriksa nama fungsi dilonggarkan hanya untuk bukti ini): **21 dari 34 cek kasus 13 gagal** (13a run
+  menunggu macet 30 dtk dan `backup-rt:ok`, 13c/13d `e2e-karat:ok`, 13e/13f/13g/13h tanpa penanda, batas, override, atau
+  `tidak-sah`), kasus 1-12 tetap lulus. `python3 -I scripts/report/ci-stats.py --self-test`: 0 gagal (7 cek baru
+  `batas-waktu`: p95 x2, lantai, 10 sampel terakhir, sampel kurang, gerbang lain, semua gerbang, tanpa history).
+- Biaya ci full: empat panggilan `ci-stats.py batas-waktu` (0,17 dtk bersama untuk history 1.688 baris) di persiapan
+  pasangan, jadi ±0,2 dtk per `ci.sh full`; penjaga hanya `sleep` (tanpa beban) dan dihentikan begitu tahapnya
+  selesai. `ci-parallel-test.sh` (dijalankan tahap `rust`, jalur kritis pasangan `rust` ‖ `e2e-oracle`) bertambah
+  ±3 dtk (48,7 -> 51,4 dtk; 13a-13d berjalan serentak). Total **±3 dtk** per `ci.sh full`. Kasus 13 lulus juga di
+  bawah beban enam inti sibuk (load 10 pada 8 inti) dan diulang tiga kali.
+- `scripts/check-m5-docs.sh` (S26) tidak perlu diubah: `GAGAL batas-waktu` membuat baris `total` `GAGAL`, dan
+  override pembersih cache membuat `total tidak-sah`; keduanya ditolak syarat `total ok` mode final. Usulan opsional
+  untuk S26b: pesan galat yang menyebut baris `pembersih:oracle-cache override` atau `GAGAL batas-waktu` secara
+  eksplisit (seperti `penjaga:tengah-malam`).
 
 ### Bukti butir 3 gelombang 5b (VW-6, K-M5-88)
 

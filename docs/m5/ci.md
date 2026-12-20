@@ -805,6 +805,37 @@ Rinci di `docs/difftest.md` (bagian dbdiff penuh, "Cache worker oracle dan penja
 - **G4A-5 (K-M5-77)**: di gerbang >= M5 `stage_e2e-karat` gagal bila laporan JSON Playwright Karat tidak ada atau
   kosong (baris `e2e-karat:laporan` dan `acceptance:karat GAGAL ...`).
 
+### 7.13 Batas waktu tahap latar dan override pembersih cache (G4-fix-h gelombang 5b; K-M5-82 c)
+
+Gladi ulang G4 R3 menunjukkan `ci.sh` menunggu tahap latar tanpa batas: `backup-rt` macet 3.081 dtk dan menahan run
+(handoff-wave4 13.2, 13.6, dan 13.14 butir 6). Sejak gelombang 5b:
+
+- **Batas waktu keras setiap tahap latar** (`run_pair`: `e2e-oracle`, `e2e-karat`, `backup-rt`, `rust-db`). Batas
+  dihitung `scripts/report/ci-stats.py batas-waktu --tahap <tahap> --milestone <gerbang>` (fungsi `bg_limit` ci.sh)
+  saat tahap mulai, dari `target/ci/history.tsv`: p95 (peringkat terdekat) durasi tahap itu sendiri (baris
+  `latar:<tahap>` berhasil `ok`, 10 sampel terakhir gerbang yang sama; tahap gagal, termasuk macet, tidak dihitung) x2,
+  dibulatkan ke atas, dengan **lantai 600 dtk**. Bila sampel gerbang itu kurang dari 3, atau ci-stats.py gagal, dipakai
+  **nilai tetap 1.200 dtk** (±3x durasi `ok` terlama gladi M5, `e2e-karat` 399 dtk). Batas yang berlaku dicetak di
+  layar (`ci: batas waktu <tahap> <n>s (<sumber>; K-M5-82 c)`). Angka dari history 20 Des 2026 (gerbang M5):
+  `e2e-oracle` 674 dtk, `e2e-karat` 798 dtk, `backup-rt` 712 dtk, `rust-db` 656 dtk; gerbang M4: 600 dtk (lantai)
+  kecuali `backup-rt` 1.200 dtk (tetap, belum ada sampel).
+- **Lewat batas**: penjaga `stage_watchdog` (process group sendiri, dimulai bersama tahapnya) menulis penanda
+  `$logdir/<tahap>.batas-waktu`, mengirim SIGTERM ke seluruh process group tahap (trap EXIT skrip anak sempat berjalan),
+  menunggu paling lama `CI_KILL_GRACE` (bawaan 10 dtk), lalu SIGKILL. Tahap dicatat `GAGAL batas-waktu` di baris
+  tahapnya (apa pun status keluarnya, juga bila tahap menangkap SIGTERM lalu keluar 0) dan `latar:<tahap> GAGAL
+  batas-waktu <batas>s (<sumber>)` dengan durasinya; run GAGAL (kegagalan keras, bukan `harus diulang`). Tahap yang
+  sudah selesai sebelum batas tidak tersentuh walau belum di-reap, dan penjaganya dihentikan begitu tahapnya selesai.
+  Tahap latar depan (`rust`, `difftest`) tidak diberi batas; macet di sana tetap terlihat sebagai run yang tidak
+  selesai.
+- **`DIFFTEST_ORACLE_CACHE_CLEAR=0`** (pembersih cache worker oracle K-M5-74 dilewati `scripts/difftest.sh`) di run
+  yang memuat tahap `difftest` atau `difftest-self` dicatat baris `pembersih:oracle-cache override
+  DIFFTEST_ORACLE_CACHE_CLEAR=0 (...)` dan membuat baris `total` run itu `tidak-sah`, pola yang sama dengan
+  `KARAT_CI_MIDNIGHT_GUARD=off`; `scripts/check-m5-docs.sh --final` menolaknya lewat syarat `total ok`.
+- Uji: `scripts/ci-parallel-test.sh` kasus 13 (gagal terhadap `ci.sh` sebelum perubahan ini: 21 cek), self-test
+  `ci-stats.py` (`batas-waktu`). Biaya: satu panggilan `ci-stats.py` per tahap latar (±0,2 dtk per run `full`), satu
+  proses `sleep` penjaga per tahap latar, dan ±3 dtk kasus 13 `ci-parallel-test.sh` di tahap `rust`; selama tidak ada
+  tahap yang macet tidak ada tambahan lain.
+
 ## 8. Perkiraan ukuran dan urutan kerja
 
 | Paket | Produksi (Rust/shell) | Uji | Catatan |

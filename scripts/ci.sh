@@ -118,6 +118,13 @@
 #   `acceptance:karat GAGAL ...` alih-alih diam.
 # - Isolasi opt-in dbdiff penuh (K-M5-73 b) ikut baris `difftest:rincian` (`isolasi=<n>x/<dtk>s/<gagal>gagal`) bila
 #   ringkasan memuat kunci full_dbdiff_isolation*.
+# - Gelombang 5b (K-M5-82 c; handoff-wave4 13.14 butir 6): setiap tahap latar run_pair punya batas waktu keras
+#   (bg_limit: p95 durasi `latar:<tahap>` ok gerbang ini x2, minimal 600 dtk; riwayat < 3 sampel: tetap 1200 dtk;
+#   `scripts/report/ci-stats.py batas-waktu`), dijaga stage_watchdog di process group sendiri. Lewat batas: process
+#   group tahap dimatikan (TERM, CI_KILL_GRACE, KILL) dan tahap `GAGAL batas-waktu` di history.tsv (baris tahap dan
+#   baris `latar:<tahap>` yang memuat batas dan sumbernya). DIFFTEST_ORACLE_CACHE_CLEAR=0 (pembersih cache worker
+#   oracle K-M5-74 dilewati) di run bertahap difftest/difftest-self dicatat `pembersih:oracle-cache override ...` dan
+#   membuat baris `total` run `tidak-sah` (pola KARAT_CI_MIDNIGHT_GUARD=off).
 #
 # Env untuk agen tahap (DB/port pribadi, M4-D5): KARAT_CI_DB (bawaan karat_citest) dan KARAT_CI_SITES_DIR (bawaan
 # var/sites-citest) untuk uji integrasi DB; KARAT_CI_SMOKE_PORT (bawaan 18021) dan KARAT_CI_SMOKE_SITES (bawaan
@@ -584,6 +591,27 @@ midnight_guard() {
       ;;
   esac
 }
+# oracle_cache_override TAHAP... (K-M5-82 c): DIFFTEST_ORACLE_CACHE_CLEAR=0 membuat oracle_cache_step
+# scripts/difftest.sh melewati pembersih cache worker oracle K-M5-74 (G4-B) sebelum self-check dan oracle vs Karat. Bila
+# run memuat tahap difftest atau difftest-self (satu-satunya pemakai env itu), override dicatat baris
+# `pembersih:oracle-cache override ...` dan penanda $logdir/override-cache-oracle, sehingga baris `total` run menjadi
+# `tidak-sah` (pola KARAT_CI_MIDNIGHT_GUARD=off; check-m5-docs.sh --final menuntut `total ok`). Diuji
+# scripts/ci-parallel-test.sh kasus 13.
+oracle_cache_override() {
+  local s
+  [ "${DIFFTEST_ORACLE_CACHE_CLEAR:-1}" = 0 ] || return 0
+  for s in "$@"; do
+    case "$s" in
+      difftest | difftest-self)
+        history_line pembersih:oracle-cache \
+          "override DIFFTEST_ORACLE_CACHE_CLEAR=0 (pembersih cache worker oracle K-M5-74 dilewati; run tidak sah untuk gerbang)"
+        : >"$logdir/override-cache-oracle"
+        echo "ci: PERINGATAN: DIFFTEST_ORACLE_CACHE_CLEAR=0: pembersih cache worker oracle dilewati: run tidak sah untuk gerbang" >&2
+        return 0
+        ;;
+    esac
+  done
+}
 # difftest_bin ARG...: karat-difftest dari HEAD (dibangun difftest.sh atau di sini). Gagal build dicek eksplisit:
 # pemanggil memakainya dalam konteks `||` (finalize_oracle), tempat `set -e` mati, sehingga dulu build yang gagal
 # diabaikan dan biner lama dijalankan (catatan review G1 bagian 6, B8; diuji scripts/ci-parallel-test.sh).
@@ -986,6 +1014,7 @@ if [ "$*" = full ]; then
     exit "$([ "$mg" = 3 ] && echo 75 || echo 2)"
   fi
 fi
+oracle_cache_override "${stages[@]}"
 install_traps
 if [ "$need_window" = 1 ]; then
   if inside_oracle_window; then
@@ -1005,10 +1034,16 @@ hard_failed=0
 oracle_dirty=0
 # report_stage TAHAP STATUS DURASI: hasil tahap ke layar dan history.tsv, `failed`, dan penanda oracle kotor. Status 75
 # dengan penanda $logdir/harus-diulang (penjaga tengah malam K-M5-74) = `harus diulang`; selain itu `GAGAL` (juga
-# `hard_failed`, yang membuat baris total tetap GAGAL walau penanda ada).
+# `hard_failed`, yang membuat baris total tetap GAGAL walau penanda ada). Penanda $logdir/TAHAP.batas-waktu
+# (stage_watchdog, K-M5-82 c) = `GAGAL batas-waktu` apa pun statusnya (tahap yang menangkap SIGTERM lalu keluar 0
+# tetap gagal).
 report_stage() {
   local s="$1" st="$2" dur="$3" result
-  if [ "$st" = 0 ]; then
+  if [ -e "$logdir/$s.batas-waktu" ]; then
+    result="GAGAL batas-waktu"
+    failed=1
+    hard_failed=1
+  elif [ "$st" = 0 ]; then
     result=ok
   elif [ "$st" = 75 ] && [ -e "$logdir/harus-diulang" ]; then
     result="harus diulang"
@@ -1020,7 +1055,7 @@ report_stage() {
   fi
   echo "$result (${dur}s, log $logdir/$s.log)"
   printf '%s\t%s\t%s\t%s\t%ss\n' "$stamp" "$rev" "$s" "$result" "$dur" >>target/ci/history.tsv
-  [ "$result" = GAGAL ] && tail -n 30 "$logdir/$s.log" | sed 's/^/    /'
+  [ "${result%% *}" = GAGAL ] && tail -n 30 "$logdir/$s.log" | sed 's/^/    /'
   # Oracle ditulis tahap ini dan belum dipulihkan langkah akhir (finalize_oracle)?
   if [ -e "$logdir/oracle-restored" ]; then
     oracle_dirty=0
@@ -1089,15 +1124,52 @@ pair_stage() {
     *) "stage_$1" ;;
   esac
 }
+# bg_limit B (K-M5-82 c; handoff-wave4 13.14 butir 6): batas waktu keras tahap latar B, dicetak `<detik><TAB><sumber>`
+# dari `scripts/report/ci-stats.py batas-waktu` (p95 durasi `latar:B` ok gerbang MILESTONE x2, minimal 600 dtk; riwayat
+# < 3 sampel: tetap 1200 dtk). Bila ci-stats.py gagal atau keluarannya bukan angka: tetap 1200 dtk dengan catatan.
+bg_limit() {
+  local out n
+  out="$(python3 -I scripts/report/ci-stats.py batas-waktu --history target/ci/history.tsv --tahap "$1" \
+    --milestone "$MILESTONE" 2>&1)" || true
+  n="$(cut -f2 <<<"$out" | head -n 1)"
+  if [ "$(cut -f1 <<<"$out" | head -n 1)" = batas-waktu ] && [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ]; then
+    cut -f2,3 <<<"$out" | head -n 1
+  else
+    printf '1200\ttetap 1200 dtk: ci-stats.py batas-waktu gagal (%s)\n' "$(head -c 200 <<<"$out" | tr '\t\n' '  ')"
+  fi
+}
+# stage_watchdog B PGID BATAS (K-M5-82 c): penjaga batas waktu tahap latar B (process group PGID), dijalankan run_pair
+# lewat start_group di process group sendiri. Sesudah BATAS detik, bila pemimpin group B masih berjalan (bukan zombie:
+# tahap yang sudah selesai tetapi belum di-reap run_pair tidak disentuh), tulis penanda $logdir/B.batas-waktu, SIGTERM
+# ke seluruh group B (trap EXIT anak sempat berjalan), tunggu paling lama CI_KILL_GRACE detik, lalu SIGKILL. Durasi
+# tahap ke $logdir/B.secs bila trap EXIT timed_pair_stage tidak sempat menulisnya (SIGKILL).
+stage_watchdog() {
+  local b="$1" g="$2" limit="$3" t0=$SECONDS st i
+  sleep "$limit"
+  st="$(ps -o stat= -p "$g" 2>/dev/null || true)"
+  st="${st//[[:space:]]/}"
+  case "$st" in "" | Z*) return 0 ;; esac
+  : >"$logdir/$b.batas-waktu"
+  echo "ci: GAGAL batas-waktu: $b masih berjalan sesudah ${limit}s; process group $g dimatikan (K-M5-82 c)"
+  kill -TERM -- "-$g" 2>/dev/null || true
+  for ((i = 0; i < ${CI_KILL_GRACE:-10} * 5; i++)); do
+    group_alive "$g" || break
+    sleep 0.2
+  done
+  kill -KILL -- "-$g" 2>/dev/null || true
+  [ -s "$logdir/$b.secs" ] || echo "$((SECONDS - t0))" >"$logdir/$b.secs"
+}
 # run_pair A B...: tahap B... di latar belakang paralel dengan tahap A di latar depan (O8: satu tahap depan + N tahap
 # latar), log dan status masing-masing terpisah (masing-masing process group sendiri). Persiapan setiap B
 # (prepare_pair, di log B) serial lebih dulu, durasinya dicatat `prepare:<B>` untuk e2e-karat (W7); bila gagal, B
 # gagal tanpa dijalankan dan tahap lain tetap berjalan seperti biasa. difftest memakai biner yang dibangun prepare_pair
-# (KARAT_NO_BUILD=1).
+# (KARAT_NO_BUILD=1). K-M5-82 c: setiap B yang dijalankan dijaga stage_watchdog dengan batas bg_limit; B yang lewat
+# batas dimatikan dan dicatat `GAGAL batas-waktu` (baris tahap) serta `latar:<B> GAGAL batas-waktu <batas>s
+# (<sumber>)`.
 run_pair() {
-  local a="$1" start st b i t0
+  local a="$1" start st b i t0 lim
   shift
-  local bs=("$@") pids=() sts=()
+  local bs=("$@") pids=() sts=() wpids=() limits=()
   start=$SECONDS
   for ((i = 0; i < ${#bs[@]}; i++)); do
     b="${bs[$i]}"
@@ -1108,8 +1180,13 @@ run_pair() {
     st=$group_status
     [ "$b" = e2e-karat ] && history_line "prepare:$b" "$([ "$st" = 0 ] && echo ok || echo GAGAL)" "$((SECONDS - t0))s"
     if [ "$st" = 0 ]; then
+      lim="$(bg_limit "$b")"
+      limits[i]="$lim"
+      echo "ci: batas waktu $b ${lim%%$'\t'*}s (${lim#*$'\t'}; K-M5-82 c)"
       start_group "$logdir/$b.log" append timed_pair_stage "$b"
       pids[i]=$group_pid
+      start_group "$logdir/$b.log" append stage_watchdog "$b" "$group_pid" "${lim%%$'\t'*}"
+      wpids[i]=$group_pid
     else
       echo "ci: persiapan $b gagal; $b tidak dijalankan" >>"$logdir/$b.log"
       pids[i]=
@@ -1125,12 +1202,21 @@ run_pair() {
     if [ -n "${pids[$i]}" ]; then
       wait_group "${pids[$i]}"
       sts[i]=$group_status
+      # Penjaga yang sudah menembak dibiarkan selesai (SIGKILL sisa group sesudah CI_KILL_GRACE); selain itu
+      # dihentikan.
+      [ -e "$logdir/${bs[$i]}.batas-waktu" ] || kill -TERM -- "-${wpids[$i]}" 2>/dev/null || true
+      wait_group "${wpids[$i]}"
     fi
   done
   for ((i = 0; i < ${#bs[@]}; i++)); do
     b="${bs[$i]}"
     if [ -s "$logdir/$b.secs" ]; then
-      history_line "latar:$b" "$([ "${sts[$i]}" = 0 ] && echo ok || echo GAGAL)" "$(cat "$logdir/$b.secs")s"
+      if [ -e "$logdir/$b.batas-waktu" ]; then
+        lim="${limits[$i]}"
+        history_line "latar:$b" "GAGAL batas-waktu ${lim%%$'\t'*}s (${lim#*$'\t'})" "$(cat "$logdir/$b.secs")s"
+      else
+        history_line "latar:$b" "$([ "${sts[$i]}" = 0 ] && echo ok || echo GAGAL)" "$(cat "$logdir/$b.secs")s"
+      fi
     fi
     printf 'ci: %-12s ... ' "$b"
     report_stage "$b" "${sts[$i]}" "$((SECONDS - start))"
@@ -1184,10 +1270,15 @@ if [ -e "$logdir/harus-diulang" ] && [ "$hard_failed" = 0 ]; then
 fi
 total_res="$([ "$failed" = 0 ] && echo ok || echo GAGAL)"
 [ "$total_res" = ok ] && [ -e "$logdir/override-tengah-malam" ] && total_res=tidak-sah
+# K-M5-82 c: DIFFTEST_ORACLE_CACHE_CLEAR=0 (oracle_cache_override) juga membuat run tidak sah untuk gerbang.
+[ "$total_res" = ok ] && [ -e "$logdir/override-cache-oracle" ] && total_res=tidak-sah
 history_line total "$total_res" "$((SECONDS - ci_t0))s"
 
 if [ "$total_res" = tidak-sah ]; then
-  echo "ci: LULUS untuk $rev, TIDAK SAH untuk gerbang (KARAT_CI_MIDNIGHT_GUARD=off)"
+  why=()
+  [ -e "$logdir/override-tengah-malam" ] && why+=(KARAT_CI_MIDNIGHT_GUARD=off)
+  [ -e "$logdir/override-cache-oracle" ] && why+=(DIFFTEST_ORACLE_CACHE_CLEAR=0)
+  echo "ci: LULUS untuk $rev, TIDAK SAH untuk gerbang (${why[*]})"
 elif [ "$failed" = 0 ]; then
   echo "ci: LULUS untuk $rev"
 else
