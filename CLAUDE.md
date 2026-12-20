@@ -5,8 +5,12 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
 
 ## Status
 
-- **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2; **penutupan sedang
-  berjalan** (gelombang 5). Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`); Q1–Q5 tetap default
+- **M5** (kustomisasi dan kolaborasi, `SPEC.md:552-562`) dimulai 13 Desember 2026 sesudah Gate 2 dan **selesai 20
+  Desember 2026**: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` berturut-turut untuk HEAD kode akhir `98db3a4`
+  lulus (`20261220T092501Z`, `20261220T101419Z`, `20261220T110252Z`); commit stempel sesudahnya hanya menyentuh `docs/`, `CHANGELOG.md`,
+  dan `CLAUDE.md`, lalu `scripts/ci.sh rust` untuk HEAD akhir (M5-D23 c). Laporan [docs/m5/report.md](docs/m5/report.md)
+  (final; rekomendasi lanjut ke M6 sesudah keputusan user U8 b-d, E-22, Q1, dan revisi perkiraan M6). Bench resmi
+  `s26-20261220T083204Z`: NFR-2 M5 lulus menurut E-20 (T6 1,54x, margin tipis). Sampai M5 site tetap dibuat oracle (`bench new-site`, `SPEC.md:133`); Q1–Q5 tetap default
   kecuali Q4 (ADR 0007: open source MIT, repo publik, K-M5-2). Rencana [docs/m5/plan.md](docs/m5/plan.md) revisi 1
   diterima (K-M5-1); keputusan [docs/m5/decisions.md](docs/m5/decisions.md) (M5-D1..D24, K-M5-1..89, U1–U9); kontrak
   [docs/m5/interfaces.md](docs/m5/interfaces.md); kepemilikan `docs/m5/owners.tsv` (bawaan `scripts/commit-own.sh`).
@@ -19,7 +23,7 @@ Baca SPEC.md (minimal section yang relevan dengan FR yang dikerjakan) sebelum me
   (website, core, CLI, `fd96564`), S26a (dokumen penutupan, [docs/m5/report.md](docs/m5/report.md)), gladi ulang G4
   (PARTIAL, K-M5-82), gelombang 5b sesudah verifikasi adversarial K-M5-83 (review-g4 bagian 6; K-M5-84..89: G4-fix-u
   `8b7f3f0`, G4-fix-h `bc38873`, G4-fix-j `e5b9377`), gladi ulang ke-2 **LULUS** (`20261220T070046Z`, 2.915 dtk,
-  handoff-wave4 bagian 14), lalu S26b (bench resmi, tiga run penutupan, commit stempel). **Gerbang CI bawaan M5**
+  handoff-wave4 bagian 14), lalu S26b (bench resmi, tiga run penutupan, commit stempel; `docs/m5/handoff-s26.md`). **Gerbang CI bawaan M5**
   sejak S26b (`a4161cc`: `KARAT_MILESTONE`/`KARAT_STUB_GATE` bawaan M5, cabang mode laporan `@M5` dihapus);
   `scripts/check-m5-docs.sh` berjalan di tahap `rust`. Acceptance 2/3/5 ditulis "lulus menurut tafsir
   U8 b–d, menunggu user" (M5-D23 a); acceptance 4 lewat E-22 (U8 a). FR-CLI-1 (`karat worker`, `karat schedule`)

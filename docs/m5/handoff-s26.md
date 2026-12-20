@@ -117,7 +117,69 @@ K-M5-82..K-M5-89, handoff-wave4 bagian 11, 13, 14, review-g4 bagian 6.
 | --- | --- | --- |
 | 1. Bawaan `KARAT_MILESTONE`/`KARAT_STUB_GATE` M5 (`scripts/ci.sh`), cabang mode laporan `@M5` dihapus (`e2e/scripts/run-tagged.sh`, batas H9 `@M5` `scripts/e2e-karat.sh`, uji runner), `check-m5-docs.sh` mode final terpasang (kerangka selalu GAGAL; override, `pembersih:oracle-cache`, `GAGAL batas-waktu`, `harus diulang`, `tidak-sah`) | kode selesai 15.20: `check-m5-docs.sh --self-test` 86/0 (77 -> 86; mutasi: tanpa pengecualian `NOT_RUN` 2 gagal, tanpa cek `pembersih:oracle-cache` 1 gagal, tanpa cek `batas-waktu` 1 gagal, kerangka diterima 4 gagal), `ci-e2e-report-test.sh` 130/0 (105 -> 130), `ci-parallel-test.sh` 260/0. **Selesai 15.31**: `scripts/heavy.sh make check` rc 0 (68 dtk; 2.069 lulus, 0 gagal, 4 diabaikan); `KARAT_CI_DB=karat_m5s26 KARAT_CI_SITES_DIR=var/sites-karat_m5s26 KARAT_CI_SMOKE_PORT=19326 scripts/heavy.sh scripts/ci.sh rust` LULUS `20261220T082159Z` (`68f9440`, 559 dtk; baris `gerbang M5 rust` tanpa `KARAT_MILESTONE`, `rust:check-m5-docs draf ... 69 isian S26b ... LULUS`, `rust:m4-docs` final LULUS, acceptance 3 ok I0 10,0 dtk) | `a4161cc`, `68f9440` |
 | 2. Bench resmi (build release `/mnt`, T1-T12, M1-M4, M5a-M5d, E-20) | **selesai 16.16** (rc 0): `BENCH_BUILD=1 BENCH_DB=karat_m5s26 BENCH_PORT=19326 BENCH_STAMP=s26-20261220T083204Z make bench ARGS="--points all --mem m5,M3,M4"`, HEAD `68f9440`, binary `/mnt/01DBBA1D2B3C1F60/karat-release/release/karat` sha256 `715f7592...51f87be8`; build release 15.32-15.41, tiga putaran mulai 15.41 (tunda penjaga beban 15/60/75 dtk). Beban awal 15.31: load average 1,15/1,79/1,64, `MemAvailable` ±7,8 GiB, swap terpakai ±8,4 GiB, `docker ps` hanya oracle hidup, `karat-redis-cache-1`, Postiz, Temporal, n8n; container `youthful_noyce` tidak ada (K-M5-82 i, E10). Hasil: semua kriteria NFR-2/E-20 lulus (T1 c = 8 5,86x, T3 1,70x, T6 1,54x, T12 6,07x; p99 getdoc di bawah oracle; idle 95,1 MB, M5d 129,0 MB sah 50 siklus, `m5d_non2xx` 0); margin T6 2,7 % (struktural, sama dengan G3 1,54x) dilaporkan ke orchestrator karena K-M5-82 i menyebut "margin < 10 %" untuk bench saat container hidup. Putusan di `docs/bench.md` 11.8 dan laporan bagian 5; ringkasan `docs/bench/s26-20261220T083204Z.tsv` | (commit pra-stempel) |
-| 3. Laporan pra-stempel, HEAD kode akhir dibekukan, jendela dan tiga run `ci.sh full` | laporan pra-stempel: isian `bench` dan `gelombang5` terisi (gabungan upstream-map G4-fix-j 5a dan 5b ketiga lajur, teks registri S-DOC-20/S-HTTP-05/DEV-29/DEV-46, gaps.md C-M5-2 18 baris, laporan 7.1 dan 7.5, notice CPython 5b, `docs/bench.md` 11.8, `docs/difftest.md` catatan `--repeat`); `check-m5-docs.sh --mode pra-stempel` LULUS. Commit pra-stempel ini = HEAD kode akhir (`rev_ci`); tiga run dicatat di scratch lalu di commit stempel | (commit pra-stempel) |
-| 4. Biaya (`cost.py`, perkiraan dan final) | perkiraan 16.17 (titik potong 2026-12-20T09:17:43Z): total semua label $6.622 setara API, M5 $2.609 (workflow $2.499, orchestrator $84, kompaksi $26), 218 entri agen di delapan workflow M5; final dengan titik potong commit stempel | |
-| 5. Laporan final, commit stempel, `ci.sh rust` HEAD akhir, `check-m5-docs.sh --final` | belum | |
-| 6. Pembersihan | belum | |
+| 3. Laporan pra-stempel, HEAD kode akhir dibekukan, jendela dan tiga run `ci.sh full` | **selesai** 18.50: tiga run `20261220T092501Z` 2.873 dtk (47,9 menit); `20261220T101419Z` 2.829 dtk (47,1 menit); `20261220T110252Z` 2.837 dtk (47,3 menit) LULUS untuk `rev_ci` `98db3a4` (rincian di bawah). Laporan pra-stempel: isian `bench` dan `gelombang5` terisi (gabungan upstream-map G4-fix-j 5a dan 5b ketiga lajur, teks registri S-DOC-20/S-HTTP-05/DEV-29/DEV-46, gaps.md C-M5-2 18 baris, laporan 7.1 dan 7.5, notice CPython 5b, `docs/bench.md` 11.8, `docs/difftest.md` catatan `--repeat`); `check-m5-docs.sh --mode pra-stempel` LULUS. Commit pra-stempel `98db3a4` = HEAD kode akhir (`rev_ci`); tiga run dicatat di scratch lalu di commit stempel | `c22d767`, `98db3a4` |
+| 4. Biaya (`cost.py`, perkiraan dan final) | perkiraan 16.17 (titik potong 2026-12-20T09:17:43Z): total semua label $6.622 setara API, M5 $2.609 (workflow $2.499, orchestrator $84, kompaksi $26), 218 entri agen di delapan workflow M5. **Final** (titik potong 2026-12-20T11:52:01Z = tanggal commit stempel): M5 $2.641, semua label $6.654 (laporan bagian 4) | (commit stempel) |
+| 5. Laporan final, commit stempel, `ci.sh rust` HEAD akhir, `check-m5-docs.sh --final` | laporan final dan commit stempel (commit ini); sebelum commit `check-m5-docs.sh --mode final` di pohon kerja hanya boleh gagal di pemeriksaan `git diff --name-only <rev_ci> HEAD` (HEAD belum maju). `scripts/check-m5-docs.sh --final` dan `ci.sh rust` (tahap `rust` menjalankannya dalam mode final) untuk commit stempel dijalankan sesudahnya; hasilnya di `target/ci/history.tsv` dan laporan akhir S26b ke orchestrator | (commit stempel) |
+| 6. Pembersihan | jendela oracle ditutup 18.50 sesudah langkah akhir M5-D5 a (oracle pristine, `.dirty` dihapus); DB, site, dan Redis `karat_m5s26*` dibersihkan sesudah `ci.sh rust` commit stempel (laporan akhir S26b) | |
+
+### Tiga run penutupan (M5-D23 a)
+
+Jendela eksklusif `S26b-m5` dibuka 16.24 (`ORACLE_WINDOW_MAX=14400`). Pemulihan pembuka (`restore_oracle`, 36,8 dtk):
+`reset-db` 2 DML (sisa login bench resmi ke oracle hidup), 6 berkas site dipulihkan; sesudahnya `verify-v5` JUMLAH BEDA
+0, counter sama dengan DB pristine pribadi `karat_m5s26_pristine` (94 entri: `tabSeries` '' 12, `KT-` 2,
+`KT-SER-2026-` 3, `KTS-` 7; DNR `kt-rule-naming` 0; Dashboard Settings 0), berkas cocok `fixtures/files-v4.sha256`,
+`reset-db --verify-only` cocok `fixtures/pristine-v5.sums`, `tabSessions` 0. Setiap run dijalankan lewat
+`scripts/heavy.sh <scratch>/ci-run.sh full`, yaitu `scripts/ci.sh full` dengan `KARAT_MILESTONE`, `KARAT_STUB_GATE`,
+`DIFFTEST_PRISTINE_DB`, `KARAT_DB_MAX_CONNECTIONS`, `DIFFTEST_ORACLE_CACHE_CLEAR`, dan `KARAT_CI_MIDNIGHT_GUARD` dikosongkan
+(gerbang bawaan M5), `KARAT_ORACLE_WINDOW` dari jendela, dan penanda `.dirty` ditulis ulang sebelum run. Tree bersih
+dan HEAD `98db3a4` di ketiga run; tidak ada commit selama run.
+
+| Run | WIB | Stempel | Total | Beban awal (load 1/5/15; MemAvailable) | Rincian |
+| --- | --- | --- | --- | --- | --- |
+| R1 | 16.25-17.12 | `20261220T092501Z` | 2.873 dtk | 3,26/1,84/2,36; 7,7 GiB | rust 392; self-check 1488; oracle vs Karat 954; acceptance 3 I0 9,3 dtk, 13/13 slot, enqueue 16 = SJL 16; acceptance 5 312 dtk; `difftest:5xx` 501=8 khusus-karat=0 tiruan-oracle=606; `d4-log` tegas 8 baris; h9 tegas 0 isu |
+| R2 | 17.14-18.01 | `20261220T101419Z` | 2.829 dtk | 1,80/2,14/2,22; 7,8 GiB | rust 378; self-check 1456; oracle vs Karat 958; acceptance 3 I0 10,0 dtk, 13/13 slot, enqueue 16 = SJL 16; acceptance 5 303 dtk; `difftest:5xx` 501=8 khusus-karat=0 tiruan-oracle=606; `d4-log` tegas 8 baris; h9 tegas 0 isu |
+| R3 | 18.02-18.50 | `20261220T110252Z` | 2.837 dtk | 1,91/2,35/2,27; 6,3 GiB | rust 380; self-check 1452; oracle vs Karat 969; acceptance 3 I0 9,7 dtk, 12/12 slot, enqueue 16 = SJL 16; acceptance 5 292 dtk; `difftest:5xx` 501=8 khusus-karat=0 tiruan-oracle=606; `d4-log` tegas 8 baris; h9 tegas 0 isu |
+
+Di ketiga run: baris `gerbang M5 oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db`, penjaga tengah
+malam `ok` (full, self-check, oracle vs Karat), pembersih cache oracle `clear_global_cache` sebelum self-check dan oracle
+vs Karat, `rust:check-m5-docs` pra-stempel LULUS (40 isian stempel), `rust:m4-docs` final LULUS, acceptance 1/2/4
+`ok oracle` dan `ok karat`, isolasi opt-in 3/3 LULUS, P1-P4 kedua sisi `ok`, `difftest:roundtrip ok`,
+`difftest:di-atas-gerbang 0/6` (tidak bergerbang). G4-C (`write/user/self_settings`) tidak berulang. E-18: daftar
+langkah 5xx tiruan per skenario identik di ketiga run dan sama dengan gladi ulang ke-2 (M5 61 langkah di 31 skenario).
+Container `youthful_noyce` tidak ada di ketiga run.
+
+Langkah akhir M5-D5 a sesudah R3: penanda `.dirty` ditulis ulang, `restore_oracle`, verifikasi yang sama dengan
+pemulihan pembuka (semuanya cocok), `.dirty` dihapus, jendela ditutup 18.50; tidak ada `.window`/`.dirty` tersisa.
+
+### Biaya dan waktu
+
+Perkiraan sebelum stempel dan angka final: laporan bagian 3 dan 4 (titik potong = tanggal commit stempel, pola M4).
+Jam aktif dihitung ulang dengan aturan handoff-keputusan bagian 1 (skrip kecil di scratch, tidak di-commit).
+
+### Lingkungan S26b
+
+- Satu-satunya agen sepanjang S26b; layanan produksi host (Postiz, Temporal, n8n, Redis/MariaDB oracle, Redis Karat)
+  tetap hidup. Disk root sisa ±11 GB; target build release `/mnt/01DBBA1D2B3C1F60/karat-release` 8,0 GB (7,6 GB sebelum build ulang S26b)
+  (dibiarkan untuk bench berikutnya, bukan disk root).
+- Tidak ada izin yang ditolak sampai commit stempel. Tidak ada `docker stop/kill/rm`, `FLUSHALL`, atau push.
+- Commit G5 `c22d767`: commit pertama lewat `commit-own.sh` (`ba87fff`) memakai berkas pesan tanpa baris kosong
+  sesudah judul, sehingga judulnya memuat seluruh badan. Commit itu dibangun ulang sebelum commit lain dengan tree yang
+  sama (`git commit-tree` + `git update-ref` CAS, mekanisme yang sama dengan `commit-own.sh`); `ba87fff` tidak dipakai.
+- `check-m5-docs.sh --mode final` di pohon kerja sebelum commit stempel hanya boleh gagal di pemeriksaan `git diff --name-only <rev_ci> HEAD` (HEAD belum maju); hasil `--final` dan `ci.sh rust` sesudah commit di laporan akhir S26b ke orchestrator.
+
+### Pembersihan
+
+Sesudah `ci.sh rust` commit stempel (dicatat di laporan akhir S26b ke orchestrator, karena tidak bisa dimuat di commit
+yang diperiksanya): DB `karat_m5s26` dan `karat_m5s26_pristine` beserta user `@'%'` dan `@'10.0.2.1'`,
+`var/sites-karat_m5s26`, kunci Redis `karat_m5s26|*`, proses di port 19326/19426, dan scratch S26b. Target release di
+`/mnt` dibiarkan.
+
+### Untuk orchestrator
+
+1. **Push**: S26b tidak push. `rev_ci` `98db3a4` dan commit stempel siap di-push orchestrator sesudah konfirmasi user.
+2. **NFR-2 T6** (K-M5-82 i): T6 1,54x, margin 2,7 % di atas ambang E-20, di bench bersih (container `youthful_noyce`
+   tidak hidup). S26b tidak mengulang bench karena syarat K-M5-82 i terkait container itu; putusan bench ulang di
+   orchestrator/user (laporan bagian 11).
+3. **Perkiraan**: rasio akhir M5 terhadap revisi Gate 1 dan proyeksi M6 di laporan bagian 3.4 dan 11; ujung atas
+   proyeksi M6 melewati kriteria berhenti yang diusulkan, jadi keputusan lanjut ke M6 dan perkiraannya di user.
+4. Menunggu user: U8 b-d, E-22, Q1, E-1..E-13, GHSA, calon laporan bug upstream (laporan bagian 11).

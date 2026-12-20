@@ -12,15 +12,18 @@
 - Oracle hidup (`make oracle-up`, idempoten), `fixtures/snapshot.sql.gz`, `docs/desk-contract.md`
   dari HAR (208 request, 18 endpoint backend, socket.io). Slice Desk M1 lulus terhadap oracle.
 
-### M5 (kustomisasi dan kolaborasi; draf penutupan S26a, belum selesai)
+### M5 (kustomisasi dan kolaborasi; selesai 20 Des 2026, menunggu keputusan user U8 b-d, E-22, Q1)
 
 Gelombang 1–4 (S1–S25, plus lajur perbaikan review G1-fix sampai G3-fix-*) dan gerbang G1–G3 selesai; Gerbang 4
 berstatus PARTIAL (`f351af9`, K-M5-66: gladi resik `KARAT_MILESTONE=M5 scripts/ci.sh full` W7b
 `20261219T163102Z` 2.693 dtk, di dalam anggaran 55 menit K-M5-60, tetapi oracle vs Karat GAGAL oleh G4-A/B/C).
 Gelombang 5: G4-fix-h (harness dan CI), G4-fix-u (akun dan Desk), G4-fix-j (website, core, CLI), S26a (dokumen
 penutupan), gladi ulang G4, lalu S26b (bawaan `KARAT_MILESTONE` M5, bench resmi, tiga run penutupan, commit stempel).
-Status penutupan: {{diisi S26b:stempel: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` untuk HEAD kode akhir dan commit stempel}}.
-Laporan: [docs/m5/report.md](docs/m5/report.md) (draf). Keputusan dan kontrak:
+Status penutupan: gerbang CI bawaan M5 sejak S26b (`a4161cc`); tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full`
+berturut-turut untuk HEAD kode akhir `98db3a4` lulus (`20261220T092501Z` 2.873 dtk, `20261220T101419Z` 2.829 dtk, `20261220T110252Z` 2.837 dtk; `target/ci/history.tsv`), lalu
+commit stempel yang hanya menyentuh `docs/`, `CHANGELOG.md`, dan `CLAUDE.md`, dan `scripts/ci.sh rust` untuk HEAD
+akhir (M5-D23 c). Bench resmi NFR-2 M5 `s26-20261220T083204Z` lulus menurut E-20 (`docs/bench.md` 11.8).
+Laporan: [docs/m5/report.md](docs/m5/report.md) (final). Keputusan dan kontrak:
 [docs/m5/decisions.md](docs/m5/decisions.md), [docs/m5/interfaces.md](docs/m5/interfaces.md); rencana
 [docs/m5/plan.md](docs/m5/plan.md) (revisi 1 diterima, K-M5-1). Rentang commit M5: `git log 9f123c9..HEAD`. Kolom
 "Commit" berisi contoh; daftar lengkap `git log 9f123c9..HEAD --grep <FR>`.
