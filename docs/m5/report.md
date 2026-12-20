@@ -1,6 +1,6 @@
 # M5: laporan penutupan
 
-Status dokumen: draf
+Status dokumen: pra-stempel
 
 Tanggal: 20 Desember 2026 (draf S26a). Penulis: S26a (draf, paralel dengan lajur G4-fix gelombang 5) dan S26b (bench
 resmi, tiga run CI, biaya akhir, commit stempel, laporan final), menurut M5-D23 dan K-M5-79
@@ -40,7 +40,7 @@ dengan tag tahap di judul.
   menit, di dalam anggaran 55 menit K-M5-60) GAGAL di oracle vs Karat oleh tiga temuan di luar acceptance: G4-A
   (dbdiff penuh segmen skenario ber-DEV), G4-B (`boot.telemetry_site_age` lewat tengah malam), G4-C (`self_settings`
   sekali). Perbaikannya dikerjakan gelombang 5 (G4-fix-h K-M5-73/74, bagian 7.2); status gladi ulang:
-  {{diisi S26b:gelombang5: hasil gladi ulang G4 di jendela gerbang}}.
+  gladi ulang pertama (K-M5-67, handoff-wave4 bagian 13) PARTIAL: R1 `20261219T235716Z` lulus 2.713 dtk tetapi untuk `bd652b4` sebelum dua perbaikan integrasi, R2 `20261220T004710Z` GAGAL (ras tick scheduler oracle, `7b7fdac`), R3 `20261220T015018Z` GAGAL (G4-C berulang; `backup-rt` macet 45 menit). Sesudah gelombang 5b (G4-fix-h K-M5-82 b/c dan K-M5-88, G4-fix-u K-M5-84, G4-fix-j K-M5-82 d dan K-M5-85..87; verifikasi adversarial K-M5-83) **gladi ulang ke-2 LULUS** dengan satu run: `20261220T070046Z` 2.915 dtk (48,6 menit) untuk HEAD `45f6c0f` (kode `e5b9377`), dbdiff penuh 105/105, tepat tiga isolasi opt-in, pembersih cache oracle dan penjaga tengah malam `ok`, G4-C tidak muncul (handoff-wave4 bagian 14).
 - **Kecepatan**: sampai workflow gelombang 4 dan review G4 (`wf_d6bd5f78-f07`, selesai 20 Des 01.58) jam aktif ±51,9
   (±9,1 H; H = 5,7 jam), agen-jam ±124,7, 201 entri agen di enam workflow. Angka akhir sampai titik potong commit
   stempel: {{diisi S26b:stempel: jam aktif, agen-jam, H, dan rasio terhadap perkiraan sampai titik potong}}.
@@ -51,7 +51,10 @@ dengan tag tahap di judul.
   kotor), dilaporkan ke user sebagai informasi (K-M5-62).
 - **Waktu CI** gerbang M5: anggaran 55 menit (K-M5-60, ADR 0009 opsi C); gladi W7b 44,9 menit; proyeksi tiga run
   penutupan ±2.700-2.850 dtk (45-47,5 menit) ditambah biaya G4-fix (bagian 8).
-- **NFR-2**: {{diisi S26b:bench: putusan resmi throughput, p99 getdoc, dan memori M5 dari bench S26b}}.
+- **NFR-2**: bench resmi S26b `s26-20261220T083204Z` (git `68f9440`, bagian 5): throughput list baca-saja **lulus**
+  (T1 c = 8 5,86x, T2/T4/T5/T12 5,55-6,16x terhadap kriteria 3x); T3 1,70x dan T6 1,54x memenuhi E-20 (margin T6
+  tipis, 2,7 %, struktural sejak G3); p99 getdoc **lulus** di semua titik (T7 c = 1 9,76 vs 18,84 ms, T11 c = 1 10,12
+  vs 22,27 ms); memori **lulus** (idle 95,1 MB, M5a 18,8, M5b 19,8, M5c 25,5, M5d 129,0 MB dengan siklus sah 50/50).
 
 ### Rekomendasi
 
@@ -64,7 +67,7 @@ eksplisit (plan bagian 11 butir 9):
 | Acceptance 1-5 lulus di CI: tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` berturut-turut untuk HEAD kode akhir (M5-D23 a) | Baris acceptance 1-5 `ok` di gladi W7 dan W7b; run gagal oleh G4-A/B/C di luar acceptance. Tiga run penutupan: {{diisi S26b:stempel: tiga stempel dan hasilnya}} | Syarat lanjut: ketiganya lulus. Bila ada yang gagal, laporan menyebut tahap dan penyebabnya dan rekomendasi menjadi "lanjut sesudah perbaikan" |
 | Rasio realisasi terhadap perkiraan (plan bagian 8) | Sampai gelombang 4: ±9,1 H terhadap plan 7,4-10,4 H (0,88-1,23x) dan revisi Gate 1 3-4 H (2,3-3,0x); baris produksi 1,36x batas atas | Di dalam perkiraan plan; terhadap revisi Gate 1 sudah melewati 3x batas bawahnya (9 H) sebelum gelombang 5, seperti diantisipasi plan bagian 8 (dilaporkan ke user lewat U3 di G2), masih di bawah 3x batas atasnya (12 H); angka akhir S26b |
 | Ambang 3x (CLAUDE.md) di tingkat FR/tahap dan milestone | Tahap terbesar terhadap batas atas: S1 2,0x, S6 2,08x dengan harness, S14 1,82x, S3b 1,76x, S23 1,76x (`loc.py`; 2,4x hitungan S23) | Tidak terlampaui di tingkat tahap; milestone: lihat baris sebelumnya |
-| Putusan NFR-2 M5 | {{diisi S26b:bench: ringkasan putusan T1-T12 dan M5a-M5d}} | {{diisi S26b:bench: penilaian}} |
+| Putusan NFR-2 M5 | Bench resmi `s26-20261220T083204Z`: list baca-saja 5,55-6,16x (T1 c = 8, T2, T4, T5, T12), T1 c = 32 11,04x, T10 15,99x; T3 1,70x dan T6 1,54x dengan p99 di bawah oracle (E-20); p99 getdoc T7-T9, T11 di bawah oracle; memori idle 95,1 MB, M5a-M5d 18,8-129,0 MB, M5d sah (`m5d_cycles` 50, `m5d_non2xx` 0) | Lulus menurut E-20; satu risiko: margin T6 2,7 % di atas 1,5x (struktural, `COMMIT`/fsync; S18b 1,52x, G3 1,54x), bukan penghalang M6 |
 | Proyeksi M6-M7 | Bagian 3.4 | Layak dilanjutkan; M6 memuat `new-site` tanpa oracle tanpa pembanding laju |
 
 **Kriteria berhenti** yang diusulkan: tiga run penutupan tidak bisa dibuat lulus tanpa melonggarkan suite; atau user
@@ -99,7 +102,7 @@ DoD milestone (CLAUDE.md):
 - [ ] Semua acceptance lulus di CI (tiga run penutupan, `target/ci/history.tsv`): {{diisi S26b:stempel: hasil tiga
   run dan `ci.sh rust` commit stempel}}.
 - [x] `docs/stubs.md`, `docs/deviations.md`, `docs/upstream-map.md` mutakhir untuk HEAD draf (gelombang 5 G4-fix-u dan
-  G4-fix-h digabung S26a; G4-fix-j: {{diisi S26b:gelombang5: baris registri, DEV, dan upstream map G4-fix-j}}).
+  G4-fix-h digabung S26a; G4-fix-j dan bagian gelombang 5b ketiga lajur digabung S26b: teks S-WWW-13, S-DESK-09, S-DOC-20, dan DEV-57 diperbarui lajurnya tanpa baris stub atau DEV baru, `docs/upstream-map.md` baris "Perbaikan review G4 (G4-fix-j M5, gelombang 5 dan 5b)" baru dan baris G4-fix-u/G4-fix-h dilengkapi gelombang 5b).
 - [x] `CHANGELOG.md` bagian M5 (draf S26a).
 - [ ] Tidak ada `TODO` tanpa nomor issue: dijaga uji `todo_registry` di tahap `rust`; {{diisi S26b:stempel: hasil
   tahap rust tiga run}}.
@@ -153,7 +156,7 @@ Rasio = baris produksi bertambah terhadap batas atas tabel plan bagian 8 (`loc.p
 | 3 (S16-S21) | 18.307 | 13.200 | 1,39x | S17 1,66x, S19 1,63x kotor, S20 1,55x |
 | 4 (S22-S25) | 9.454 | 6.450 | 1,47x | S23 1,76x kotor (2,4x hitungan S23, K-M5-62), S24 1,65x (skrip) |
 | Kumulatif gelombang 1-4 | ±60,3 ribu | 44.350 | **1,36x** | tidak ada tahap > 3x |
-| 5 (G4-fix-h/u/j, S26) | {{diisi S26b:gelombang5: baris G4-fix dan S26}} | - | - | - |
+| 5 (G4-fix-h/u/j, S26) | G4-fix-j +1.892/-475 (uji +794/-55), G4-fix-u +771/-69 (uji DB di `tests/`), G4-fix-h harness +463/-41 (uji +528/-10) dan skrip +1.137/-84, gladi ulang G4 harness +89/-1; S26 hanya skrip dan dokumen (S26a skrip +201/-20, S26b +154/-173) | tanpa baris plan (perbaikan review G4, K-M5-79) | - | tidak ada (perbaikan, bukan tahap rencana) |
 
 Perbaikan gerbang dan review (G1-fix* sampai G3-fix-*, ORCH) ±4,6 ribu baris di luar hitungan rasio. Tidak ada FR atau
 tahap yang melewati 3x; tahap di atas 2x dibahas ORCH (S1, S6) atau dilaporkan ke user (S23, K-M5-62).
@@ -193,9 +196,29 @@ Protokol `scripts/bench.sh` (T1-T10, T11 getdoc ber-Meta kustom, T12 list ber-Cu
 kriteria E-20; S25, `docs/bench.md` bagian 11). Bench resmi dijalankan S26b di slot tanpa agen lain, dengan stempel,
 git rev, dan sha256 binary release; data mentah di `target/bench/<stamp>/`, ringkasan di `docs/bench/<stamp>.tsv`.
 
-- Putusan throughput: {{diisi S26b:bench: throughput list baca-saja dan titik lain terhadap 3x atau E-20}}
-- Putusan p99 getdoc: {{diisi S26b:bench: p99 T7 dan T11 terhadap oracle}}
-- Putusan memori: {{diisi S26b:bench: memori idle dan M5a-M5d, keabsahan siklus m5d_non2xx (G4E-6)}}
+Bench resmi: stempel `s26-20261220T083204Z` (data mentah `target/bench/s26-20261220T083204Z/`, ringkasan
+[docs/bench/s26-20261220T083204Z.tsv](../bench/s26-20261220T083204Z.tsv)), git
+`68f9440074567bf2730cddccc4294f9065204c9b`, binary release sha256
+`715f7592a426938234439960d514b226e8cb8935714f638e9896617251f87be8`; topologi a, pool 8, tiga putaran 10 detik,
+semua titik di kedua sisi. S26b satu-satunya agen; container `youthful_noyce` tidak ada (K-M5-82 i). Semua titik 0
+non-2xx dan 0 error, `karat_5xx` 0, badan oracle dan Karat identik di 12 titik. Rincian dan riwayat: `docs/bench.md`
+bagian 11.8.
+
+- Putusan throughput: **lulus untuk list baca-saja** (3x): T1 c = 8 5,86x (4.024,6 vs 686,9 rps), c = 32 11,04x, T2
+  6,03x, T4 5,55x, T5 6,16x, T12 (list ber-Custom Field, M5) 6,07x, T10 15,99x. **E-20** (>= 1,5x dengan p99 <
+  oracle): T3 1,70x (p99 52,69 vs 123,42 ms), T6 1,54x (p99 31,48 vs 77,74 ms). Margin T6 hanya 2,7 % di atas 1,5x;
+  angkanya sama dengan riwayat (S18b 1,52x, G3 1,54x, B12 1,57x) dan terikat `COMMIT`/fsync MariaDB x pool 8
+  (`docs/bench.md` bagian 7.1). K-M5-82 i meminta bench ulang bila margin < 10 % untuk bench yang dijalankan saat
+  container `youthful_noyce` hidup; container itu tidak ada saat bench ini, jadi run ini sudah bench bersih dan tidak
+  diulang (dilaporkan ke orchestrator). T1 c = 1 2,27x dilaporkan sebagai rentang (K-G3-10; B0-S26b 1,01-2,44x).
+- Putusan p99 getdoc: **lulus**, p99 Karat di bawah oracle di semua titik: T7 c = 1 9,76 vs 18,84 ms, c = 8 10,51 vs
+  55,72 ms; T8 c = 1 9,92 vs 18,95 ms; T9 (`user_limited`) c = 1 11,04 vs 19,57 ms; T11 (getdoc ber-Meta kustom, M5)
+  c = 1 10,12 vs 22,27 ms, c = 8 10,83 vs 55,26 ms.
+- Putusan memori: **lulus** (< 150 MB per proses): idle 95,1 MB (S18b 103,3 MB); M5a `karat worker` 18,8 MB; M5b
+  `karat schedule` 19,8 MB; M5c `karat dev` 25,5 MB; M5d `karat serve` sesudah 50 siklus tambah/hapus Custom Field
+  129,0 MB (VmHWM 133,4 MB). Siklus M5d sah: `m5d_cycles` 50 (K-M5-88) dan `m5d_non2xx` 0, 201/201 respons 2xx
+  (G4E-6, K-M5-77); jejak RSS mendatar sesudah siklus 30 (134,4 lalu 129,2 dan 129,0 MB). Informasi: M3 145,3 MB, M4
+  (251 `getdoctype`) 186,3 MB, seperti S18b.
 
 Prasyarat dari review G4: putusan memori M5d bergantung keabsahan siklus `m5d_non2xx` (`scripts/bench_summary.py:mem_verdict`,
 G4E-6, K-M5-77) dan pemanasan P1 tidak menyembunyikan kegagalan sisi Karat (G4E-4).
@@ -206,7 +229,7 @@ Angka registri: 66 baris stub (D-4 62, diam 1, D-4+diam 3); 10 pengecualian biay
 
 Gerbang registri M5: 0 baris bertoken <= M5, 0 baris aturan 7b (`KARAT_STUB_GATE=M5 cargo test -p karat-cli --test stub_registry`, M5-D19 a).
 
-Angka di atas untuk HEAD draf; {{diisi S26b:gelombang5: angka registri dan DEV sesudah G4-fix-j dan gladi ulang}}.
+Angka di atas juga berlaku untuk HEAD kode akhir: G4-fix-j (gelombang 5 dan 5b) dan gladi ulang G4 tidak menambah atau menghapus baris stub maupun DEV (hanya teks S-WWW-13, S-DESK-09, S-DOC-20, DEV-57; G4-fix-u gelombang 5b hanya teks S-DOC-08 dan ADR 0003). Dihitung ulang S26b dengan `check-m5-docs.sh` di tahap `rust` (`20261220T082159Z`: 66 baris, 10 pengecualian aktif, DEV-1..58 56 baris, gerbang M5 0 bertoken <= M5 dan 0 aturan 7b).
 
 **Stub M5** (`docs/stubs.md` `9f123c9` vs HEAD; tidak ada baris yang lahir dan hilang di dalam M5):
 
@@ -252,30 +275,41 @@ K5-K11 ditiru dan dicatat (K5 `get_perm_info`/`get_all_roles`, K6 RQ Worker tida
 | G4 | 65 / 10 | 23 (G4A-1 = G4D-1) | 23 CONFIRMED | 0 blocker, 8 major (7 cacat berbeda), 15 minor | G4-fix-h, G4-fix-u, G4-fix-j, S26a (K-M5-67..81) |
 
 Status perbaikan temuan G4: G4-fix-h selesai (`8717d0f`), G4-fix-u selesai (`6e15d90`), S26a selesai untuk G4A-3,
-G4A-4, G4A-5 (`29ad1b7`, `check-m5-docs.sh`), G4-fix-j: {{diisi S26b:gelombang5: status G4-fix-j dan temuan yang
-dirutenya}}.
+G4A-4, G4A-5 (`29ad1b7`, `check-m5-docs.sh`), G4-fix-j selesai (`fd96564`): G4A-1 = G4D-1 dan G4D-2 (regex redirect
+satu build untuk simpan dan request, subset `(?i)` dan pengulangan kosong, K-M5-68), G4C-1 (penanda job backup dari
+registri antrean, K-M5-76 b), G4C-2 (`set-config -p` fail-closed, DEV-57, K-M5-76 a), G4C-3 dan G4C-4 (sandi per site,
+prompt jatuh ke stdin), serta K-M5-63 a dan c (tautan dan gambar inline markdown2, `cint` 310-4.300 digit). Sesudah
+gladi ulang pertama dan verifikasi adversarial K-M5-83 (gelombang 5b): G4-fix-j K-M5-82 d dan VW-1..VW-5 (`e5b9377`),
+G4-fix-u VP-1, VP-2, VP-SK-1 (`8b7f3f0`), G4-fix-h K-M5-82 b/c dan VW-6 (`bc38873`); semuanya tertutup di HEAD kode
+akhir (handoff-wave4 14.11).
 
 **Daftar periksa untuk agen gladi ulang G4 dan S26b** (review-g4 4.4: butir unchecked yang dibawa sekali ke laporan;
 kolom status diisi pemeriksa sesudah perbaikan):
 
 | Butir | Diperiksa ulang | Status |
 | --- | --- | --- |
-| B6 | `reset_password` memberi status dan badan yang sama untuk user ada, tidak ada, nonaktif, dan Administrator dengan Notification atas User, Notification standar "Error Log" yang di-enable, dan User Type non-standar (G4B-1); jalur Email Account keluar tetap benar | {{diisi S26b:gelombang5: status B6}} |
-| B8 | `update_password` dengan pagar S-DOC-08 atas User: D-4 sebelum commit tengah, `__Auth` dan `tabSessions` tidak berubah; ADR 0003 memuat pagar lifecycle (K-M5-70); keputusan `login`/`login_as` (G4B-2) | {{diisi S26b:gelombang5: status B8}} |
-| B9 | Putusan U5 K12 untuk `add_comment` lewat `run_doc_method` terimplementasi dan bertanda `deviation: DEV-58` (G4B-4) | {{diisi S26b:gelombang5: status B9}} |
-| B11 | `get_next` dengan `sort_field` huruf besar dan lipatan Unicode diganti `creation` seperti nama persis; langkah `deviation: DEV-45` di `read/timeline/get_next` (G4B-3) | {{diisi S26b:gelombang5: status B11}} |
-| E7 | Pemanasan P1 tidak menyembunyikan kegagalan sisi Karat (G4E-4) | {{diisi S26b:gelombang5: status E7}} |
-| E9 | Proyeksi tiga run penutupan memasukkan bentuk penjaga tengah malam yang dipilih (G4E-5) | {{diisi S26b:gelombang5: status E9}} |
-| E10 | Putusan memori M5d bergantung keabsahan siklus `m5d_non2xx` (G4E-6) | {{diisi S26b:gelombang5: status E10}} |
-| E13 | Isolasi G4-A tidak melonggarkan: dbdiff skema skenario membandingkan definisi kolom, isolasi opt-in eksplisit, skenario yang kini lulus segmen tetap ikut dbdiff penuh (G4E-1, G4E-2) | {{diisi S26b:gelombang5: status E13}} |
-| E14 | Penyegaran cache oracle G4-B menyegarkan semua worker; self-check dan oracle vs Karat tidak melewati tengah malam dengan cache basi (G4E-3) | {{diisi S26b:gelombang5: status E14}} |
-| E15 | `docs/m5/ci.md` memakai 55 menit untuk M5 (G4E-7) | {{diisi S26b:gelombang5: status E15}} |
+| B6 | `reset_password` memberi status dan badan yang sama untuk user ada, tidak ada, nonaktif, dan Administrator dengan Notification atas User, Notification standar "Error Log" yang di-enable, dan User Type non-standar (G4B-1); jalur Email Account keluar tetap benar | **checked** (gladi ulang ke-2, handoff-wave4 14.10, menggantikan 13.11): sisi Karat uji DB `g4fixu_reset_password_tanpa_enumerasi_pagar_s_doc_08` dan `g3fixu_reset_password_tanpa_enumerasi` sungguhan di tahap `rust`; sisi oracle `write/user/reset_password_guard_s_doc_08` dan `reset_password_outgoing` (M6) lulus self-check. Jalur Email Account keluar Karat tetap D-4 M6 (S-AUTH-13) |
+| B8 | `update_password` dengan pagar S-DOC-08 atas User: D-4 sebelum commit tengah, `__Auth` dan `tabSessions` tidak berubah; ADR 0003 memuat pagar lifecycle (K-M5-70); keputusan `login`/`login_as` (G4B-2) | **checked**, diperluas K-M5-84 (VP-1, VP-2, VP-SK-1): uji DB `g4fixu_user_save_side_writes_db` (T1-T4, jalur `old_password` dan `key` termasuk pemakaian ulang kunci) dan `g4fixu_update_password_pagar_s_doc_08_sebelum_commit` sungguhan di tahap `rust`; skenario `write/user/save_side_writes_guard_s_doc_08` (M6) lulus self-check, oracle vs Karat tepat langkah 2-4 501 (insert Notification D-4 S-DOC-12); ADR 0003 "Perluasan K-M5-70" memuat jalur simpan User T1-T4; `login`/`login_as` lewat K-M5-75 |
+| B9 | Putusan U5 K12 untuk `add_comment` lewat `run_doc_method` terimplementasi dan bertanda `deviation: DEV-58` (G4B-4) | **checked** (fail-safe bertanda `deviation: DEV-58`): uji DB `g4fixu_add_comment_semua_pintu_dev58` dan `g4fixu_add_comment_administrator_paritas`; `write/timeline/add_comment_dev58` lulus self-check dan oracle vs Karat dengan isolasi opt-in DEV-58 LULUS |
+| B11 | `get_next` dengan `sort_field` huruf besar dan lipatan Unicode diganti `creation` seperti nama persis; langkah `deviation: DEV-45` di `read/timeline/get_next` (G4B-3) | **checked**: `read/timeline/get_next` (langkah `deviation: DEV-45`) lulus self-check dan oracle vs Karat; uji DB `g4fixu_get_next_ejaan_identifier_mariadb` |
+| E7 | Pemanasan P1 tidak menyembunyikan kegagalan sisi Karat (G4E-4) | **checked**: P1 Karat menilai pemanasan (`pemanasan (dinilai, gerbang Karat): 200 KT-0003`, `pemanasan serentak (dinilai, gerbang Karat): ronde 1 16/16, ronde 2 16/16 2xx`); oracle tetap `tidak dihitung` |
+| E9 | Proyeksi tiga run penutupan memasukkan bentuk penjaga tengah malam yang dipilih (G4E-5) | **checked**: bentuk tolak-mulai (K-M5-74); baris `penjaga:tengah-malam ok` untuk `full`, `self-check`, dan `oracle-vs-karat`; proyeksi S26b memakai rentang tolak-mulai ±23.07-23.59 WIB (handoff-wave4 14.8) dan `check-m5-docs.sh --final` menolak `harus diulang` dan override |
+| E10 | Putusan memori M5d bergantung keabsahan siklus `m5d_non2xx` (G4E-6) | **checked** (bench resmi S26b `s26-20261220T083204Z`): `env.txt` memuat `m5d_non2xx: 0` dan baris tersendiri `m5d_cycles: 50` (K-M5-88, G4-fix-h `9aaadb1`), 201/201 respons 2xx; `scripts/bench_summary.py:mem_verdict` memberi M5d `ya` (129,0 MB < 150 MB) |
+| E13 | Isolasi G4-A tidak melonggarkan: dbdiff skema skenario membandingkan definisi kolom, isolasi opt-in eksplisit, skenario yang kini lulus segmen tetap ikut dbdiff penuh (G4E-1, G4E-2) | **checked**: tepat tiga opt-in eksplisit (DEV-54, DEV-46, DEV-58) divalidasi loader, `isolasi dbdiff penuh opt-in (K-M5-73 b): 3 kali, 3 LULUS`; `rename_fieldname` (DEV-49) dan `optimize_file` (DEV-35) ikut dbdiff penuh dan lulus segmennya; dbdiff penuh tetap melihat residu yang tidak diisolasi (W4a) |
+| E14 | Penyegaran cache oracle G4-B menyegarkan semua worker; self-check dan oracle vs Karat tidak melewati tengah malam dengan cache basi (G4E-3) | **checked**: blok pembersih cache oracle sebelum self-check dan sebelum oracle vs Karat LULUS (pelanggan pid 11 dan 12 sebelum dan sesudah jeda 3 dtk, `clear_global_cache` tanpa commit); `desk/boot_*` lulus; penjaga tengah malam `ok` |
+| E15 | `docs/m5/ci.md` memakai 55 menit untuk M5 (G4E-7) | **checked**: `docs/m5/ci.md` memakai 55 menit untuk M5 (K-M5-60); sebutan 45 menit yang tersisa adalah riwayat anggaran M4 dan ambang cadangan O6 |
 
 **Catatan review G4 4.5 tanpa temuan** (dicatat di laporan, tanpa tindakan M5 kecuali disebut):
 
 - Teks registri kecil (lensa A): sel S-DOC-20 memuat `|x|` tanpa escape (tabel GFM rusak saat dirender, pengurai Rust
   aman; warisan K26); kalimat S-AUTH-13 tentang `OutgoingEmailError`; tabel E-18 handoff-s24 berjumlah 41 langkah,
-  bukan 40. Untuk pemeriksaan akhir registri S26b: {{diisi S26b:gelombang5: status teks registri S-DOC-20 dan S-AUTH-13}}.
+  bukan 40. Pemeriksaan akhir registri S26b: sel S-DOC-20 kini `\|x\|` (G4-fix-j `38ee11a`) dan dua titik kalimat
+yang hilang di depan "Sejak K26" ditambahkan; pipa tanpa escape di dalam code span sel tabel registri lain juga
+di-escape (S-HTTP-05 `on\|off`, DEV-29 `<db>\|karat:jobs:*`, DEV-46 `str \| int` dua kali), sehingga setiap baris
+`docs/stubs.md` dan `docs/deviations.md` punya jumlah kolom GFM yang sama dengan kepalanya. Kalimat S-AUTH-13 kini
+menyebut `reset_password` menangkap `OutgoingEmailError`, menulis Error Log "Password reset email could not be sent",
+lalu menjawab msgprint generik 200 (G4-fix-u). Angka E-18 di laporan ini dihitung ulang dari log (bagian 7.4), bukan
+dari tabel handoff-s24.
 - A10: method di balik `run_doc_method` tidak diaudit per nama di audit method (sesuai rancangan).
 - B3: DEV-48 tanpa penanda skenario (fixture tanpa role ber-read tanpa write Customize Form); celah C-M5-2
   `docs/m5/gaps.md`, bukan syarat M5.
@@ -296,6 +330,31 @@ kolom status diisi pemeriksa sesudah perbaikan):
 - E11: `heavy.sh`: proses anak yatim ikut memegang kunci, dan sesudah `HEAVY_LOCK_WAIT` perintah berjalan tanpa giliran
   (dengan peringatan); catatan operasional orchestrator.
 - Review G3 4.5 yang belum diperiksa siapa pun: runtime Submission Queue (`queue_in_background`), dibawa ke M7.
+
+Status daftar periksa di atas diambil dari gladi ulang ke-2 (handoff-wave4 14.10, menggantikan 13.11 gladi ulang
+pertama) dan diperiksa ulang S26b atas HEAD kode akhir lewat tiga run penutupan (bagian 13); E10 dari bench resmi S26b.
+
+**Verifikasi adversarial perbaikan gelombang 5** (review-g4 bagian 6, K-M5-83; workflow `wf_16c9fdbc-076`): dua lensa
+baca-saja (P akun/Desk/keamanan, W website/core/CLI/harness), masing-masing diikuti skeptis. 32 butir periksa (P 8,
+W 24), 25 checked tanpa temuan, 0 unchecked. Temuan 9 (8 verifikator + VP-SK-1 samping skeptis), semuanya
+CONFIRMED: 0 blocker, 3 major keamanan (VP-1, VP-2, VP-SK-1: tulisan sampingan simpan User jatuh sesudah titik commit
+tengah, satu cacat bersama), 6 minor (VW-1 regresi `c1f1dec` regex redirect, VW-2 dan VW-5 pre-existing, VW-3, VW-4,
+VW-6 laten). Rute: semuanya ke lajur gelombang 5b sebelum gladi ulang ke-2 (G4-fix-u K-M5-84, G4-fix-j K-M5-85..87,
+G4-fix-h K-M5-88), tidak ada yang ke M6/M7; semuanya tertutup di HEAD kode akhir (handoff-wave4 14.11). Residu yang
+dicatat jujur ke M6/M7 ada di [gaps.md](gaps.md) C-M5-2 baris 13-18.
+
+**Catatan verifikasi untuk laporan (K-M5-89 b, bukan temuan)**:
+
+- W2c: korpus markdown tanpa `vbscript:`/`data:`; tertutup korpus adversarial verifikasi (86 masukan XSS, 0 beda).
+- W6b: heuristik "tanpa-cache" pembersih cache oracle bila Redis oracle restart di tengah run belum punya bukti run
+  nyata (gaps C-M5-2 baris 16).
+- P7: paritas antrean View Log baca-saja hanya dari kode, karena gunicorn OE meng-cache site config (gaps C-M5-2 baris
+  17, bersama C-M5-1).
+- P8: `boot.socketio_port` OE vs Karat adalah beda lingkungan subset OE (port OE per tahap), bukan beda perilaku.
+- VW-2: quirk CPython, bukan bug Frappe; calon catatan upstream CPython di bagian 7.5, terpisah dari calon laporan bug
+  Frappe.
+- Verifikator P sekali menjalankan `FLUSHALL` pada Redis privat OE miliknya; larangan FLUSHALL berlaku untuk semua
+  Redis termasuk Redis OE (K-M5-89 c).
 
 ### 7.2 Run CI gagal per penyebab
 
@@ -321,7 +380,11 @@ run gagal sesudah draf: {{diisi S26b:stempel: run CI sesudah draf dan penyebab k
   tengah malam (K-M5-74).
 - G4-C `write/user/self_settings` langkah 8: oracle sekali mengembalikan default global; dugaan race cache `defaults`
   upstream (`frappe/defaults.py:set_default` -> `_clear_cache` sebelum commit), tidak dibuktikan; dipantau di gladi
-  ulang dan S26b: {{diisi S26b:gelombang5: apakah G4-C berulang}}.
+  ulang dan S26b: berulang di R3 gladi ulang pertama (`20261220T015018Z`), lalu terbukti sebagai ras upstream lewat log
+worker RQ oracle (job `create_contact` berjalan tepat selama langkah 6-8; handoff-wave4 13.10). Perbaikan K-M5-82 b
+(G4-fix-h `0a589a1`): langkah 6 mendapat `db_check` ber-`settle` atas Contact `user_limited`, bukan pelonggaran.
+Sesudahnya tidak berulang: oracle vs Karat 10/10 di jendela gladi ulang ke-2 (W4a, W4a1), R1 `20261220T070046Z`, dan
+tiga run penutupan S26b (bagian 13). Ras upstream masuk calon laporan bug (bagian 7.5 butir 8).
 - `write/auth/login_lockout` langkah 20 gagal `ip_address` hanya bila dijalankan dalam subset 8 skenario (lulus di
   gladi penuh); tidak diteliti lebih jauh.
 - `write/user/change_password_outgoing` (M6) flaky oleh job Notification Log sesudah commit; diperbaiki dengan
@@ -387,8 +450,16 @@ Frappe oleh user atau ORCH; teks laporan tidak disalin ke repo.
 | 5 | `/backups` dan `/backupsx` -> `IndexError` -> 500 "Server Error" untuk Administrator | `frappe/utils/response.py:download_backup` (`path.split("/backups/", 1)[1]`) | ditiru, skenario `read/backups/route_admin_indexerror` |
 | 6 | Permission Manager: validasi DocPerm standar bukan Custom DocPerm yang diubah (J9), larangan Report + If Owner dibandingkan string (J10), hapus aturan terakhir 417 lalu rollback (J11), `get_applicable_for_doctype_list` `[start:page_len]` (J13) | `frappe/core/page/permission_manager/permission_manager.py`, `frappe/core/doctype/doctype/doctype.py:validate_permissions_for_doctype` | ditiru (S15) |
 | 7 | Custom Field Int/Check unique pada tabel berisi: commit di tengah request meninggalkan Custom Field yatim tanpa kolom (417), simpan dokumen sesudahnya 1054 | `frappe/custom/doctype/custom_field/custom_field.py` (commit lalu `ALTER`) | ditiru (customize.md 6.2) |
+| 8 | Ras cache default (G4-C, K-M5-82 b): `set_default` mengosongkan cache `defaults::<user>` sebelum request commit; job `create_contact` yang di-enqueue `User.on_update` dan berjalan di jendela itu mengisi ulang cache dengan nilai lama, sehingga `get_session_default_values` sesudahnya membaca default global (non-deterministik, terlihat sekali di W7b dan R3 gladi ulang pertama) | `frappe/defaults.py:set_default` -> `add_default` -> `_clear_cache`, `frappe/app.py:sync_database`; `frappe/core/doctype/user/user.py:User.on_update`, `create_contact`; `frappe/model/document.py:Document._set_defaults`, `frappe/model/create_new.py:set_user_and_static_default_values` -> `frappe/defaults.py:get_defaults` | tidak ditiru (Karat membaca DB segar); skenario `write/user/self_settings` menunggu job lewat `settle` (`0a589a1`) |
 
 Kandidat keamanan (GHSA) tidak ada di tabel ini; lihat bagian 11.
+
+Calon catatan upstream CPython (bukan Frappe; K-M5-89 b, VW-2): prefix charset `re/_compiler.py:_compile_info`
+(`_get_charset_prefix`) dihitung dengan flag global, sedangkan kelasnya diturunkan dengan flag lokal, sehingga
+`re.match` dan `re.search`/`re.sub` tidak sepakat untuk pola yang sama. Python 3.14.8 (image oracle):
+`re.match(r'(?a:\W)x', 'éx')` cocok, `re.search` dengan pola dan teks yang sama `None`, dan `re.sub` tidak mengganti;
+sama untuk `(?a)(?u:\w)x` dan `(?a:\D)x` pada `'٣x'` (handoff-g4fixj "Upstream map (gelombang 5b)"). Karat meniru
+kelas sempit itu sebagai D-4 S-WWW-13 saat simpan (`crates/karat-core/src/pyre.rs:leading_charset_quirk`).
 
 ## 8. Waktu CI
 
@@ -443,9 +514,11 @@ tidak diambil (ADR 0009). Angka sebelum/sesudah per optimasi ada di handoff gerb
   `write/user/reset_password_outgoing`, `write/user/reset_password_guard_s_doc_08`,
   `write/user/update_password_guard_s_doc_08`, `write/naming/dnr_property_setter`) dan bukti sisi Karat lewat uji DB
   `g3fixu_*`/`g4fixu_*` ([gaps.md](gaps.md) C-M5-1).
-- Dua belas celah harness/CI lain di [gaps.md](gaps.md) C-M5-2 (antara lain `DdlSnapshot` E4 M6, A9 M7,
-  `DIFFTEST_ORACLE_CACHE_CLEAR=0` tanpa baris history, rekaman method `@M5` campuran oracle + OE, biaya per baris DEV-50
-  M7, controller Document Naming Rule M6).
+- Delapan belas baris celah harness/CI dan sisa di [gaps.md](gaps.md) C-M5-2, dua di antaranya ditutup di M5
+  (`DIFFTEST_ORACLE_CACHE_CLEAR=0` kini baris history dan run `tidak-sah`; pembersih cache oracle terbukti di oracle
+  hidup); sisanya antara lain `DdlSnapshot` E4 M6, A9 M7, rekaman method `@M5` campuran oracle + OE, biaya per baris
+  DEV-50 M7, controller Document Naming Rule M6 (K-M5-82 f), Property Setter Int/Check di luar i64, `savedocs` jalur
+  DDL, dan artefak `--repeat` dengan skenario M6.
 - D-4 fail-closed yang tersisa (66 baris; bagian 6): residu regex redirect di luar subset terjemahan (S-WWW-13 M7,
   K-M5-68), sintaks markdown eksotis di Comment (S-DESK-09 M7), hapus User (S-DOC-21 M6), Email Account keluar dan
   email (M6).
@@ -455,7 +528,16 @@ tidak diambil (ADR 0009). Angka sebelum/sesudah per optimasi ada di handoff gerb
   (secara kebetulan) Administrator; selisih `owner` Activity Log login gagal dingin.
 - Runtime Submission Queue (`queue_in_background`) tidak masuk daftar periksa review mana pun (M7).
 - Waktu CI 45-48 menit per run, naik tiap milestone; sisa anggaran 55 menit ±7-10 menit.
-- {{diisi S26b:gelombang5: risiko baru dari G4-fix-j dan gladi ulang}}
+- NFR-2 T6 (token, tulis): 1,54x di bench resmi `s26-20261220T083204Z`, 2,7 % di atas ambang E-20 1,5x. Batasnya
+  `COMMIT`/fsync MariaDB x pool 8, bukan CPU Karat (`docs/bench.md` bagian 7.1); perubahan jalur tulis di M6 bisa
+  menjatuhkannya di bawah 1,5x. Kandidat B12 (`validate_auth` tanpa cache) tetap M7.
+- Gelombang 5 dan gladi ulang: residu S-DOC-20 jalur meta (Property Setter Int/Check di luar i64 membuat meta DocType
+  sasaran D-4, radius seluruh DocType, tidak diam; penolakan saat simpan menunggu putusan ORCH, [gaps.md](gaps.md)
+  C-M5-2 baris 13); batas backtrack regex redirect sebagai D-4 per path bisa dipicu request Guest pada pola sah
+  (S-WWW-13, K-M5-85), lebih aman daripada sre yang eksponensial; `savedocs` jalur DDL `get_docinfo` sesudah commit DDL
+  (baris 14, putusan ORCH); tahap depan `ci.sh` tanpa batas waktu keras (baris 15). Margin waktu CI menyempit: gladi
+  ulang ke-2 2.915 dtk, sisa 385 dtk terhadap 3.300 dtk, dengan perlambatan merata ±5-7% yang tidak teratribusi
+  (beban host bersama layanan produksi; handoff-wave4 14.6).
 
 ## 11. Keputusan user yang menunggu
 
@@ -465,7 +547,7 @@ tidak diambil (ADR 0009). Angka sebelum/sesudah per optimasi ada di handoff gerb
 | U8 b-d | Tafsir acceptance 3 (tepat sekali per slot), 5 (restore ke oracle di container sekali pakai), 2 (≤ 2 detik lintas proses); E-23 bila ingin dijadikan errata | Status acceptance 2/3/5 "lulus menurut tafsir U8 b–d, menunggu user" (M5-D23 a) |
 | U3 (informasi, K-M5-62) | S23 melampaui 2x batas atas perkiraannya (hitungan S23 2,4x; `loc.py` 1,76x kotor), di bawah 3x; sudah selesai | Tanpa keputusan baru; dicatat bila user mengubah U3 |
 | GHSA | Draf 01..11 di direktori draf orchestrator (di luar repo, berbahasa Inggris, tanpa data pribadi): termasuk warisan M4 (DEV-25, DEV-42, DEV-45, `delete_items` item `true`/DEV-46), 08 (G2D-1 meta basi tanpa TTL sesudah revoke), 09 (adendum DEV-45 G2D-2/G2D-3), 10 (`get_next`, G3C-1; dikoreksi K-M5-80), 11 (`Document.add_comment` lewat `run_doc_method`, G4B-4, K-M5-80); kandidat U5 K5, K6, K11 | Pengiriman ke Frappe oleh user; draf 10 dan 11 sebaiknya dikirim sesudah perbaikan G4-fix-u mendarat |
-| Calon laporan bug upstream | Bagian 7.5 (tujuh butir, bukan keamanan) | Dikirim user atau ORCH bila disetujui |
+| Calon laporan bug upstream | Bagian 7.5 (delapan butir Frappe, bukan keamanan; satu catatan CPython terpisah) | Dikirim user atau ORCH bila disetujui |
 | E-1..E-13 | Errata M1-M3 yang belum dijawab | Menunggu user |
 | Q1 (Runtime Server Script) | Lingkup M6 (`SPEC.md:566`); perlu dijawab sebelum M6 dimulai | Default SPEC |
 | Q2 (pilot) | Default SPEC (`SPEC.md:705`): tanpa pilot (U2) | Default |
@@ -494,7 +576,9 @@ Diisi S26b (M5-D23 c):
 
 - HEAD kode akhir (`rev_ci`): {{diisi S26b:stempel: hash HEAD kode akhir dalam backtick}}
 - Tiga run `KARAT_MILESTONE=M5 scripts/ci.sh full` berturut-turut: {{diisi S26b:stempel: tepat tiga stempel CI dengan gerbang, total detik, difftest 5xx, d4-log, h9, penjaga tengah malam}}
-- Bench resmi: {{diisi S26b:bench: stempel bench, git rev, sha256 binary release}}
+- Bench resmi: `s26-20261220T083204Z` (`target/bench/s26-20261220T083204Z/`, `docs/bench/s26-20261220T083204Z.tsv`), git
+  `68f9440074567bf2730cddccc4294f9065204c9b`, binary release sha256
+  `715f7592a426938234439960d514b226e8cb8935714f638e9896617251f87be8`
 - Commit stempel: commit yang memuat baris ini (judul berawalan `M5-D23 c` dan bertag `(S26b)`; hash dicatat di laporan
   akhir S26b ke orchestrator)
 - `git diff --name-only <rev_ci>..HEAD`: {{diisi S26b:stempel: daftar path ber-backtick, hanya docs, CHANGELOG.md, CLAUDE.md, sama persis dengan keluaran git}}

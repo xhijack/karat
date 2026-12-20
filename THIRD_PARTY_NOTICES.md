@@ -191,6 +191,12 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
   Semantik pengulangan `sre` (`MAX_UNTIL`/`MIN_UNTIL`), `re.match`/`re.sub` termasuk `must_advance` sesudah
   kecocokan kosong, dan `_MAXCACHE` (`re/__init__.py`) ditulis ulang di `crates/karat-core/src/pyre_regex.rs` di atas
   `fancy-regex` (MIT, `docs/deps.md`), tanpa kode `Modules/_sre`.
+- tambahan gelombang 5b M5 (G4-fix-j K-M5-85, diperiksa S26b): prefix charset `re/_compiler.py:_compile_info`
+  (`_get_charset_prefix`, `_compile_charset`) dan faktor prefiks `re/_parser.py:_parse_sub` (kuirk flag global vs
+  lokal, dijawab D-4) di `crates/karat-core/src/pyre.rs:leading_charset_quirk`/`charset_type_mismatch`; semantik
+  `Modules/_sre/sre_lib.h` `SRE_OP_MAX_UNTIL`/`SRE_OP_MIN_UNTIL` (iterasi wajib tanpa cek `last_ptr`) dan
+  `SRE_OP_POSSESSIVE_REPEAT` di `pyre.rs` (`Emit::check_empty_mandatory`, posesif per iterasi). Hanya perilaku yang
+  ditulis ulang; tidak ada kode C atau Python yang disalin.
 
 Ringkasan perubahan (PSF License Version 2 butir 3): perilaku di atas ditulis ulang dalam Rust; yang dipertahankan
 hanya keluaran, urutan, dan teks galat yang terlihat dari luar, dan tidak ada kode C atau Python CPython yang

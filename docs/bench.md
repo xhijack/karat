@@ -332,7 +332,8 @@ bagian 14), sehingga T3 dan T6 dinilai dengan kriteria E-20. Diperiksa `scripts/
 
 ## 11. Bench M5 (draf S25, 19 Desember 2026)
 
-Status: **draf persiapan** (plan M5 bagian 3.2 S25, `SPEC.md:592` "tiap milestone"). Angka di bagian ini berasal dari
+Status: bagian 11.1-11.7 **draf persiapan** S25 (plan M5 bagian 3.2, `SPEC.md:592` "tiap milestone"); putusan resmi
+di bagian 11.8 dari bench resmi S26b `s26-20261220T083204Z` (20 Desember 2026). Angka 11.1-11.7 berasal dari
 gladi dengan build release, dan semuanya indikatif. Satu agen lain (S22) hidup dengan container OE dan proses
 acceptance 5. Perintah beratnya menunggu kunci giliran `scripts/heavy.sh` selama run, tetapi load 1 menit host tetap
 1,5–6,8. Angka resmi dan putusan NFR-2 M5 milik S26b (bench resmi di slot tanpa agen lain, bagian 11.7). Kriteria
@@ -501,10 +502,41 @@ profil baru, jadi kandidat itu tetap M7.
 Kerangka putusan ditulis S26a (20 Desember 2026) supaya `scripts/check-m5-docs.sh` mode draf menandainya sebagai isian
 S26b, bukan baris yang hilang. Angka dan putusan hanya dari bench resmi S26b (bagian 11.7, slot tanpa agen lain);
 angka gladi S25 (11.3-11.5) tetap indikatif. Kriteria E-20 tetap; titik memori M5a-M5d dinilai terhadap "< 150 MB per
-proses" (`SPEC.md:461`), dan M5d hanya "ya" bila siklusnya sah (`m5d_non2xx` = 0, G4E-6, K-M5-77). Setiap baris wajib
+proses" (`SPEC.md:461`), dan M5d hanya "ya" bila siklusnya sah (`m5d_non2xx` = 0, G4E-6, K-M5-77, dan `m5d_cycles` >= 50
+(K-M5-88; baris `m5d_cycles: N` tersendiri di `env.txt` sejak G4-fix-h `9aaadb1`)). Setiap baris wajib
 menyebut stempel `target/bench/<stempel>/` yang ringkasannya ada di `docs/bench/<stempel>.tsv` (mode pra-stempel dan
 final).
 
-- **Putusan M5 throughput**: {{diisi S26b:bench: putusan throughput T1-T6, T12 terhadap kriteria E-20 dengan stempel target/bench/<stempel>/}}
-- **Putusan M5 p99 getdoc**: {{diisi S26b:bench: putusan p99 T7-T9, T11 dengan stempel target/bench/<stempel>/}}
-- **Putusan M5 memori**: {{diisi S26b:bench: putusan memori idle, M5a-M5d (keabsahan siklus M5d) dengan stempel target/bench/<stempel>/}}
+Data resmi: stempel `s26-20261220T083204Z` (data mentah `target/bench/s26-20261220T083204Z/`, ringkasan
+[bench/s26-20261220T083204Z.tsv](bench/s26-20261220T083204Z.tsv)), git `68f9440074567bf2730cddccc4294f9065204c9b`,
+binary release `/mnt/01DBBA1D2B3C1F60/karat-release/release/karat` sha256
+`715f7592a426938234439960d514b226e8cb8935714f638e9896617251f87be8` (rustc 1.100.1, oha 1.17.0 terpatok), topologi a,
+pool 8, tiga putaran 10 detik, `--points all`, kedua sisi, `--mem m5,M3,M4`. Semua titik 0 non-2xx dan 0 error;
+`karat_5xx` 0, `aborted` 0, badan oracle dan Karat identik di 12 titik (`body-check.tsv`).
+
+- **Putusan M5 throughput** (`target/bench/s26-20261220T083204Z/`, git `68f9440`): **lulus untuk list baca-saja**
+  (kriteria 3x `SPEC.md:461`): T1 c = 8 **5,86x** (4.024,6 vs 686,9 rps; S18b 6,01x), c = 32 11,04x; T2 6,03x, T4
+  5,55x, T5 6,16x; titik M5 T12 (list ber-Custom Field) **6,07x**, T10 15,99x. **Di bawah 3x, memenuhi E-20 (>= 1,5x
+  dengan p99 < oracle)**: T3 payload besar **1,70x**, p99 52,69 vs 123,42 ms (S18b 1,71x); T6 token **1,54x**, p99
+  31,48 vs 77,74 ms (S18b 1,52x, G3 1,54x, B12 1,57x). Margin T6 tipis (2,7 % di atas 1,5x) dan struktural: terikat
+  `COMMIT`/fsync MariaDB x pool 8 (bagian 7.1), tidak berubah sejak G3; risiko ini dilaporkan ke user (laporan M5
+  bagian 5 dan 10). T1 c = 1 **2,27x** (628,4 vs 277,2 rps, rentang tiga putaran Karat 593,7-641,1 rps) dilaporkan
+  sebagai rentang (K-G3-10): B0/S17/G3/S18b/S26b 1,01-2,44x; p99 T1 c = 1 di bawah oracle (4,31 vs 5,68 ms).
+- **Putusan M5 p99 getdoc** (`target/bench/s26-20261220T083204Z/`, git `68f9440`): **lulus** di semua titik getdoc,
+  p99 Karat di bawah oracle: T7 c = 1 **9,76 vs 18,84 ms**, c = 8 10,51 vs 55,72 ms; T8 c = 1 9,92 vs 18,95 ms, c = 8
+  10,88 vs 55,71 ms; T9 (`user_limited`) c = 1 11,04 vs 19,57 ms, c = 8 11,55 vs 58,41 ms; titik M5 T11 (getdoc KT
+  Customized ber-Meta kustom) c = 1 **10,12 vs 22,27 ms**, c = 8 10,83 vs 55,26 ms. Throughput getdoc 2,23-4,48x.
+- **Putusan M5 memori** (`target/bench/s26-20261220T083204Z/`, git `68f9440`): **lulus** (< 150 MB per proses, MB =
+  1.000 kB): idle (M4-D15, tanpa E2E) **95,1 MB** (VmHWM 128,2 MB; S18b 103,3 MB); M5a `karat worker` idle 18,8 MB
+  (CPU 220 ms per 60 dtk); M5b `karat schedule` idle 19,8 MB (CPU 0 ms); M5c `karat dev` satu proses 25,5 MB (CPU
+  140 ms); M5d `karat serve` sesudah 50 siklus tambah/hapus Custom Field **129,0 MB** (VmHWM 133,4 MB). Siklus M5d sah:
+  `m5d_cycles` 50 (>= 50, K-M5-88) dan `m5d_non2xx` 0 (201/201 respons 2xx, G4E-6, K-M5-77); jejak 10/20/30/40/50
+  siklus 112,6/125,6/134,4/129,2/129,0 MB mendatar sesudah siklus 30 (`m5d-trace.tsv`). Sebagai informasi (bukan
+  definisi idle): M3 (sesudah E2E `user_limited`) 145,3 MB, M4 (sesudah `getdoctype` 251 DocType) 186,3 MB (S18b
+  133,8 dan 186,5 MB).
+
+Kondisi host: S26b satu-satunya agen (tidak ada agen lain, `karat serve` lain, Playwright, atau OE selama build dan
+pengukuran; container `youthful_noyce` tidak ada, jadi K-M5-82 i "bench ulang sesudah container dihentikan" sudah
+terpenuhi oleh run ini). Layanan produksi host tetap berjalan (container Postiz, Temporal, n8n, MariaDB dan Redis
+oracle, Redis Karat). Load 1 menit sebelum build 1,15; build release ±9 menit; penjaga beban menunda 15, 60, dan 75
+detik sebelum putaran 1, 2, dan 3; median load 1 menit per titik 2,3-7,4 (bench sendiri). Disk root sisa 11 GB.

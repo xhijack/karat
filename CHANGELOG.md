@@ -50,7 +50,13 @@ S-META-09, S-QUERY-05, S-WWW-09), termasuk S-DOC-21 (hapus User, disetujui user 
 berubah: DEV-14, DEV-29 (menyempit, M5-D9 a), DEV-37, DEV-45 (diperluas `get_next`). Errata baru: E-22 (acceptance 4,
 U8 a; usulan, menunggu putusan final user). ADR baru: 0007 (open source MIT), 0008 (DEV-54), 0009 (oracle kedua O6,
 opsi C: anggaran gerbang M5 55 menit); ADR 0003 diperluas K-M5-52 dan K-M5-70 (D-4 sebelum commit tengah).
-{{diisi S26b:gelombang5: baris registri, DEV, dan errata akhir sesudah G4-fix-j dan gladi ulang G4}}
+Angka akhir sesudah G4-fix-j, gelombang 5b, dan gladi ulang G4 tidak berubah: tidak ada baris stub atau DEV yang
+ditambah atau dihapus (teks S-WWW-13, S-DESK-09, S-DOC-20, S-DOC-08, dan DEV-57 diperbarui; ADR 0003 "Perluasan
+K-M5-70" memuat jalur simpan User K-M5-84), tidak ada errata baru selain E-22. Gelombang 5b: tulisan sampingan simpan
+User diperiksa sebelum titik commit pertama (K-M5-84), regex redirect VW-1..VW-3 dan nilai Int/Check di luar i64
+pada jalur baca Single D-4 S-DOC-20 (K-M5-82 d, K-M5-85, K-M5-86), `set-config -p` dict berkunci non-str fail-closed
+(K-M5-87, DEV-57), `settle` Contact di `write/user/self_settings` (G4-C, K-M5-82 b), batas waktu keras tahap latar
+`ci.sh` dan run `tidak-sah` untuk `DIFFTEST_ORACLE_CACHE_CLEAR=0` (K-M5-82 c), keabsahan siklus M5d bench (K-M5-88).
 
 Infrastruktur dan alat uji M5:
 - Fixture v5 (U1): 7 DocType bernama hash (KT Customize, KT Customized, KT Perm Target, KT Timeline, KT Queued Submit,
