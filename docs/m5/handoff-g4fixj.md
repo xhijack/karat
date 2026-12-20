@@ -320,7 +320,9 @@ Butir:
 | 3-4. VW-1, VW-2 (K-M5-85) di `pyre.rs` + famili korpus `g5b` (29.828 baris; korpus 71.467 baris) + posesif berhitung | selesai | `3e40f30` |
 | 5. VW-3 (K-M5-85): `PyReError::Limit`, `RuleScope` (Rule/Matching/Path), teks WARN per jangkauan, baris S-WWW-13 | selesai | `69731a9` |
 | 1-2. K-M5-82 d (`cast_fieldtype` `cint_checked`, `cint_or` int dulu) dan VW-4 (K-M5-86: `cast` `cint_sbool_checked`, `fix_numeric_types` `FrappeResult`), uji DB 5 pintu + Property Setter, baris S-DOC-20; `cargo fmt` atas `pyre.rs`/`redirect.rs` commit sebelumnya | selesai | `5dcfd51` |
-| 6. VW-5 (K-M5-87): fail-closed dict berkunci non-str (kedalaman mana pun), surrogate tunggal, `\N{..}`; DEV-57 | selesai | commit ini |
+| 6. VW-5 (K-M5-87): fail-closed dict berkunci non-str (kedalaman mana pun), surrogate tunggal, `\N{..}`; DEV-57 | selesai | `67469d6` |
+| Registri, antarmuka, upstream map, lokasi S-WWW-13 | selesai | `a91718c` |
+| 7. Pemeriksaan akhir (make check, ci.sh rust, stub gate M5), lingkungan, pembersihan | selesai (rm -rf dua direktori ditolak, lihat Lingkungan) | commit ini |
 
 ### Antarmuka nyata (gelombang 5b)
 
@@ -384,3 +386,23 @@ Python 3.14.8 (image oracle): `re.match(r'(?a:\W)x', 'éx')` cocok, `re.search(r
 
 - Mulai 20 Des 2026 12.34 WIB. HEAD awal `8b7f3f0`. Sisa gelombang 5 (DB `karat_m5g42`, `var/sites-karat_m5g42`,
   `target/wt-g4-fix-j-target`, container `youthful_noyce`) sudah tidak ada saat mulai.
+- Build dan uji di working tree utama lewat `scripts/heavy.sh`; probe pembanding (biner kecil di scratchpad yang
+  memakai `karat-core` lewat path dependency) dibangun dengan `CARGO_TARGET_DIR=/mnt/01DBBA1D2B3C1F60/karat-g4fixj-probe`.
+- Korpus dan probe Python: kontainer sekali pakai `docker run --rm --network none` image `karat-oracle:v16.63.1`
+  (generator, `--entrypoint timeout ... -s KILL 900`) dan `karat-oracle:v16.63.1-v4` (fuzz/probe, `timeout -s KILL
+  60/120` di dalam kontainer). Oracle hidup tidak disentuh. OE tidak dipakai: tidak ada skenario baru atau berubah; 31
+  pola `source`/`target` di skenario redirect (`write/www/redirect_regex`, `write/website_settings/redirect_subset_g4fixj`)
+  diperiksa dengan probe sesudah perubahan: hasil `check_redirect` tetap (tidak ada D-4 baru).
+- DB `karat_m5g42` dibuat `scripts/karat-env.sh` (±13.10 WIB) untuk uji DB; `KARAT_DB_MAX_CONNECTIONS=4`.
+- Pemeriksaan akhir atas `a91718c`: `scripts/heavy.sh make check` lulus (4 mnt 51 dtk; 2.069 uji lulus, 0 gagal, uji DB
+  dilewati karena tanpa `KARAT_TEST_SITES`); `KARAT_CI_DB=karat_m5g42 KARAT_CI_SITES_DIR=var/sites-karat_m5g42
+  KARAT_CI_SMOKE_PORT=19547 KARAT_CI_SMOKE_SITES=var/sites-karat_m5g42 KARAT_MILESTONE=M5 scripts/heavy.sh
+  scripts/ci.sh rust` LULUS (580 dtk, `target/ci/20261220T062628Z`, uji DB jalan: 0 "tidak diset");
+  `KARAT_STUB_GATE=M5 cargo test -p karat-cli --test stub_registry` 15/15.
+- Perkiraan tambahan waktu `ci.sh full`: ±5 dtk. Uji lib karat-desk (memuat uji korpus regex, kini 71.467 baris, ±28 dtk
+  debug) 28,8 dtk di run ini vs 22,9-27,3 dtk di tiga run `ci.sh rust` sebelumnya; uji DB baru (`g4fixj_single_int_db`
+  2 uji, `g4fixj_cint_check` +1) di bawah 1 dtk; tahap rust berjalan paralel dengan e2e-oracle di `full`.
+- Pembersihan: DB `karat_m5g42` dan user `karat_m5g42@'%'` di-DROP (user `@'10.0.2.1'` tidak ada); Redis
+  `flush_karat_redis karat_m5g42` (14 kunci); tidak ada proses, slot `res-lock.sh`, worktree, atau OE yang tersisa.
+  **Ditolak pemeriksa izin (menunggu user):** `rm -rf var/sites-karat_m5g42` (60 KB) dan `rm -rf
+  /mnt/01DBBA1D2B3C1F60/karat-g4fixj-probe` (329 MB, target cargo probe); tidak dicari jalan lain.
