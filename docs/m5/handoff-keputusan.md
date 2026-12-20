@@ -1012,6 +1012,23 @@ partial, [handoff-wave4.md](handoff-wave4.md) bagian 13) tanpa memutuskan ulang.
     per tahap, dan cek baru "hunk K-M5-82 bercatatan hunk". Hasil: **825 lulus, 0 gagal**. Uji negatif skrip baru
     terhadap tabel HEAD `85681fb`: 823 lulus, 2 gagal (cek hunk K-M5-82 dan jumlah baris).
   - Kedua berkas dipasang dengan `mv` atomik di bawah `flock` (`target/locks/{owners.tsv,commit-own-test.sh}.lock`).
-- [ ] **3. E8 (deps dan notice).**
+- [x] **3. E8 (deps dan notice) dan E5** (commit ketiga tahap ini):
+  - `docs/deps.md` baris fancy-regex: kolom "Dipakai di" sudah `karat-core` sejak G4-fix-j (`c1f1dec`; permintaan S26a
+    butir 1 terpenuhi). Alasannya kini menyebut pemakai di karat-core (`pyre_regex.rs` membangun dan mencocokkan atas
+    terjemahan `pyre.rs`), dan bahwa karat-desk tidak lagi memakainya (`grep fancy_regex` hanya di
+    `crates/karat-core/src/pyre_regex.rs` dan karat-difftest bukan pemakai; `Cargo.toml` crate hanya karat-core).
+  - Asal kode. `pyre_case.rs` adalah tabel data bangkitan (`oracle/scripts/gen_redirect_regex_corpus.py case-table`
+    di image oracle, Python 3.14.8, Unicode 16.0.0). Isinya: pasangan `_sre.unicode_tolower` dan
+    `_PyUnicode_ToUppercase` (data Unicode, Unicode-3.0) serta salinan `re/_casefix.py:_EXTRA_CASES` (berkas CPython
+    yang dibangkitkan `Tools/build/generate_re_casefix.py` dari data Unicode; PSF-2.0 dan Unicode-3.0). Nama-nama itu
+    dicek di image oracle (`docker run --rm --network none`, `timeout -s KILL 30` di dalam container). `pyre_regex.rs`
+    menulis ulang semantik `sre` (`MAX_UNTIL`/`MIN_UNTIL`, `must_advance`, `_MAXCACHE`) di atas `fancy-regex`, tanpa
+    kode `Modules/_sre`.
+  - `THIRD_PARTY_NOTICES.md` bagian CPython mendapat butir "tambahan gelombang 5 M5" untuk `pyre.rs`, `pyre_case.rs`,
+    dan `pyre_regex.rs`, ditambah satu kalimat di ringkasan perubahan (tabel data adalah keluaran CPython atas data
+    Unicode). Teks PSF-2.0 sudah ada di bagian CPython, dan teks Unicode License V3 di bagian Babel. Hunk kecil di
+    berkas S26 (ORCH `*`); S26b tetap memeriksa ulang notice di akhir (K-GATE2-14).
+  - E5: `interfaces.md` bagian 15 mencatat `AuthEvents::precheck_authentication_log` (`3bf847b`) yang disahkan.
+  - `scripts/check-m5-docs.sh` (mode draf): LULUS, 0 peringatan.
 - [ ] **4. Catatan workflow** (bagian 1, 2, 7, dan `workflows.tsv`).
 - [ ] **5. Kesehatan.**

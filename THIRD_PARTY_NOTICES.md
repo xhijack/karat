@@ -181,10 +181,21 @@ Karat meniru perilaku pustaka standar CPython 3.14 yang terlihat dari luar Frapp
   (S23); batas `int()` 4.300 digit (`sys.int_info.default_max_str_digits`, `Objects/longobject.c`, teks `ValueError`
   "Exceeds the limit (4300 digits) for integer string conversion") di `crates/karat-core/src/pystr.rs`
   (`PY_INT_MAX_STR_DIGITS`, G3-fix-j G3A-1).
+- tambahan gelombang 5 M5 (G4-fix-j K-M5-68 (2); diperiksa ORCH pasca-gladi K-M5-82 h): lipat huruf IGNORECASE
+  `re/_compiler.py` (`_compile` dengan `_sre.unicode_iscased`/`_sre.unicode_tolower`, `_optimize_charset`,
+  `RANGE_UNI_IGNORE`) di `crates/karat-core/src/pyre.rs`, dengan tabel bangkitan `crates/karat-core/src/pyre_case.rs`
+  (`oracle/scripts/gen_redirect_regex_corpus.py case-table`, dijalankan di image oracle): pasangan
+  `_sre.unicode_tolower` dan `_PyUnicode_ToUppercase` (`Objects/unicodectype.c`) CPython 3.14.8 serta salinan tabel
+  `re/_casefix.py:_EXTRA_CASES` (berkas CPython yang dibangkitkan `Tools/build/generate_re_casefix.py`). Keduanya
+  data Unicode 16.0.0 (Unicode License v3; teks lisensinya sama dengan yang disalin di bagian Babel di bawah).
+  Semantik pengulangan `sre` (`MAX_UNTIL`/`MIN_UNTIL`), `re.match`/`re.sub` termasuk `must_advance` sesudah
+  kecocokan kosong, dan `_MAXCACHE` (`re/__init__.py`) ditulis ulang di `crates/karat-core/src/pyre_regex.rs` di atas
+  `fancy-regex` (MIT, `docs/deps.md`), tanpa kode `Modules/_sre`.
 
 Ringkasan perubahan (PSF License Version 2 butir 3): perilaku di atas ditulis ulang dalam Rust; yang dipertahankan
 hanya keluaran, urutan, dan teks galat yang terlihat dari luar, dan tidak ada kode C atau Python CPython yang
-disertakan. Teks lisensi Python 3.14.8, disalin dari `/usr/local/lib/python3.14/LICENSE.txt` di container backend
+disertakan. Tabel data yang disebut di atas (mis. `pyre_case.rs`) adalah keluaran CPython 3.14.8 atas data Unicode,
+bukan kode. Teks lisensi Python 3.14.8, disalin dari `/usr/local/lib/python3.14/LICENSE.txt` di container backend
 oracle:
 
 ```text

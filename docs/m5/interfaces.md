@@ -679,3 +679,19 @@ nyata" handoff penyedia):
 - S24 dan S25: tanpa antarmuka Rust produksi baru (aturan 7b `stub_registry.rs`, `scripts/check-m5-docs.sh`,
   `oracle_methods.rs` `REKAMAN`/`ADMIN_M5`, helper E2E `routeOeSocketIo`/`oeSocketIoPort`/`oeWithoutSocketIo`,
   `scripts/bench.sh --points m5 --mem m5`, `scripts/bench_summary.py`).
+
+## 15. Perubahan signature gelombang 5 yang disahkan ORCH (20 Des 2026)
+
+Dicatat ORCH pasca-gladi (K-M5-82 e) dari diff `3bf847b` di HEAD `e9e125d`. Bagian ini bukan pencocokan penuh
+gelombang 5 (pola bagian 11-14). Nama aditif lain lajur gelombang 5 ada di bagian "Antarmuka nyata"
+[handoff-g4fixh.md](handoff-g4fixh.md), [handoff-g4fixu.md](handoff-g4fixu.md), dan
+[handoff-g4fixj.md](handoff-g4fixj.md).
+
+- `karat_http::AuthEvents::precheck_authentication_log<'a>(&'a self, ctx: &'a mut Ctx) -> BoxFuture<'a,
+  FrappeResult<()>>` (`crates/karat-http/src/bridge.rs`): metode trait aditif berbawaan `Ok(())`, jadi implementasi
+  dan jembatan uji yang sudah ada tetap terkompilasi. Implementasinya `karat_doc::activity_log::ActivityLogEvents`
+  lewat `karat_doc::activity_log::precheck_authentication_log` (pagar simpan Activity Log tanpa efek samping).
+  Pemanggilnya `karat_auth::feed::login_feed_d4_precheck`, yang berjalan sebelum commit `Session.start` (K-M5-75,
+  aturan K-M5-70; upstream `auth.py:LoginManager.post_login` -> `sessions.py:Session.start`, lalu
+  `on_session_creation` -> `core/doctype/activity_log/feed.py:login_feed`). Metode ini dibuat G4-fix-u lewat baris
+  owners G4 `*`, karena lajur itu tidak punya baris `karat-http`; **disahkan** K-M5-82 e.
