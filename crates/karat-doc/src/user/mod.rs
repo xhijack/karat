@@ -30,6 +30,7 @@
 #[cfg(test)]
 mod db_tests;
 pub mod roles;
+pub mod side_writes;
 pub mod update;
 pub mod validate;
 

@@ -166,6 +166,21 @@ pub async fn validate(ctx: &mut Ctx, st: &mut DocState) -> FrappeResult<()> {
         let pwd = pyval::cstr(pwd);
         super::update::security_alert_d4(ctx, st, &pwd).await?;
     }
+    // K-M5-84 (VP-1, VP-2, VP-SK-1): pagar S-DOC-08 tulisan sampingan simpan User (Notification Settings, DocShare dan
+    // Comment "Shared", File, Version) diperiksa sebelum titik commit pertama bila simpan ini bisa mencapainya.
+    if commit_point_possible(st) {
+        let name = doc_name(st);
+        super::side_writes::precheck(
+            ctx,
+            super::side_writes::SideWrites {
+                user: &name,
+                enabled: enabled(st),
+                update: st.doc_before_save.is_some(),
+                attach_files: attach_files_changed(st),
+            },
+        )
+        .await?;
+    }
     check_enable_disable(ctx, st).await?;
     ensure_unique_roles(st);
     ensure_unique_role_profiles(st);
@@ -518,6 +533,33 @@ fn set_full_name(st: &mut DocState) {
 /// `cint(self.enabled)`.
 fn enabled(st: &DocState) -> i64 {
     st.doc.get("enabled").map_or(0, crate::num::cint)
+}
+
+/// Simpan User ini bisa mencapai titik commit tengah (J1, ADR 0003; K-M5-84): `check_enable_disable` -> `logout_user`
+/// (`enabled` 0, bukan `STANDARD_USERS`), `set_new_password`/insert -> `_update_password` dengan
+/// `logout_all_sessions` (`clear_sessions(force=True)`), atau `on_update` dengan `user_type` berubah
+/// (`clear_sessions(force=True)`; `set_system_user` sudah menghitung `user_type` di atas). Ada atau tidaknya sesi yang
+/// akan dihapus tidak diperiksa (prasyarat lebih kasar). Di luar itu D-4 tulisan sampingan jatuh sebelum commit apa
+/// pun, jadi tidak diperiksa lebih awal (urutan galat jalur nyata tetap).
+fn commit_point_possible(st: &DocState) -> bool {
+    let disabling = enabled(st) == 0 && !is_standard_user(&doc_name(st));
+    let new_password = st.doc.get(NEW_PASSWORD_KEY).is_some_and(pyval::truthy);
+    let logout_all = st.doc.get("logout_all_sessions").is_some_and(pyval::truthy);
+    disabling || (new_password && logout_all) || st.has_value_changed("user_type")
+}
+
+/// Ada field Attach/Attach Image yang `has_value_changed` dan bernilai URL file (`attach_files_to_document`,
+/// `core/doctype/file/utils.py` 339-405, hook `on_update` semua dokumen).
+fn attach_files_changed(st: &DocState) -> bool {
+    st.metas
+        .parent
+        .fields
+        .iter()
+        .filter(|f| matches!(f.fieldtype(), "Attach" | "Attach Image"))
+        .filter_map(|f| f.fieldname())
+        .any(|f| {
+            st.has_value_changed(f) && st.doc.get(f).is_some_and(super::side_writes::attach_url)
+        })
 }
 
 /// `check_enable_disable` (394-405): `STANDARD_USERS` tidak boleh nonaktif; nonaktif dan ada

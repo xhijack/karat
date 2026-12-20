@@ -503,10 +503,11 @@ fn update_password<'a>(ctx: &'a mut Ctx, args: Args) -> BoxFuture<'a, MethodResu
 /// G4B-2 (a) (K-M5-69), K-M5-63 b, K-M5-70: D-4 di endpoint `update_password` yang jatuh sesudah commit tengah
 /// (`_update_password` -> `clear_sessions(force=True)` meng-commit per sesi, lalu `login_as` -> `Session.start`
 /// meng-commit sesi baru) diperiksa sebelum tulisan `__Auth` dan commit pertama, supaya 501 tidak menyusul sandi
-/// yang sudah berganti, sesi yang terhapus, atau sesi yatim. Urutan mengikuti jalur nyata: User Type non-standar
-/// `set_system_user` (G3-fix-u), pagar simpan User `reset_user_data` (`guard::precheck_save`, semua sumber
-/// `GUARD_SQL`) beserta insert Version bila User `track_changes`, pagar insert Activity Log (`logout_feed` di
-/// `clear_sessions`, `login_feed` di `on_session_creation`), lalu D-4 `login_as` (hook `on_login`/`on_session_creation`,
+/// yang sudah berganti, sesi yang terhapus, kunci reset yang tertinggal (dan bisa dipakai ulang), atau sesi yatim.
+/// Urutan: User Type non-standar `set_system_user` (G3-fix-u), pagar simpan User `reset_user_data`
+/// (`guard::precheck_save`, semua sumber `GUARD_SQL`), tulisan sampingan simpan itu (Notification Settings, DocShare,
+/// Comment "Shared", Version; `karat_doc::user::side_writes::precheck`, K-M5-84 VP-1), pagar insert Activity Log
+/// (`logout_feed` di `clear_sessions`, `login_feed` di `on_session_creation`), lalu D-4 `login_as` (hook `on_login`/`on_session_creation`,
 /// Notification User saat login S-AUTH-09, `get_apps`/`get_home_page` S-AUTH-14; `karat_auth::login::
 /// login_as_d4_precheck`) bila `login_as` akan jalan.
 async fn update_password_d4_precheck(
@@ -520,16 +521,34 @@ async fn update_password_d4_precheck(
         .await
         .map_err(FrappeError::from)?;
     karat_doc::guard::precheck_save(ctx, &user_meta, Use::Save).await?;
-    let mut inserts = vec!["Activity Log"];
-    if user_meta.truthy("track_changes") {
-        inserts.insert(0, "Version");
-    }
-    for doctype in inserts {
-        let meta = karat_meta::get_meta(ctx, doctype)
-            .await
-            .map_err(FrappeError::from)?;
-        karat_doc::guard::precheck_save(ctx, &meta, Use::InternalInsert).await?;
-    }
+    // K-M5-84 (VP-1): tulisan sampingan simpan User `reset_user_data` (Notification Settings `toggle_notifications`
+    // bila `enabled`-nya berbeda dari `cint(User.enabled)` tersimpan, DocShare `share_with_self` beserta Comment
+    // "Shared" bila self-share belum ada, Version bila User `track_changes`). `reset_user_data` hanya mengosongkan
+    // `reset_password_key` dan `redirect_url`, jadi tanpa File (`attach_files_to_document`).
+    let rows = karat_db::sql(
+        &mut ctx.db,
+        "SELECT `enabled` FROM `tabUser` WHERE `name` = ? LIMIT 1",
+        &[Value::from(user)],
+    )
+    .await?;
+    let enabled = rows
+        .first()
+        .and_then(|r| r.get("enabled"))
+        .map_or(0, karat_doc::num::cint);
+    karat_doc::user::side_writes::precheck(
+        ctx,
+        karat_doc::user::side_writes::SideWrites {
+            user,
+            enabled,
+            update: true,
+            attach_files: false,
+        },
+    )
+    .await?;
+    let activity_log = karat_meta::get_meta(ctx, "Activity Log")
+        .await
+        .map_err(FrappeError::from)?;
+    karat_doc::guard::precheck_save(ctx, &activity_log, Use::InternalInsert).await?;
     if login_as {
         karat_auth::login::login_as_d4_precheck(ctx, user).await?;
     }
