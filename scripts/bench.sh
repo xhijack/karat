@@ -65,7 +65,8 @@
 #   BENCH_PORT_B       port `karat dev` M5c (bawaan BENCH_PORT + 100)
 #   BENCH_LOAD_MAX     (2.5)  BENCH_LOAD_WAIT_MAX (900)  BENCH_OUT (target/bench)  BENCH_STAMP (UTC sekarang)
 #   BENCH_OHA          (target/tools/oha)  BENCH_TSV_DIR (docs/bench)  BENCH_IDLE_S (60)  BENCH_SETTLE_S (5)
-#   BENCH_M5D_CYCLES   (50)  KARAT_JOBS_BACKEND (bawaan redis, M5-D9 g; worker/schedule/dev membutuhkannya)
+#   BENCH_M5D_CYCLES   (50; minimal 1, < 50 membuat putusan M5d tidak sah, K-M5-88)  KARAT_JOBS_BACKEND (bawaan redis,
+#                      M5-D9 g; worker/schedule/dev membutuhkannya)
 #   BENCH_KEEP_DB=1    jangan DROP DB/sites/Redis Karat di akhir (bawaan: dibiarkan; pembersihan tahap terpisah)
 #
 # Exit: 0 selesai, 2 prasyarat/konfigurasi salah, 3 dibatalkan penjaga beban, 4 kesetaraan body gagal semua titik.
@@ -136,6 +137,17 @@ export KARAT_JOBS_BACKEND="${KARAT_JOBS_BACKEND:-redis}"
 for v in idle_s settle_s m5d_cycles port_b; do
   case "${!v}" in '' | *[!0-9]*) echo "$v bukan bilangan bulat: '${!v}'" >&2; exit 2 ;; esac
 done
+# K-M5-88 (review G4 VW-6): BENCH_M5D_CYCLES 0 dulu diterima tetapi tetap menjalankan satu siklus (siklus pertama di
+# luar loop), sehingga env.txt mencatat jumlah yang tidak terjadi. Nilai < 50 boleh untuk uji cepat, tetapi putusan M5d
+# scripts/bench_summary.py menjadi TIDAK (definisi M5d docs/bench.md bagian 11.1: 50 siklus).
+if [ "$((10#$m5d_cycles))" -lt 1 ]; then
+  echo "BENCH_M5D_CYCLES minimal 1 (definisi M5d 50 siklus; < 50 membuat putusan M5d tidak sah): '$m5d_cycles'" >&2
+  exit 2
+fi
+m5d_cycles=$((10#$m5d_cycles))
+if want_mem M5D && [ "$m5d_cycles" -lt 50 ]; then
+  echo "PERINGATAN: BENCH_M5D_CYCLES=$m5d_cycles < 50: putusan memori M5d akan TIDAK (siklus tidak sah, K-M5-88)" >&2
+fi
 if { want_mem M5A || want_mem M5B || want_mem M5C; } && [ "$KARAT_JOBS_BACKEND" != redis ]; then
   echo "--mem M5a/M5b/M5c butuh KARAT_JOBS_BACKEND=redis (karat worker/schedule/dev)" >&2
   exit 2
@@ -350,7 +362,12 @@ case ",$sides," in *,oracle,*) oracle_mem M1 "sebelum titik" ;; esac
   echo "points: $points"
   echo "mem: ${!MEM[*]}"
   echo "jobs_backend: $KARAT_JOBS_BACKEND"
-  echo "idle_s: $idle_s settle_s: $settle_s m5d_cycles: $m5d_cycles port_b: $port_b"
+  # Satu kunci per baris (K-M5-88 VW-6): scripts/bench_summary.py membaca env.txt per baris `kunci: nilai`, jadi
+  # m5d_cycles di baris gabungan lama tidak pernah terbaca (parser kini juga memecah baris gabungan lama).
+  echo "idle_s: $idle_s"
+  echo "settle_s: $settle_s"
+  echo "m5d_cycles: $m5d_cycles"
+  echo "port_b: $port_b"
   echo "load_max: $load_max"
   echo "karat_log: $log"
   echo "db: $db ($sites)"

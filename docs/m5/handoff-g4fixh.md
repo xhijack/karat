@@ -266,7 +266,7 @@ gelombang 5b: G4-fix-u (K-M5-84) dan G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), pal
 | 0. Kerangka bagian gelombang 5b | selesai | commit ini |
 | 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | selesai: satu `db_check` `{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }` di langkah 6 dan komentar alasan; asersi lain tidak berubah. Self-check berpemulihan OE 3/3; OE vs Karat 45/45 (bagian "Bukti butir 1 gelombang 5b"); versi HEAD tanpa settle gagal 5/30 di langkah 8 (tanda G4-C) | commit ini |
 | 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | belum | |
-| 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | belum | |
+| 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | selesai: `bench.sh` menulis `idle_s`, `settle_s`, `m5d_cycles`, `port_b` di baris `env.txt` tersendiri, menolak `BENCH_M5D_CYCLES` 0 (exit 2; dulu diterima dan tetap menjalankan 1 siklus) dan memperingatkan < 50 bila `--mem M5d`; `bench_summary.py` `parse_env` (juga memecah baris gabungan lama), `m5d_cycle_invalid(m5d_non2xx, m5d_cycles)`, `mem_verdict(..., m5d_cycles)`, `M5D_MIN_CYCLES` 50; selftest baru (TSV dan Markdown). Bukti di bagian "Bukti butir 3 gelombang 5b" | commit ini |
 | 4. Pemeriksaan penutup dan pembersihan | belum | |
 
 ### Bukti butir 1 gelombang 5b (20 Des 2026, OE `g4-fix-h`, Karat pribadi 19543/`karat_m5g43`)
@@ -295,3 +295,23 @@ belum selesai saat dbdiff akhir) yang juga ditutup settle. Pembatas CPU worker O
 uji. Biaya ci full: tunggu antrean di langkah 6 menggeser tunggu yang tadinya jatuh di dbdiff akhir skenario; rata-rata
 skenario 3,9 dtk (baru) vs 3,4-3,5 dtk (HEAD) di OE vs Karat, jadi **±0,5 dtk** per eksekusi, ±1 dtk per `ci.sh full`
 (self-check dan oracle vs Karat).
+
+### Bukti butir 3 gelombang 5b (VW-6, K-M5-88)
+
+- `python3 -I scripts/bench_summary.py selftest`: `ok` (kasus baru: `m5d_cycles` tidak ada, bukan angka, 0, 1, 49,
+  50, 200; gabungan dengan `m5d_non2xx`; `parse_env` baris tersendiri, baris gabungan lama, dan baris lain yang memuat
+  `: ` tidak dipecah; ringkasan ujung ke ujung TSV dan Markdown untuk 1 siklus, baris gabungan lama 1 siklus, tanpa
+  `m5d_cycles`, dan data nyata 200 siklus).
+- Data gladi `target/bench/s25m5d-20261219T094739Z` (`env.txt` baris gabungan lama `idle_s: 60 settle_s: 5
+  m5d_cycles: 200 port_b: 19425`, `m5d_non2xx: 0`) disalin ke scratch, `summary` dengan `runs` kosong: `bench_summary.py`
+  HEAD dan baru sama-sama memberi M5d **ya** (data nyata tetap sah). Salinan yang diubah ke `m5d_cycles: 1` (catatan
+  "1 siklus ... (5/5 respons 2xx)", repro review G4 6.3): HEAD **ya**, baru **TIDAK (siklus M5d tidak sah: 1 siklus,
+  definisi M5d 50 siklus)** di kolom TSV `lt_150mb` dan kolom Markdown.
+- `BENCH_M5D_CYCLES=0 BENCH_BIN=/bin/true scripts/bench.sh --dry-run --points none --mem M5d`: HEAD exit 0 (diterima);
+  baru exit 2 "BENCH_M5D_CYCLES minimal 1 ..."; `00` juga exit 2; `1` exit 0 dengan `PERINGATAN: BENCH_M5D_CYCLES=1 <
+  50: putusan memori M5d akan TIDAK`; `050` exit 0 tanpa peringatan; tanpa `--mem M5d` tanpa peringatan.
+- Biaya ci full: 0 (`bench.sh` dan `bench_summary.py` tidak dijalankan `ci.sh`).
+- Permintaan ke S26b (pemilik `docs/bench.md`): format `env.txt` tidak terdokumentasi per baris di `docs/bench.md`, jadi
+  tidak ada teks format yang wajib diubah. Kalimat syarat M5d di bagian 11.8 ("M5d hanya \"ya\" bila siklusnya sah
+  (`m5d_non2xx` = 0, G4E-6, K-M5-77)") sebaiknya ditambah "dan `m5d_cycles` >= 50 (K-M5-88)" supaya sama dengan
+  pemeriksa. Bench resmi S26b memakai bawaan 50 siklus atau lebih.

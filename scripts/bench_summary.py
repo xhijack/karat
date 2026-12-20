@@ -16,7 +16,10 @@ Subperintah (semua tanpa dependency di luar pustaka standar Python 3):
       request per komponen, dan memori. Menulis TSV kecil (docs/bench/<stamp>.tsv) dan ringkasan Markdown. Baris
       memori yang dinilai NFR-2 (idle M4-D15 dan titik proses M5a-M5d, plan M5 bagian 3.2 S25) mendapat putusan
       "< 150 MB per proses" (SPEC.md:461; MB = 1000 kB seperti docs/bench.md); baris lain informasi. Putusan M5d
-      bergantung keabsahan siklus Custom Field (`m5d_non2xx` di ENV.txt harus 0; K-M5-77 G4E-6).
+      bergantung keabsahan siklus Custom Field: `m5d_non2xx` di ENV.txt harus 0 (K-M5-77 G4E-6) dan `m5d_cycles`
+      harus ada dan >= 50, definisi M5d docs/bench.md bagian 11.1 (K-M5-88 VW-6). ENV.txt dibaca per baris `kunci:
+      nilai`; baris gabungan lama bench.sh `idle_s: N settle_s: N m5d_cycles: N port_b: N` (sebelum K-M5-88) juga
+      dipecah, supaya data bench lama tetap terbaca.
 
   selftest
       Uji asap tanpa server: median, rasio, dan bentuk TSV dari data sintetis (dipakai `bench.sh --dry-run`).
@@ -233,30 +236,73 @@ def aggregate(runs):
 # hanya informasi (M4 kasus terburuk bukan definisi idle, docs/bench.md bagian 10).
 MEM_JUDGED = ("idle", "M5a", "M5b", "M5c", "M5d")
 MEM_LIMIT_KB = 150_000
+# Definisi titik M5d (docs/bench.md bagian 11.1): `karat serve` sesudah 50 siklus Custom Field. Run dengan
+# BENCH_M5D_CYCLES lebih kecil hanya informasi (K-M5-88, review G4 VW-6).
+M5D_MIN_CYCLES = 50
+# Baris gabungan env.txt bench.sh sebelum K-M5-88: `idle_s: 60 settle_s: 5 m5d_cycles: 200 port_b: 19425`.
+LEGACY_ENV_KEYS = ("idle_s", "settle_s", "m5d_cycles", "port_b")
 
 
-def m5d_cycle_invalid(m5d_non2xx):
-    """Alasan siklus Custom Field M5d tidak sah, atau "" bila sah (K-M5-77, review G4 G4E-6).
+def parse_env(lines):
+    """{kunci: nilai} dari baris env.txt `kunci: nilai` (pemisah `: ` pertama). Baris gabungan lama yang diawali
+    `idle_s: ` dan hanya memuat pasangan LEGACY_ENV_KEYS dipecah per kunci (K-M5-88 VW-6: dulu `m5d_cycles` tidak
+    pernah terbaca karena nilainya ikut nilai `idle_s`)."""
+    env = {}
+    for ln in lines:
+        ln = ln.rstrip("\n")
+        k, _, v = ln.partition(": ")
+        if not k:
+            continue
+        toks = ln.split(" ")
+        pairs = list(zip(toks[0::2], toks[1::2]))
+        if (
+            k == LEGACY_ENV_KEYS[0]
+            and len(toks) % 2 == 0
+            and len(pairs) > 1
+            and all(a.endswith(":") and a[:-1] in LEGACY_ENV_KEYS for a, _ in pairs)
+        ):
+            for a, b in pairs:
+                env[a[:-1]] = b
+            continue
+        env[k] = v
+    return env
+
+
+def m5d_cycle_invalid(m5d_non2xx, m5d_cycles=None):
+    """Alasan siklus Custom Field M5d tidak sah, atau "" bila sah (K-M5-77 G4E-6, K-M5-88 VW-6).
 
     `m5d_non2xx` = nilai `m5d_non2xx` di env.txt (bench.sh: jumlah respons bukan 2xx dari semua request siklus, curl
     gagal = `000`). Hilang atau bukan angka = siklus tidak terbukti; > 0 = sebagian siklus tidak berjalan, jadi VmRSS
-    tidak mengukur beban yang diklaim."""
+    tidak mengukur beban yang diklaim. `m5d_cycles` = jumlah siklus (`BENCH_M5D_CYCLES`, baris env.txt tersendiri):
+    hilang atau bukan angka = tidak terbukti; < M5D_MIN_CYCLES = bukan titik M5d menurut definisinya. Beberapa alasan
+    digabung dengan `; `."""
+    why = []
     try:
         n = int(m5d_non2xx)
     except (TypeError, ValueError):
-        return "siklus M5d tidak terbukti: m5d_non2xx tidak ada"
-    return f"siklus M5d tidak sah: {n} respons bukan 2xx" if n != 0 else ""
+        why.append("siklus M5d tidak terbukti: m5d_non2xx tidak ada")
+    else:
+        if n != 0:
+            why.append(f"siklus M5d tidak sah: {n} respons bukan 2xx")
+    try:
+        c = int(m5d_cycles)
+    except (TypeError, ValueError):
+        why.append("siklus M5d tidak terbukti: m5d_cycles tidak ada")
+    else:
+        if c < M5D_MIN_CYCLES:
+            why.append(f"siklus M5d tidak sah: {c} siklus, definisi M5d {M5D_MIN_CYCLES} siklus")
+    return "; ".join(why)
 
 
-def mem_verdict(point, vmrss_kb, m5d_non2xx=None):
+def mem_verdict(point, vmrss_kb, m5d_non2xx=None, m5d_cycles=None):
     """Putusan "< 150 MB" untuk satu baris memori: "ya", "TIDAK", atau "" (tidak dinilai / tidak terbaca).
 
-    Titik M5d bergantung keabsahan siklus (`m5d_non2xx` env.txt, K-M5-77 G4E-6): siklus tidak sah atau tidak terbukti
-    tidak pernah memberi "ya" ("TIDAK (<alasan>)")."""
+    Titik M5d bergantung keabsahan siklus (`m5d_non2xx` dan `m5d_cycles` env.txt, K-M5-77 G4E-6, K-M5-88 VW-6):
+    siklus tidak sah atau tidak terbukti tidak pernah memberi "ya" ("TIDAK (<alasan>)")."""
     if point not in MEM_JUDGED:
         return ""
     if point == "M5d":
-        why = m5d_cycle_invalid(m5d_non2xx)
+        why = m5d_cycle_invalid(m5d_non2xx, m5d_cycles)
         if why:
             return f"TIDAK ({why})"
     try:
@@ -273,10 +319,7 @@ def cmd_summary(args):
     env = {}
     try:
         with open(o["env"]) as f:
-            for ln in f:
-                k, _, v = ln.rstrip("\n").partition(": ")
-                if k:
-                    env[k] = v
+            env = parse_env(f)
     except OSError:
         pass
     mem = read_tsv(o.get("mem", ""))
@@ -351,7 +394,7 @@ def cmd_summary(args):
         tsv.append("")
         tsv.append("# memori\t" + "\t".join(mem[0].keys()) + "\tlt_150mb")
         for m in mem:
-            verdict = mem_verdict(m.get("point"), m.get("vmrss_kb"), env.get("m5d_non2xx"))
+            verdict = mem_verdict(m.get("point"), m.get("vmrss_kb"), env.get("m5d_non2xx"), env.get("m5d_cycles"))
             tsv.append("mem\t" + "\t".join(m.values()) + "\t" + verdict)
         md += [
             "",
@@ -364,7 +407,8 @@ def cmd_summary(args):
             md.append(
                 f"| {m.get('point', '')} | {m.get('proc', '')} | {m.get('vmrss_kb', '')} | {m.get('vmhwm_kb', '')} "
                 f"| {m.get('rssanon_kb', '')} | {m.get('vmswap_kb', '')} | {cpu}{win} "
-                f"| {mem_verdict(m.get('point'), m.get('vmrss_kb'), env.get('m5d_non2xx'))} | {m.get('note', '')} |"
+                f"| {mem_verdict(m.get('point'), m.get('vmrss_kb'), env.get('m5d_non2xx'), env.get('m5d_cycles'))} "
+                f"| {m.get('note', '')} |"
             )
     if body:
         md += ["", "| Titik | Status O/K | Byte O/K | md5 sama |", "| --- | --- | --- | --- |"]
@@ -405,49 +449,89 @@ def cmd_selftest(_args):
     assert d["karat"]["cpu_s"] == 1.0 and d["karat"]["missing"] == ["2"], d
     assert d["_system_busy_s"] == 1.0 and d["_system_total_s"] == 2.0
     assert med([3, None, 1, 2]) == 2
-    assert mem_verdict("M5a", "41000") == "ya" and mem_verdict("M5d", "150000", "0") == "TIDAK"
+    assert mem_verdict("M5a", "41000") == "ya" and mem_verdict("M5d", "150000", "0", "50") == "TIDAK"
     assert mem_verdict("M5c", "") == "TIDAK" and mem_verdict("M4", "190000") == "" and mem_verdict("M5d-1", "9") == ""
     assert mem_verdict("idle", "103304") == "ya"
-    # K-M5-77 G4E-6: M5d hanya "ya" bila siklus sah (m5d_non2xx 0); titik lain tidak terpengaruh.
-    assert mem_verdict("M5d", "99000", "0") == "ya"
-    assert mem_verdict("M5d", "99000", "801") == "TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx)"
-    assert mem_verdict("M5d", "99000") == "TIDAK (siklus M5d tidak terbukti: m5d_non2xx tidak ada)"
-    assert mem_verdict("M5d", "99000", "x") == "TIDAK (siklus M5d tidak terbukti: m5d_non2xx tidak ada)"
-    assert mem_verdict("M5d", "160000", "0") == "TIDAK" and mem_verdict("M5a", "41000", "5") == "ya"
+    # K-M5-77 G4E-6 dan K-M5-88 VW-6: M5d hanya "ya" bila siklus sah (m5d_non2xx 0 dan m5d_cycles >= 50); titik lain
+    # tidak terpengaruh.
+    tidak_ada = "siklus M5d tidak terbukti: m5d_cycles tidak ada"
+    assert mem_verdict("M5d", "99000", "0", "50") == "ya" and mem_verdict("M5d", "99000", "0", "200") == "ya"
+    assert mem_verdict("M5d", "99000", "801", "200") == "TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx)"
+    assert mem_verdict("M5d", "99000") == f"TIDAK (siklus M5d tidak terbukti: m5d_non2xx tidak ada; {tidak_ada})"
+    assert mem_verdict("M5d", "99000", "x", "50") == "TIDAK (siklus M5d tidak terbukti: m5d_non2xx tidak ada)"
+    assert mem_verdict("M5d", "99000", "0") == f"TIDAK ({tidak_ada})"
+    assert mem_verdict("M5d", "99000", "0", "x") == f"TIDAK ({tidak_ada})"
+    for n in ("0", "1", "49"):
+        want = f"TIDAK (siklus M5d tidak sah: {n} siklus, definisi M5d 50 siklus)"
+        assert mem_verdict("M5d", "99000", "0", n) == want, n
+    assert mem_verdict("M5d", "99000", "3", "1") == (
+        "TIDAK (siklus M5d tidak sah: 3 respons bukan 2xx; siklus M5d tidak sah: 1 siklus, definisi M5d 50 siklus)"
+    )
+    assert mem_verdict("M5d", "160000", "0", "50") == "TIDAK" and mem_verdict("M5a", "41000", "5", "1") == "ya"
+    # env.txt: baris tersendiri (bench.sh sejak K-M5-88) dan baris gabungan lama (data bench sebelum K-M5-88, mis.
+    # s25m5d-20261219T094739Z) sama-sama memberi m5d_cycles; nilai lain tidak ikut dipecah.
+    assert parse_env(["idle_s: 60 settle_s: 5 m5d_cycles: 200 port_b: 19425\n"]) == {
+        "idle_s": "60", "settle_s": "5", "m5d_cycles": "200", "port_b": "19425"}
+    assert parse_env(["idle_s: 60\n", "settle_s: 5\n", "m5d_cycles: 1\n", "port_b: 19425\n"])["m5d_cycles"] == "1"
+    assert parse_env(["host: Intel CPU: E3 x: y\n", "points: none\n", "\n"]) == {
+        "host": "Intel CPU: E3 x: y", "points": "none"}
+    assert parse_env(["idle_s: 60 lain: 5\n"]) == {"idle_s": "60 lain: 5"}
+
     # Ringkasan ujung ke ujung dengan baris memori M5 (kolom cpu_ms/window_s) di direktori sementara.
-    with tempfile.TemporaryDirectory() as d:
-        runs_p, env_p, mem_p, body_p = (os.path.join(d, n) for n in ("r.jsonl", "env.txt", "mem.tsv", "body.tsv"))
-        with open(runs_p, "w") as f:
-            for r in runs:
-                f.write(json.dumps(r) + "\n")
-        with open(env_p, "w") as f:
-            f.write("stamp: selftest\nm5d_non2xx: 801\n")
-        with open(mem_p, "w") as f:
-            f.write("point\tproc\tpid\tvmrss_kb\tvmhwm_kb\trssanon_kb\tvmswap_kb\tcpu_ms\twindow_s\tnote\n")
-            f.write("M5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\n")
-            f.write("M5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\n")
-            f.write("M5d\tkarat\t8\t99000\t99500\t60000\t0\t\t\tserve sesudah 200 siklus (0/801 respons 2xx)\n")
-        with open(body_p, "w") as f:
-            f.write("point\tstatus_o\tstatus_k\tbytes_o\tbytes_k\tmd5_o\tmd5_k\tsame\n")
-        out_t, out_m = os.path.join(d, "o.tsv"), os.path.join(d, "o.md")
-        saved = sys.stdout
-        sys.stdout = open(os.devnull, "w")
-        try:
-            cmd_summary(["--runs", runs_p, "--env", env_p, "--mem", mem_p, "--body", body_p, "--tsv", out_t, "--md", out_m])
-        finally:
-            sys.stdout.close()
-            sys.stdout = saved
-        with open(out_t) as f:
-            t = f.read()
-        with open(out_m) as f:
-            m = f.read()
-        assert "mem\tM5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\tya" in t, t
-        assert "mem\tM5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\tTIDAK" in t, t
-        assert "| M5b | schedule | 30000 | 31000 | 9000 | 0 | 40 (60) | ya | idle |" in m, m
-        # Kasus bukti review G4 (m5d_non2xx 801): M5d tidak "ya" di TSV maupun Markdown.
-        assert "mem\tM5d\tkarat\t8\t99000\t99500\t60000\t0\t\t\tserve sesudah 200 siklus (0/801 respons 2xx)\t" \
-            "TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx)" in t, t
-        assert "| TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx) |" in m, m
+    def summary_e2e(env_text, m5d_note):
+        with tempfile.TemporaryDirectory() as d:
+            runs_p, env_p, mem_p, body_p = (os.path.join(d, n) for n in ("r.jsonl", "env.txt", "mem.tsv", "body.tsv"))
+            with open(runs_p, "w") as f:
+                for r in runs:
+                    f.write(json.dumps(r) + "\n")
+            with open(env_p, "w") as f:
+                f.write(env_text)
+            with open(mem_p, "w") as f:
+                f.write("point\tproc\tpid\tvmrss_kb\tvmhwm_kb\trssanon_kb\tvmswap_kb\tcpu_ms\twindow_s\tnote\n")
+                f.write("M5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\n")
+                f.write("M5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\n")
+                f.write(f"M5d\tkarat\t8\t99000\t99500\t60000\t0\t\t\t{m5d_note}\n")
+            with open(body_p, "w") as f:
+                f.write("point\tstatus_o\tstatus_k\tbytes_o\tbytes_k\tmd5_o\tmd5_k\tsame\n")
+            out_t, out_m = os.path.join(d, "o.tsv"), os.path.join(d, "o.md")
+            saved = sys.stdout
+            sys.stdout = open(os.devnull, "w")
+            try:
+                cmd_summary(
+                    ["--runs", runs_p, "--env", env_p, "--mem", mem_p, "--body", body_p, "--tsv", out_t, "--md", out_m]
+                )
+            finally:
+                sys.stdout.close()
+                sys.stdout = saved
+            with open(out_t) as f:
+                t = f.read()
+            with open(out_m) as f:
+                m = f.read()
+        return t, m
+
+    note = "serve sesudah 200 siklus (0/801 respons 2xx)"
+    t, m = summary_e2e("stamp: selftest\nm5d_cycles: 200\nm5d_non2xx: 801\n", note)
+    assert "mem\tM5b\tschedule\t7\t30000\t31000\t9000\t0\t40\t60\tidle\tya" in t, t
+    assert "mem\tM5c\tdev\t-\t\t\t\t\t\t\tPROSES TIDAK ADA\tTIDAK" in t, t
+    assert "| M5b | schedule | 30000 | 31000 | 9000 | 0 | 40 (60) | ya | idle |" in m, m
+    # Kasus bukti review G4 (m5d_non2xx 801): M5d tidak "ya" di TSV maupun Markdown.
+    bad = "TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx)"
+    assert f"mem\tM5d\tkarat\t8\t99000\t99500\t60000\t0\t\t\t{note}\t{bad}" in t, t
+    assert "| TIDAK (siklus M5d tidak sah: 801 respons bukan 2xx) |" in m, m
+    # Kasus bukti review G4 VW-6 (K-M5-88): BENCH_M5D_CYCLES=1 dengan semua respons 2xx tidak memberi "ya".
+    one = "siklus M5d tidak sah: 1 siklus, definisi M5d 50 siklus"
+    t, m = summary_e2e("stamp: selftest\nidle_s: 60\nsettle_s: 5\nm5d_cycles: 1\nport_b: 19425\nm5d_non2xx: 0\n",
+                       "serve sesudah 1 siklus (5/5 respons 2xx)")
+    assert f"\tserve sesudah 1 siklus (5/5 respons 2xx)\tTIDAK ({one})\n" in t, t
+    assert f"| TIDAK ({one}) |" in m, m
+    # Baris gabungan lama dengan 1 siklus juga tidak sah, dan tanpa baris m5d_cycles = tidak terbukti.
+    t, m = summary_e2e("idle_s: 60 settle_s: 5 m5d_cycles: 1 port_b: 19425\nm5d_non2xx: 0\n", "x")
+    assert f"\tx\tTIDAK ({one})\n" in t and f"| TIDAK ({one}) |" in m, (t, m)
+    t, m = summary_e2e("stamp: selftest\nm5d_non2xx: 0\n", "x")
+    assert f"\tx\tTIDAK ({tidak_ada})\n" in t and f"| TIDAK ({tidak_ada}) |" in m, (t, m)
+    # Data nyata s25m5d-20261219T094739Z (baris gabungan lama, 200 siklus, 801/801 respons 2xx) tetap sah.
+    t, m = summary_e2e("idle_s: 60 settle_s: 5 m5d_cycles: 200 port_b: 19425\nm5d_non2xx: 0\n", note)
+    assert f"\t{note}\tya\n" in t and "| ya | serve sesudah 200 siklus" in m, (t, m)
     print("bench_summary selftest: ok")
 
 
