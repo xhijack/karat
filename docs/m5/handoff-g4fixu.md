@@ -255,4 +255,70 @@ sesi dan Activity Log `logout_feed` (baris User belum ditulis); di T2/T3 baris U
 | 0. Kerangka bagian gelombang 5b | selesai | `f6d235a` |
 | 1-3. VP-1, VP-2, VP-SK-1: prapemeriksaan tulisan sampingan simpan User (K-M5-84) | selesai (kode dan uji DB; sapuan, dokumen, dan bukti OE di butir berikut). `karat_doc::user::side_writes::precheck` (berkas baru `crates/karat-doc/src/user/side_writes.rs`) menjalankan `guard::precheck_save` (status controller dan semua sumber `GUARD_SQL`) untuk tulisan sampingan simpan User dalam urutan jalur nyata: Notification Settings (`Save`, bila dokumen ada dan `enabled` berbeda dari `cint(User.enabled)`, `toggle_notifications`), DocShare (`Save`, user bukan `STANDARD_USERS`, `share_with_self`) ditambah Comment (`InternalInsert`, "Shared" dari `DocShare.after_insert`) bila self-share belum ada, File (`Save`) dan Error Log (`InternalInsert`, bukan mode baca-saja) bila field Attach/Attach Image berubah ke URL file (`attach_files_to_document`, temuan sapuan), lalu Version (`InternalInsert`) bila simpan update dan User `track_changes`, atau Notification Settings/DocShare yang ber-`track_changes` ikut tersimpan ulang. Dipanggil (a) `user/validate.rs:validate` sesudah `security_alert_d4` dan sebelum `check_enable_disable`, bila `commit_point_possible` (`enabled` 0 bukan standar, `new_password` dengan `logout_all_sessions`, atau `user_type` berubah sesudah `set_system_user`; sesi tidak diperiksa, prasyarat lebih kasar); simpan tanpa titik commit tidak berubah urutan galatnya; (b) `account.rs:update_password_d4_precheck` sesudah pagar simpan User dan sebelum `_update_password` (`enabled` tersimpan, tanpa File; menggantikan prapemeriksaan Version terpisah). Uji baru `karat-desk --test g4fixu_user_save_side_writes_db`: `g4fixu_simpan_user_tulisan_sampingan_sebelum_commit` (6 titik: `set_value` `enabled=0`, `{new_password, bio}`, `roles` Website User -> System User, `{enabled: 0, user_image}`, endpoint `old_password`, endpoint `key` dua kali = pemakaian ulang kunci; 5 konfigurasi: Notification atas DocShare, Notification Settings, Version, Webhook atas DocShare, Server Script atas Version; ditambah Notification atas File untuk `user_image`; 2 sesi, `logout_all_sessions` 1, jembatan `AuthEvents` dan `LoginManager` terpasang) -> 501 S-DOC-08 dan `__Auth`, `tabSessions`, Activity Log, baris User (`modified`, `user_type`, `bio`, `enabled`, `reset_password_key`, `user_image`), `tabHas Role`, Notification Settings, Version, DocShare, Comment, File tetap; `g4fixu_simpan_user_tanpa_konfigurasi_tetap_berhasil` (kontrol 6 titik berhasil dan commit tengahnya tetap terjadi). GAGAL dengan kode lama (59 pelanggaran: keempat titik, termasuk VP-SK-1 `tabHas Role` 0 -> 1 dan baris User, jalur `key` kedua percobaan) dan LULUS (23 dtk). Regresi `g4fixu_account_db`, `g3fixu_account_db`, `g4fixu_login_activity_log_db`, `karat-doc --lib user` (30) lulus | `33da4f8` |
 | 4. Sapuan jalur simpan User umum (K-M5-84; tabel di atas) | selesai. Dua sisa ditemukan dan diperbaiki: (a) `savedocs` -> `send_updated_docs` -> `get_docinfo` sesudah simpan: `crates/karat-desk/src/form/save.rs` memanggil `docinfo::get_docinfo_d4_precheck` sebelum simpan User yang sudah ada (`commits_mid_save`; DocType lain tidak berubah urutan galatnya). Berkas tanpa pemilik lajur: baris owners hunk ditambah lewat `-s ORCH` (`2775106`, kasus 9 commit-own-test 869 lulus). (b) File dari Text Editor ber-gambar data URL (`_extract_images_from_text_editor` di `run_validate`, sesudah T1): `SideWrites::extract_images` dan `side_writes::text_editor_data_url` (regex `extract_images_from_html`, lebih kasar: data URL kosong/rusak ikut). Uji: `g4fixu_savedocs_user_docinfo_d4_sebelum_commit` (Comment tabel markdown -> 501 S-DESK-09 tanpa perubahan; kontrol komentar teks polos -> simpan berhasil, sesi terhapus) dan titik `DisableSignatureImage` x Notification atas File; keduanya GAGAL dengan kode sebelum butir ini (sesi 2 -> 0, Activity Log 0 -> 2) dan LULUS sesudahnya (berkas uji 3 lulus, 26 dtk). Unit `data_url_seperti_extract_images_from_html`. Regresi `g4fixu_account_db` (4), `g3fixu_account_db` (2), `g4fixu_login_activity_log_db` (1), `karat-doc --lib user` (31), clippy `-D warnings` karat-doc/karat-desk lulus | `e7920ef` |
-| 5. Teks yang dikoreksi: ADR 0003 bagian "Perluasan K-M5-70" (daftar "yaitu" ditambah tulisan sampingan simpan User: Notification Settings, DocShare, Comment "Shared", Version, File beserta Error Log; butir penegakan baru "Jalur simpan User" dengan titik commit T1-T4, `side_writes::precheck`, `savedocs`) dan baris S-DOC-08 `docs/stubs.md` (klaim "Sejak G4-fix-u" `update_password` dikoreksi, kalimat gelombang 5b baru). `KARAT_STUB_GATE=M5` dan `M4` `stub_registry` 15 lulus | selesai | (commit ini) |
+| 5. Teks yang dikoreksi: ADR 0003 bagian "Perluasan K-M5-70" (daftar "yaitu" ditambah tulisan sampingan simpan User: Notification Settings, DocShare, Comment "Shared", Version, File beserta Error Log; butir penegakan baru "Jalur simpan User" dengan titik commit T1-T4, `side_writes::precheck`, `savedocs`) dan baris S-DOC-08 `docs/stubs.md` (klaim "Sejak G4-fix-u" `update_password` dikoreksi, kalimat gelombang 5b baru). `KARAT_STUB_GATE=M5` dan `M4` `stub_registry` 15 lulus | selesai | `76b2953` |
+| 6. Bukti sisi oracle (OE) dan regresi OE vs Karat | selesai: skenario baru `write/user/save_side_writes_guard_s_doc_08` (rincian di bawah) | (commit ini) |
+
+### Antarmuka nyata (gelombang 5b)
+
+- `karat_doc::user::side_writes` (modul baru, `pub mod` di `crates/karat-doc/src/user/mod.rs`):
+  - `pub struct SideWrites<'a> { pub user: &'a str, pub enabled: i64, pub update: bool, pub attach_files: bool,
+    pub extract_images: bool }` (`Debug, Clone, Copy, PartialEq, Eq`);
+  - `pub async fn precheck(ctx: &mut Ctx, w: SideWrites<'_>) -> FrappeResult<()>`: tanpa efek samping, hanya
+    `guard::precheck_save` untuk Notification Settings (`Save`, bila dokumennya ada dan `enabled` berbeda), DocShare
+    (`Save`) dan Comment (`InternalInsert`, bila self-share belum ada), File (`Save`, bila `attach_files` atau
+    `extract_images`), Error Log (`InternalInsert`, bila `attach_files` dan bukan mode baca-saja), Version
+    (`InternalInsert`, bila ada tulisan ber-`track_changes`);
+  - `pub fn attach_url(&Value) -> bool` (`attach_files_to_document` 353-358) dan `pub fn text_editor_data_url(&Value)
+    -> bool` (regex `extract_images_from_html`, lebih kasar).
+- Pemanggil: `crates/karat-doc/src/user/validate.rs:validate` (sebelum `check_enable_disable`, bila
+  `commit_point_possible`) dan `crates/karat-desk/src/user_admin/account.rs:update_password_d4_precheck`.
+- `crates/karat-desk/src/form/save.rs:savedocs`: `commits_mid_save(&DocState)` (privat; User yang sudah ada) ->
+  `docinfo::get_docinfo_d4_precheck` sebelum `lifecycle::save`/`submit`.
+- Tidak ada perubahan signature publik lain; tidak ada dependency baru (`regex` sudah dependency `karat-doc`).
+
+### Registri (gelombang 5b)
+
+- Baris S-DOC-08 `docs/stubs.md` (hunk lajur ini) sudah diterapkan di `76b2953`: klaim "Sejak G4-fix-u" `update_password`
+  dikoreksi dan kalimat gelombang 5b ditambah. Tidak ada ID stub atau DEV baru; komentar `// STUB` tidak berubah (pagar
+  S-DOC-08 tetap di `guard.rs`). `KARAT_STUB_GATE=M5` dan `M4` `stub_registry`: 15/15.
+- ADR 0003 bagian "Perluasan K-M5-70" (hunk lajur ini) diterapkan di `76b2953`.
+
+### Upstream map (gelombang 5b; untuk digabung S26 ke `docs/upstream-map.md`)
+
+| Upstream | Karat |
+| --- | --- |
+| `frappe/core/doctype/user/user.py:User.validate` (`check_enable_disable` 395-405), `User.on_update` (`share_with_self` 484-490, `send_password_notification`/`set_new_password` 407-412, `clear_sessions` 379-380), `frappe/desk/doctype/notification_settings/notification_settings.py:toggle_notifications` 132-141, `frappe/model/document.py:save_version`, `frappe/core/doctype/file/utils.py:attach_files_to_document` 339-405 dan `extract_images_from_html` 255-312 (prapemeriksaan tulisan sampingan) | `crates/karat-doc/src/user/side_writes.rs:precheck`, `crates/karat-doc/src/user/validate.rs:commit_point_possible`/`attach_files_changed`/`text_editor_data_url` |
+| `frappe/desk/form/save.py:savedocs` -> `send_updated_docs` -> `frappe/desk/form/load.py:get_docinfo` (D-4 sebelum simpan User) | `crates/karat-desk/src/form/save.rs:commits_mid_save`, `crates/karat-desk/src/form/docinfo.rs:get_docinfo_d4_precheck` |
+
+### Skenario untuk gladi ulang G4 ke-2 (gelombang 5b)
+
+Diukur di OE `g4-fix-u` (DB `karat_m5g41_oe`) dan Karat 19541 (biner debug HEAD kode `76b2953`), 20 Des 2026 ±12.00 WIB.
+
+| Skenario | Milestone | Hasil | Waktu (self-check / vs Karat) |
+| --- | --- | --- | --- |
+| `write/user/save_side_writes_guard_s_doc_08` (baru, 20 langkah + dbdiff, reset) | M6 | self-check OE 21/21 (Notification atas DocShare, Notification Settings, Version aktif; T1-T4 semuanya 200, pemakaian ulang kunci 410); vs Karat 17 PASS, langkah 2-4 insert Notification D-4 S-DOC-12, dbdiff hanya `tabNotification` (sisi oracle) dan pergeseran nomor `<TS>` Activity Log -> "gagal di luar milestone gerbang" | 13,7 / 6,8 dtk |
+
+User uji baru `k84-sw@example.com` (tidak ada user fixture yang diubah; tidak ada perubahan pada `user_limited`). Nama
+skenario terurut sebelum `write/user/savedocs_onload`, jadi bukan skenario terakhir sebelum uji paralel H9.
+
+Regresi OE vs Karat (`--milestone M5`, `--karat-log`) `--only write/user/ --only savedocs --only write/auth/`: 34
+skenario, 29 lulus, 0 gagal, 5 gagal di luar milestone gerbang (semuanya M6: `change_password_outgoing`,
+`reset_password_outgoing`, `reset_password_guard_s_doc_08`, `update_password_guard_s_doc_08`, dan skenario baru), 85 dtk.
+Log D-4 Karat (H5) 7 baris, semuanya di skenario M6 itu.
+
+Butir periksa review-g4 bagian 4.4 B8 (diperluas K-M5-84, diisi agen gladi ulang G4 ke-2 dan S26b): bukti tersedia di uji
+DB `karat-desk --test g4fixu_user_save_side_writes_db` (keempat titik commit, kedua jalur endpoint, Notification atas
+DocShare/Notification Settings/Version/File, Webhook, Server Script, savedocs), tabel "Sapuan jalur simpan User umum",
+dan skenario di atas.
+
+Perkiraan tambahan `scripts/ci.sh full` dari gelombang 5b: tahap `rust` ±40 dtk wall (biner uji DB baru
+`g4fixu_user_save_side_writes_db` 3 uji 26 dtk berurutan karena `SERIAL`, ditambah link debug satu biner uji `karat-desk`
+±10-15 dtk); difftest ±25 dtk (self-check ±14 dtk dan oracle vs Karat ±7 dtk di OE, dua reset per sisi ±0,7 dtk; di
+oracle hidup jendela gerbang reset bisa lebih lama). Total ±65 dtk; tahap `rust` dan difftest sebagian berjalan paralel.
+
+### Permintaan ke tahap lain (gelombang 5b)
+
+- ORCH (rute): `savedocs` jalur DDL (DocType, kustomisasi yang meng-commit implisit lewat DDL) menjalankan
+  `send_updated_docs` -> `get_docinfo` (D-4 S-DESK-09/S-DOC-10) sesudah commit DDL. Di luar K-M5-84 (bukan simpan User),
+  jadi `commits_mid_save` sengaja hanya User. Bila diputuskan masuk aturan ADR 0003, perluasan satu baris di
+  `crates/karat-desk/src/form/save.rs:commits_mid_save` (DocType yang `on_update`-nya DDL) dengan uji yang sama polanya.

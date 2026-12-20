@@ -1,0 +1,215 @@
+# K-M5-84 (G4-fix-u gelombang 5b; review G4 bagian 6 VP-1, VP-2, VP-SK-1; FR-DESK-9, FR-AUTH-6): simpan User yang
+# melewati titik commit tengah SAAT ADA Notification atas DocShare (event Save), Notification Settings (event Save), dan
+# Version (event New), yaitu tulisan sampingan simpan User (`frappe/core/doctype/user/user.py`): `check_enable_disable` ->
+# `toggle_notifications` (Notification Settings), `share_with_self` -> `frappe/share.py:add_docshare` (DocShare), dan
+# `Document.save_version` (Version). Titik commit: T1 `enabled=0` -> `logout_user`; T2 `new_password` + `bio` ->
+# `set_new_password` -> `_update_password` -> `clear_sessions`; T3 roles dikosongkan/diisi -> `user_type` berubah ->
+# `clear_sessions(force=True)`; T4 endpoint `update_password` jalur `key` (Guest, lalu pemakaian ulang kunci -> 410) dan
+# `old_password`. Upstream menjalankan Notification itu (channel System Notification tanpa penerima) dan setiap langkah
+# 200 (pemakaian ulang kunci 410).
+# Karat: insert Notification masih D-4 S-DOC-12 (controller Python Notification, M6 `SPEC.md:412`), jadi sisi Karat
+# menjalankan simpan User tanpa Notification. Jawaban Karat DENGAN konfigurasi itu (501 S-DOC-08 sebelum titik commit
+# pertama, tanpa sesi terhapus, sandi berganti, baris User/Has Role ter-commit, atau kunci reset terpakai) dibuktikan
+# uji DB `karat-desk --test g4fixu_user_save_side_writes_db` (pola K-M5-64). milestone M6 = "Dihapus di"
+# S-DOC-08/S-DOC-12 (Notification): langkah D-4 Karat dilaporkan, tidak menggerbangi. Nilai skenario di M5: self-check
+# OE membuktikan oracle menyimpan dan menjawab 200 di keempat titik dengan Notification aktif (kontrol "tanpa
+# konfigurasi tetap berhasil" sisi Karat = langkah yang sama terhadap Karat).
+# User uji baru `k84-sw@example.com` (bukan user fixture; tidak ada perubahan pada user_limited). Sesi baru tanpa /desk
+# belum punya token CSRF, jadi POST ber-Cookie sesi lolos (auth/csrf).
+# reset: menulis User, Has Role, __Auth, Sessions, Activity Log, DocShare, Notification Settings, Notification, Version,
+# Contact.
+name: write/user/save_side_writes_guard_s_doc_08
+as: Administrator
+milestone: M6
+isolation: reset
+headers:
+  Accept: application/json
+  X-Frappe-CMD: ""
+  X-Requested-With: XMLHttpRequest
+vars:
+  n: "e2e-${uniq}-k84"
+steps:
+  - name: insert User uji ber-password
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: User, email: k84-sw@example.com, first_name: "K84 SW", send_welcome_email: 0, new_password: "Karat#Awal-K84-19", roles: [{ role: KT User }] }
+    expect_same: [status, "body.message.name", "body.message.enabled", "body.message.user_type", "body.message.logout_all_sessions"]
+
+  - name: Notification atas DocShare event Save
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Notification, name: "${n}-dsh", document_type: DocShare, event: Save, channel: System Notification, subject: "${n}", enabled: 1 }
+    expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
+
+  - name: Notification atas Notification Settings event Save
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Notification, name: "${n}-ns", document_type: Notification Settings, event: Save, channel: System Notification, subject: "${n}", enabled: 1 }
+    expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
+
+  - name: Notification atas Version event New
+    request:
+      method: POST
+      path: /api/method/frappe.client.insert
+      headers: { Origin: "${origin}" }
+      json:
+        doc: { doctype: Notification, name: "${n}-ver", document_type: Version, event: New, channel: System Notification, subject: "${n}", enabled: 1 }
+    expect_same: [status, "body.message.name", "body.message.document_type", "body.message.event", "body.message.enabled"]
+
+  - name: login User uji (sesi 1)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "k84=1" }
+      json: { usr: k84-sw@example.com, pwd: "Karat#Awal-K84-19" }
+    expect_same: [status, body]
+    capture:
+      usid1: { path: cookies.sid, secret: USID }
+
+  - name: T1 nonaktifkan User (logout_user, toggle_notifications, Version)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: k84-sw@example.com, fieldname: enabled, value: 0 }
+    expect_same: [status, "body.message.name", "body.message.enabled", "body.message.user_type"]
+    db_check:
+      - { table: tabSessions, where: "user = 'k84-sw@example.com'", columns: [user, status] }
+      - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
+      - { table: "tabNotification Settings", where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
+
+  - name: sesi 1 tidak berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${usid1}" }
+    expect_same: [status, body]
+
+  - name: aktifkan lagi
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: k84-sw@example.com, fieldname: enabled, value: 1 }
+    expect_same: [status, "body.message.name", "body.message.enabled"]
+    db_check:
+      - { table: "tabNotification Settings", where: "name = 'k84-sw@example.com'", columns: [name, enabled] }
+
+  - name: login User uji (sesi 2)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "k84=2" }
+      json: { usr: k84-sw@example.com, pwd: "Karat#Awal-K84-19" }
+    expect_same: [status, body]
+    capture:
+      usid2: { path: cookies.sid, secret: USID }
+
+  - name: T2 new_password bersama bio (set_new_password -> _update_password -> clear_sessions)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json: { doctype: User, name: k84-sw@example.com, fieldname: { new_password: "Karat#Baru-K84-27", bio: "k84 bio" } }
+    expect_same: [status, "body.message.name", "body.message.bio"]
+    db_check:
+      - { table: tabSessions, where: "user = 'k84-sw@example.com'", columns: [user, status] }
+
+  - name: sesi 2 tidak berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${usid2}" }
+    expect_same: [status, body]
+
+  - name: login dengan sandi baru (sesi 3)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "k84=3" }
+      json: { usr: k84-sw@example.com, pwd: "Karat#Baru-K84-27" }
+    expect_same: [status, body]
+    capture:
+      usid3: { path: cookies.sid, secret: USID }
+
+  - name: T3 kosongkan roles (Website User, clear_sessions force)
+    request:
+      method: PUT
+      path: /api/resource/User/k84-sw@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [] }
+    expect_same: [status, "body.data.name", "body.data.user_type", "body.data.roles"]
+    db_check:
+      - { table: tabSessions, where: "user = 'k84-sw@example.com'", columns: [user, status] }
+      - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, user_type] }
+
+  - name: sesi 3 tidak berlaku
+    request:
+      method: GET
+      path: /api/method/frappe.auth.get_logged_user
+      headers: { Cookie: "sid=${usid3}" }
+    expect_same: [status, body]
+
+  - name: T3 isi roles lagi (System User)
+    request:
+      method: PUT
+      path: /api/resource/User/k84-sw@example.com
+      headers: { Origin: "${origin}" }
+      json: { roles: [{ role: KT User }] }
+    expect_same: [status, "body.data.name", "body.data.user_type", "body.data.roles.$len"]
+
+  - name: Administrator memasang kunci reset (sha256 kunci, belum kedaluwarsa)
+    request:
+      method: POST
+      path: /api/method/frappe.client.set_value
+      headers: { Origin: "${origin}" }
+      json:
+        doctype: User
+        name: k84-sw@example.com
+        fieldname: { reset_password_key: "795cb437ecee41a449d5c4d1d6b542fb998960e15b17a9bea4884cac9d2db183", last_reset_password_key_generated_on: "2099-01-01 00:00:00" }
+    expect_same: [status, "body.message.name"]
+
+  - name: T4 update_password jalur key (Guest)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "k84g=1" }
+      form: { new_password: "Karat#Kunci-K84-31", key: "k84swkey0123456789abcdef" }
+    expect_same: [status, headers.content-type, body]
+    db_check:
+      - { table: tabUser, where: "name = 'k84-sw@example.com'", columns: [name, reset_password_key] }
+
+  - name: T4 kunci dipakai ulang (410)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "k84g=2" }
+      form: { new_password: "Karat#Ulang-K84-37", key: "k84swkey0123456789abcdef" }
+    expect_same: [status, headers.content-type, body]
+
+  - name: login dengan sandi dari kunci (sesi 4)
+    request:
+      method: POST
+      path: /api/method/login
+      headers: { Cookie: "k84=4" }
+      json: { usr: k84-sw@example.com, pwd: "Karat#Kunci-K84-31" }
+    expect_same: [status, body]
+    capture:
+      usid4: { path: cookies.sid, secret: USID }
+
+  - name: T4 update_password jalur old_password (sesi 4)
+    request:
+      method: POST
+      path: /api/method/frappe.core.doctype.user.user.update_password
+      headers: { Cookie: "sid=${usid4}" }
+      form: { new_password: "Karat#Lama-K84-45", old_password: "Karat#Kunci-K84-31", logout_all_sessions: "0" }
+    expect_same: [status, headers.content-type, body]
