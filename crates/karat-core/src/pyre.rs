@@ -331,7 +331,7 @@ enum Rep {
 }
 
 /// Opcode `_parser` yang dipertahankan (tanpa optimasi cabang yang tidak mengubah perilaku).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Node {
     Lit(u32),
     NotLit(u32),
@@ -1204,6 +1204,12 @@ impl Pattern {
     }
 
     fn translate_with(&self, opts: Translate) -> Result<String, PyReError> {
+        if width(&self.nodes, &self.groupwidths).0 > 0
+            && leading_charset_quirk(&self.nodes, self.flags, self.flags)
+        {
+            // STUB S-WWW-13 (VW-2, K-M5-85): prasaring prefix charset `sre` search tidak ditiru.
+            return Err(PyReError::Unsupported(LOCAL_TYPE_CHARSET.into()));
+        }
         let mut out = String::new();
         let em = Emit {
             gw: &self.groupwidths,
@@ -1212,6 +1218,88 @@ impl Pattern {
         em.emit(&self.nodes, self.flags, &mut out)?;
         Ok(out)
     }
+}
+
+/// Uraian D-4 VW-2 (K-M5-85): kelas berkategori di awal pola, di dalam flag lokal ASCII/UNICODE yang berbeda dari flag
+/// global.
+const LOCAL_TYPE_CHARSET: &str = "regex yang diawali kelas berkategori (\\w, \\s, \\d) di bawah flag lokal \
+     ASCII/UNICODE yang berbeda dari flag global (prefix charset _compile_info CPython)";
+
+/// Uraian D-4 VW-1 (K-M5-85): pengulangan tak terbatas yang isinya bisa kosong dengan min >= 2, atau min 1 dengan grup
+/// tangkap dan syarat lebar nol di dalamnya.
+const EMPTY_MANDATORY: &str = "regex dengan pengulangan tak terbatas yang isinya bisa kosong dan minimum >= 2, atau \
+     minimum 1 dengan grup tangkap dan syarat lebar nol (^, $, \\b, lookaround, \\N) atau kuantor malas (iterasi wajib \
+     kosong sre)";
+
+/// `_compiler.py:_compile_info`/`_get_charset_prefix` (CPython 3.14, dibaca di image oracle; VW-2, K-M5-85): bila pola
+/// berlebar minimum > 0 tidak diawali literal, `sre` search (`re.sub`, `re.search`) hanya mencoba posisi awal yang
+/// karakternya ada di "prefix charset", yaitu kelas `IN` pertama sesudah rantai `SUBPATTERN` di awal pola. Kelas itu
+/// diturunkan dengan flag gabungan (`_get_charset_prefix`) tetapi dikompilasi dengan flag GLOBAL (`_compile_charset(
+/// charset, flags, code)` di `_compile_info`), sehingga kategori (`\w`, `\s`, `\d` dan negasinya) di dalam flag lokal
+/// `(?a:`/`(?u:` yang tipenya berbeda dari flag global memakai arti tipe global. Bila himpunan yang dipakai `re.match`
+/// (tipe lokal) tidak termuat di prefix charset (tipe global), `re.match` lolos tetapi `re.sub` melewatkan posisi itu
+/// (contoh Python 3.14.8: `re.match(r'(?a:\W)x$', 'éx')` cocok, `re.sub(..., '/new', 'éx')` = `'éx'`). Pohon `_parser`
+/// ditiru untuk posisi awal: cabang yang semua alternatifnya berawalan unsur yang sama (prefix dikeluarkan
+/// `_parse_sub`), atau semua alternatifnya satu literal/kelas tanpa negasi (digabung menjadi `IN`). Bernilai benar =
+/// D-4 S-WWW-13 (fail-closed, tidak ditiru sebagai prasaring search).
+fn leading_charset_quirk(mut nodes: &[Node], mut flags: u32, global: u32) -> bool {
+    loop {
+        let Some(first) = nodes.first() else {
+            return false;
+        };
+        match first {
+            Node::Sub(_, add, del, body) => {
+                flags = combine(flags, *add, *del);
+                nodes = body;
+            }
+            Node::In(neg, items) => return charset_type_mismatch(*neg, items, flags, global),
+            Node::Branch(alts) => {
+                if alts.iter().all(|a| !a.is_empty()) && alts.windows(2).all(|w| w[0][0] == w[1][0])
+                {
+                    nodes = alts.first().map_or(&[], |a| &a[..1]);
+                    continue;
+                }
+                let mut items = Vec::new();
+                for a in alts {
+                    match a.as_slice() {
+                        [Node::Lit(c)] => items.push(SetItem::Lit(*c)),
+                        [Node::In(false, it)] => items.extend_from_slice(it),
+                        _ => return false,
+                    }
+                }
+                return charset_type_mismatch(false, &items, flags, global);
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Himpunan kelas `IN` dengan kategori menurut tipe ASCII (`ascii`) atau Unicode.
+fn set_ranges(neg: bool, items: &[SetItem], ascii: bool) -> Ranges {
+    let mut r: Ranges = Vec::new();
+    for item in items {
+        match *item {
+            SetItem::Lit(c) => r.push((c, c)),
+            SetItem::Range(lo, hi) => r.push((lo, hi)),
+            SetItem::Cat(cat) if cat_neg(cat) => r.extend(complement(cat_base(cat, ascii))),
+            SetItem::Cat(cat) => r.extend_from_slice(cat_base(cat, ascii)),
+        }
+    }
+    let r = normalize(r);
+    if neg { complement(&r) } else { r }
+}
+
+/// Kelas berkategori yang dicocokkan dengan tipe `local` tetapi menjadi prefix charset dengan tipe `global`: benar bila
+/// ada karakter yang lolos kelas lokal tetapi tidak lolos prefix charset (posisi yang dilewati search).
+fn charset_type_mismatch(neg: bool, items: &[SetItem], local: u32, global: u32) -> bool {
+    let (la, ga) = (local & F_A != 0, global & F_A != 0);
+    if la == ga || !items.iter().any(|i| matches!(i, SetItem::Cat(_))) {
+        return false;
+    }
+    let info = set_ranges(neg, items, ga);
+    set_ranges(neg, items, la)
+        .iter()
+        .any(|&(lo, hi)| !info.iter().any(|&(a, b)| a <= lo && hi <= b))
 }
 
 /// Opsi terjemahan ([`PyRegex::new`]).
@@ -1644,7 +1732,58 @@ fn has_group(nodes: &[Node]) -> bool {
     })
 }
 
+/// Ada syarat lebar nol di `nodes` (`At`, lookaround, `\\N`, `(?(N)..)`, `(?!)`): iterasi kosong yang melewatinya
+/// hanya berhasil di posisi tertentu, jadi tangkapannya tidak selalu ditulis ulang oleh iterasi terakhir (VW-1).
+fn has_zero_width_cond(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::At(_) | Node::Assert { .. } | Node::GroupRef(_) | Node::Cond(..) | Node::Failure => true,
+        Node::Sub(_, _, _, b) | Node::Atomic(b) | Node::Repeat(_, _, _, b) => has_zero_width_cond(b),
+        Node::Branch(alts) => alts.iter().any(|a| has_zero_width_cond(a)),
+        _ => false,
+    })
+}
+
 impl Emit<'_> {
+    /// VW-1 (K-M5-85): `MAX_UNTIL`/`MIN_UNTIL` `_sre.c` menjalankan setiap iterasi wajib (count < min) tanpa memeriksa
+    /// `last_ptr`, dan iterasi opsional pertama selalu dicoba (`last_ptr` masih NULL), jadi iterasi wajib yang kosong
+    /// diikuti iterasi berikutnya dari posisi yang sama dan tangkapannya tetap. `RepeatEpsilonGr/Ng` `fancy-regex`
+    /// (`count_after_empty_iteration`) menghitung iterasi kosong sebagai pemenuh semua iterasi wajib lalu keluar dari
+    /// pengulangan, dan bila ekornya gagal mundur ke dalam iterasi itu. Akibat yang terlihat (Python 3.14.8, image
+    /// oracle): tangkapan iterasi kosong hilang (`re.sub(r'(?:(?=(.))|.)+$', r'/x/\1', 'xa')` = `/x/x`, `fancy-regex`
+    /// `/x/`; `(?:(^)|.)+\1$` pada `xa` cocok di Python saja; `(?:(x|)|a|z){2,}?b` pada `xab` memberi `<>` untuk
+    /// `<\1>`, `fancy-regex` `<x>`), dan untuk min >= 2 juga hasil cocoknya (`(?:.|\B){3,}` pada `xa`: Python satu
+    /// cocokan `xa`, `fancy-regex` dua cocokan `x`, `a`). Pengulangan tak terbatas yang isinya bisa kosong dengan
+    /// min >= 2 (termasuk posesif), atau min 1 yang isinya memuat grup tangkap (posesif dikecualikan: setiap iterasinya
+    /// atomik dan iterasi tambahan di posisi yang sama memberi tangkapan yang sama), di luar subset (D-4 S-WWW-13 saat
+    /// simpan dan saat permintaan) bila isinya juga memuat syarat lebar nol ([`has_zero_width_cond`]) atau kuantornya
+    /// malas (`MIN_UNTIL` mencoba ekor dulu, jadi tidak ada iterasi opsional terakhir yang menulis ulang grup:
+    /// `(?:(y?)|\w)+?a$` pada `xa` memberi grup 1 `(0, 0)` di Python, tidak ikut di `fancy-regex`). Min 1 tanpa
+    /// grup tangkap tetap di subset: iterasi kosong tidak meninggalkan jejak dan kedua mesin mundur ke alternatif yang
+    /// sama. Min 1 dengan grup tetapi tanpa syarat lebar nol (`blog/(x|)+`, `(?:(x?)|.)+$`) juga tetap: jalur kosong
+    /// berhasil di setiap posisi, jadi iterasi opsional terakhir menulis ulang grupnya di kedua mesin (famili korpus
+    /// `g5b`, K-M5-85).
+    fn check_empty_mandatory(
+        &self,
+        min: u64,
+        max: u64,
+        kind: Rep,
+        body: &[Node],
+    ) -> Result<(), PyReError> {
+        if min == 0 || max != MAXREPEAT || width(body, self.gw).0 != 0 {
+            return Ok(());
+        }
+        let group = match kind {
+            Rep::Possessive => false,
+            Rep::Lazy => has_group(body),
+            Rep::Greedy => has_group(body) && has_zero_width_cond(body),
+        };
+        if min >= 2 || group {
+            // STUB S-WWW-13 (VW-1, K-M5-85): iterasi wajib yang kosong `MAX_UNTIL`/`MIN_UNTIL` tidak ditiru.
+            return Err(PyReError::Unsupported(EMPTY_MANDATORY.into()));
+        }
+        Ok(())
+    }
+
     fn emit(&self, nodes: &[Node], flags: u32, out: &mut String) -> Result<(), PyReError> {
         let ignore = flags & F_I != 0;
         let fold = Fold::of(flags);
@@ -1714,16 +1853,20 @@ impl Emit<'_> {
                     if *max == 0 {
                         continue;
                     }
+                    self.check_empty_mandatory(*min, *max, *kind, body)?;
                     let mut inner = String::new();
                     self.emit(body, flags, &mut inner)?;
                     let _ = match (*min, kind) {
                         (0, Rep::Greedy) => write!(out, "(?:{inner}|)"),
                         (0, Rep::Lazy) => write!(out, "(?:|{inner})"),
                         (0, Rep::Possessive) => write!(out, "(?>{inner}|)"),
+                        // Iterasi wajib `POSSESSIVE_REPEAT` atomik (`_sre.c`: `DO_JUMP0` sampai `SUCCESS`).
+                        (_, Rep::Possessive) => write!(out, "(?>{inner})"),
                         _ => write!(out, "(?:{inner})"),
                     };
                 }
                 Node::Repeat(min, max, kind, body) => {
+                    self.check_empty_mandatory(*min, *max, *kind, body)?;
                     let nullable = width(body, self.gw).0 == 0;
                     let counted = *max != MAXREPEAT && *max > 1;
                     // Isi yang bisa kosong: `sre` menghentikan pengulangan sesudah iterasi opsional yang kosong
@@ -1739,8 +1882,20 @@ impl Emit<'_> {
                         ));
                     }
                     let vm = (nullable && *max > 1) || (self.opts.counted_vm && counted);
+                    // `POSSESSIVE_REPEAT` `_sre.c` menjalankan SETIAP iterasi secara atomik (`DO_JUMP0` sampai
+                    // `SUCCESS`): iterasi wajib yang gagal tidak mundur ke iterasi sebelumnya. Kuantor posesif
+                    // `fancy-regex` = grup atomik di sekeliling seluruh pengulangan, yang masih mundur antariterasi
+                    // wajib (`(?:a|ab){2}+c$` pada `abac`: Python None, tanpa ini cocok). Untuk min <= 1 iterasi wajib
+                    // paling banyak satu, jadi hasilnya sama tanpa pembungkus.
+                    let atomic = *kind == Rep::Possessive && *min >= 2;
                     out.push_str(if vm { "(?:(?=)" } else { "(?:" });
+                    if atomic {
+                        out.push_str("(?>");
+                    }
                     self.emit(body, flags, out)?;
+                    if atomic {
+                        out.push(')');
+                    }
                     out.push(')');
                     let _ = match *max {
                         MAXREPEAT => write!(out, "{{{min},}}"),
@@ -2008,5 +2163,91 @@ mod tests {
             Err(pat("invalid group reference 1 at position 1"))
         );
         assert!(check_redirect(&s("/blog/(.*)"), &s(r"/news/\1")).is_ok());
+    }
+
+    /// VW-1, VW-2 (K-M5-85, G4-fix-j gelombang 5b) dan pengulangan posesif berhitung: hasil Python 3.14.8 (image
+    /// oracle, famili korpus `g5b` `oracle/scripts/gen_redirect_regex_corpus.py`) ditiru, atau pola di luar subset
+    /// (D-4 S-WWW-13) bila `fancy-regex` memberi hasil lain.
+    #[test]
+    fn g5b_iterasi_wajib_kosong_flag_lokal_posesif() {
+        let unsup = |p: &str| match PyRegex::new(p) {
+            Err(PyReError::Unsupported(m)) => m,
+            other => format!("{:?}", other.map(|_| "ok")),
+        };
+        // VW-1: tangkapan iterasi wajib yang kosong (Python `/x/x`, `fancy-regex` `/x/`) dan min >= 2 tanpa grup
+        // (`(?:.|\B){3,}` pada `xa`: Python satu cocokan `xa`).
+        for p in [
+            r"(?:(?=(.))|.)+$",
+            r"(?:(?<=(x))|.)+$",
+            r"(?:(?=(.))|.)+?",
+            r"(?:(?=(.))|.){1,}",
+            r"(?:(?=(.))|.){2,}",
+            r"(?:(^)|.)+\1$",
+            r"(?:(^)|.)+(?(1)|z)$",
+            r"(?:(^)|.)+$",
+            r"(?:(x|)|a|z){2,}?b",
+            r"(?:.|\B){3,}",
+            r"(?:.|\B){2,}+",
+            r"(?:(y?)|\w)+?a$",
+        ] {
+            assert_eq!(unsup(p), EMPTY_MANDATORY, "{p}");
+        }
+        // Tetap di subset: min 0, isi tak bisa kosong, min 1 tanpa grup, posesif min 1, batas atas terhingga tanpa
+        // grup.
+        for (p, x, want) in [
+            (r"(?:(?=(.))|.)*$", "xa", true),
+            (r"(?:(?=(.))|.)++", "xa", true),
+            (r"(?:(a)|b)+$", "ab", true),
+            (r"(?:\B|.)+$", "xa", true),
+            (r"(?:\B|.){1,3}$", "xa", true),
+            (r"(?:(x?)|.)+$", "ab", true),
+            (r"blog/(x|)+$", "blog/xx", true),
+        ] {
+            let re = PyRegex::new(p).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+            assert_eq!(re.is_match(x), Ok(want), "{p}");
+        }
+        assert_eq!(
+            PyRegex::new(r"(?:(?=(.))|.)*$")
+                .and_then(|re| re.sub(r"/x/\1", "xa"))
+                .as_deref(),
+            Ok("/x//x/")
+        );
+        // VW-2: prefix charset `_compile_info` dengan flag global.
+        for p in [
+            r"(?a:\W)x",
+            r"(?a)(?u:\w)x",
+            r"(?a)(?u:\d)x",
+            r"(?a)(?u:\s)x",
+            r"(?a:[^\w])x",
+            r"(?a:\W|y)x",
+            r"(?a:\Wx|\Wy)",
+            r"((?a:\W))x",
+            r"(?:(?a:\W))x",
+            r"(?i)(?a:\W)x",
+            r"(?a:\S)x",
+            r"(?a:\D)x",
+        ] {
+            assert_eq!(unsup(p), LOCAL_TYPE_CHARSET, "{p}");
+        }
+        for p in [
+            r"(?a:\w)x",
+            r"(?a:[^\W])x",
+            r"(?a:\W)*x",
+            r"(?a)(?u:\W)x",
+            r"x(?a:\W)",
+        ] {
+            assert!(PyRegex::new(p).is_ok(), "{p}");
+        }
+        // `POSSESSIVE_REPEAT`: setiap iterasi atomik (Python `re.match(r'(?:a|ab){2}+c$', 'abac')` = None).
+        for (p, x, want) in [
+            (r"(?:a|ab){2}+c$", "abac", false),
+            (r"(?:a|ab){2,}+c$", "abac", false),
+            (r"(?:x|xy){2,}+$", "xyx", false),
+            (r"(?:ab|a){2}+c$", "abac", true),
+            (r"(?:a|ab)++c$", "abc", false),
+        ] {
+            let re = PyRegex::new(p).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+            assert_eq!(re.is_match(x), Ok(want), "{p} {x}");
+        }
     }
 }

@@ -542,6 +542,9 @@ mod tests {
                     "non-ASCII",
                     "bersarang",
                     "pengulangan terbatas yang bisa kosong",
+                    // VW-1, VW-2 (K-M5-85, gelombang 5b).
+                    "iterasi wajib kosong sre",
+                    "prefix charset _compile_info",
                 ]
                 .iter()
                 .any(|k| u.contains(k))
@@ -562,6 +565,8 @@ mod tests {
             "non-ASCII",
             "bersarang",
             "terbatas yang bisa kosong",
+            "iterasi wajib kosong sre",
+            "prefix charset _compile_info",
         ] {
             eprintln!(
                 "  {k}: {}",

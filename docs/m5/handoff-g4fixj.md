@@ -293,8 +293,7 @@ dirutekan ke lajur ini ([review-g4.md](review-g4.md) bagian 6.3-6.5: VW-1, VW-2,
 ulang ke-2 (K-M5-82 a, K-M5-89). Port 19542 (proses kedua 19547), DB `karat_m5g42`; OE `SANDBOX_STAGE=g4-fix-j`,
 `SANDBOX_DB=karat_m5g42_oe`, port 19792/19892/19992. Path pemilik: baris `G4-fix-j` di `docs/m5/owners.tsv`
 (termasuk hunk K-M5-82 d dan K-M5-86). Lajur paralel gelombang 5b: G4-fix-h (harness dan CI) dan G4-fix-u (selesai,
-`8b7f3f0`). Build dan uji di worktree `target/wt-g4-fix-j` (target cargo di `/mnt/01DBBA1D2B3C1F60`); edit dan commit
-dari working tree utama (plan bagian 9).
+`8b7f3f0`). Build dan uji di working tree utama (target cargo bersama `target/debug`, lewat `scripts/heavy.sh`).
 
 Butir:
 
@@ -317,7 +316,8 @@ Butir:
 
 | Butir | Status | Commit |
 | --- | --- | --- |
-| 0. Kerangka bagian gelombang 5b | selesai | commit ini |
+| 0. Kerangka bagian gelombang 5b | selesai | `a6f0df8` |
+| 3-4. VW-1, VW-2 (K-M5-85) di `pyre.rs` + famili korpus `g5b` (29.828 baris; korpus 71.467 baris) + posesif berhitung | selesai | commit ini |
 
 ### Antarmuka nyata (gelombang 5b)
 

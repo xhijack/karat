@@ -19,6 +19,15 @@ Baris (JSON, kunci terurut):
   `_casefix._EXTRA_CASES`) yang `re.fullmatch(f + re.escape(chr(c)))`.
 Deterministik (seed tetap; bagian G4-fix-j memakai RNG sendiri sesudah baris S23, jadi baris lama tidak berubah).
 
+Mode `g5b` (argumen pertama; G4-fix-j gelombang 5b, K-M5-85) hanya menulis famili VW-1 (grup tangkap di lookaround,
+grup kosong yang dirujuk, dan isi bisa kosong dengan min 1..3 pada pengulangan tak terbatas), pengulangan posesif
+berhitung, dan VW-2 (flag lokal ASCII/UNICODE dengan kelas berkategori di awal pola), yang ditambahkan ke akhir korpus
+(batas waktu di dalam kontainer):
+
+    docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint timeout \
+        karat-oracle:v16.63.1 -s KILL 900 ../env/bin/python -I - g5b < oracle/scripts/gen_redirect_regex_corpus.py \
+        >> crates/karat-desk/tests/data/redirect_regex_corpus.jsonl
+
 Mode `case-table` (argumen pertama) menulis `crates/karat-core/src/pyre_case.rs` (lipat huruf `sre`):
 
     docker run --rm --network none -i -w /home/frappe/frappe-bench/sites --entrypoint ../env/bin/python \
@@ -196,6 +205,7 @@ def main():
 	for src, tgt in VALIDATE:
 		emit({"k": "v", "src": src, "tgt": tgt, "r": validate(src, tgt)})
 	g4_rows()
+	g5b_rows()
 
 
 # --- G4-fix-j (K-M5-68 (2)): IGNORECASE, pengulangan yang isinya bisa kosong, pengulangan berhitung besar. ---
@@ -365,6 +375,109 @@ def g4_rows():
 			emit({"k": "s", "p": p, "t": t, "x": x, "r": run(p, t, x)})
 
 
+# --- G4-fix-j gelombang 5b (K-M5-85, review-g4 bagian 6: VW-1, VW-2): dua famili sesudah baris G4-fix-j dengan RNG
+# sendiri, jadi baris lama tidak berubah. Mode `g5b` (argumen pertama) hanya menulis famili ini (ditambahkan ke akhir
+# korpus yang ada); `main()` menulisnya juga sesudah `g4_rows()`.
+SEED_G5B = 0x6A4F_5B85
+
+# VW-1: grup tangkap di dalam lookaround (lookahead dan lookbehind) pada pengulangan yang isinya bisa kosong, plus grup
+# kosong yang dirujuk `\N`/`(?(N)..)`; kuantor `+`, `+?`, `{1,}`, `{2,}`, `{1,}?` (wajib), `*`, `*?`, `?`, `{0,}` (tidak
+# wajib), dan posesif `++`, `{2,}+`, `*+`.
+LA_BODIES = [
+	"(?:(?=({c}))|{y})", "(?:(?<=({c}))|{y})", "(?:{y}|(?=({c})))", "((?=({c})){{2}}|{y})", "(?:(?=({c})){{2}}|{y})",
+	"(?:(?=(?:({c})))|{y})", "(?:(?!({c}))|{y})", "(?:(?=(?P<n>{c}))|{y})", "(?:(?=({c}{c}))|{y}{y})", "(?:(?=({c}))|)",
+	"(?:(?<=({c})){y}|{y})", "(?:(?=({c}))(?=({c}))|{y})",
+]
+REF_BODIES = ["(?:(^)|{y})", "(?:()|{y})", "(?:(\\b)|{y})", "((?:)|{y})", "(?:(a?)|{y})"]
+REF_TAILS = ["\\1", "(?(1)|z)", "(?(1){y}|)", "\\1{y}*"]
+LA_QUANTS = ["+", "+?", "{1,}", "{2,}", "{1,}?", "{2,}?", "*", "*?", "?", "{0,}", "++", "{2,}+", "*+", "{3,}"]
+LA_CHARS = ["a", ".", "[ab]", "\\w", "x", "b"]
+LA_ITEMS = [".", "a", "b", "[a-z]", "\\w", "x"]
+LA_PREFIX = ["", "", "app/", "x", "(a)", "a"]
+LA_STRINGS = "abx/"
+
+# VW-2: kelas berkategori di awal pola di dalam flag lokal ASCII/UNICODE yang berbeda dari flag global
+# (`_compile_info` prefix charset), juga sesudah cabang yang digabung `_parser` menjadi `IN` atau berawalan sama, dan
+# kontrolnya (bukan elemen pertama, pengulangan, flag sama).
+LF_GLOBAL = ["", "", "(?a)", "(?i)", "(?ai)"]
+LF_LOCAL = ["(?a:", "(?u:", "(?a:(?:", "((?a:", "(?:(?a:", "(?a-i:", "(?ai:", "(?i:"]
+LF_CLASS = [
+	"\\W", "\\w", "\\S", "\\s", "\\D", "\\d", "[^\\w]", "[^\\W]", "[\\Wz]", "[\\w-]", "[^\\d\\s]", "[\\D]",
+	"\\W|y", "\\Wx|\\Wy", "\\w|-", "[\\W]|é", "\\W\\d|x", "[^a]", "é|\\W",
+]
+LF_TAIL = ["x", "", "x+", "\\w", ".", "-"]
+LF_SUFFIX = ["", "", "+", "*", "?", "{2}"]
+LF_STRINGS = ["éx", "\xa0x", "\u0663x", "-x", "ex", "é", "zx", "yx", "xx", "\u212ax", " x", "_x", "ßé", "\u0663", "ééx",
+	"a-x", "\u2028x", "x\u00e9x"]
+
+# VW-1 lanjutan (K-M5-85): isi pengulangan tak terbatas yang bisa kosong, dengan dan tanpa grup, min 1..3.
+EM_X = ["^", "x?", "x|", "\\b", "", "a*", "y?", "\\B", "$"]
+EM_Y = [".", "x", "a", "[a-z]", "ab", "xy", "\\w"]
+EM_BODIES = ["(?:({x})|{y})", "(?:{y}|({x}))", "(?:({x})|{y}|z)", "(?:({x}){y}|{y})", "(?:(?:{x})|{y})",
+	"(?:{y}|(?:{x}))", "(?:(?:{x}){y}|{y})", "(?:{x}|{y}|z)"]
+EM_QUANTS = ["+", "{2,}", "{3,}", "+?", "{2,}?", "{2,}+", "++"]
+EM_TAILS = ["$", "", "y", "a$", "x$", "b"]
+EM_STRINGS = ["x", "xa", "xxy", "axa", "abab", "xyxy", "ayb", "xx", "aab", "y", "xab", "ba"]
+
+
+def g5b_rows():
+	rng = random.Random(SEED_G5B)
+	seen = set()
+
+	def rows_for(q, strings, tmpl):
+		if q in seen or compile_row(q).get("err") or not safe(q, strings):
+			return
+		seen.add(q)
+		for x in strings:
+			emit({"k": "g", "p": q, "x": x, "r": spans(q, x)})
+			t = rng.choice(tmpl) if re.compile(q).groups else "<\\g<0>>"
+			emit({"k": "s", "p": q, "t": t, "x": x, "r": run(q, t, x)})
+
+	la_fixed = [
+		"(?:(?=(.))|.)+", "(?:(?=(.)){2}|.)+", "((?=(.)){2}|.)+", "x(?:(?<=(x))|.)+", "app/(?:(?=([a-z]+))|.)+",
+		"(?:(?=(.))|.)*", "(?:(?=(.))|.)+?", "(?:(?=(.))|.){1,}", "(?:(?=(.))|.){2,}", "(?:(?=(.))|.)++",
+		"(?:(^)|.)+\\1", "(?:(^)|.)+(?(1)|z)", "(?:()|x)+\\1", "(?:(^)|.)*\\1", "(?:(^)|.)++\\1", "(?:(^)|.)+",
+		"blog/(x|)+", "(?=(.))+", "(?:(?=(a))|(?=(.)))+", "(?:a|ab){2}+c", "(?:a|ab){2,}+c", "(?:x|xy){2,}+",
+		"(a|ab){2,3}+", "(?:a|ab)++c", "(?:ab|a){2}+c", "((?:a|ab){2}+)c",
+	]
+	fixed_strings = ["", "x", "xa", "abc", "app/foo", "xab", "abac", "aac", "ababc", "xyx", "xxy", "blog/xx", "aab"]
+	for p in la_fixed:
+		for q in (p, p.strip("/ ") + "$"):
+			rows_for(q, fixed_strings, ["/x/\\1", "<\\g<0>>", "/y/\\1/\\2"])
+	for _ in range(700):
+		if rng.random() < 0.7:
+			body = rng.choice(LA_BODIES).format(c=rng.choice(LA_CHARS), y=rng.choice(LA_ITEMS))
+			tail = rng.choice(["", "", "x", "\\1", "(?(1)a|)"])
+		else:
+			y = rng.choice(LA_ITEMS)
+			body = rng.choice(REF_BODIES).format(y=y)
+			tail = rng.choice(REF_TAILS).format(y=y)
+		p = rng.choice(LA_PREFIX) + body + rng.choice(LA_QUANTS) + tail
+		strings = ["".join(rng.choice(LA_STRINGS) for _ in range(rng.randint(0, 5))) for _ in range(4)]
+		for q in (p, p.strip("/ ") + "$"):
+			rows_for(q, strings, ["/x/\\1", "<\\g<0>>", "/y/\\1"])
+	lf_fixed = [
+		"(?a:\\W)x", "(?a)(?u:\\w)x", "(?a)(?u:\\W)x", "(?a:\\w)x", "(?a:[^\\w])x", "(?a:[^\\W])x", "(?a:\\W|y)x",
+		"(?a:\\Wx|\\Wy)", "((?a:\\W))x", "(?:(?a:\\W))x", "(?a:(?:\\W))x", "(?a:\\S)x", "(?a:\\D)x", "(?a)(?u:\\d)x",
+		"(?a)(?u:\\s)x", "(?a:[\\Wz])x", "(?a:\\W)*x", "(?i)(?a:\\W)x", "(?a:\\W)", "(?a:)\\Wx", "x(?a:\\W)",
+		"(?a:\\W\\d|x)y", "(?>(?a:\\W))x", "(?a:\\W)+x", "(?a:\\W){2}",
+	]
+	for p in lf_fixed:
+		for q in (p, p.strip("/ ") + "$"):
+			rows_for(q, LF_STRINGS, ["/new", "<\\g<0>>"])
+	for _ in range(600):
+		local = rng.choice(LF_LOCAL)
+		close = ")" * local.count("(")
+		p = rng.choice(LF_GLOBAL) + local + rng.choice(LF_CLASS) + close + rng.choice(LF_SUFFIX) + rng.choice(LF_TAIL)
+		strings = [rng.choice(LF_STRINGS) for _ in range(5)]
+		for q in (p, p.strip("/ ") + "$"):
+			rows_for(q, strings, ["/new", "<\\g<0>>", "/n/\\1"])
+	for _ in range(500):
+		body = rng.choice(EM_BODIES).format(x=rng.choice(EM_X), y=rng.choice(EM_Y))
+		p = body + rng.choice(EM_QUANTS) + rng.choice(EM_TAILS)
+		rows_for(p, rng.sample(EM_STRINGS, 4), ["<\\1>", "<\\g<0>>"])
+
+
 def case_runs(pairs):
 	"""Pasangan (cp, nilai) terurut -> run (awal, akhir, langkah, delta): cp = awal + k*langkah, nilai = cp + delta."""
 	runs = []
@@ -438,5 +551,7 @@ def case_table():
 
 if len(sys.argv) > 1 and sys.argv[1] == "case-table":
 	case_table()
+elif len(sys.argv) > 1 and sys.argv[1] == "g5b":
+	g5b_rows()
 else:
 	main()
