@@ -264,7 +264,34 @@ gelombang 5b: G4-fix-u (K-M5-84) dan G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), pal
 | Butir | Status | Commit |
 | --- | --- | --- |
 | 0. Kerangka bagian gelombang 5b | selesai | commit ini |
-| 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | belum | |
+| 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | selesai: satu `db_check` `{ table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }` di langkah 6 dan komentar alasan; asersi lain tidak berubah. Self-check berpemulihan OE 3/3; OE vs Karat 45/45 (bagian "Bukti butir 1 gelombang 5b"); versi HEAD tanpa settle gagal 5/30 di langkah 8 (tanda G4-C) | commit ini |
 | 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | belum | |
 | 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | belum | |
 | 4. Pemeriksaan penutup dan pembersihan | belum | |
+
+### Bukti butir 1 gelombang 5b (20 Des 2026, OE `g4-fix-h`, Karat pribadi 19543/`karat_m5g43`)
+
+Biner salinan `target/run-g4-fix-h`: `karat` = `target/ciopt/karat` (stamp rev `7b7fdac`, sha256 cocok stamp; crate
+Karat tidak berubah antara `7b7fdac` dan HEAD `591af65`) dan `karat-difftest` = `target/debug/karat-difftest` (R3,
+`7b7fdac`). Skrip `ovk.sh` sama dengan bagian "Bukti butir 1 dan 7" (pulihkan DB Karat, `karat serve` +
+`karat worker` dengan `KARAT_LOG_BARRIER=1`, `KARAT_JOBS_BACKEND=redis`, pool 4; OE dengan worker dan socket.io).
+Versi HEAD skenario dijalankan dari salinan pohon `scenarios/` di scratch dengan berkas `self_settings.yaml` dari HEAD.
+
+| Run | Versi skenario | Hasil |
+| --- | --- | --- |
+| Self-check berpemulihan OE `--repeat 3` (reset 6 kali) | baru | 3/3 lulus, 39 PASS |
+| OE vs Karat `--milestone M5 --repeat 5` | baru | 5/5 lulus, 65 PASS; tunggu antrean 15 kali 10,1 dtk |
+| OE vs Karat `--repeat 10` | HEAD (tanpa settle) | **7/10**: 3 GAGAL langkah 8 `get_session_default_values sesudah`, oracle `"default": "kt-simple-seed-2"` vs Karat `"kt-simple-seed-1"` (tanda G4-C R3/W7b) |
+| OE vs Karat `--repeat 20` | baru | 20/20 lulus, 260 PASS; tunggu antrean 60 kali 42,6 dtk |
+| OE vs Karat `--repeat 20` | HEAD (tanpa settle) | **18/20**: 2 GAGAL langkah 8 (tanda sama) |
+| OE vs Karat `--repeat 10`, worker OE `docker update --cpus 0.3` (job diperlambat) | HEAD | **6/10**: 4 GAGAL langkah 13 `dbdiff (isi DB)`: "antrean job oracle belum idle saat batas waktu habis (1 job)" (job menumpuk sampai akhir skenario) |
+| sama, worker `--cpus 0.3` | baru | 10/10 lulus (tunggu antrean 30 kali 54,1 dtk; job ditunggu di langkah 6) |
+| OE vs Karat `--repeat 10`, worker `--cpus 0.6` | HEAD / baru | 10/10 / 10/10 (job lambat jatuh sesudah langkah 8, ras tidak kena) |
+
+Jadi tanpa settle ras G4-C muncul alami 5 dari 30 run OE vs Karat (16,7 %), sedangkan dengan settle 45 dari 45 lulus
+(termasuk 20 run dengan job diperlambat). Memperlambat worker tidak memperlebar jendela ras langkah 7-8 (jendelanya
+`_clear_cache` sampai commit request langkah 7), tetapi memperlihatkan bentuk kegagalan kedua versi HEAD (job yang
+belum selesai saat dbdiff akhir) yang juga ditutup settle. Pembatas CPU worker OE dikembalikan (`--cpus 8`) sesudah
+uji. Biaya ci full: tunggu antrean di langkah 6 menggeser tunggu yang tadinya jatuh di dbdiff akhir skenario; rata-rata
+skenario 3,9 dtk (baru) vs 3,4-3,5 dtk (HEAD) di OE vs Karat, jadi **±0,5 dtk** per eksekusi, ±1 dtk per `ci.sh full`
+(self-check dan oracle vs Karat).

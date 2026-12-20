@@ -63,11 +63,22 @@ steps:
     db_check:
       - { table: tabUser, where: "name = 'user_limited@example.com'", columns: [name, desk_theme] }
 
+  # G4-C (K-M5-82 b, handoff-wave4 13.10 dan 13.14 butir 2): langkah 1-3 menyimpan User, dan setiap simpan
+  # meng-enqueue job create_contact (frappe/core/doctype/user/user.py:User.on_update -> frappe.enqueue(create_contact,
+  # enqueue_after_commit=True)) yang menyunting Contact user_limited. Job itu membaca default user
+  # (frappe/model/document.py:_set_defaults -> frappe/model/create_new.py:set_user_and_static_default_values ->
+  # frappe.defaults.get_defaults) dan mengisi client_cache defaults::<user>. Bila job berjalan bersamaan dengan langkah 7
+  # (frappe/defaults.py:set_default -> add_default -> _clear_cache sebelum request commit), cache oracle terisi lagi
+  # dengan nilai lama dan langkah 8 membaca default global (ras upstream, gagal W7b dan R3). db_check ber-settle di bawah
+  # menunggu antrean job kedua sisi idle (docs/difftest.md bagian settle) sebelum langkah 7, sekaligus membandingkan
+  # Contact hasil job; pola write/user/savedocs_onload langkah 2. Asersi langkah lain tidak berubah.
   - name: get_session_default_values
     request:
       method: GET
       path: /api/method/frappe.core.doctype.session_default_settings.session_default_settings.get_session_default_values
     expect_same: [status, body]
+    db_check:
+      - { table: tabContact, where: "user = 'user_limited@example.com'", settle: 5000 }
 
   - name: set_session_default_values
     request:
