@@ -1108,5 +1108,49 @@ K-M5-83, tanpa keputusan di luar aturan itu.
     "(diperluas/diperhalus/dilengkapi K-M5-8x)" ditambahkan di K-M5-69 G4B-2 (a), K-M5-70, K-M5-76 (a), K-M5-77 G4E-6,
     dan K-M5-82 (d) serta (g). "Perubahan keputusan" mendapat satu entri.
   - `plan.md`: entri riwayat revisi.
-- [ ] **2. `owners.tsv` dan kasus 9** (commit kedua tahap ini).
-- [ ] **3. Kesehatan.**
+- [x] **2. `owners.tsv` dan kasus 9** (commit kedua tahap ini):
+  - Path temuan dicek dengan `ls`/`grep` di HEAD `88f14d2`. Path yang belum dimiliki lajurnya mendapat baris hunk baru:
+    - G4-fix-u: `crates/karat-doc/src/lifecycle.rs`, `share.rs`, `docshare.rs`, dan
+      `docs/adr/0003-stub-m1-melewati-m4.md` bagian "Perluasan K-M5-70" (K-M5-84). Pengecualian `!` G4-fix-u untuk
+      ADR 0003 dicabut, mengikuti pola hunk G4-fix-h `scripts/ci.sh`; pemilik berkas tetap S26.
+    - G4-fix-j: `crates/karat-core/src/cast.rs`, `crates/karat-doc/src/load.rs`, `crates/karat-doc/src/defaults.rs`
+      (pemanggil `fix_numeric_types`), dan `crates/karat-meta/src/loader.rs` (Property Setter lewat `cast`) (K-M5-86).
+  - Path temuan lain sudah dimiliki lajurnya: `user_admin/*`, `user/*`, `guard.rs`, `pyre*`, `redirect.rs`, korpus
+    redirect, `admin/*`, `bench_summary.py`, `bench.sh`, serta hunk `docs/stubs.md` dan `docs/deviations.md`. Catatannya
+    ditambah rujukan K-M5-84..K-M5-88. `docs/bench.md` (VW-6) tetap milik S26 tanpa hunk lajur (K-M5-88).
+  - Jumlah baris: G4-fix-u 50 → 53, G4-fix-j 57 → 61; lainnya tetap. Komentar kepala tabel mencatat tambahan ini.
+  - Kasus 9 diperbarui:
+    - contoh path `u_ok` dan `j_ok` ditambah;
+    - G4-fix-u tidak lagi ditolak untuk ADR 0003, sedangkan G4-fix-h dan G4-fix-j tetap ditolak (cek eksplisit baru);
+    - himpunan pengecualian `!` G4-fix-u = pola S26 kecuali `docs/stubs.md` dan ADR 0003, ditambah dokumen kendali ORCH;
+    - hunk lajur di path S26 berjumlah 4;
+    - cek baru: delapan baris hunk K-M5-84/K-M5-86 bercatatan hunk;
+    - jumlah baris per tahap disesuaikan.
+  - Hasil: **865 lulus, 0 gagal**. Uji negatif (skrip baru terhadap tabel HEAD `88f14d2`): 860 lulus, 5 gagal (ADR 0003
+    G4-fix-u, himpunan `!`, hunk path S26, hunk K-M5-84/86, jumlah baris).
+  - Kedua berkas dipasang dengan `mv` atomik di bawah `flock` (`target/locks/{commit-own-test.sh,owners.tsv}.lock`).
+- [x] **3. Kesehatan:**
+  - `scripts/commit-own-test.sh`: 865 lulus, 0 gagal (butir 2).
+  - `scripts/check-m5-docs.sh` (mode draf): LULUS, 0 peringatan.
+  - `git diff --check` bersih. `docs/stubs.md` dan `docs/deviations.md` tidak berubah, jadi `stub_registry` tidak
+    dijalankan.
+  - Tidak ada perintah berat (tanpa cargo, `make check`, atau `ci.sh`).
+  - Tidak memakai oracle, OE, DB, port, Redis, atau slot `res-lock`.
+  - Sisa tahap ini: direktori kerja run negatif `/tmp/commit-own-test.TofSz3` (4,2 MB; skrip uji sengaja
+    membiarkannya bila ada yang gagal). Tidak dihapus, karena `rm -rf` di luar working tree termasuk pola yang ditolak
+    aturan mode auto; dicatat sebagai tindakan manual user bersama sisa verifikator (K-M5-89 d). Run positif memakai
+    `TMPDIR` di scratch dan menghapus direktori kerjanya sendiri. Scratch tahap ini `m5-orch-catat-verif` (±200 KB,
+    tanpa biner atau rahasia).
+
+**Catatan untuk tahap berikutnya.**
+
+- **G4-fix-u** (aktif karena K-M5-84): satu prapemeriksaan tulisan sampingan simpan User sebelum titik commit pertama
+  (empat titik, dua jalur endpoint). Ikuti koreksi skeptis VP-2 butir (4): pakai field ber-track seperti `bio`, karena
+  fixture sudah `logout_all_sessions=1`. Lalu hunk ADR 0003 "Perluasan K-M5-70" dan klaim S-DOC-08, serta baris sapuan
+  `handoff-g4fixu.md`. Repro ada di review-g4 bagian 6.3-6.4.
+- **G4-fix-j**: K-M5-82 d ditambah K-M5-85 (VW-1 regresi, VW-2, VW-3), K-M5-86 (VW-4; periksa radius Property
+  Setter), dan K-M5-87 (VW-5; pilih tiru atau fail-closed menurut perkiraan waktu).
+- **G4-fix-h**: K-M5-82 b dan c ditambah K-M5-88 (VW-6).
+- **G4 (gladi ulang ke-2)**: butir periksa B8 review-g4 bagian 4.4 diperluas dengan VP-1, VP-2, dan VP-SK-1.
+- **S26b**: catatan laporan K-M5-89 (b); `CLAUDE.md` K-M5-1..89; pemeriksaan akhir ADR 0003 sesudah hunk G4-fix-u.
+- **User**: tindakan manual pembersihan K-M5-89 (d), ditambah `/tmp/commit-own-test.TofSz3`.

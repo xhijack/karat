@@ -46,6 +46,12 @@
 #   (K-M5-82 d). Pengesahan K-M5-82 e: hunk crates/karat-http/src/bridge.rs di 3bf847b
 #   (AuthEvents::precheck_authentication_log) dibuat G4-fix-u lewat baris G4 `*` dan disahkan; tidak ada baris lajur
 #   karat-http. Hunk hasil verifikasi K-M5-83 di luar path lajur ditambah agen "ORCH catat verifikasi".
+# - Tambahan ORCH catat verifikasi (20 Des 2026; K-M5-84..K-M5-88, docs/m5/review-g4.md bagian 6): hunk G4-fix-u
+#   crates/karat-doc/src/lifecycle.rs, share.rs, docshare.rs, dan docs/adr/0003-stub-m1-melewati-m4.md bagian
+#   "Perluasan K-M5-70" (pengecualian `!` G4-fix-u untuk ADR 0003 dicabut; pemilik berkas tetap S26, seperti hunk
+#   G4-fix-h scripts/ci.sh); hunk G4-fix-j crates/karat-core/src/cast.rs, crates/karat-doc/src/load.rs,
+#   crates/karat-doc/src/defaults.rs, dan crates/karat-meta/src/loader.rs (VW-4); catatan baris lajur yang ada untuk
+#   VP-1, VP-2, VP-SK-1, dan VW-1..VW-6.
 
 # --- File bersama (plan bagian 9 "Satu penulis per file bersama") ---
 *	crates/*/src/lib.rs	hanya baris mod/pub use/register milik tahap (plan bagian 9); plan gelombang 5 (S26 dokumen dan CI) tidak menambah modul
@@ -93,8 +99,8 @@ G4-fix-h	scripts/harness.sh	hunk: fungsi pemicu pembersih cache oracle di jendel
 G4-fix-h	scripts/ci.sh	hunk: penjaga tengah malam tolak-mulai dan status "harus diulang" di history.tsv, pemanggilan pembersih cache (K-M5-74), stage_e2e-karat/acceptance_history karat gagal tanpa JSON laporan (G4A-5, K-M5-77); pemilik berkas S26; baca-ubah-mv di bawah flock (M5-D22 f); K-M5-82 c: batas waktu keras setiap tahap latar (p95 history.tsv x2 atau nilai tetap terdokumentasi), grup proses dimatikan dan tahap GAGAL "batas-waktu" di history.tsv, DIFFTEST_ORACLE_CACHE_CLEAR=0 dicatat sebagai baris history yang membuat run tidak sah (total tidak-sah)
 G4-fix-h	scripts/ci-parallel-test.sh	hunk: uji penjaga tengah malam dan G4A-5 ci.sh (K-M5-74, K-M5-77); kasus 7 bawaan MILESTONE untuk S26b lewat ORCH; baca-ubah-mv di bawah flock (M5-D22 f); K-M5-82 c: uji batas waktu tahap latar dan baris tidak sah DIFFTEST_ORACLE_CACHE_CLEAR=0
 G4-fix-h	scripts/report/ci-stats.py	hunk: status "harus diulang" penjaga tengah malam bila perlu (K-M5-74); status "batas-waktu" tahap latar bila perlu (K-M5-82 c)
-G4-fix-h	scripts/bench_summary.py	G4E-6 mem_verdict bergantung keabsahan siklus m5d_non2xx (K-M5-77)
-G4-fix-h	scripts/bench.sh	hunk: G4E-6 meneruskan data keabsahan siklus M5d ke bench_summary.py bila perlu (K-M5-77)
+G4-fix-h	scripts/bench_summary.py	G4E-6 mem_verdict bergantung keabsahan siklus m5d_non2xx (K-M5-77); VW-6: m5d_cycles tidak ada atau < 50 memberi putusan tidak sah (TSV dan Markdown) dan kasus self-test (K-M5-88)
+G4-fix-h	scripts/bench.sh	hunk: G4E-6 meneruskan data keabsahan siklus M5d ke bench_summary.py bila perlu (K-M5-77); VW-6: m5d_cycles di baris env.txt tersendiri, BENCH_M5D_CYCLES 0 ditolak atau ditandai tidak sah (K-M5-88)
 G4-fix-h	crates/karat-cli/tests/stub_registry.rs	hunk: G4A-6 aturan 7b jangkar SPEC.md:381 menurut milestone terkecil, uji negatif S-ZZZ-99 (K-M5-77)
 G4-fix-h	oracle/scripts/oracle_cache_*	baru: pemicu frappe.cache_manager.clear_global_cache dan probe kesegaran worker gunicorn (K-M5-74); nama berkas bebas dengan awalan ini
 G4-fix-h	docs/difftest.md	hunk: bagian dbdiff/isolation: reset (isolasi opt-in, dbdiff skema satu sisi), pembersih cache dan penjaga tengah malam, O5 asumsi memo O3 (review-g4 4.5 E1), Uji paralel pemanasan P1 (K-M5-73, K-M5-74, K-M5-77); bagian mode laporan @M5 untuk S26b lewat ORCH
@@ -140,7 +146,10 @@ G4-fix-u	crates/karat-desk/src/rest/document_methods.rs	hunk: add_comment DEV-58
 G4-fix-u	crates/karat-doc/src/ops.rs	add_comment_method DEV-58, satu titik semua pintu (K-M5-71)
 G4-fix-u	crates/karat-doc/src/guard.rs	G4B-1 prapemeriksaan guard User db_set dan guard Error Log insert, pagar S-DOC-08 berbasis konfigurasi (K-M5-69, K-M5-70)
 G4-fix-u	crates/karat-doc/src/dispatch.rs	hunk: after_hooks db_set bila prapemeriksaan membutuhkannya (K-M5-69)
-G4-fix-u	crates/karat-doc/src/user/*	pagar S-DOC-08 atas User sebelum commit tengah (K-M5-69, K-M5-70)
+G4-fix-u	crates/karat-doc/src/user/*	pagar S-DOC-08 atas User sebelum commit tengah (K-M5-69, K-M5-70); prapemeriksaan tulisan sampingan simpan User (Version, DocShare, Notification Settings) sebelum titik commit pertama logout_user/_update_password/clear_sessions (VP-1, VP-2, VP-SK-1, K-M5-84)
+G4-fix-u	crates/karat-doc/src/lifecycle.rs	hunk: urutan prapemeriksaan tulisan sampingan simpan User terhadap save_version dan on_update bila perlu (VP-2, VP-SK-1, K-M5-84); badan lain tanpa pemilik gelombang 5
+G4-fix-u	crates/karat-doc/src/share.rs	hunk: syarat self-share add_docshare untuk prapemeriksaan bila perlu (VP-1, K-M5-84)
+G4-fix-u	crates/karat-doc/src/docshare.rs	hunk: Comment "Shared" after_insert untuk prapemeriksaan bila perlu (VP-1, K-M5-84)
 G4-fix-u	crates/karat-doc/src/error_log.rs	K-M5-63 b onload seen=1 sesudah prapemeriksaan, guard insert Error Log (K-M5-69)
 G4-fix-u	crates/karat-doc/src/activity_log.rs	hunk: pagar Activity Log sebelum commit sesi bila K-M5-75 dikerjakan
 G4-fix-u	crates/karat-auth/src/*	hunk: apps.rs/home.rs fungsi syarat murni D-4 S-AUTH-14 (K-M5-63 b), login.rs/session.rs/feed.rs G4B-2 (b) (K-M5-75); berkas lain bila sapuan K-M5-70 menemukannya
@@ -155,7 +164,8 @@ G4-fix-u	scenarios/write/naming/dnr_property_setter*.yaml	baru: Document Naming 
 G4-fix-u	scenarios/write/user/*	baru dan hunk: reset_password/update_password dengan pagar S-DOC-08 (Notification atas User, Notification Error Log, User Type), OE (K-M5-69); self_settings.yaml langkah 6 hunk G4-fix-h (G4-C opsi a, K-M5-82 b)
 G4-fix-u	scenarios/write/auth/login_user_type*.yaml	baru bila K-M5-75 dikerjakan
 G4-fix-u	scenarios/auth/sign_up*.yaml	baru: Guest sign_up dengan disable_signup=1 (K-M5-72), gerbang/OE
-G4-fix-u	docs/stubs.md	hunk: baris S-AUTH-13 (kalimat review-g4 4.5), S-AUTH-14, S-DOC-08, S-DOC-10, S-HTTP-02 (sign_up, K-M5-72), S-HTTP-21 (K-M5-71)
+G4-fix-u	docs/stubs.md	hunk: baris S-AUTH-13 (kalimat review-g4 4.5), S-AUTH-14, S-DOC-08, S-DOC-10, S-HTTP-02 (sign_up, K-M5-72), S-HTTP-21 (K-M5-71); klaim "Sejak G4-fix-u" baris S-DOC-08 (K-M5-84)
+G4-fix-u	docs/adr/0003-stub-m1-melewati-m4.md	hunk: bagian "Perluasan K-M5-70": daftar "yaitu" (DocShare, Notification Settings, Version, Comment "Shared") dan titik commit jalur simpan User (VP-1, VP-2, VP-SK-1, K-M5-84); pemilik berkas S26, pengecualian ! lajur ini untuk berkas ini dicabut
 G4-fix-u	docs/deviations.md	hunk: baris DEV-45 (K-M5-69) dan DEV-58 (K-M5-71)
 G4-fix-u	docs/m5/users.md	hunk: jadwal sign_up baris 735 (K-M5-72) dan catatan add_comment (K-M5-71)
 G4-fix-u	docs/m5/handoff-g4fixu.md
@@ -169,7 +179,6 @@ G4-fix-u	!CHANGELOG.md	milik S26 (K-M5-79)
 G4-fix-u	!CLAUDE.md	milik S26 (K-M5-79)
 G4-fix-u	!docs/spec-errata.md	milik S26 (K-M5-79)
 G4-fix-u	!docs/upstream-map.md	milik S26 (K-M5-79)
-G4-fix-u	!docs/adr/0003-stub-m1-melewati-m4.md	milik S26 (K-M5-79)
 G4-fix-u	!THIRD_PARTY_NOTICES.md	milik S26 (K-M5-79)
 G4-fix-u	!docs/m5/handoff-s26.md	milik S26 (K-M5-79)
 G4-fix-u	!docs/m5/decisions.md	dokumen kendali ORCH (M5-D22 d, K-M5-79)
@@ -181,12 +190,12 @@ G4-fix-u	!docs/m5/owners.tsv	dokumen kendali ORCH (M5-D22 d, K-M5-79)
 G4-fix-u	!docs/m5/review-g4.md	dokumen kendali ORCH (M5-D22 d, K-M5-79)
 
 # --- G4-fix-j website, core, CLI (K-M5-68, K-M5-76, K-M5-63 a dan c; ORCH pasca-G4) ---
-G4-fix-j	crates/karat-core/src/pyre*	K-M5-68 subset (?i), grup dalam pengulangan kosong, batas ukuran, fungsi build bersama simpan/request; baris mod di crates/karat-core/src/lib.rs lewat baris *
+G4-fix-j	crates/karat-core/src/pyre*	K-M5-68 subset (?i), grup dalam pengulangan kosong, batas ukuran, fungsi build bersama simpan/request; baris mod di crates/karat-core/src/lib.rs lewat baris *; VW-1 grup di lookaround dalam pengulangan nullable min >= 1, VW-2 prefix charset flag lokal (K-M5-85)
 G4-fix-j	crates/karat-doc/src/website_settings.rs	validate_redirects menerjemahkan dan membangun pola dengan batas yang sama, D-4 sebelum tulisan (K-M5-68 1)
-G4-fix-j	crates/karat-desk/src/www/redirect.rs	K-M5-68 (1)-(4): cache per versi Website Settings (G4D-2), peringatan log baris hasil migrasi
+G4-fix-j	crates/karat-desk/src/www/redirect.rs	K-M5-68 (1)-(4): cache per versi Website Settings (G4D-2), peringatan log baris hasil migrasi; WARN batas backtrack per path dan doc comment (VW-3, K-M5-85)
 G4-fix-j	crates/karat-desk/src/www/mod.rs	hunk: badan jalur D-4 seluruh website dan peringatan log bila perlu (K-M5-68 4); baris mod/registrasi lewat baris *
-G4-fix-j	crates/karat-desk/tests/data/redirect_regex_corpus.jsonl	korpus emas regex redirect dari container oracle (K-M5-68 2)
-G4-fix-j	oracle/scripts/gen_redirect_regex_corpus.py	perluasan korpus (?i), lipatan Unicode, grup dalam pengulangan kosong (K-M5-68 2)
+G4-fix-j	crates/karat-desk/tests/data/redirect_regex_corpus.jsonl	korpus emas regex redirect dari container oracle (K-M5-68 2); famili lookaround-capture-in-plus dan flag lokal (K-M5-85)
+G4-fix-j	oracle/scripts/gen_redirect_regex_corpus.py	perluasan korpus (?i), lipatan Unicode, grup dalam pengulangan kosong (K-M5-68 2); famili lookaround-capture-in-plus dan flag lokal (K-M5-85)
 G4-fix-j	scenarios/write/www/redirect_*.yaml	redirect_regex.yaml hunk dan skenario baru isolation reset, OE vs Karat (K-M5-68 5)
 G4-fix-j	scenarios/write/website_settings/*	baru bila skenario simpan Website Settings dipisah (K-M5-68 5)
 G4-fix-j	crates/karat-core/src/markdown/*	K-M5-63 a tautan inline dan gambar markdown2 (_do_links/_do_images, S-DESK-09)
@@ -198,7 +207,11 @@ G4-fix-j	crates/karat-doc/src/num.rs	hunk: cint K-M5-63 c
 G4-fix-j	crates/karat-desk/src/boot/query.rs	hunk: cint K-M5-63 c bila perlu
 G4-fix-j	crates/karat-doc/src/validate.rs	hunk: cast_fieldtype cabang Int/Check memakai num::cint_checked(value)? dan ujinya (K-M5-82 d, K-M5-63 c; handoff-g4fixj Permintaan 1)
 G4-fix-j	crates/karat-desk/src/www/settings.rs	hunk: cint_or mencoba int besar (cint_str_big atau py_int_str, jenuh seperti cint_str) sebelum float, default hanya bila keduanya gagal, dan ujinya (K-M5-82 d, K-M5-63 c)
-G4-fix-j	crates/karat-cli/src/admin/*	G4C-1 backups_page.rs, G4C-2 config_cmd.rs/literal.rs (komentar config_cmd.rs:7-8), G4C-3 dan G4C-4 user.rs/drop_site.rs (K-M5-76); baris mod admin/mod.rs milik lajur ini
+G4-fix-j	crates/karat-core/src/cast.rs	hunk: cast cabang Int/Check tanpa jenuh diam di luar i64, D-4 S-DOC-20 (VW-4, K-M5-86)
+G4-fix-j	crates/karat-doc/src/load.rs	hunk: fix_numeric_types Int/Check di luar i64 D-4 S-DOC-20 (VW-4, K-M5-86)
+G4-fix-j	crates/karat-doc/src/defaults.rs	hunk: pemanggil load::fix_numeric_types bila tanda tangannya berubah (VW-4, K-M5-86)
+G4-fix-j	crates/karat-meta/src/loader.rs	hunk: Property Setter Int lewat cast bila perlu; radius jalur meta dicatat di S-DOC-20 (VW-4, K-M5-86)
+G4-fix-j	crates/karat-cli/src/admin/*	G4C-1 backups_page.rs, G4C-2 config_cmd.rs/literal.rs (komentar config_cmd.rs:7-8), G4C-3 dan G4C-4 user.rs/drop_site.rs (K-M5-76); baris mod admin/mod.rs milik lajur ini; VW-5 dict berkunci non-str literal.rs/config_cmd.rs (K-M5-87)
 G4-fix-j	crates/karat-cli/src/restore.rs	hunk: G4C-4 masukan sandi jatuh ke stdin (restore.rs:502, K-M5-76)
 G4-fix-j	crates/karat-cli/tests/admin.rs	hunk: uji G4C-1..G4C-4 bila perlu (K-M5-76)
 G4-fix-j	crates/karat-desk/src/backups.rs	hunk: /backups memakai penanda job backup yang sama (G4C-1, K-M5-76)
@@ -215,8 +228,8 @@ G4-fix-j	crates/karat-desk/tests/g4fixj_*.rs	uji baru lajur G4-fix-j
 G4-fix-j	crates/karat-doc/tests/g4fixj_*.rs	uji baru lajur G4-fix-j
 G4-fix-j	crates/karat-cli/tests/g4fixj_*.rs	uji baru lajur G4-fix-j
 G4-fix-j	crates/karat-jobs/tests/g4fixj_*.rs	uji baru lajur G4-fix-j
-G4-fix-j	docs/stubs.md	hunk: baris S-WWW-13 (K-M5-68), S-DESK-09 (K-M5-63 a), S-DOC-20 (K-M5-63 c; escape |x| review-g4 4.5); kalimat "Sisa yang belum fail-closed" S-DOC-20 sesudah hunk cint (K-M5-82 d)
-G4-fix-j	docs/deviations.md	hunk: baris DEV-57 (K-M5-76)
+G4-fix-j	docs/stubs.md	hunk: baris S-WWW-13 (K-M5-68), S-DESK-09 (K-M5-63 a), S-DOC-20 (K-M5-63 c; escape |x| review-g4 4.5); kalimat "Sisa yang belum fail-closed" S-DOC-20 sesudah hunk cint (K-M5-82 d); kalimat "Cakupan D-4" dan klaim subset S-WWW-13 (K-M5-85), lokasi cast.rs/load.rs S-DOC-20 (K-M5-86)
+G4-fix-j	docs/deviations.md	hunk: baris DEV-57 (K-M5-76, K-M5-87)
 G4-fix-j	docs/m5/handoff-g4fixj.md
 G4-fix-j	!scripts/ci.sh	milik S26 (K-M5-79)
 G4-fix-j	!e2e/scripts/run-tagged.sh	milik S26 (K-M5-79)
