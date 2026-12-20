@@ -1064,6 +1064,13 @@ oracle seperti titik utama, dan segmen yang berbeda menggagalkan run. Dengan beg
 `desk/savedocs_*` tanpa dbdiff skenario), `read/user_settings`, dan tulisan tertunda skenario `write/**` sebelum reset
 ikut dibandingkan.
 
+Catatan `--repeat` dengan skenario di atas gerbang (S26b; handoff-wave4 14.14 butir 3, W4a gladi ulang ke-2): di dalam
+satu putaran skenario bergerbang berjalan lebih dulu, tetapi residu skenario di atas gerbang (mis. `milestone: M6`)
+dari putaran sebelumnya tetap ada di DB sampai reset berikutnya, sehingga segmen dbdiff penuh pertama di putaran
+terakhir bisa GAGAL oleh residu itu. `ci.sh full` tidak memakai `--repeat`, jadi tidak terkena. Subset `--repeat`
+untuk gerbang flake sebaiknya memisahkan skenario di atas gerbang, atau membaca segmen itu sebagai residu di atas
+gerbang (celah `docs/m5/gaps.md` C-M5-2 baris 18, M6).
+
 Masker `secret` di dbdiff penuh (titik utama dan segmen): nilai `capture` ber-`secret` yang dideklarasikan skenario
 sejak reset terakhir sisi itu dipasang sebagai masker sisi, sama seperti di dbdiff skenario yang mendeklarasikannya
 (`Runner::secret_masks`, dikosongkan `reset_side`). Tanpa itu dbdiff penuh membandingkan literal nilai yang oleh
