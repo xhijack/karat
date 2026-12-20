@@ -7,8 +7,8 @@
 
 use crate::Value;
 use crate::dateutil::{ParseEnv, data};
-use crate::error::FrappeResult;
-use crate::pystr::cint_str;
+use crate::error::{FrappeError, FrappeResult};
+use crate::pystr::{PyInt, cint_str, cint_str_big};
 use time::{Date, PrimitiveDateTime, Time};
 
 /// `cast(fieldtype, value)`.
@@ -27,7 +27,7 @@ pub fn cast(fieldtype: &str, value: &Value, env: &ParseEnv) -> FrappeResult<Valu
     };
     Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => Value::Float(flt(text)),
-        "Int" | "Check" => Value::Int(cint_sbool(text)),
+        "Int" | "Check" => Value::Int(cint_sbool_checked(text)?),
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Value::Str(text.unwrap_or_default().to_owned()),
         // `getdate(value)` bila truthy, selain itu `date(1, 1, 1)`.
@@ -75,6 +75,25 @@ fn py_float(s: &str) -> Option<f64> {
 }
 
 /// `cint(sbool(value))`.
+/// `cint(sbool(value))` untuk [`cast`] (VW-4, K-M5-86): `int` Python tanpa batas terlihat dari luar
+/// (`database.py:get_single_value` -> `cast`, `Meta.apply_property_setters` -> `cast`), jadi hasil di luar i64 D-4
+/// S-DOC-20, bukan nilai jenuh [`cint_sbool`]. Teks lebih dari 4.300 digit bukan `int` Python, `float` inf, jadi 0.
+pub fn cint_sbool_checked(s: Option<&str>) -> FrappeResult<i64> {
+    match s.map(|t| (t, t.to_lowercase())) {
+        None => Ok(0),
+        Some((_, l)) if l == "true" || l == "1" => Ok(1),
+        Some((_, l)) if l == "false" || l == "0" => Ok(0),
+        Some((t, _)) => match cint_str_big(t) {
+            PyInt::Small(i) => Ok(i),
+            // STUB S-DOC-20: `cint` di luar i64 di `cast` (nilai `tabSingles`, Property Setter).
+            PyInt::Big(_) => Err(FrappeError::not_implemented(
+                "nilai cint di luar i64 (int Python tak terbatas)",
+            )),
+        },
+    }
+}
+
+/// `cint(sbool(value))` jenuh (pemakai yang hanya membaca "bukan nol", mis. `restore`).
 pub fn cint_sbool(s: Option<&str>) -> i64 {
     let Some(s) = s else { return 0 };
     match s.to_lowercase().as_str() {
@@ -90,6 +109,38 @@ mod tests {
     use super::*;
     use crate::ExcType;
     use time::Duration;
+
+    /// VW-4 (K-M5-86): `cast("Int"/"Check", v)` Python = `cint(sbool(v))` int besar tepat; Karat D-4 S-DOC-20 di luar
+    /// i64 (sebelumnya jenuh diam ke `i64::MAX`), 4.301 digit 0 seperti upstream.
+    #[test]
+    fn cast_int_check_di_luar_i64_d4() {
+        let env = ParseEnv::process();
+        let ones = |n: usize| Value::from("1".repeat(n).as_str());
+        for ft in ["Int", "Check"] {
+            for v in [
+                ones(25),
+                ones(400),
+                Value::from("-12345678901234567890"),
+                Value::from("1e30"),
+            ] {
+                let e = cast(ft, &v, &env).unwrap_err();
+                assert_eq!(e.exc, ExcType::NotImplementedError, "{ft} {e:?}");
+            }
+            assert_eq!(cast(ft, &ones(4301), &env).unwrap(), Value::Int(0));
+            assert_eq!(
+                cast(ft, &Value::from("9223372036854775807"), &env).unwrap(),
+                Value::Int(i64::MAX)
+            );
+            assert_eq!(cast(ft, &Value::from("True"), &env).unwrap(), Value::Int(1));
+            assert_eq!(
+                cast(ft, &Value::from(" 3.9 "), &env).unwrap(),
+                Value::Int(3)
+            );
+            assert_eq!(cast(ft, &Value::Null, &env).unwrap(), Value::Int(0));
+        }
+        // Pemakai jenuh tetap.
+        assert_eq!(cint_sbool(Some(&"1".repeat(400))), i64::MAX);
+    }
 
     /// Jam proses oracle saat `cast.oracle.json` karat-meta dibangkitkan (7 Des 2026).
     fn env() -> ParseEnv {

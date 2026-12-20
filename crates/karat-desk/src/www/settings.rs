@@ -63,8 +63,12 @@ pub fn truthy(v: &Json) -> bool {
     karat_core::pystr::truthy(v)
 }
 
-/// `frappe.utils.cint(v, default)`: `int(float(v))`, atau `default` bila gagal.
+/// `frappe.utils.cint(v, default)`: `int(v)`, lalu `int(float(v))`, atau `default` bila keduanya gagal (K-M5-82 d).
+/// Teks bilangan bulat sah (sampai 4.300 digit, `_` di antara digit, digit Unicode) lebih dulu lewat `int()`; hasil
+/// di luar i64 jenuh dengan tanda yang sama seperti [`karat_core::pystr::cint_str`] (pemakainya hanya melihat
+/// "bukan nol" dan presisi kecil). Teks lebih dari 4.300 digit, `inf`, dan `nan` gagal di kedua jalan -> `default`.
 pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
+    use karat_core::pystr::{PyInt, cint_str_big, py_float_str, py_int_str};
     match v {
         Json::Bool(b) => Some(i64::from(*b)),
         Json::Number(n) => n.as_i64().or_else(|| {
@@ -72,14 +76,15 @@ pub fn cint_or(v: &Json, default: Option<i64>) -> Option<i64> {
                 .filter(|f| f.is_finite())
                 .map(|f| f.trunc() as i64)
         }),
-        Json::String(s) => {
-            let t = s.trim();
-            t.parse::<f64>()
-                .ok()
-                .filter(|f| f.is_finite())
-                .map(|f| f.trunc() as i64)
-                .or(default)
-        }
+        Json::String(s) => match cint_str_big(s) {
+            // `cint_str_big` memberi 0 juga saat `int()` dan `float()` gagal.
+            PyInt::Small(0)
+                if py_int_str(s).is_none() && !py_float_str(s).is_some_and(f64::is_finite) =>
+            {
+                default
+            }
+            n => Some(n.saturating_i64()),
+        },
         _ => default,
     }
 }
@@ -460,6 +465,35 @@ mod tests {
         assert_eq!(cint_or(&json!("2.9"), None), Some(2));
         assert_eq!(cint_or(&Json::Null, Some(0)), Some(0));
         assert_eq!(cint_or(&json!(1), None), Some(1));
+    }
+
+    /// K-M5-82 d: `cint(v, default)` Python 3.14.8 mencoba `int(v)` dulu (int besar, `_`, digit Unicode), lalu
+    /// `int(float(v))`, dan `default` hanya bila keduanya gagal. Sebelumnya teks dibaca `f64` saja: `'1'*400` (inf)
+    /// dan `"1_000"` jatuh ke `default`.
+    #[test]
+    fn cint_or_int_besar_sebelum_float() {
+        let ones = |n: usize| json!("1".repeat(n));
+        assert_eq!(cint_or(&ones(400), None), Some(i64::MAX));
+        assert_eq!(
+            cint_or(&json!(format!("-{}", "1".repeat(400))), None),
+            Some(i64::MIN)
+        );
+        assert_eq!(cint_or(&ones(4300), Some(7)), Some(i64::MAX));
+        // Lebih dari 4.300 digit: `int()` ValueError, `float()` inf -> OverflowError -> default.
+        assert_eq!(cint_or(&ones(4301), Some(7)), Some(7));
+        assert_eq!(cint_or(&json!("1_000"), None), Some(1000));
+        assert_eq!(cint_or(&json!("\u{663}"), None), Some(3));
+        assert_eq!(
+            cint_or(&json!("12345678901234567890"), None),
+            Some(i64::MAX)
+        );
+        assert_eq!(cint_or(&json!("1e30"), None), Some(i64::MAX));
+        assert_eq!(cint_or(&json!(" 2.9 "), None), Some(2));
+        assert_eq!(cint_or(&json!("-0.5"), Some(7)), Some(0));
+        assert_eq!(cint_or(&json!("0"), Some(7)), Some(0));
+        for bad in ["inf", "nan", "0x10", "abc", " "] {
+            assert_eq!(cint_or(&json!(bad), Some(7)), Some(7), "{bad}");
+        }
     }
 
     #[test]

@@ -318,7 +318,8 @@ Butir:
 | --- | --- | --- |
 | 0. Kerangka bagian gelombang 5b | selesai | `a6f0df8` |
 | 3-4. VW-1, VW-2 (K-M5-85) di `pyre.rs` + famili korpus `g5b` (29.828 baris; korpus 71.467 baris) + posesif berhitung | selesai | `3e40f30` |
-| 5. VW-3 (K-M5-85): `PyReError::Limit`, `RuleScope` (Rule/Matching/Path), teks WARN per jangkauan, baris S-WWW-13 | selesai | commit ini |
+| 5. VW-3 (K-M5-85): `PyReError::Limit`, `RuleScope` (Rule/Matching/Path), teks WARN per jangkauan, baris S-WWW-13 | selesai | `69731a9` |
+| 1-2. K-M5-82 d (`cast_fieldtype` `cint_checked`, `cint_or` int dulu) dan VW-4 (K-M5-86: `cast` `cint_sbool_checked`, `fix_numeric_types` `FrappeResult`), uji DB 5 pintu + Property Setter, baris S-DOC-20; `cargo fmt` atas `pyre.rs`/`redirect.rs` commit sebelumnya | selesai | commit ini |
 
 ### Antarmuka nyata (gelombang 5b)
 

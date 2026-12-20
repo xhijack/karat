@@ -236,7 +236,7 @@ async fn make_new_doc(ctx: &mut Ctx, meta: &DocMeta) -> FrappeResult<IndexMap<St
             doc.set(fieldname, v);
         }
     }
-    load::fix_numeric_types(&mut doc, meta);
+    load::fix_numeric_types(&mut doc, meta)?;
     let mut out = get_valid_dict(
         &doc,
         meta,

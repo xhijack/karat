@@ -157,7 +157,8 @@ pub fn match_rules(
             err,
         };
         // `rule["source"].strip(...)`/`re.sub(pattern, None, ...)` pada NULL: AttributeError/TypeError (500) upstream.
-        let null = || PyReError::Unsupported("Website Route Redirect dengan source/target NULL".into());
+        let null =
+            || PyReError::Unsupported("Website Route Redirect dengan source/target NULL".into());
         let pattern = pyre::redirect_pattern(rule.source.as_deref().ok_or_else(|| at(null()))?);
         let mut to_match = path.to_owned();
         if !query_string.is_empty() && rule.match_with_query_string {
@@ -209,7 +210,10 @@ pub fn match_rules(
 fn warn_unevaluable(site: &str, rule: &RedirectRule, err: &str, scope: RuleScope, path: &str) {
     static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let source = rule.source.as_deref().unwrap_or("NULL");
-    let key = format!("{site}\u{0}{:?}\u{0}{source}\u{0}{err}\u{0}{scope:?}", rule.row_idx);
+    let key = format!(
+        "{site}\u{0}{:?}\u{0}{source}\u{0}{err}\u{0}{scope:?}",
+        rule.row_idx
+    );
     let fresh = WARNED
         .get_or_init(Mutex::default)
         .lock()
@@ -524,10 +528,17 @@ mod tests {
         }
         // Target NULL: hanya path yang cocok.
         let r = rule(Some("kt-null"), None);
-        assert_eq!(match_rules(std::slice::from_ref(&r), "login", "").unwrap().matched, None);
+        assert_eq!(
+            match_rules(std::slice::from_ref(&r), "login", "")
+                .unwrap()
+                .matched,
+            None
+        );
         let e = match_rules(std::slice::from_ref(&r), "kt-null", "").unwrap_err();
         assert_eq!(e.scope, RuleScope::Matching, "{e:?}");
-        assert!(warn_message(&r, "x", e.scope, "kt-null").contains("path yang cocok dengan aturan itu"));
+        assert!(
+            warn_message(&r, "x", e.scope, "kt-null").contains("path yang cocok dengan aturan itu")
+        );
     }
 
     /// Dict cache `website_redirects` menyimpan hasil `re.sub` tanpa query; query diteruskan saat dibaca

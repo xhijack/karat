@@ -126,7 +126,7 @@ pub async fn get_doc_by_opts(
         }
         doc.fields = values;
         init_valid_columns(&mut doc, &meta);
-        fix_numeric_types(&mut doc, &meta);
+        fix_numeric_types(&mut doc, &meta)?;
     } else {
         let key = fast_path_key(name)?;
         let sql = format!(
@@ -302,16 +302,17 @@ pub fn init_valid_columns(doc: &mut Document, meta: &DocMeta) {
 }
 
 /// `Document._fix_numeric_types`: Check selalu `cint`; Int `cint` dan Float/Currency/Percent `flt` bila tidak
-/// None; `docstatus` lewat setter `DocStatus` (`DocStatus(value or 0)`).
-pub fn fix_numeric_types(doc: &mut Document, meta: &DocMeta) {
+/// None; `docstatus` lewat setter `DocStatus` (`DocStatus(value or 0)`). `cint` Int/Check di luar i64 D-4 S-DOC-20
+/// lewat [`num::cint_checked`] (VW-4, K-M5-86; upstream menyimpan `int` besar di dokumen), bukan nilai jenuh.
+pub fn fix_numeric_types(doc: &mut Document, meta: &DocMeta) -> FrappeResult<()> {
     for df in &meta.fields {
         let Some(fieldname) = df.fieldname() else {
             continue;
         };
         let current = doc.get(fieldname).cloned().unwrap_or(Value::Null);
         let fixed = match df.fieldtype() {
-            "Check" => Some(Value::Int(num::cint(&current))),
-            "Int" if !current.is_null() => Some(Value::Int(num::cint(&current))),
+            "Check" => Some(Value::Int(num::cint_checked(&current)?)),
+            "Int" if !current.is_null() => Some(Value::Int(num::cint_checked(&current)?)),
             "Float" | "Currency" | "Percent" if !current.is_null() => {
                 Some(Value::Float(num::flt(&current)))
             }
@@ -323,6 +324,7 @@ pub fn fix_numeric_types(doc: &mut Document, meta: &DocMeta) {
     }
     let docstatus = doc.get("docstatus").cloned().unwrap_or(Value::Null);
     doc.set("docstatus", Value::Int(num::cint(&docstatus)));
+    Ok(())
 }
 
 #[cfg(test)]

@@ -116,3 +116,42 @@ async fn insert_check_int_besar() {
         assert_eq!(got, Some(want), "kasus {i} DB");
     }
 }
+
+/// K-M5-82 d: `validate::cast_fieldtype` Int/Check (`_sync_autoname_field`, `Document.get_value` di update after
+/// submit) = `cint(value)` Python tanpa batas. Hasil di luar i64 D-4 S-DOC-20 (sebelumnya jenuh diam ke `i64::MAX`);
+/// teks lebih dari 4.300 digit bukan `int` Python, `float` inf, jadi 0 seperti oracle.
+#[tokio::test]
+async fn cast_fieldtype_int_check_di_luar_i64() {
+    let ctx = db_ctx!();
+    for ft in ["Int", "Check"] {
+        for v in [
+            ones(25),
+            ones(400),
+            format!("-{}", ones(400)),
+            "1e30".into(),
+        ] {
+            let err = karat_doc::validate::cast_fieldtype(&ctx, ft, &Value::from(v.as_str()))
+                .expect_err(ft);
+            assert_eq!(
+                err.exc,
+                karat_core::ExcType::NotImplementedError,
+                "{ft} {err:?}"
+            );
+            assert!(
+                err.message.contains("S-DOC-20") || err.message.contains("di luar i64"),
+                "{err:?}"
+            );
+        }
+        for (v, want) in [
+            (ones(4301), 0),
+            ("9223372036854775807".to_owned(), i64::MAX),
+            (" 3.9 ".to_owned(), 3),
+        ] {
+            assert_eq!(
+                karat_doc::validate::cast_fieldtype(&ctx, ft, &Value::from(v.as_str())).unwrap(),
+                Value::Int(want),
+                "{ft}"
+            );
+        }
+    }
+}

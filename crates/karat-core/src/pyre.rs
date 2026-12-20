@@ -1739,8 +1739,12 @@ fn has_group(nodes: &[Node]) -> bool {
 /// hanya berhasil di posisi tertentu, jadi tangkapannya tidak selalu ditulis ulang oleh iterasi terakhir (VW-1).
 fn has_zero_width_cond(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
-        Node::At(_) | Node::Assert { .. } | Node::GroupRef(_) | Node::Cond(..) | Node::Failure => true,
-        Node::Sub(_, _, _, b) | Node::Atomic(b) | Node::Repeat(_, _, _, b) => has_zero_width_cond(b),
+        Node::At(_) | Node::Assert { .. } | Node::GroupRef(_) | Node::Cond(..) | Node::Failure => {
+            true
+        }
+        Node::Sub(_, _, _, b) | Node::Atomic(b) | Node::Repeat(_, _, _, b) => {
+            has_zero_width_cond(b)
+        }
         Node::Branch(alts) => alts.iter().any(|a| has_zero_width_cond(a)),
         _ => false,
     })

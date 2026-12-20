@@ -411,11 +411,12 @@ pub(crate) fn to_timedelta(ctx: &Ctx, value: &Value) -> FrappeResult<Value> {
 }
 
 /// `cast_fieldtype(fieldtype, value)` (`utils/data.py`). Dipakai `_sync_autoname_field` dan update after submit
-/// (`Document.get_value` -> `Document.cast`, [`crate::docstatus`]).
+/// (`Document.get_value` -> `Document.cast`, [`crate::docstatus`]). Int/Check = `cint(value)`, `int` Python tanpa
+/// batas: hasil di luar i64 D-4 S-DOC-20 lewat [`num::cint_checked`] (K-M5-82 d), bukan nilai jenuh diam.
 pub fn cast_fieldtype(ctx: &Ctx, fieldtype: &str, value: &Value) -> FrappeResult<Value> {
     Ok(match fieldtype {
         "Currency" | "Float" | "Percent" => Value::Float(num::flt(value)),
-        "Int" | "Check" => Value::Int(num::cint(value)),
+        "Int" | "Check" => Value::Int(num::cint_checked(value)?),
         "Data" | "Text" | "Small Text" | "Long Text" | "Text Editor" | "Select" | "Link"
         | "Dynamic Link" => Value::Str(py_cstr(value)),
         "Date" => getdate(ctx, value)?,
