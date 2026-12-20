@@ -248,3 +248,23 @@ Pembersihan selesai (20 Des 2026): Karat serve/worker, proksi uji, dan Karat buk
 karat_m5g43` (13 kunci); `var/sites-karat_m5g43`, `target/run-g4-fix-h`, worktree `target/wt-g4-fix-h` (symlink
 di-unlink dulu, `git worktree remove`), dan `target/wt-g4-fix-h-target` (14 GB) dihapus. Sisa hanya scratch tahap di
 luar repo.
+
+## Gelombang 5b (perbaikan sesudah gladi ulang G4 dan verifikasi K-M5-83)
+
+G4-fix-h gelombang 5b (20 Desember 2026, mulai ±11.10 WIB) mengerjakan butir yang dirute ke lajur harness/CI sesudah
+gladi ulang G4 (handoff-wave4 bagian 13) dan verifikasi adversarial K-M5-83 ([review-g4.md](review-g4.md) bagian 6):
+K-M5-82 b (E2, G4-C), K-M5-82 c (E3, batas waktu tahap latar `ci.sh` dan baris tidak sah
+`DIFFTEST_ORACLE_CACHE_CLEAR=0`), dan K-M5-88 (VW-6, keabsahan siklus M5d). Port 19543 (proses kedua 19548; OE
+`SANDBOX_STAGE=g4-fix-h`, `SANDBOX_DB=karat_m5g43_oe`, 19793/19893/19993), DB `karat_m5g43`. Path pemilik: baris
+`G4-fix-h` di `docs/m5/owners.tsv` (ORCH pasca-gladi `e9e125d`, ORCH catat verifikasi `c3bc11f`). Lajur paralel
+gelombang 5b: G4-fix-u (K-M5-84) dan G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), paling banyak satu agen lain serentak.
+
+### Progres gelombang 5b
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| 0. Kerangka bagian gelombang 5b | selesai | commit ini |
+| 1. E2 K-M5-82 b: `write/user/self_settings` langkah 6 `db_check` ber-`settle` atas Contact `user_limited` | belum | |
+| 2. E3 K-M5-82 c: batas waktu keras tahap latar `ci.sh`, baris tidak sah `DIFFTEST_ORACLE_CACHE_CLEAR=0` | belum | |
+| 3. VW-6 K-M5-88: `m5d_cycles` di `env.txt`, putusan M5d tidak sah bila siklus tidak ada atau < 50 | belum | |
+| 4. Pemeriksaan penutup dan pembersihan | belum | |
