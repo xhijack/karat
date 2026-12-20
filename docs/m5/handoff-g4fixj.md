@@ -324,15 +324,61 @@ Butir:
 
 ### Antarmuka nyata (gelombang 5b)
 
-(diisi per butir)
+- `karat_core::pyre::PyReError::Limit(String)` (varian baru): batas eksekusi `fancy-regex` saat mencocokkan satu masukan
+  (`pyre_regex.rs:runtime`, sebelumnya `Unsupported`). Pencocok `match` lengkap atas `PyReError` di luar karat-core:
+  `karat-doc` `website_settings.rs` (D-4 bersama `Unsupported`) dan `karat-desk` `www/redirect.rs`.
+- `karat_desk::www::redirect::RuleError { index, err, scope: RuleScope }`, `RuleScope::{Rule, Matching, Path}`;
+  `warn_unevaluable(site, rule, err, scope, path)` dan `warn_message` (teks WARN per jangkauan; kunci dedup tanpa path).
+- Pesan D-4 `pyre` baru (`Unsupported`): `EMPTY_MANDATORY` ("... (iterasi wajib kosong sre)") dan
+  `LOCAL_TYPE_CHARSET` ("... (prefix charset _compile_info CPython)"); whitelist uji korpus `redirect.rs` memuat kuncinya.
+- `karat_core::cast::cint_sbool_checked(Option<&str>) -> FrappeResult<i64>` (baru); `cast` Int/Check kini bisa D-4.
+  `cint_sbool` (jenuh) tetap untuk `restore.rs`.
+- `karat_doc::load::fix_numeric_types(&mut Document, &DocMeta) -> FrappeResult<()>` (dulu `()`); pemanggil
+  `load.rs` (Single) dan `defaults.rs:make_new_doc` memakai `?`.
+- `karat_doc::validate::cast_fieldtype` Int/Check D-4 di luar i64; `karat_desk::www::settings::cint_or` mencoba
+  `int()` dulu (jenuh), `default` hanya bila `int()` dan `float()` gagal.
+- `karat_cli::admin::literal::{NON_STR_KEY, LONE_SURROGATE, NAMED_ESCAPE}` (pesan `LiteralError::Unsupported` baru,
+  `NotImplementedError` exit 1 lewat `config_cmd.rs`).
 
 ### Registri (gelombang 5b)
 
-(diisi per butir)
+- S-WWW-13: lokasi + `crates/karat-core/src/pyre.rs:translate_with`; subset + posesif berhitung atomik per iterasi dan
+  batas grup pengulangan tak terbatas yang bisa kosong; D-4 + VW-1 (iterasi wajib kosong) dan VW-2 (prefix charset);
+  kalimat "Cakupan D-4" ditulis ulang (VW-3: jangkauan Rule/Matching/Path, batas backtrack bisa dipicu Guest pada pola
+  sah tetapi hanya untuk path itu); bukti korpus 71.467 baris dan tiga uji. Kalimat K-M5-82 (g) E7 di `decisions.md`
+  milik ORCH (sudah bertanda "(diperhalus K-M5-85)").
+- S-DOC-20: lokasi + `crates/karat-core/src/cast.rs:cint_sbool_checked`; kalimat "Jalur yang mengembalikan..." dan
+  "Sisa yang belum fail-closed" diganti: `cast_fieldtype`, `cast`, `fix_numeric_types` kini D-4, `cint_or` int dulu;
+  residu Property Setter Int/Check di luar i64 (meta DocType D-4, radius seluruh DocType, pola K-M5-82 g).
+- DEV-57: kunci non-str, surrogate tunggal, `\N{..}` fail-closed; berkas temp kosong upstream saat TypeError tidak
+  ditiru.
+- `KARAT_STUB_GATE=M5 cargo test -p karat-cli --test stub_registry`: 15/15 lulus (sesudah lokasi pyre.rs ditambahkan).
+
+**Permintaan ke ORCH (gelombang 5b).** Penolakan saat simpan untuk Property Setter `property_type` Int/Check bernilai di
+luar i64 (`crates/karat-doc/src/custom/property_setter.rs:validate`, di luar path lajur) supaya residu S-DOC-20 jalur
+meta hanya bisa berasal dari data hasil migrasi (pola K-M5-82 g). Tanpa itu, System Manager yang menulis Property
+Setter seperti itu lewat REST membuat semua request DocType sasaran 501 (tidak diam; pulih dengan menghapus Property
+Setter itu: `on_trash` hanya `clear_cache`, tidak memuat meta sasaran).
 
 ### Upstream map (gelombang 5b)
 
-(diisi per butir; untuk digabung S26b)
+| Karat | Upstream |
+| --- | --- |
+| `pyre.rs:Emit::check_empty_mandatory` (VW-1) | CPython 3.14 `Modules/_sre/sre_lib.h` `SRE_OP_MAX_UNTIL`/`SRE_OP_MIN_UNTIL` (iterasi wajib tanpa cek `last_ptr`); `fancy-regex` 0.21 `RepeatEpsilonGr/Ng` |
+| `pyre.rs:leading_charset_quirk`, `charset_type_mismatch` (VW-2) | `Lib/re/_compiler.py:_compile_info`, `_get_charset_prefix`, `_compile_charset`; `Lib/re/_parser.py:_parse_sub` (faktor prefiks, cabang -> `IN`) |
+| `pyre.rs` Repeat posesif min >= 2 `(?>..)` per iterasi | `sre_lib.h` `SRE_OP_POSSESSIVE_REPEAT` (`DO_JUMP0` sampai `SUCCESS`) |
+| `redirect.rs:RuleScope`, `warn_unevaluable` (VW-3) | `frappe/website/path_resolver.py:resolve_redirect` |
+| `validate.rs:cast_fieldtype` (K-M5-82 d) | `frappe/utils/data.py:cast_fieldtype`, `cint` |
+| `www/settings.rs:cint_or` | `frappe/utils/data.py:cint(s, default)` |
+| `cast.rs:cast`, `cint_sbool_checked` (VW-4) | `frappe/utils/data.py:cast`, `sbool`, `cint`; `frappe/database/database.py:get_single_value`, `get_values_from_single` |
+| `load.rs:fix_numeric_types` (VW-4) | `frappe/model/document.py:Document._fix_numeric_types` |
+| `karat-meta` `loader.rs` (Property Setter, tanpa perubahan kode) | `frappe/model/meta.py:Meta.apply_property_setters` |
+| `literal.rs:Parser::dict`, `string_body` (VW-5) | `frappe/commands/utils.py:set_config` (`ast.literal_eval`), `frappe/installer.py:_update_config_file` |
+
+Catatan S26b (calon laporan bug upstream CPython): prefix charset `_compile_info` dikompilasi dengan flag global
+sementara kelasnya diturunkan dengan flag lokal, sehingga `re.search`/`re.sub` tidak konsisten dengan `re.match`.
+Python 3.14.8 (image oracle): `re.match(r'(?a:\W)x', 'éx')` cocok, `re.search(r'(?a:\W)x', 'éx')` None dan
+`re.sub(r'(?a:\W)x', '<>', 'éx')` = `'éx'`; sama untuk `(?a)(?u:\w)x` dan `(?a:\D)x` pada `'٣x'`.
 
 ### Lingkungan (gelombang 5b)
 
