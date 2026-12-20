@@ -774,3 +774,45 @@ pemulihan).
   `m5-g4/ulang` 2,8 MB.
 - Tidak disentuh (milik pihak lain, 13.3): scratch `m5-g4-fix-j`, `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target`,
   `karat-review-g4-{A,B,C,D}`, container `youthful_noyce`.
+
+## 14. Gladi ulang ke-2 (gelombang 5b)
+
+Agen gerbang G4 (gladi ulang ke-2, K-M5-66 butir 6, K-M5-82 a, K-M5-89 a; commit `-s G4`, baris owners `G4 *`),
+20 Desember 2026, mulai 13.44 WIB, satu-satunya agen yang berjalan. Port 19540 (proses kedua 19545; OE
+`SANDBOX_STAGE=g4` 19797/19897/19997), DB `karat_m5g40`. Acuan: K-M5-60, K-M5-66..K-M5-89
+([decisions.md](decisions.md)), [review-g4.md](review-g4.md) bagian 4.4 dan 6, bagian "Gelombang 5b" handoff lajur
+([handoff-g4fixh.md](handoff-g4fixh.md), [handoff-g4fixu.md](handoff-g4fixu.md), [handoff-g4fixj.md](handoff-g4fixj.md)),
+dan bagian 13 dokumen ini (gladi ulang pertama). Skrip dan log di scratch `m5-g4/ulang2/`. Selama `ci.sh full` berjalan
+bagian ini ditulis di scratch dan di-commit sesudah run (pelajaran W7, bagian 10 butir 14). Paling banyak tiga run gladi
+(K-M5-82 a).
+
+### 14.1 Progres
+
+| Langkah | Status | Commit |
+| --- | --- | --- |
+| (0) Tree bersih, tanpa agen tahap, tanpa `.dirty`, penahan res-lock yatim, disk | selesai 13.46 (14.3) | commit ini |
+| (1) `make check`, `KARAT_STUB_GATE=M5 stub_registry`, `commit-own-test`, self-test harness `--repeat 2`, handoff lajur 5b | berjalan | |
+| (2) Jendela: pemulihan pembuka, skenario gelombang 5b (self-check berpemulihan, oracle vs Karat `--repeat` >= 3), gladi resik `ci.sh full` | belum | |
+| (3) Langkah akhir M5-D5 a, `oracle_window_end` | belum | |
+| (4) Bagian 14 lengkap | belum | |
+| (5) Pembersihan | belum | |
+
+### 14.2 Progres jendela
+
+Ditulis sebelum dan sesudah setiap langkah (M5-D7 d).
+
+| Langkah | Mulai | Selesai | Hasil |
+| --- | --- | --- | --- |
+
+### 14.3 Pemeriksaan awal (langkah 0)
+
+- 13.44: `git status --short` kosong di HEAD `e5b9377` (lajur gelombang 5b G4-fix-u `8b7f3f0`, G4-fix-h `bc38873`,
+  G4-fix-j `e5b9377` selesai); tidak ada proses tahap (`karat serve`/`worker`, Playwright, `karat-difftest`,
+  cargo/rustc); tidak ada `/tmp/karat-oracle.lock.dirty`/`.window`; semua slot `res-lock` bebas (`MemAvailable` ±10,2
+  GB, swap terpakai ±10,3 GB); hanya worktree utama; tidak ada DB/user `karat_m5*` dan kunci Redis Karat `karat_m5*`.
+- Container `youthful_noyce` tidak ada lagi di `docker ps` (dihentikan sesudah gladi ulang pertama, K-M5-82 i); hanya
+  container oracle hidup, `karat-redis`, dan layanan produksi. Beban 13.45: load average 1,85/1,34/1,58.
+- Disk: `/` 11 GB bebas (90%), `/home` 36 GB bebas (72%), `/mnt` 169 GB bebas; prune awal tidak diperlukan (`/home` >=
+  30 GB; `target/debug` 40 GB, hangat untuk HEAD lajur G4-fix-j).
+- Sisa milik lajur gelombang 5b yang `rm -rf`-nya ditolak di sesi lajur: `var/sites-karat_m5g42` (60 KB) dan
+  `var/sites-karat_m5r62` (816 KB), tanpa symlink; dibersihkan di langkah 5 (wewenang atas `karat_m5g4*`/`karat_m5r*`).
