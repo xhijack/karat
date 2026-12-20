@@ -139,6 +139,7 @@ G4-fix-u	crates/karat-desk/src/user_admin/*	G4B-1 reset_password prapemeriksaan 
 G4-fix-u	crates/karat-desk/src/timeline/form_utils.rs	G4B-3 readable_sort_field kanonik menurut identifier MariaDB (K-M5-69)
 G4-fix-u	crates/karat-desk/src/form/load.rs	K-M5-63 b getdoc Error Log: D-4 markdown Comment sebelum onload; view_log.deferred_insert() mode baca-saja S-DOC-10 (K-M5-79)
 G4-fix-u	crates/karat-desk/src/form/docinfo.rs	hunk: prapemeriksaan markdown Comment untuk K-M5-63 b bila perlu
+G4-fix-u	crates/karat-desk/src/form/save.rs	hunk: savedocs memanggil get_docinfo_d4_precheck sebelum simpan User yang sudah ada (sapuan jalur simpan User umum, D-4 S-DESK-09/S-DOC-10 sesudah commit logout_user/clear_sessions, K-M5-84); ditambah G4-fix-u dengan izin orchestrator
 G4-fix-u	crates/karat-desk/src/handler.rs	hunk: run_doc_method v1/v2 pintu add_comment DEV-58 bila perlu (K-M5-71)
 G4-fix-u	crates/karat-desk/src/rest/v1.rs	hunk: execute_doc_method pintu add_comment DEV-58 bila perlu (K-M5-71)
 G4-fix-u	crates/karat-desk/src/rest/v2.rs	hunk: method dokumen v2 pintu add_comment DEV-58 bila perlu (K-M5-71)

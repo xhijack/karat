@@ -392,6 +392,7 @@ u_ok=(
     scenarios/write/role/replicate_role.yaml scenarios/auth/sign_up_disabled.yaml docs/stubs.md docs/deviations.md
     docs/m5/users.md docs/m5/handoff-g4fixu.md crates/karat-doc/src/user/update.rs crates/karat-doc/src/lifecycle.rs
     crates/karat-doc/src/share.rs crates/karat-doc/src/docshare.rs docs/adr/0003-stub-m1-melewati-m4.md
+    crates/karat-desk/src/form/save.rs
 )
 j_ok=(
     crates/karat-core/src/pyre.rs crates/karat-doc/src/website_settings.rs crates/karat-desk/src/www/redirect.rs
@@ -577,9 +578,9 @@ done
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S26 = 15, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 40, G4-fix-u = 53, G4-fix-j = 61, G4-fix = 21" \
+check "tabel nyata: jumlah baris S26 = 15, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 40, G4-fix-u = 54, G4-fix-j = 61, G4-fix = 21" \
     test "$(for st in S26 '*' G4 G5 ORCH G4-fix-h G4-fix-u G4-fix-j G4-fix; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done |
-        tr '\n' ' ')" = '15 7 1 1 1 40 53 61 21 '
+        tr '\n' ' ')" = '15 7 1 1 1 40 54 61 21 '
 # Pola S26 persis: 11 path butir "Pemilik" plan bagian 3.2 S26 (`docs/bench/**` ditulis `docs/bench/*`), handoff-s26.md,
 # dua baris tabel plan bagian 9 (THIRD_PARTY_NOTICES.md, hunk docs/stubs.md "Akhir: S26"), dan docs/m5/gaps.md (K-M5-64,
 # ditambah S26a dengan izin orchestrator; handoff-keputusan bagian 16).
