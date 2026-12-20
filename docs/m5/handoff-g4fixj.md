@@ -285,3 +285,53 @@ jendela gerbang (bukan oracle hidup di luar jendela). Butir 3-6 tidak menambah s
   dua langkah `docinfo_comments` ±0,2 dtk). Total ±25..35 dtk.
 - Korpus tidak deterministik: `markdown2_corpus.jsonl` baris 204 (autolink email acak) dan 12 baris `md5-` bergaram;
   `redirect_regex_corpus.jsonl` deterministik (benih tetap).
+
+## Gelombang 5b (K-M5-82 d, K-M5-85, K-M5-86, K-M5-87)
+
+Gelombang 5b memperbaiki butir pasca-gladi ulang G4 (K-M5-82 d) dan hasil verifikasi adversarial K-M5-83 yang
+dirutekan ke lajur ini ([review-g4.md](review-g4.md) bagian 6.3-6.5: VW-1, VW-2, VW-3, VW-4, VW-5), sebelum gladi
+ulang ke-2 (K-M5-82 a, K-M5-89). Port 19542 (proses kedua 19547), DB `karat_m5g42`; OE `SANDBOX_STAGE=g4-fix-j`,
+`SANDBOX_DB=karat_m5g42_oe`, port 19792/19892/19992. Path pemilik: baris `G4-fix-j` di `docs/m5/owners.tsv`
+(termasuk hunk K-M5-82 d dan K-M5-86). Lajur paralel gelombang 5b: G4-fix-h (harness dan CI) dan G4-fix-u (selesai,
+`8b7f3f0`). Build dan uji di worktree `target/wt-g4-fix-j` (target cargo di `/mnt/01DBBA1D2B3C1F60`); edit dan commit
+dari working tree utama (plan bagian 9).
+
+Butir:
+
+1. K-M5-82 d (E4): `validate.rs:cast_fieldtype` Int/Check `num::cint_checked(value)?`; `www/settings.rs:cint_or`
+   mencoba int besar (jenuh) sebelum `float`; uji; kalimat "Sisa yang belum fail-closed" S-DOC-20.
+2. VW-4 (K-M5-86): `cast.rs:cast` dan `load.rs:fix_numeric_types` Int/Check di luar i64 D-4 S-DOC-20; Property Setter
+   Int di `karat-meta` `loader.rs`; uji `get_single_value`, `/api/resource`, `/api/v2/document`, `getdoc`,
+   `frappe.client.get_value` (25 dan 400 digit D-4, 4.301 digit 0).
+3. VW-1 (K-M5-85): grup tangkap di dalam lookaround pada pengulangan nullable min >= 1 tak terbatas: Unsupported (D-4
+   S-WWW-13 saat simpan) atau tiru sre; famili korpus lookaround-capture-in-plus.
+4. VW-2 (K-M5-85): quirk prefix charset CPython (`_compile_info`/`_get_charset_prefix`) untuk flag lokal `(?a:` dengan
+   kategori negasi; famili korpus flag lokal.
+5. VW-3 (K-M5-85): WARN `redirect.rs:warn_unevaluable` membedakan batas backtrack per path dari pola tak terkompilasi;
+   doc comment; kalimat "Cakupan D-4" S-WWW-13.
+6. VW-5 (K-M5-87): `set-config -p` dict berkunci non-str (tiru urutan Python atau fail-closed); DEV-57 diperluas.
+7. Pemeriksaan akhir: `scripts/heavy.sh make check`, `scripts/heavy.sh scripts/ci.sh rust`,
+   `KARAT_STUB_GATE=M5 stub_registry`; skenario baru/berubah lulus self-check OE dan OE vs Karat; pembersihan.
+
+### Progres (gelombang 5b)
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| 0. Kerangka bagian gelombang 5b | selesai | commit ini |
+
+### Antarmuka nyata (gelombang 5b)
+
+(diisi per butir)
+
+### Registri (gelombang 5b)
+
+(diisi per butir)
+
+### Upstream map (gelombang 5b)
+
+(diisi per butir; untuk digabung S26b)
+
+### Lingkungan (gelombang 5b)
+
+- Mulai 20 Des 2026 12.34 WIB. HEAD awal `8b7f3f0`. Sisa gelombang 5 (DB `karat_m5g42`, `var/sites-karat_m5g42`,
+  `target/wt-g4-fix-j-target`, container `youthful_noyce`) sudah tidak ada saat mulai.
