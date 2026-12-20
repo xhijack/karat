@@ -6,7 +6,9 @@
 //! float tak hingga, jadi literal itu ditolak: exit 1, `NotImplementedError` dengan pesan DEV-57, berkas config site
 //! dan `common_site_config.json` tidak berubah. Sebelum G4-fix-j `18446744073709551616` ditulis diam-diam sebagai
 //! `1.8446744073709552e+19`, 400 digit gagal dengan pesan parser JSON (exit 2), heksadesimal 2^128 memberi
-//! `ValueError: malformed node or string`, dan `1e999` `ValueError` (bukti review G4 butir C3).
+//! `ValueError: malformed node or string`, dan `1e999` `ValueError` (bukti review G4 butir C3). VW-5 (K-M5-87): dict
+//! berkunci non-str di kedalaman mana pun, surrogate tunggal, dan escape `\N{..}` juga ditolak (sebelumnya kunci non-str
+//! ditulis berurut sisip sebagai teks, campuran yang di upstream TypeError ikut ditulis exit 0, dan surrogate ValueError).
 //!
 //! ```sh
 //! cargo test -p karat-cli --test g4fixj_set_config
@@ -86,6 +88,15 @@ fn set_config_parse_fail_closed() {
         ),
         ("1e999", "float tak hingga"),
         ("[-1e999]", "float tak hingga"),
+        // VW-5 (K-M5-87): upstream mengurutkan kunci menurut nilai Python asli (`{"9": "b", "10": "a"}`) atau
+        // TypeError dari `sort_keys` (exit 1) untuk campuran; Karat fail-closed di kedalaman mana pun.
+        ("{10: 'a', 9: 'b'}", "dict berkunci non-str"),
+        ("{1: 2, 'a': 3}", "dict berkunci non-str"),
+        ("{True: 1, None: 2}", "dict berkunci non-str"),
+        ("{'a': {'b': [{2.5: 1}]}}", "dict berkunci non-str"),
+        // Upstream menulis `"\ud800"`.
+        (r"'\ud800'", "surrogate tunggal"),
+        (r"'\N{EM DASH}'", "escape \\N{nama}"),
     ];
     for (value, msg) in &rejected {
         for global in [false, true] {

@@ -4,7 +4,7 @@
 //! Didukung: string (`'..'`, `".."`, prefiks `u`/`r`/`R`, escape `\\ \' \" \n \r \t \0 \xNN \uNNNN \UNNNNNNNN` dan
 //! oktal, string bersebelahan digabung), bilangan bulat (desimal, `0x`/`0o`/`0b`, `_`), float (`1.5`, `.5`, `1e3`),
 //! `+`/`-` uner atas bilangan, `True`/`False`/`None`, list `[..]`, tuple `(..)` (array JSON, seperti `json.dumps`),
-//! dict `{..}` dengan kunci str/int/float/bool/None (diubah ke string seperti `json.dumps`). Di luar subset itu (nama,
+//! dict `{..}` berkunci str. Di luar subset itu (nama,
 //! pemanggilan, operator biner, set, bytes, kompleks, string tiga kutip) -> galat `ValueError: malformed node or
 //! string` (upstream juga `ValueError`, atau `SyntaxError` untuk teks yang bukan ekspresi Python; Karat tidak
 //! membedakannya, keduanya traceback dan exit 1 di bench).
@@ -16,6 +16,10 @@
 //! berubah, yaitu int di luar rentang i64/u64 (termasuk heksadesimal/oktal/biner besar dan int ribuan digit) dan
 //! float tak hingga (`1e999`), ditolak dengan [`LiteralError::Unsupported`]. Upstream menulis int utuh atau `Infinity`
 //! (`json.dumps`); dulu Karat menulis int besar sebagai float lewat `orjson_loads` atau gagal dengan pesan parser JSON.
+//! Sejak VW-5 (K-M5-87) juga: dict berkunci non-str (int/float/bool/None) di kedalaman mana pun (upstream
+//! `installer.py:_update_config_file` `json.dumps(config, indent=1, sort_keys=True)` mengurutkan kunci menurut nilai
+//! Python asli dan melempar TypeError untuk campuran tak terbandingkan; tidak ditiru), string dengan surrogate tunggal
+//! (`'\ud800'`, upstream menulis `"\ud800"`), dan escape `\N{nama}` (basis data nama Unicode tidak di-port).
 
 /// Galat `literal_eval`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +51,17 @@ pub const INT_OUT_OF_RANGE: &str = "set-config -p: int di luar rentang i64/u64 t
 /// Pesan float tak hingga.
 pub const NON_FINITE_FLOAT: &str = "set-config -p: float tak hingga tidak didukung Karat (upstream menulis \
      Infinity; DEV-57)";
+
+/// Pesan dict berkunci non-str (VW-5, K-M5-87).
+pub const NON_STR_KEY: &str = "set-config -p: dict berkunci non-str (int, float, bool, None) tidak didukung Karat \
+     (upstream mengurutkan kunci menurut nilai Python asli lalu menulis teksnya, atau TypeError untuk campuran \
+     tak terbandingkan; DEV-57); pakai kunci string";
+/// Pesan string bersurrogate tunggal (VW-5, K-M5-87).
+pub const LONE_SURROGATE: &str = "set-config -p: string dengan surrogate tunggal (\\ud800-\\udfff) tidak \
+     didukung Karat (upstream menulis escape \\udXXX; DEV-57)";
+/// Pesan escape `\N{...}`.
+pub const NAMED_ESCAPE: &str = "set-config -p: escape \\N{nama} tidak didukung Karat (basis data nama Unicode; \
+     DEV-57)";
 
 fn int_out_of_range() -> LiteralError {
     LiteralError::Unsupported(INT_OUT_OF_RANGE.to_owned())
@@ -256,6 +271,10 @@ impl Parser<'_> {
                 return Err(malformed());
             }
             let v = self.value()?;
+            // DEV-57 (VW-5, K-M5-87): kunci non-str tidak ditiru (urutan `sort_keys` atas nilai Python asli).
+            if !k.json.starts_with(['"', '[', '{']) {
+                return Err(LiteralError::Unsupported(NON_STR_KEY.to_owned()));
+            }
             m.push((json_key(&k.json)?, v.json));
             if self.eat(b',') {
                 if self.eat(b'}') {
@@ -395,8 +414,12 @@ impl Parser<'_> {
                             .ok_or_else(malformed)?;
                         n = n * 16 + d;
                     }
+                    if (0xD800..=0xDFFF).contains(&n) {
+                        return Err(LiteralError::Unsupported(LONE_SURROGATE.to_owned()));
+                    }
                     out.push(char::from_u32(n).ok_or_else(malformed)?);
                 }
+                'N' => return Err(LiteralError::Unsupported(NAMED_ESCAPE.to_owned())),
                 other => {
                     out.push('\\');
                     out.push(other);
@@ -532,8 +555,8 @@ mod tests {
         assert_eq!(ok("()"), "[]");
         assert_eq!(ok("[1, 'x', None, ]"), r#"[1,"x",null]"#);
         assert_eq!(
-            ok("{'includes': ['ToDo', 'Note'], 1: 2, True: 0, None: 1.0, 'includes': []}"),
-            r#"{"includes":[],"1":2,"true":0,"null":1.0}"#
+            ok("{'includes': ['ToDo', 'Note'], 'x': 2, 'includes': []}"),
+            r#"{"includes":[],"x":2}"#
         );
         assert_eq!(ok("0x1f"), "31");
         assert_eq!(ok("1_000"), "1000");
@@ -610,13 +633,51 @@ mod tests {
         assert_eq!(ok("0xffffffffffffffff"), "18446744073709551615");
         assert_eq!(ok("-0x8000000000000000"), "-9223372036854775808");
         assert_eq!(ok("1.7e308"), "1.7e+308");
-        // Kunci dict int besar adalah string JSON (seperti `json.dumps`), bukan nilai int: tidak dicek.
-        assert_eq!(
-            ok("{99999999999999999999: 'x', 'k\\\"-1': -1}"),
-            r#"{"99999999999999999999":"x","k\"-1":-1}"#
-        );
+        assert_eq!(ok("{'k\\\"-1': -1}"), r#"{"k\"-1":-1}"#);
         for t in ["[1, 2.5, -3, True]", "{'a': 'x-1e999'}"] {
             karat_core::json::orjson_loads(&ok(t)).unwrap();
         }
+    }
+
+    /// VW-5 (K-M5-87): dict berkunci non-str di kedalaman mana pun, surrogate tunggal, dan `\N{..}` fail-closed
+    /// (exit 1 lewat `NotImplementedError`, berkas tidak ditulis). Python 3.14.8 upstream: `{10: 'a', 9: 'b'}` ditulis
+    /// `{"9": "b", "10": "a"}` (urut numerik), `{1: 2, 'a': 3}` TypeError dari `sort_keys`, `'\ud800'` ditulis
+    /// `"\ud800"`; dulu Karat menulis `{"10":"a","9":"b"}`, menulis campuran, dan menolak surrogate sebagai ValueError.
+    #[test]
+    fn kunci_non_str_dan_surrogate_fail_closed() {
+        let unsupported = |t: &str| match literal_eval(t) {
+            Err(LiteralError::Unsupported(m)) => m,
+            other => panic!("{t:?}: {other:?}"),
+        };
+        for t in [
+            "{10: 'a', 9: 'b'}",
+            "{2.5: 1, 10: 2}",
+            "{1: 2, 'a': 3}",
+            "{True: 1, None: 2}",
+            "{'a': {'b': [1, {False: 0}]}}",
+            "[{-1: 'x'}]",
+            "{99999999999999999999: 'x'}",
+            "{'a': 1, 1.0: 2}",
+        ] {
+            assert_eq!(unsupported(t), NON_STR_KEY, "{t:?}");
+        }
+        for t in [
+            r"'\ud800'",
+            r"'\udfff'",
+            r"'\U0000dc00'",
+            r"{'a': ['x\ud83d']}",
+        ] {
+            assert_eq!(unsupported(t), LONE_SURROGATE, "{t:?}");
+        }
+        assert_eq!(unsupported(r"'\N{EM DASH}'"), NAMED_ESCAPE);
+        // Tuple sebagai kunci tetap TypeError seperti upstream; pasangan surrogate yang sah tetap tidak ada di teks
+        // Python (`'\U0001f600'` langsung).
+        assert!(matches!(
+            literal_eval("{(1, 2): 3}"),
+            Err(LiteralError::Invalid(_))
+        ));
+        assert_eq!(literal_eval(r"'\U0001f600'").unwrap(), "\"\u{1f600}\"");
+        assert_eq!(literal_eval(r"r'\N{x}'").unwrap(), r#""\\N{x}""#);
+        assert_eq!(literal_eval("{'a': {'b': 1}}").unwrap(), r#"{"a":{"b":1}}"#);
     }
 }
