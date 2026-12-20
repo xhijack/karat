@@ -711,7 +711,12 @@ negatif() {
     gagal "negatif $label: karat restore rc=$rc: $(tail -n 3 "$LOG/neg-$label-karat.log" | tr '\n' ' ')"
   fi
   rc=0
-  sb exec bench --site a5b.localhost restore "$(rel "$file")" --db-root-username root --db-root-password "$ROOT_PW" \
+  # stdin ditutup DI DALAM container: `negatif versi` berhenti di `click.confirm` "Do you want to continue anyway?
+  # [y/N]" (`frappe/commands/site.py: restore`, backup lebih baru) dan mengandalkan EOF. `docker exec -i` (`cmd_exec`)
+  # kadang tidak meneruskan EOF `</dev/null` host (Docker 29.10.2, gladi ulang G4 R3 `20261220T015018Z`: macet 45
+  # menit sampai klien docker dihentikan, lalu `noauth` gagal oleh kunci `site_restore` restore yang masih menunggu).
+  sb exec sh -c 'exec "$@" </dev/null' sh \
+    bench --site a5b.localhost restore "$(rel "$file")" --db-root-username root --db-root-password "$ROOT_PW" \
     </dev/null >"$LOG/neg-$label-bench.log" 2>&1 || rc=$?
   if [ "$rc" = 1 ] && grep -qF "$want" "$LOG/neg-$label-bench.log"; then
     echo "negatif $label: bench restore exit 1, '$want'"
