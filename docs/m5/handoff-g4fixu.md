@@ -200,3 +200,28 @@ realtime (socket.io OE belum dinyalakan) dan residu skenario `shared` di kedua D
   `/mnt/01DBBA1D2B3C1F60/karat-g4fixu-target` (13 GB, disk `/mnt`, memuat log `ci/20261219T212735Z/rust.log`); di luar
   repo, aman dihapus user/ORCH.
 - Disk `/` sisa 11 GB sepanjang kerja.
+
+## Gelombang 5b (K-M5-84)
+
+Gelombang 5b memperbaiki hasil verifikasi adversarial K-M5-83 yang dirutekan ke lajur ini ([review-g4.md](review-g4.md)
+bagian 6.3-6.5; [decisions.md](decisions.md) K-M5-84, K-M5-89), sebelum gladi ulang ke-2 (K-M5-82 a). Port 19541 (proses
+kedua 19546; OE 19791/19891/19991), DB `karat_m5g41` (DB OE `karat_m5g41_oe`, tahap OE `g4-fix-u`). Path pemilik: baris
+`G4-fix-u` di `docs/m5/owners.tsv` (ORCH `c3bc11f`, termasuk hunk baru `lifecycle.rs`, `share.rs`, `docshare.rs`, dan
+ADR 0003 bagian "Perluasan K-M5-70").
+
+Butir (urut keamanan, lalu korektness; ketiganya major [K], satu cacat bersama):
+
+1. VP-1: endpoint `update_password` (`old_password` dan `key`): pagar S-DOC-08 atas DocShare (`share_with_self`) dan
+   Notification Settings (`toggle_notifications`) di simpan User `reset_user_data` jatuh sesudah commit
+   `clear_sessions`; di jalur `key` kunci reset juga tertinggal dan bisa dipakai ulang.
+2. VP-2: simpan User umum: `enabled=0` (`check_enable_disable` -> `logout_user`) dan `new_password` bersama field
+   ber-track (`set_new_password` -> `_update_password`): pagar Version, DocShare, dan Notification Settings jatuh
+   sesudah commit.
+3. VP-SK-1: simpan User yang mengganti `user_type` (`on_update` -> `clear_sessions(force)`): baris User dan Has Role
+   ter-commit sebelum D-4 Version.
+
+### Progres (gelombang 5b)
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| 0. Kerangka bagian gelombang 5b | selesai | (commit ini) |
