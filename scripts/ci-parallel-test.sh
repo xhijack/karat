@@ -16,7 +16,7 @@
 #  6. Review G3 E-2: `kill -TERM <pid ci.sh>` saat tahap latar depan dan latar belakang berjalan menghentikan seluruh
 #     process group keduanya (cucu ber-penanda hilang dalam ±3 detik, trap EXIT skrip anak berjalan), juga untuk satu
 #     tahap latar depan saja; ci.sh keluar 143.
-#  7. Gerbang M4 (S18, H8; review G4 C-2): bawaan MILESTONE M4; apply_milestone_env menghapus KARAT_STUB_REPORT dan
+#  7. Gerbang M4 (S18, H8; review G4 C-2): bawaan M5 (S26b); apply_milestone_env menghapus KARAT_STUB_REPORT dan
 #     DIFFTEST_KARAT_LOG yang terwaris di gerbang >= M4 dan menolak KARAT_CI_DB_TESTS=0 tanpa
 #     KARAT_CI_ALLOW_NO_DB_TESTS=1; difftest_history mengambil mode H5 dari keadaan run (`d4_mode` ringkasan, atau baris
 #     `log Karat:` di log tahap) dan gagal di gerbang >= M4 bila H5 mati, ringkasan hilang, atau gerbang ringkasan lain.
@@ -593,7 +593,8 @@ sig_check pair "jendela ditutup|trap latar-belakang|trap latar-depan|" difftest 
 sig_check serial "jendela ditutup|trap rust|" rust
 
 # --- 7. Gerbang M4: env milestone dan mode H5 nyata (S18, review G4 C-2) ---------------------------------------------
-check "7 bawaan MILESTONE" "$(sed -n 's/^MILESTONE="\${KARAT_MILESTONE:-\(M[0-9]*\)}"$/\1/p' scripts/ci.sh)" M4
+# Bawaan gerbang M5 sejak penutupan M5 (S26b, M5-D3; sebelumnya M4 sejak S18).
+check "7 bawaan MILESTONE" "$(sed -n 's/^MILESTONE="\${KARAT_MILESTONE:-\(M[0-9]*\)}"$/\1/p' scripts/ci.sh)" M5
 mfn="$(sed -n '/^milestone_num() {/p; /^summary_get() {/p; /^apply_milestone_env() {/,/^}/p; /^d4_mode() {/,/^}/p;
   /^difftest_history() {/,/^}/p' scripts/ci.sh)"
 for f in milestone_num summary_get apply_milestone_env d4_mode difftest_history; do

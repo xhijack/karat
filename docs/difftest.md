@@ -1463,9 +1463,14 @@ statis path dan argumen request):
 
 ## Helper E2E dan mode laporan `@M5` (M5, tahap S3)
 
-- Setiap test spec M5 memakai `{ tag: '@M5' }`. Selama `KARAT_MILESTONE` < M5, `e2e/scripts/run-tagged.sh` menjalankan
-  `TARGET=karat` dua kali: `--grep-invert @M5` bergerbang lalu `--grep @M5 --pass-with-no-tests` laporan (baris
-  `e2e-karat:m5 laporan rc=<n>` di `target/ci/history.tsv`); `TARGET=oracle` selalu bergerbang untuk semua spec (M5-D3).
+- Setiap test spec M5 memakai `{ tag: '@M5' }`. Sampai penutupan M5, selama `KARAT_MILESTONE` < M5,
+  `e2e/scripts/run-tagged.sh` menjalankan `TARGET=karat` dua kali: `--grep-invert @M5` bergerbang lalu `--grep @M5
+  --pass-with-no-tests` laporan (baris `e2e-karat:m5 laporan rc=<n>` di `target/ci/history.tsv`, batas log H9
+  `h9-m5-mark.txt`); `TARGET=oracle` selalu bergerbang untuk semua spec (M5-D3). **S26b** (penutupan M5) menaikkan
+  bawaan gerbang `scripts/ci.sh`, `scripts/e2e-karat.sh`, dan `e2e/scripts/run-tagged.sh` ke M5 dan menghapus cabang
+  mode laporan itu beserta batas log H9 `@M5`: satu run bergerbang untuk semua spec di kedua target, apa pun
+  `KARAT_MILESTONE`, dan H9 memindai seluruh log proses A, B, dan worker (diuji `scripts/ci-e2e-report-test.sh` kasus
+  1 dan 3).
 - `e2e/tests/helpers.ts`: `requireRestoredRun(reason?)` (langkah penulis data admin: Karat/OE lolos, oracle hidup
   `oracle.localhost:8020` wajib token jendela aktif, di luar jendela `test.skip`, `CI=1` tanpa token = galat);
   `secondBrowser(browser, user, url = KARAT_URL_B)`; `eventually(fn, { timeout: 2000, interval: 50, label })` (latensi
@@ -1493,7 +1498,7 @@ job ke antrean Redis `redis_queue` site (dev/CI = Redis Karat 6320, kunci `<db>|
   jadi baris `Karat M1:` dari job ikut atribusi H5 (`--karat-log`). Worker dihentikan (`SIGTERM`, shutdown hangat)
   bersama `karat serve` di trap EXIT.
 - `scripts/e2e-karat.sh` menyalakan satu worker untuk DB dan sites proses A/B; lognya `karat-worker.log` ikut H9
-  dengan batas `@M5` yang sama dengan log A/B.
+  seperti log A/B (batas `@M5` dihapus S26b).
 - `KARAT_JOBS_BACKEND=inline` (DEV-29) tetap bisa dipilih untuk satu run: tanpa worker, job berjalan di proses request
   sebelum respons, dan probe antrean Karat selalu nol.
 - **W5** (`crates/karat-difftest/src/jobs_karat.rs`, M5-D4): `KaratJobsProbe` sisi Karat dipilih dari
@@ -1632,7 +1637,8 @@ Sejak M4 (tahap S3, M4-D3, M4-D4 a, M4-D21):
   `rust:uji-db` `dilewati (<alasan>)` bila uji integrasi DB tidak dijalankan (gagal di run `full` gerbang ≥ M4
   kecuali `KARAT_CI_ALLOW_NO_DB_TESTS=1`), dan `rust:m4-docs` (baris terakhir `scripts/check-m4-docs.sh`, atau
   `GAGAL`). Cabang mode laporan `@M4` (`difftest:m4`, `e2e-karat:m4`, `--grep @M4` dengan exit diabaikan di
-  `e2e/scripts/run-tagged.sh`) dihapus S18: bawaan gerbang `scripts/ci.sh` kini M4, dan semua spec bergerbang.
+  `e2e/scripts/run-tagged.sh`) dihapus S18: bawaan gerbang `scripts/ci.sh` saat itu M4, dan semua spec bergerbang.
+  Bawaan gerbang M5 sejak S26b (cabang `@M5` juga dihapus, lihat bagian "Helper E2E dan mode laporan `@M5`").
 - Gerbang < M4: `KARAT_STUB_REPORT=1` diekspor (aturan registri 7–9 hanya dicetak), H5 dan H9 hanya mencetak.
   Gerbang ≥ M4: `KARAT_STUB_REPORT` dihapus dari env, `GAGAL D4-LOG` dan H9 tegas. Butir H9 log proses B
   (`/socket.io` dan getdoc) hanya berlaku bila run memilih `desk-realtime-two.spec.ts`: run `scripts/e2e-karat.sh`

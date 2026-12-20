@@ -9,8 +9,8 @@
 #      KARAT_URL, dan B di port E2E_KARAT_PORT_B (bawaan 8023) untuk KARAT_URL_B (spec realtime dua proses
 #      FR-RT-4, requireSecondProcess di e2e/tests/helpers.ts). Karat di-restart setiap DB dipulihkan (D-1, G7).
 #   3. Tunggu ping kedua proses, lalu Playwright TARGET=karat lewat e2e/scripts/run-tagged.sh: project `reach`
-#      (Chromium menjangkau karat.localhost, G6), `www`, dan `desk`. Spec bertag `@M4` bergerbang bila
-#      KARAT_MILESTONE >= M4; di bawahnya `--grep-invert @M4` bergerbang dan `--grep @M4` mode laporan, dengan
+#      (Chromium menjangkau karat.localhost, G6), `www`, dan `desk`. Semua spec (termasuk `@M4` dan `@M5`) bergerbang
+#      dalam satu run apa pun KARAT_MILESTONE (cabang mode laporan `@M4` dihapus S18, `@M5` dihapus S26b, M5-D3), dengan
 #      ringkasan di target/e2e-karat/m4-report.txt untuk scripts/ci.sh.
 #   4. H9: `grep -n 'Karat M1:'` di log KEDUA proses, dan log B wajib memuat handshake `/socket.io` dan `getdoc`.
 #      Tegas (exit 1) bila KARAT_MILESTONE >= M4, hanya dicetak (dan dicatat di m4-report.txt) bila di bawahnya.
@@ -21,15 +21,16 @@
 #      memilih spec itu tetap tegas; `--list` yang gagal juga tetap tegas. Butir 'Karat M1:' selalu berlaku.
 #   5. Matikan kedua proses (juga lewat trap EXIT).
 #   M5-D9 g (S10): dengan KARAT_JOBS_BACKEND=redis (bawaan sejak commit peralihan S10; `inline` = DEV-29) satu `karat worker`
-#   untuk DB dan direktori sites yang sama ikut dinyalakan (ALLOW_KARAT_DEV=1), lognya karat-worker.log ikut H9 (batas
-#   `@M5` sama dengan log A/B).
+#   untuk DB dan direktori sites yang sama ikut dinyalakan (ALLOW_KARAT_DEV=1), lognya karat-worker.log ikut H9 seperti
+#   log A/B. Batas log `@M5` (h9-m5-mark.txt, G1 M5; bagian log sesudah run laporan `@M5` hanya dilaporkan) dihapus
+#   S26b bersama cabang mode laporan run-tagged.sh: seluruh log ketiga proses menentukan putusan H9.
 #
 # Env (default untuk CI):
 #   E2E_KARAT_PORT=8021  E2E_KARAT_PORT_B=8023  E2E_KARAT_DB=karat_dev  E2E_KARAT_SITES_DIR=var/sites
 #   E2E_KARAT_FORCE=1    1: FORCE=1 karat-env.sh (aset dan source app ikut disalin hanya bila tag berubah; salin
 #                        paksa lewat FORCE_ASSETS=1);
 #                        0: hanya DB dipulihkan (untuk uji harness dengan DB pribadi, bukan karat_dev)
-#   KARAT_MILESTONE      bawaan M4 (sama dengan scripts/ci.sh sejak penutupan M4, S18)
+#   KARAT_MILESTONE      bawaan M5 (sama dengan scripts/ci.sh sejak penutupan M5, S26b)
 #   E2E_KARAT_LOG_DIR    bawaan target/e2e-karat (log kedua proses dan m4-report.txt); agen paralel dengan DB
 #                        pribadi memakai direktori sendiri supaya log CI tidak tertimpa
 # Argumen tambahan diteruskan ke `npx playwright test`.
@@ -90,7 +91,7 @@ db="${E2E_KARAT_DB:-karat_dev}"
 # `dbQuery` e2e/tests/helpers.ts (TARGET=karat, docs/m5/plan.md S3) membaca DB run ini.
 export E2E_KARAT_DB="$db"
 sites="${E2E_KARAT_SITES_DIR:-var/sites}"
-milestone="${KARAT_MILESTONE:-M4}"
+milestone="${KARAT_MILESTONE:-M5}"
 mnum="${milestone#M}"
 [[ "$mnum" =~ ^[0-9]+$ ]] || mnum=0
 # Ringkasan lama dihapus sebelum titik keluar mana pun (review G1 B-7): scripts/ci.sh membaca berkas ini sesudah
@@ -182,50 +183,15 @@ for p in "$port" "$port_b"; do
 done
 
 rc=0
-# G1 M5: run-tagged.sh mencatat ukuran kedua log tepat sebelum run laporan `@M5` (gerbang < M5, M5-D3). Baris log
-# sesudah batas itu milik spec `@M5` mode laporan: dilaporkan, tetapi tidak menentukan putusan H9 gerbang.
-h9_mark="$(cd "$logdir" && pwd)/h9-m5-mark.txt"
-rm -f "$h9_mark"
-# Path absolut dihitung sebelum `cd e2e` (run-tagged.sh berjalan di e2e/).
-h9_logs="$(cd "$(dirname "$log_a")" && pwd)/$(basename "$log_a") $(cd "$(dirname "$log_b")" && pwd)/$(basename "$log_b")"
-h9_log_w="$(cd "$(dirname "$log_w")" && pwd)/$(basename "$log_w")"
 (cd e2e && TARGET=karat KARAT_URL="http://karat.localhost:$port" KARAT_URL_B="http://karat.localhost:$port_b" \
-  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" E2E_H9_MARK="$h9_mark" E2E_H9_LOGS="$h9_logs $h9_log_w" \
+  KARAT_MILESTONE="$milestone" E2E_M4_REPORT="$report" \
   bash scripts/run-tagged.sh --project=reach --project=www --project=desk "$@") || rc=$?
 stop_both
 
-# H9 (M4-D2 butir 1-2, M4-D3): log kedua proses. Dengan batas `@M5` (h9_mark) putusan memakai bagian log sebelum
-# batas; bagian sesudahnya dipindai terpisah dan hanya dicetak `H9 (laporan @M5)`.
+# H9 (M4-D2 butir 1-2, M4-D3): seluruh log kedua proses dan log worker (batas `@M5` dihapus S26b, M5-D3).
 h9_gate_a="$log_a"
 h9_gate_b="$log_b"
 h9_gate_w="$log_w"
-h9_m5=()
-if [ -s "$h9_mark" ]; then
-  # Batas hanya dipakai bila path di berkas batas persis path absolut log run ini (bukan cocok akhiran).
-  h9_cut() { awk -F'\t' -v f="$1" '$1 == f { print $2; exit }' "$h9_mark"; }
-  na="$(h9_cut "${h9_logs%% *}")"
-  nb="$(h9_cut "${h9_logs#* }")"
-  if [[ "$na" =~ ^[0-9]+$ ]] && [[ "$nb" =~ ^[0-9]+$ ]] && [ "$na" -gt 0 ] && [ "$nb" -gt 0 ]; then
-    h9_gate_a="$logdir/h9-gated-a.log"
-    h9_gate_b="$logdir/h9-gated-b.log"
-    head -c "$na" "$log_a" >"$h9_gate_a"
-    head -c "$nb" "$log_b" >"$h9_gate_b"
-    tail -c +"$((na + 1))" "$log_a" >"$logdir/h9-m5-a.log"
-    tail -c +"$((nb + 1))" "$log_b" >"$logdir/h9-m5-b.log"
-    mapfile -t h9_m5 < <(h9_scan "$logdir" "$logdir/h9-m5-a.log" "$logdir/h9-m5-b.log" 0 2>/dev/null)
-    # Log worker (S10): batas `@M5` dari berkas batas yang sama bila tercatat.
-    nw="$(h9_cut "$h9_log_w")"
-    if [[ "$nw" =~ ^[0-9]+$ ]]; then
-      h9_gate_w="$logdir/h9-gated-w.log"
-      head -c "$nw" "$log_w" >"$h9_gate_w"
-      tail -c +"$((nw + 1))" "$log_w" >"$logdir/h9-m5-w.log"
-      mapfile -t -O "${#h9_m5[@]}" h9_m5 < <(h9_scan "$logdir" "$logdir/h9-m5-w.log" /dev/null 0 2>/dev/null)
-    fi
-    for i in "${h9_m5[@]}"; do echo "H9 (laporan @M5, M5-D3): $i" >&2; done
-  else
-    echo "PERINGATAN: batas @M5 $h9_mark tidak terbaca; H9 memindai seluruh log" >&2
-  fi
-fi
 h9=()
 mapfile -t h9 < <(h9_scan "$logdir" "$h9_gate_a" "$h9_gate_b" "$check_b")
 # Log worker (S10): baris 'Karat M1:' job juga isu H9 (H9 memindai semua log proses Karat, plan bagian 4.3).
@@ -245,6 +211,5 @@ mkdir -p "$(dirname "$report")"
   printf 'h9_issues\t%s\n' "${#h9[@]}"
   [ "$check_b" = 1 ] || printf 'h9_b_skipped\t1\n'
   for i in "${h9[@]}"; do printf 'h9_issue\t%s\n' "$i"; done
-  printf 'h9_m5_issues\t%s\n' "${#h9_m5[@]}"
 } >>"$report"
 exit "$rc"
