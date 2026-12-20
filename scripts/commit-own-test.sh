@@ -17,7 +17,8 @@
 # baris G5; ORCH, G4, dan G5 diterima untuk path apa pun; S26 persis dari butir "Pemilik" plan ditambah handoff dan baris
 # plan bagian 9, ditolak di path tahap yang sudah ditutup, path ORCH, dan celah yang tidak diberikan; tanpa konflik
 # pemilik dan tanpa baris positif yang tertutup `!` tahapnya sendiri, kedua pemeriksa diuji negatif dengan baris
-# suntikan).
+# suntikan). Tambahan ORCH pasca-gladi (K-M5-82 b dan d): hunk G4-fix-h scenarios/write/user/self_settings.yaml dan
+# hunk G4-fix-j crates/karat-doc/src/validate.rs serta crates/karat-desk/src/www/settings.rs.
 # Kasus 10 dan 11 (review G1 A-1, A-2): path non-ASCII/ber-kutip dan baris atribusi yang dulu lolos.
 set -euo pipefail
 
@@ -325,7 +326,10 @@ check "working tree bersih setelah kasus 8" test -z "$(git status --short)"
 #    G4-fix-<huruf> lain tetap hanya baris G4; G5-fix memakai baris G5. Path yang hanya disebut rincian tahap, syarat
 #    selesai, atau keputusan (uji runner mode laporan, kasus 7 ci-parallel-test.sh, berkas harga cost.py) tidak diberikan
 #    ke S26 (pola cb22615); docs/m5/gaps.md (K-M5-64) ditambah S26a dengan izin orchestrator (commit -s ORCH). Kasus ini terikat ke isi tabel gelombang 5; perbarui bersama
-#    regenerasi tabel berikutnya (M5-D22 c).
+#    regenerasi tabel berikutnya (M5-D22 c). ORCH pasca-gladi (20 Des 2026, K-M5-82 b dan d) menambah tiga baris hunk:
+#    G4-fix-h scenarios/write/user/self_settings.yaml (G4-C opsi a; berkas di bawah baris G4-fix-u
+#    scenarios/write/user/*), G4-fix-j crates/karat-doc/src/validate.rs (cast_fieldtype) dan
+#    crates/karat-desk/src/www/settings.rs (cint_or).
 cp "$src_dir/../docs/m5/owners.tsv" docs/m5/owners-real.tsv
 real=docs/m5/owners-real.tsv
 # Path milik S26 (satu contoh per baris S26; docs/bench/* juga melewati `/`).
@@ -371,6 +375,7 @@ h_ok=(
     scripts/bench_summary.py scripts/bench.sh crates/karat-cli/tests/stub_registry.rs oracle/scripts/oracle_cache_clear.sh
     docs/difftest.md docs/m5/ci.md scenarios/write/custom_field/rename_fieldname.yaml scenarios/write/auth/login_lockout.yaml
     scenarios/write/harness/isolasi_optin.yaml docs/deviations.md docs/m5/handoff-g4fixh.md
+    scenarios/write/user/self_settings.yaml
 )
 u_ok=(
     crates/karat-desk/src/user_admin/account.rs crates/karat-desk/src/timeline/form_utils.rs crates/karat-desk/src/form/load.rs
@@ -385,7 +390,8 @@ j_ok=(
     crates/karat-desk/tests/data/redirect_regex_corpus.jsonl scenarios/write/www/redirect_ignorecase.yaml
     crates/karat-core/src/markdown/mod.rs crates/karat-core/src/pystr.rs crates/karat-cli/src/admin/config_cmd.rs
     crates/karat-cli/src/restore.rs crates/karat-jobs/src/queue.rs crates/karat-core/Cargo.toml Cargo.lock docs/deps.md
-    docs/stubs.md docs/deviations.md docs/m5/handoff-g4fixj.md
+    docs/stubs.md docs/deviations.md docs/m5/handoff-g4fixj.md crates/karat-doc/src/validate.rs
+    crates/karat-desk/src/www/settings.rs
 )
 # Dokumen kendali ORCH yang dikecualikan dari semua G4-fix* (M5-D22 d); owners.tsv sendiri diuji terpisah di bawah.
 orch_docs=(
@@ -534,6 +540,10 @@ check "tabel nyata: pengecualian G4-fix polos = semua S26 + dokumen kendali ORCH
     test "$(got_excl G4-fix)" = "$(expect_excl)"
 check "tabel nyata: hunk lajur di path S26 bercatatan hunk (G4-fix-h scripts/ci.sh, G4-fix-u/j docs/stubs.md)" \
     test "$(awk -F'\t' '($1 == "G4-fix-h" && $2 == "scripts/ci.sh" || $1 ~ /^G4-fix-[uj]$/ && $2 == "docs/stubs.md") && $3 ~ /^hunk/' "$real" | wc -l)" = 3
+check "tabel nyata: hunk K-M5-82 (G4-fix-h self_settings.yaml, G4-fix-j validate.rs dan settings.rs) bercatatan hunk" \
+    test "$(awk -F'\t' '($1 == "G4-fix-h" && $2 == "scenarios/write/user/self_settings.yaml" ||
+        $1 == "G4-fix-j" && ($2 == "crates/karat-doc/src/validate.rs" || $2 == "crates/karat-desk/src/www/settings.rs")) &&
+        $3 ~ /^hunk/ && $3 ~ /K-M5-82/' "$real" | wc -l)" = 3
 for st in G4-fix-h G4-fix-u G4-fix-j; do
     hf=docs/m5/handoff-${st//-/}.md
     hf=${hf/G4fix/g4fix}
@@ -543,9 +553,9 @@ done
 check "tabel nyata: tanpa kurung kurawal atau ** di pola" test -z "$(awk -F'\t' '!/^#/ && NF && ($2 ~ /[{}]/ || $2 ~ /\*\*/)' "$real")"
 check "tabel nyata: setiap baris data 2-3 kolom" test -z "$(awk -F'\t' '!/^#/ && NF && (NF < 2 || NF > 3)' "$real")"
 check "tabel nyata: tanpa baris (tahap, pola) ganda" test -z "$(awk -F'\t' '!/^#/ && NF && seen[$1 FS $2]++' "$real")"
-check "tabel nyata: jumlah baris S26 = 15, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 39, G4-fix-u = 50, G4-fix-j = 55, G4-fix = 21" \
+check "tabel nyata: jumlah baris S26 = 15, * = 7, G4 = 1, G5 = 1, ORCH = 1, G4-fix-h = 40, G4-fix-u = 50, G4-fix-j = 57, G4-fix = 21" \
     test "$(for st in S26 '*' G4 G5 ORCH G4-fix-h G4-fix-u G4-fix-j G4-fix; do awk -F'\t' -v s="$st" '$1 == s' "$real" | wc -l; done |
-        tr '\n' ' ')" = '15 7 1 1 1 39 50 55 21 '
+        tr '\n' ' ')" = '15 7 1 1 1 40 50 57 21 '
 # Pola S26 persis: 11 path butir "Pemilik" plan bagian 3.2 S26 (`docs/bench/**` ditulis `docs/bench/*`), handoff-s26.md,
 # dua baris tabel plan bagian 9 (THIRD_PARTY_NOTICES.md, hunk docs/stubs.md "Akhir: S26"), dan docs/m5/gaps.md (K-M5-64,
 # ditambah S26a dengan izin orchestrator; handoff-keputusan bagian 16).

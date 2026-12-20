@@ -997,7 +997,21 @@ partial, [handoff-wave4.md](handoff-wave4.md) bagian 13) tanpa memutuskan ulang.
   - `decisions.md` bagian baru "Keputusan ORCH sesudah gladi ulang G4 (20 Des 2026)": K-M5-82 (a)-(j) dan K-M5-83.
     K-M5-66 butir 4 diberi "(direvisi K-M5-82 b)", dan "Perubahan keputusan" mendapat satu entri.
   - `plan.md`: entri riwayat revisi dan kalimat gelombang 5b di bagian 3.1 butir "Gelombang 5".
-- [ ] **2. `owners.tsv` dan kasus 9.**
+- [x] **2. `owners.tsv` dan kasus 9** (commit kedua tahap ini):
+  - Baris baru (path dicek ada di HEAD `85681fb`): G4-fix-h `scenarios/write/user/self_settings.yaml` (hunk langkah 6,
+    G4-C opsi a, K-M5-82 b), G4-fix-j `crates/karat-doc/src/validate.rs` (hunk `cast_fieldtype`) dan
+    `crates/karat-desk/src/www/settings.rs` (hunk `cint_or`) (K-M5-82 d). Jumlah baris: G4-fix-h 40, G4-fix-j 57.
+  - Catatan baris yang ada: G4-fix-h `scripts/ci.sh`, `ci-parallel-test.sh`, `ci-stats.py`, `difftest.sh`, dan
+    `docs/m5/ci.md` mendapat batas waktu tahap latar dan `DIFFTEST_ORACLE_CACHE_CLEAR=0` tidak sah (K-M5-82 c); catatan
+    G4-fix-u `scenarios/write/user/*` kini menyebut hunk G4-fix-h di `self_settings.yaml`; G4-fix-j `docs/stubs.md`
+    mendapat kalimat S-DOC-20 (K-M5-82 d). Komentar kepala tabel mencatat pengesahan hunk `bridge.rs` `3bf847b`
+    (K-M5-82 e) dan aturan baris owners hasil verifikasi K-M5-83.
+  - Pengecualian `!` lajur tidak berubah. Hunk G4-fix-h di bawah baris polos G4-fix-u `scenarios/write/user/*` bukan
+    konflik pemilik (pemeriksa kasus 9 menghitung baris bercatatan hunk).
+  - Kasus 9: contoh path lajur (`h_ok` + `self_settings.yaml`, `j_ok` + `validate.rs`, `settings.rs`), jumlah baris
+    per tahap, dan cek baru "hunk K-M5-82 bercatatan hunk". Hasil: **825 lulus, 0 gagal**. Uji negatif skrip baru
+    terhadap tabel HEAD `85681fb`: 823 lulus, 2 gagal (cek hunk K-M5-82 dan jumlah baris).
+  - Kedua berkas dipasang dengan `mv` atomik di bawah `flock` (`target/locks/{owners.tsv,commit-own-test.sh}.lock`).
 - [ ] **3. E8 (deps dan notice).**
 - [ ] **4. Catatan workflow** (bagian 1, 2, 7, dan `workflows.tsv`).
 - [ ] **5. Kesehatan.**
