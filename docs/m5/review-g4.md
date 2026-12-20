@@ -986,3 +986,477 @@ perbandingan, dan skrip probe, tanpa biner. Sebagian skrip probe memuat kredensi
 `CLAUDE.md` (API key fixture, password root MariaDB dev). Usulan: dihapus orchestrator sesudah G4-fix membaca skrip
 repro yang relevan (pola sisa scratch [review-g3.md](review-g3.md) bagian 5). Scratch `m5-g4` (±8,8 MB, agen
 gerbang G4) di luar cakupan review ini.
+
+## 6. Verifikasi perbaikan gelombang 5 (gelombang 5b, K-M5-83)
+
+Verifikasi adversarial atas perbaikan gelombang 5, dijalankan sebelum gladi ulang ke-2 menurut K-M5-83 (butir E9
+keputusan ORCH pasca-gladi, [decisions.md](decisions.md)). Yang diperiksa: lajur G4-fix-h, G4-fix-u, G4-fix-j, S26a,
+dan perbaikan gladi ulang G4 (`7b7fdac`, `416f838`), dalam rentang `b35a611..81da3b5`. Verifikasi berjalan 20 Des 2026
+pagi di workflow `wf_16c9fdbc-076` (gelombang 5b). Ada dua lensa verifikator baca-saja. Setiap lensa diikuti agen
+skeptis yang mencoba membantah setiap temuan:
+
+- **P** (akun, Desk, keamanan): G4B-1..G4B-4 (K-M5-69, K-M5-71), sapuan K-M5-70 di jalur bercommit tengah, `sign_up`
+  (K-M5-72), K-M5-63 b, View Log mode baca-saja, dan regresi OE vs Karat;
+- **W** (website, core, CLI, harness): regex redirect `pyre` (K-M5-68), markdown2 (K-M5-63 a), `cint` (K-M5-63 c,
+  K-M5-82 d), penanda job backup, `set-config -p`, dan prompt sandi (K-M5-76), harness dan CI G4-fix-h (K-M5-73,
+  K-M5-74, K-M5-77), serta perbaikan gladi ulang.
+
+Peran, waktu (20 Des, WIB, dari mtime berkas scratch, indikatif), HEAD, port, dan DB:
+
+| Peran | Agen | Waktu | HEAD | Port dan DB |
+| --- | --- | --- | --- | --- |
+| Verifikator | lensa P | 10.12–10.48 | `416f838`. HEAD akhir `81da3b5` hanya mengubah dokumen dan skrip, tanpa `crates/`. Biner debug dibangun dari HEAD lewat `scripts/heavy.sh`, target dir `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-P` | Karat `karat_m5r61` :19661; OE `r61` (`karat_m5r61_oe` :19761/19861/19961) |
+| Verifikator | lensa W | 10.23–10.47 | `81da3b5` (rentang `b35a611..HEAD`), working tree bersih. Biner Karat dan harness rilis `vwh` di atas karat-core HEAD, target dir `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-W` | Karat `karat_m5r62` :19662 (`karat serve` dan `karat worker --queue long`); DB sekali pakai `karat_m5r62_{p,a,b,c}`; tanpa OE; Python pembanding di container sekali pakai image oracle |
+| Skeptis | lensa P | ±10.49–11.00 | `81da3b5`. Biner debug dibangun sendiri dari `git archive`, target dir `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-P-sk` | Karat `karat_m5v71` :19671; OE `v71` (`karat_m5v71_oe` :19771/19871/19971) |
+| Skeptis | lensa W | 10.50–11.00 | `81da3b5`: salinan `target/ciopt/karat` (stamp rev `7b7fdac`; crate Karat identik dengan HEAD) dan probe Rust karat-core HEAD. Probe karat-core `b35a611` (`git archive`) menjadi pembanding regresi. Target dir `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-W-sk` | Karat `karat_m5v72` :19672; tanpa OE; Python pembanding di container sekali pakai image oracle |
+| Pencatat | `ORCH catat verifikasi` (commit `-s ORCH`) | mulai 11.05 | `81da3b5` | – |
+
+Verifikator P mulai bersamaan dengan agen "ORCH pasca-gladi" (10.10–10.22, yang hanya mengubah dokumen dan
+`owners.tsv`), lalu berjalan bersamaan dengan verifikator W. Kedua skeptis berjalan bersamaan sesudah kedua verifikator
+selesai. Laporan verifikator W menyebut "selesai ±11.2x", tetapi berkas scratch terakhirnya ber-mtime 10.47 dan skeptis
+W mulai 10.50; tabel memakai mtime. Perintah berat (build debug, uji DB crate, `cargo test -p karat-difftest`)
+dijalankan lewat `scripts/heavy.sh` dengan `CARGO_TARGET_DIR` sendiri di `/mnt/01DBBA1D2B3C1F60`. Proses hidup lama
+dijalankan dengan `HEAVY_NOLOCK=1` (K-M5-59).
+
+Aturan yang berlaku (K-M5-83, M5-D5, M5-D6, M5-D21, plan bagian 9):
+
+- Verifikator dan skeptis tidak menyunting repo dan tidak menulis ke oracle hidup. Jalur tulis berisiko diuji di OE atau
+  Karat pribadi (bagian 6.6).
+- Aturan rute tetap K-M5-83:
+  - temuan CONFIRMED atau PLAUSIBLE berseverity blocker atau major wajib diperbaiki sebelum gladi ulang ke-2;
+  - minor juga diperbaiki, kecuali perkiraannya lebih dari 2 jam kerja dan bukan keamanan (masuk M6/M7 dengan teks
+    jujur);
+  - REFUTED dibuang;
+  - temuan samping skeptis diperlakukan sama.
+
+  Lajur ditentukan area: akun/Desk/doc/perm/http ke G4-fix-u; website/core/markdown/regex/CLI/jobs/backup ke G4-fix-j;
+  harness/CI/skrip/bench/difftest ke G4-fix-h.
+- Repo publik (K-M5-2): seperti bagian 1-5, bukti diringkas tanpa sandi uji, nilai kunci reset, hash `__Auth`, alamat
+  email, atau nama DB oracle. User fixture disebut dengan namanya. Path scratch disingkat `m5-verify-g5/<lensa>/` untuk
+  verifikator dan `m5-verify-g5/<lensa>-skeptis/` untuk skeptis.
+
+Bagian ini ditulis agen `ORCH catat verifikasi` dari data verifikasi yang diserahkan orchestrator. Pencatat tidak
+mengulang bukti. Rute di bagian 6.5 mengikuti aturan tetap K-M5-83 dan dicatat sebagai K-M5-84..K-M5-89 di
+[decisions.md](decisions.md).
+
+### 6.1 Ringkasan
+
+- **Daftar periksa**: 32 butir (P 8, W 24). 25 checked tanpa temuan, 7 menghasilkan temuan (P3; W1a, W1b, W1g, W3b,
+  W5a, W6f). Tidak ada butir unchecked.
+- **Repro asli yang tertutup**:
+  - lensa P: G4B-1 (lima user di enam konfigurasi, ditambah mode baca-saja), G4B-2 (a) dan (b), G4B-3 (1.027 varian
+    identifier), G4B-4/DEV-58 (semua pintu), K-M5-63 b, `sign_up`, dan View Log baca-saja;
+  - lensa W:
+    - redirect: `(?i)` dengan lipatan Unicode, D-4 saat simpan Website Settings di semua pintu, WARN baris lama, cache
+      per pola, batas ukuran, dan ReDoS berbatas;
+    - markdown XSS: 86 masukan, 0 beda;
+    - `cint` jalur simpan: 288 masukan, 0 beda;
+    - G4C-1 (repro hidup) dan getpass non-tty;
+    - harness G4-fix-h: dbdiff posisi/definisi, penjaga tengah malam, tick scheduler, pemanasan P1, stdin acceptance 5,
+      dan G4A-5.
+
+  Regresi OE vs Karat `--milestone M5` (73 dan 94 skenario) dan uji DB `karat-desk`, `karat-auth`, `karat-doc`, serta
+  `karat-difftest` hijau (rincian di bagian 6.2).
+- **Temuan**: 8 dari verifikator (P 2, W 6) dan 1 temuan samping skeptis (VP-SK-1). Skeptis memberi CONFIRMED untuk
+  kedelapan temuan verifikator. Tidak ada PLAUSIBLE atau REFUTED.
+- **Severity akhir**: 0 blocker, 3 major, dan 6 minor. Ketiga major (VP-1, VP-2, VP-SK-1) semuanya keamanan [K] dan
+  semuanya lajur u. Ketiganya satu cacat bersama: tulisan sampingan simpan User jatuh sesudah titik commit tengah,
+  melanggar aturan ADR 0003 (K-M5-52, diperluas K-M5-70).
+  - **VP-1**: di endpoint `update_password`, pagar S-DOC-08 atas DocShare (`share_with_self`) dan Notification Settings
+    (`toggle_notifications`) saat simpan User di `reset_user_data` jatuh sesudah commit `clear_sessions`. Akibatnya
+    sandi berganti dan sesi lain terhapus padahal responsnya 501, baik di jalur `old_password` maupun `key`. Koreksi
+    skeptis: di jalur `key`, kunci reset tetap berlaku dan bisa dipakai ulang.
+  - **VP-2**: di simpan User umum (`enabled=0` → `logout_user`; `new_password` bersama field ber-track →
+    `_update_password`), pagar Version, DocShare, dan Notification Settings jatuh sesudah commit. Sesi terhapus, sandi
+    berganti, dan baris User ter-commit di balik 501.
+  - **VP-SK-1** (temuan samping skeptis P): simpan User yang mengganti `user_type` (role berubah). `on_update`
+    `clear_sessions(force)` meng-commit baris User dan Has Role baru, lalu D-4 Version menjawab 501. Ini membantah
+    kontrol verifikator di VP-2.
+- **Minor**: VW-1..VW-6. Skeptis menurunkan VW-1 dari major ke minor (preseden G4C-2). VW-1 tetap regresi gelombang 5
+  (`c1f1dec`): pola yang dulu D-4 kini memberi Location salah tanpa galat.
+  - **Pre-existing**: VW-2 (sejak S23) dan VW-5 (sejak S22).
+  - **Laten**: VW-6 (data bench nyata memakai 200 siklus).
+  - **Untuk 310-4.300 digit, `38ee11a` mengubah hasilnya**: VW-4 (0 menjadi i64 jenuh; keduanya salah).
+- **Rute** (bagian 6.5): kesembilan temuan masuk lajur gelombang 5b sebelum gladi ulang ke-2; tidak ada yang ke M6/M7.
+  - G4-fix-u: VP-1, VP-2, VP-SK-1 (K-M5-84);
+  - G4-fix-j: VW-1, VW-2, VW-3 (K-M5-85), VW-4 (K-M5-86), dan VW-5 (K-M5-87);
+  - G4-fix-h: VW-6 (K-M5-88);
+  - status, catatan lingkungan, pembersihan, dan catatan S26b: K-M5-89.
+- **Lingkungan**: hanya verifikator P yang membaca oracle hidup (GET token dan SELECT); counter tidak bergeser. Sisa
+  pembersihan yang `rm -rf`-nya ditolak pemeriksa izin menunggu user. Verifikator P sekali menjalankan `FLUSHALL`
+  pada Redis privat OE `r61` miliknya (bagian 6.6).
+
+### 6.2 Daftar periksa per lensa
+
+Status dan catatan berasal dari verifikator dan diringkas pencatat. Status "temuan" berarti butir diperiksa dan
+menghasilkan temuan. Butir lensa W dinomori pencatat per area (W1-W6, huruf untuk butir dalam satu area).
+
+#### Lensa P: akun, Desk, keamanan
+
+| Butir | Isi | Status | Catatan verifikator | Temuan |
+| --- | --- | --- | --- | --- |
+| P1 | G4B-3 `get_next` (K-M5-69, `c1b28b1`): ejaan identifier `masked_note`/`hidden_amount` | checked | Repro asli tertutup di biner HEAD: `MASKED_NOTE`, `maſked_note`, `HIDDEN_AMOUNT`, `hıdden_amount`, dan semua varian huruf besar per posisi memberi ktt-005 (fail-safe). Verifikator menguji 1.027 varian identifier: substitusi satu karakter dari kelas ekuivalen `utf8mb3_general1400_as_ci`, `general_ci`, dan `uca1400_ai_ci`, ditambah upper, title, spasi tepi, tab, NBSP, dan U+3000. MariaDB 11.8.9 menghasilkan resolusi yang sama untuk semuanya, baik di tabel dasar `tabKT Types` (50 kolom) maupun tabel turunan `hidden_identifier_match`. Backtick, awalan tabel, sufiks ` desc`, `lower()`, `+0`, string kosong, 70 karakter, `\x01`, kutip, dan `ⅿ`: 500 OperationalError yang sama di oracle hidup dan Karat. Field anak (KT Validate Row) 403 di kedua sisi; `row_masked` di induk 500 di kedua sisi. KT Validate dan KT Simple (permlevel 1/2, mask) konsisten. `filters` `get_next` dan `frappe.client.get_value` dengan ejaan lain ditolak upstream sendiri (403/DataError). Field tanpa mask paritas dengan oracle hidup (title/TITLE, LEVEL1_NOTE, `secret_note` dan variannya, NAME, Creation, urutan asli `user_sysmgr`). Uji DB `g3fixu_get_next_db` 2/2 | – |
+| P2 | G4B-1 `reset_password` tanpa enumerasi (K-M5-69, `ce6bc47`) | checked | Karat :19661, `password_reset_limit` dinaikkan di DB pribadi. Lima user (`user_limited`, user tidak ada, `user_disabled`, Administrator, Guest) diuji di enam konfigurasi: Notification atas User, Notification standar "Error Log" yang di-enable, User Type non-standar, Email Account keluar (enable + default outgoing), Webhook atas User, dan Server Script atas User. Semuanya 501 dengan badan identik (md5 sesudah `__frappe_exc_id` dinormalisasi). `reset_password_key`, `last_reset_password_key_generated_on`, `modified`, dan jumlah Error Log tidak berubah, jadi tidak ada tulisan DB sebelum D-4. Tanpa konfigurasi dan di mode baca-saja (`maintenance_mode`), kelimanya 200 dengan badan generik yang sama dengan OE. Beda waktu kasar Karat (user aktif dan Guest ±26 ms, lainnya ±5-8 ms) berpola sama dengan upstream di OE `r61` (34-48 ms, 25-35 ms, 6 ms), jadi bukan temuan | – |
+| P3 | G4B-2 (a) `update_password` dan (b) login/`login_as` (K-M5-69, K-M5-75), varian `logout_all_sessions`, `key` vs `old_password`, sapuan K-M5-70 | temuan | Repro asli tertutup. Notification atas User dengan sesi yang sudah ada (`logout_all_sessions` 0 dan 1): 501 tanpa perubahan `__Auth`, tabSessions, Activity Log, atau Version. Notification atas Activity Log dan Version juga 501 sebelum commit. Login dengan User Type non-standar: 501 tanpa sesi yatim, `last_login` tetap (K-M5-75). Tetapi sapuan K-M5-70 belum lengkap: pagar S-DOC-08 berbasis konfigurasi atas DocShare, Notification Settings, dan Version jatuh sesudah commit tengah di endpoint `update_password` dan di simpan User | VP-1, VP-2 (VP-SK-1) |
+| P4 | G4B-4 `add_comment` DEV-58 (K-M5-71, `f712fef`): semua pintu, Administrator, `comment_by`, teks DEV | checked | Pintu yang diuji dengan token `user_limited`: v1 `run_doc_method` dt/dn, `docs`, `args` posisional dan mentah, `args` list (417 FrappeTypeError); v2 `run_doc_method` document+kwargs; REST v1 POST `/api/resource/KT Timeline/kt5-timeline-1` dengan `run_method` di badan JSON maupun query + form; REST v2 `/api/v2/document/.../method/add_comment`. Semuanya menolak Assigned, `comment` huruf kecil, dan tipe lain dengan 403 "Not permitted to add a comment of type X" tanpa baris. `comment_email`/`comment_by` palsu tersimpan sebagai user sesi; `comment_type` yang dihilangkan menjadi Comment; desk `add_comment` ikut dipaksa; `user_sysmgr` ditolak; Administrator memakai nilai klien. `get_fullname` Karat sama dengan `frappe.utils.get_fullname`. Guest `run_doc_method` KT Public 403 di Karat dan OE. Teks DEV-58 akurat. Method lain lewat `run_doc_method` (submit/cancel/discard) dengan izin read saja 403 tanpa perubahan `docstatus`. Uji DB `g4fixu_add_comment_db` 2/2 | – |
+| P5 | `sign_up` `disable_signup` (K-M5-72, `c559942`) | checked | Karat dan OE `r61` identik untuk POST dan GET Guest: email baru 417 ValidationError, email `user_limited` 417, argumen kurang 500 TypeError. `_server_messages` sama ("Sign Up is disabled", judul "Not Allowed", indikator merah), dan tidak ada User `vp-*` di kedua sisi. Upstream tidak punya rate limit sebelum cek disable, Karat juga tidak. Cabang aktif D-4 S-HTTP-02 (`g4fixu_sign_up_disable_signup`); `auth/sign_up_disabled` lulus OE vs Karat | – |
+| P6 | K-M5-63 b: `getdoc` Error Log `seen=1` tidak di-commit sebelum D-4 | checked | Error Log `vp-el-1` (`seen=0`) dengan Comment bertabel markdown: `getdoc` Administrator 501 (tabel markdown2 di luar subset Karat), dan `seen` tetap 0. Sesudah Comment dihapus: 200 dan `seen=1` ter-commit. D-4 lain sesudah onload (`add_viewed`, `add_seen`, link title) tidak berlaku untuk Error Log di fixture. Uji DB `g4fixu_getdoc_error_log_d4_sebelum_commit_seen` lulus | – |
+| P7 | View Log `deferred_insert` mode baca-saja (`2cd08e1`) | checked | Event `vp-ev-1`, `getdoc` dengan token `user_sysmgr`. Mode normal: View Log +1 sesudah respons dan `_seen` ditulis. `maintenance_mode=1`: 200, tanpa View Log baru, Event tidak berubah, dan antrean `<db>\|insert_queue_for_View Log` +1 dengan record tanpa kunci `doctype`. Isinya cocok dengan `model/document.py:deferred_insert` 2310-2325. Bukti antrean dari OE tidak didapat, karena gunicorn OE meng-cache site config sehingga `maintenance_mode` tidak terbaca. Paritas antrean karena itu hanya dinilai dari kode. Uji DB `g4fixu_view_log_db` lulus | – |
+| P8 | Regresi OE vs Karat dan uji DB crate | checked | OE `r61` vs Karat :19661, biner HEAD, `--milestone M5`. Run 1 (`read/timeline`, `write/user`, `auth/` termasuk `write/auth`, `write/timeline`): 73 skenario, 69 lulus, 0 gagal, 4 gagal di luar milestone gerbang (M6: `change_password_outgoing`, `reset_password_outgoing`, `reset_password_guard_s_doc_08`, `update_password_guard_s_doc_08`), 161,5 dtk. Run 2 (`read/getdoc`, `desk/`, `read/user`, `write/role`, `read/timeline`): 94 skenario, 91 lulus, 3 gagal (`desk/boot_fixture_v4_misc`, `boot_user_limited`, `boot_user_perm`). Ketiganya hanya karena `boot.socketio_port` (OE 19961 vs Karat 9000), beda lingkungan yang sudah tercatat di handoff-g4fixu, bukan regresi kode. Uji DB lewat `heavy.sh`: karat-desk `g3fixu_*`/`g4fixu_*` 15/15; karat-auth 66 + 19; karat-doc 342 lib + semua integrasi, 0 gagal | – |
+
+#### Lensa W: website, core, CLI, harness
+
+| Butir | Isi | Status | Catatan verifikator | Temuan |
+| --- | --- | --- | --- | --- |
+| W1a | `(?i)` setara `re` Python (fuzz di container sekali pakai dengan batas waktu di dalam container, termasuk lipatan Unicode) | temuan | `docker run --rm --network none karat-oracle:v16.63.1 timeout -s KILL ...` dibandingkan dengan harness rilis `vwh` di atas karat-core HEAD. Famili A (CI/Unicode) 23.840 baris, 1 beda; B (pengulangan/grup) 19.976 baris, 0 beda ditambah 1.696 D-4; C (grup, kondisional, lookbehind di bawah `(?i)`) 8.006 baris, 0 beda; D (flag lokal) 14.320 baris, 28 beda; AB2 seed 29 69.990 baris, 15 beda. Semua beda masuk ke dua kelas (VW-1 dan VW-2); lipatan `(?i)` tanpa flag lokal setara | VW-1, VW-2 |
+| W1b | Grup tangkap di dalam pengulangan: penomoran grup dan `\1` di target `route_redirects` | temuan | Kasus biasa setara: `(x\|)+`, `(a\|b)*`, `(a*)*foo`, varian cabang tak-kosong `(?:a(?=(b))\|.)+$`, dan RepeatEpsilon tanpa lookahead. Satu regresi: tangkapan di dalam lookahead pada cabang yang bisa kosong. Di `b35a611` pola ini masih D-4 | VW-1 |
+| W1c | Batas ukuran: memori dan waktu kompilasi | checked | Potongan counted yang didelegasikan hanya menambah ±1-3,5 MB RSS. Pengulangan counted bersarang dikompilasi paling lama 0,05 dtk dengan ±5 MB | – |
+| W1d | ReDoS: path Guest pada pola sah `(a*)*foo` tidak menahan worker tanpa batas (dibandingkan upstream) | checked | Karat berbatas: path dengan 19 `a` atau lebih dijawab 501 "batas eksekusi fancy-regex" dalam ±0,24 dtk (debug) atau 32 ms (rilis), dan worker tetap bebas. Upstream Python 3.14.8 eksponensial (n=20 0,098 dtk, n=24 1,75 dtk, n=26 6,45 dtk), sehingga worker gunicorn bisa tertahan. Teks WARN dan dokumen untuk kasus ini keliru | (VW-3) |
+| W1e | Cache per pola lintas proses (serve dan worker) | checked | Cache `compiled()` berkunci teks pola, termasuk kegagalan, dan tidak bisa basi. Hash Redis `website_redirects` dihapus saat simpan. Serve dan worker konsisten | – |
+| W1f | D-4 saat simpan terjadi sebelum tulisan apa pun | checked | PUT Website Settings dengan `(?i)(a)\1` dan `(x\|){0,3}`: 501; tabVersion, tabWebsite Route Redirect, `modified`, Error Log, dan Activity Log tidak berubah. Pintu lain: `client.insert` child, `insert_many` child, dan v2 PATCH 501 S-WWW-13; POST REST/v2 Website Route Redirect 501 "controller Python"; `client.save` dan `savedocs` 417 TimestampMismatch; `set_value` tabel 500 TypeError. Tidak ada pintu yang menulis pola D-4 | – |
+| W1g | WARN baris lama (hasil migrasi) | temuan | Baris lama `(?i)(a)\1` yang ditulis lewat SQL menghasilkan WARN sekali, lengkap dengan idx, source, dan langkah pemulihan. `/login`, `/`, `/files/x.txt`, dan `/update-password` 501; `/desk`, `/app/x`, `/api/method/ping`, dan `/assets` jalan. Teksnya akurat untuk baris lama, tetapi tidak untuk D-4 batas backtrack saat request | VW-3 |
+| W2a | Tautan/gambar markdown dan XSS: `javascript:`, `data:`, `vbscript:`, entitas HTML ter-encode, kutip di title, injeksi atribut | checked | 86 masukan adversarial dibandingkan antara `frappe.utils.markdown` (md_to_html lalu `sanitize_html`, di container oracle) dan karat-core `markdown()`: 0 beda, 3 D-4 karakter kontrol | – |
+| W2b | Kesetaraan dengan cara Frappe memanggil markdown2 lalu sanitasi | checked | Extras markdown2 dan `sanitize_html` upstream (tanpa linkify) sudah diikuti | – |
+| W2c | Korpus golden mencakup kasus adversarial | checked | Korpus memuat 25 kasus `javascript:`, tetapi tanpa `vbscript:` maupun `data:`. Korpus adversarial verifikasi menutup celah itu (0 beda). Catatan cakupan, bukan temuan | – |
+| W3a | `cint`: batas 309/310/4.300/4.301 digit, tanda, spasi, garis bawah, Check/Int, paritas Python | checked | 288 masukan (18-20, 308-311, dan 4.299-4.302 digit; tanda, spasi, NBSP, garis bawah, digit Unicode, float) dibandingkan dengan `frappe.utils.cint`: 0 beda untuk `cint_str` (jenuh) maupun `cint_str_big`. PUT KT Single `max_items` 25/400 digit (string) atau int 26 digit: 501 "nilai Int di luar i64". Check `'  0012  '` setara | – |
+| W3b | D-4 `get_single_value` dan jalur baca Single | temuan | Jalur baca Single masih jenuh diam-diam ke i64::MAX | VW-4 |
+| W4 | Backup `started_ids`: dua request serentak, registry started basi sesudah worker mati, `schedule_files_backup` | checked | Repro G4C-1 hidup di HEAD (worker long, `LOCK TABLES tabVersion WRITE`). call1 Queued; call2 "already queued" (started:long memuat job); sesudah `karat clear-cache`, call3 tetap "already queued"; sesudah job gagal (started=0), call4 Queued dan backup kedua selesai. TOCTOU dua request serentak sama dengan upstream. Entri started basi ditangani reaper lease (DEV-47); upstream memakai registry worker hidup | – |
+| W5a | `set-config -p` fail-closed (DEV-57) | temuan | Int di luar rentang, non-finite, dan hex di atas u64 ditolak dengan exit 1, dan berkas tidak berubah. Batas u64::MAX dan i64::MIN lolos. Dict berkunci non-str berbeda dari upstream dan tidak tercantum di DEV-57 | VW-5 |
+| W5b | getpass: non-tty di CI, tanpa `/dev/tty`, sandi per site, exit code | checked | Diuji di bawah `setsid` tanpa `/dev/tty`. Peringatan dan prompt muncul per site; baris kosong ditanya ulang; `--site all` bertanya per site; EOF memberi "Error: <stdin>: EOFError" exit 1; `/dev/null` exit 1. Masukan tanpa newline penutup berfungsi, dan CRLF menyimpan `\r` seperti Python | – |
+| W6a | Isolasi opt-in G4-A: loader menolak salah pakai; dbdiff skema membandingkan definisi dan posisi | checked | `validate_full_dbdiff` menolak kombinasi yang salah. Di DB sekali pakai `karat_m5r62_{p,a,b,c}`, SchemaDelta ColumnOnly memuat "posisi N sesudah `x`: definisi", dan beda a vs c terbedakan | – |
+| W6b | Pembersih cache oracle fail-closed (`e95bb45`) | checked | Kegagalan memberi exit 2, dan di luar jendela langkah ini dilewati. Catatan tanpa bukti: heuristik "tanpa-cache" (socket Redis tidak ada berarti segar) secara teori rapuh bila Redis oracle restart; belum didemonstrasikan | – |
+| W6c | Penjaga tengah malam: zona waktu, proyeksi, exit 75 tidak dihitung lulus | checked | Zona WIB tetap, tidak bergantung `TZ` (diuji dengan UTC, Asia/Jakarta, America/New_York): 23:00 ok, 23:25 "harus diulang" rc 3, 00:05 ok. `check-m5-docs` mewajibkan "total ok" dan `penjaga:tengah-malam` ok | – |
+| W6d | Penjaga tick scheduler (`7b7fdac`) tidak menutupi kegagalan, dan tundaannya berbatas | checked | Penjaga hanya menunda (paling lama ±38 dtk) dan tidak mengubah hasil | – |
+| W6e | Pemanasan P1 dinilai (`2ca7297`) | checked | Setiap putaran Karat wajib N/N sebelum diukur | – |
+| W6f | Putusan memori M5d (`13173ea`) | temuan | Putusan hanya memeriksa `m5d_non2xx` dan mengabaikan jumlah siklus | VW-6 |
+| W6g | Stdin acceptance 5 (`416f838`) | checked | Restore negatif dibungkus `</dev/null`, dan restore positif lain tidak meminta prompt | – |
+| W6h | G4A-5 di `ci.sh` | checked | Sesuai | – |
+| W6i | `cargo test -p karat-difftest`, self-test `ci-stats`, dan `ci-parallel-test` lewat `heavy.sh` dengan `CARGO_TARGET_DIR` sendiri | checked | `cargo test -p karat-difftest` rc 0: lib 296, bin 7, `dbdiff_db` 7, `fsrestore_local` 2, `fsrestore_lock` 5, `live_fence` 1, `runner_o4` 6, `sio_client` 11, `sio_live` 1. `ci-stats --self-test` 0 gagal; self-test `bench_summary` ok; `ci-parallel-test` 226 lulus, 0 gagal | – |
+
+### 6.3 Temuan verifikator
+
+Ditulis dari laporan verifikator. Severity di sini usulan verifikator; putusan skeptis dan severity akhir ada di bagian
+6.4. Repro lengkap ada di scratch verifikator.
+
+#### Lensa P
+
+**VP-1** (butir P3; usulan **major**, keamanan, area u, cakupan kecil). Di endpoint `update_password`, pagar S-DOC-08
+berbasis konfigurasi atas DocShare dan Notification Settings saat simpan User jatuh sesudah commit `clear_sessions`.
+Sandi berganti dan sesi terhapus, padahal responsnya 501.
+
+- Path: `crates/karat-desk/src/user_admin/account.rs`, `crates/karat-doc/src/user/update.rs`,
+  `crates/karat-doc/src/user/validate.rs`, `docs/adr/0003-stub-m1-melewati-m4.md`, dan `docs/m5/handoff-g4fixu.md`.
+- Pengaturan bukti: Karat :19661 (`karat_m5r61`). Notification (enabled, `document_type` DocShare, event Save, channel
+  System Notification) disisipkan lewat SQL, lalu Karat dinyalakan ulang supaya cache guard terbuang. `user_limited`
+  punya dua sesi.
+- Bukti:
+  1. POST `update_password` dari sesi 1 (`old_password` benar, `logout_all_sessions=0`, `logout_on_password_reset=1`
+     bawaan fixture) → 501 "Karat M1: simpan DocShare dengan Notification aktif". Sesudahnya `__Auth` berubah,
+     tabSessions 2 → 1, Activity Log 14 → 15, dan cookie sesi 2 menjadi 401 SessionExpired. Login dengan sandi lama
+     401, dengan sandi baru 200. Dengan `logout_all_sessions=1` hasilnya sama.
+  2. Webhook atas DocShare (`on_update`) → 501 "simpan DocShare dengan Webhook aktif"; `__Auth` berubah, sesi 2 → 1.
+  3. Jalur `key` (Guest; `reset_password_key` `user_perm2` = sha256 kunci uji, waktu pembuatan sekarang) → 501.
+     `__Auth` berubah, sesi `user_perm2` 2 → 0, dan `reset_password_key` tetap ada, jadi tautan reset masih berlaku.
+     Login dengan sandi baru 200.
+  4. Notification atas Notification Settings untuk `user_nonotif` (`toggle_notifications` di `User.validate` menyimpan
+     Notification Settings 0 → 1) → 501 "simpan Notification Settings dengan Notification aktif". `__Auth` berubah,
+     sesi 2 → 1.
+
+  Kontrol: Notification atas User (repro asli G4B-2 a) → 501 tanpa perubahan apa pun, jadi perbaikan `3416072` benar
+  untuk sumber yang diperiksanya.
+- Penyebab: `account.rs:update_password_d4_precheck` hanya memeriksa User Type, guard simpan User, insert Version,
+  insert Activity Log, dan `login_as`. Sesudah `karat_auth::password::update_password` (commit `clear_sessions`),
+  `reset_user_data` → `lifecycle::save(User)` menyimpan dokumen lain:
+  - DocShare lewat `update.rs:on_update` → `share_with_self` → `share::add_docshare`;
+  - Notification Settings lewat `check_enable_disable` → `toggle_notifications`.
+
+  Pagar keduanya jatuh sesudah commit.
+- Upstream: `frappe/core/doctype/user/user.py:update_password` 1130-1182 menjalankan `_update_password`
+  (`frappe/utils/password.py:update_password` → `frappe/sessions.py:clear_sessions`/`delete_session`, commit
+  `chain=True`), lalu `reset_user_data` → `user_doc.save()`. Di dalam simpan itu, `User.validate` →
+  `check_enable_disable` → `toggle_notifications` → Notification Settings.save, dan `User.on_update` → `share_with_self`
+  (`user.py:484-490`) → `frappe/share.py:add_docshare` → DocShare.save. OE `r61` (Notification atas DocShare dibuat
+  lewat `frappe.client.insert` Administrator): `update_password` → 200 `{"message":"/desk"}`, `__Auth` berganti, dua
+  sesi (sesi lain dihapus, `login_as` menambah satu). Karat boleh D-4 (S-DOC-08), tetapi menurut ADR 0003 (K-M5-52,
+  diperluas K-M5-70) harus sebelum commit pertama.
+- Saran verifikator:
+  - perluas `update_password_d4_precheck` dengan `karat_doc::guard::precheck_save` untuk DocShare (Save, user bukan
+    `STANDARD_USERS`; ditambah Comment InternalInsert "Shared" bila self-share belum ada) dan Notification Settings
+    (Save bila dokumen ada dan `enabled` ≠ `User.enabled`), sebaiknya sebagai satu prapemeriksaan "tulisan sampingan
+    simpan User" yang dipakai bersama VP-2;
+  - tambah uji DB pola `g4fixu_update_password_pagar_s_doc_08_sebelum_commit` untuk kedua sumber dan kedua jalur;
+  - tambah baris sapuan di handoff-g4fixu;
+  - perbaiki daftar "yaitu" di ADR 0003 bagian "Perluasan K-M5-70".
+
+**VP-2** (butir P3; usulan **major**, keamanan, area u, cakupan sedang). Simpan User yang memuat commit tengah
+(`enabled=0` → `logout_user`; `new_password` + `logout_all_sessions` → `clear_sessions`): pagar Version, DocShare, dan
+Notification Settings jatuh sesudah commit. Sapuan K-M5-70 tidak mencakup jalur ini.
+
+- Path: `crates/karat-doc/src/user/validate.rs`, `crates/karat-doc/src/user/update.rs`,
+  `crates/karat-doc/src/lifecycle.rs`, `docs/m5/handoff-g4fixu.md`, dan `docs/adr/0003-stub-m1-melewati-m4.md`.
+- Pengaturan bukti: Karat :19661, cookie Administrator, `user_limited` punya dua sesi, konfigurasi disisipkan lewat SQL
+  lalu Karat dinyalakan ulang.
+- Bukti:
+  1. Notification atas Version (Save), POST `frappe.client.set_value` User `user_limited` `enabled=0` → 501 "Karat M1:
+     simpan Version dengan Notification aktif". Sesi 2 → 0, Activity Log 20 → 22 (`logout_feed` ter-commit), `enabled`
+     tetap 1 (simpan User di-rollback), dan cookie `user_limited` menjadi 401 SessionExpired.
+  2. Hal yang sama dengan Notification atas DocShare → 501 "simpan DocShare dengan Notification aktif", sesi 2 → 0,
+     Activity Log 24 → 26.
+  3. Notification atas Notification Settings → 501 "simpan Notification Settings dengan Notification aktif", sesi 2 → 0,
+     Activity Log 2 → 4.
+  4. Notification atas Version dan `set_value` `{new_password, logout_all_sessions: 1}` → 501 "simpan Version dengan
+     Notification aktif". `__Auth` berubah (sandi berganti), sesi 4 → 0, Activity Log 30 → 34, dan `tabUser.modified`
+     berubah: UPDATE baris User ikut ter-commit oleh `clear_sessions` walaupun responsnya 501.
+
+  Kontrol verifikator: perubahan `user_type` tidak meng-commit (sesi tetap; dibantah skeptis, VP-SK-1). Di jalur
+  `new_password`, DocShare jatuh SEBELUM commit karena `share_with_self` mendahului `set_new_password`.
+- Celah sapuan: tabel sapuan handoff-g4fixu (K-M5-70) hanya memuat `reset_password`, endpoint `update_password`,
+  login/impersonate/logout, dan `getdoc` Error Log. Pemeriksaan G3-fix-u di jalur ini (`security_alert_d4`,
+  `welcome_mail_d4`) hanya untuk email, bukan pagar S-DOC-08 berbasis konfigurasi.
+- Upstream: `frappe/core/doctype/user/user.py:User.validate` → `check_enable_disable` (395-405) →
+  `login_manager.logout(user)` → `frappe/sessions.py:delete_session` (commit `chain=True`), lalu `toggle_notifications`
+  → Notification Settings.save. `User.on_update` → `share_with_self` (DocShare.save) dan `set_new_password` (407-412:
+  `_update_password(logout_all_sessions)` → `clear_sessions` commit). `Document.save` → `run_post_save_methods` →
+  `save_version` (insert Version, User `track_changes=1`). Upstream menjalankan Notification dan menjawab 200. ADR 0003
+  menyebut kedua jalur J1 ini secara eksplisit, jadi D-4 Karat harus jatuh sebelum commit pertama.
+- Saran verifikator: di jalur simpan User karat-doc, sebelum `logout_user` (`check_enable_disable` di `validate.rs`) dan
+  sebelum `karat_auth::password::update_password` (`set_new_password` di `update.rs`), panggil
+  `guard::precheck_save` untuk Version (InternalInsert bila User `track_changes`), DocShare (Save, user bukan standar),
+  dan Notification Settings (Save bila toggle akan menyimpan). Prapemeriksaan ini bisa dibagi dengan VP-1. Tambah uji DB
+  pola `g3fixu_*` (bandingkan `__Auth`, tabSessions, Activity Log, `tabUser.modified` sebelum dan sesudah 501) dan baris
+  sapuan di handoff-g4fixu.
+
+#### Lensa W
+
+**VW-1** (butir W1a, W1b; usulan **major**, area j, cakupan kecil). Tangkapan di dalam lookahead pada cabang
+pengulangan yang bisa kosong kini memberi hasil berbeda tanpa galat (regresi dari D-4).
+
+- Path: `crates/karat-core/src/pyre.rs`, `crates/karat-core/src/pyre_regex.rs`, `crates/karat-desk/src/www/redirect.rs`.
+- Bukti:
+  - Python 3.14.8 di image oracle: `re.sub(r'(?:(?=(.))|.)+$', r'/x/\1', 'xa')` → `/x/x`, dan untuk `abc` → `/x/a`;
+    grup 1 bernilai (0,1). Harness karat-core HEAD memberi grup None.
+  - Lewat HTTP Karat HEAD: rule source `(?:(?=(.))|.)+` target `/x/\1` diterima saat simpan (200), lalu GET `/xa` dan
+    `/abc` 301 dengan Location `/x/`.
+  - Varian yang juga beda: `(?:(?=(.)){2}|.)+$`, `((?=(.)){2}|.)+$`, dan pola famili B dengan `(?=(b*.{2,})){2}`
+    (span [2,5] vs [3,5]).
+- Asal regresi: di `b35a611`, `pyre.rs:1386-1415` mengembalikan Unsupported "regex dengan grup di dalam pengulangan yang
+  bisa kosong" untuk pola ini. Dukungan RepeatEpsilon baru (`pyre.rs:1729-1737`) mengubahnya menjadi beda tanpa galat.
+  Klaim S-WWW-13 di `docs/stubs.md` (41.639 baris, 0 beda) tidak mencakup kelas ini.
+- Upstream: 301 Location `/x/x` untuk `/xa` (`re.match` lalu `re.sub` di `path_resolver.resolve_redirect`). Sesuai
+  kontrak fail-closed, alternatifnya D-4 501.
+- Saran: kembalikan Unsupported bila grup tangkap berada di dalam lookaround pada badan pengulangan yang bisa kosong
+  atau cabang alternatif yang bisa kosong, atau emulasikan retensi mark sre. Tambah famili korpus
+  "lookahead-capture-in-repeat" ke golden.
+
+**VW-2** (butir W1a; usulan **minor**, area j, cakupan kecil). Flag lokal `(?a:...)` dengan escape kategori di awal
+pola: quirk prefix charset CPython tidak ditiru.
+
+- Path: `crates/karat-core/src/pyre.rs`, `crates/karat-core/src/pyre_regex.rs`.
+- Bukti: di Python, `re.match(r'(?a:\W)x$', 'éx')` bernilai True, tetapi `re.sub(...)` tidak mengganti (`éx`), karena
+  `_compile_info` menghitung prefix charset dengan flag global UNICODE, bukan flag lokal ASCII. Karat mengganti. Lewat
+  HTTP Karat HEAD: rule `(?a:\W)x` target `/new`, GET `/%C3%A9x` → 301 Location `/new`. Kelas ini menyumbang semua beda
+  famili D (28), 1 beda famili A, dan 15 beda AB2 seed 29. Kemungkinan pre-existing sejak S23, dan terjadi juga tanpa
+  `(?i)`.
+- Upstream: `re.match` lolos dan `re.sub` tidak mengganti, jadi redirect ke path itu sendiri. Alternatifnya D-4 501.
+- Saran: D-4 saat simpan untuk pola yang diawali grup flag lokal `(?a:`/`(?u:` berisi escape kategori, atau tiru
+  `_compile_info` sebagai prasaring search. Tambah famili flag lokal ke golden.
+
+**VW-3** (butir W1g, W1d; usulan **minor**, area j, cakupan kecil). WARN, komentar `redirect.rs`, dan K-M5-82 (g) E7
+keliru untuk D-4 batas backtrack saat request.
+
+- Path: `crates/karat-desk/src/www/redirect.rs`, `docs/m5/decisions.md`, `docs/stubs.md`.
+- Bukti: pola `(a*)*foo` diterima saat simpan (200; `check_redirect` hanya mengkompilasi). Path Guest dengan 19 `a` atau
+  lebih menjawab 501 "batas eksekusi fancy-regex", hanya untuk path itu; halaman lain tetap 200. Namun:
+  - `warn_unevaluable` (`redirect.rs:178-208`) mencatat "semua halaman web selain /desk dan /api menjawab 501 sampai
+    baris itu diubah atau dihapus";
+  - doc comment `redirect.rs:175` menyatakan baris seperti ini "hanya bisa berasal dari data hasil migrasi";
+  - K-M5-82 (g) E7 menyatakan "D-4 hanya bisa dipicu data hasil migrasi".
+
+  Bukti menunjukkan D-4 ini bisa dipicu Guest lewat pilihan path pada pola sah yang disimpan lewat UI. Perilakunya
+  sendiri lebih aman dari upstream, yang eksponensial (n=26 butuh 6,45 dtk di Python 3.14.8).
+- Upstream: tanpa batas, sehingga worker tertahan secara eksponensial (ReDoS). D-4 Karat sah; yang perlu dibetulkan
+  adalah teks.
+- Saran: bedakan WARN galat batas backtrack (per path, dipicu request) dari pola yang tidak bisa dikompilasi (semua
+  halaman); perbaiki doc comment `redirect.rs:175`, teks K-M5-82 (g) E7, dan baris S-WWW-13.
+
+**VW-4** (butir W3b; usulan **minor**, area j, cakupan kecil). Jalur baca Single Int masih jenuh diam-diam ke
+i64::MAX, bertentangan dengan K-M5-63 c dan S-DOC-20.
+
+- Path: `crates/karat-core/src/cast.rs`, `crates/karat-doc/src/load.rs`, `docs/stubs.md`.
+- Bukti: KT Single `max_items` di tabSingles diubah lewat SQL menjadi 25 atau 400 digit. `get_single_value`,
+  `/api/resource/KT Single/KT Single`, dan `/api/v2/document/KT Single/KT Single` 200 dengan 9223372036854775807; untuk
+  4.301 digit 0 (setara upstream). Penyebab: `cast.rs:30` (`"Int" | "Check" => Value::Int(cint_sbool(text))`, jenuh
+  lewat `cint_str`) dan `load.rs:313-314` (`fix_numeric_types` memakai `num::cint`, jenuh). Baris S-DOC-20 hanya
+  menyebut `validate.rs:cast_fieldtype` dan `www/settings.rs:cint_or` sebagai sisa. Untuk 20-309 digit masalah ini
+  sudah ada sebelumnya; untuk 310-4.300 digit, `38ee11a` mengubah hasil dari 0 menjadi i64::MAX, keduanya salah. Jalur
+  simpan sudah benar (501 "nilai Int di luar i64").
+- Upstream: int besar yang tepat (`database.get_single_value` → `cast` → `cint`; `Document._fix_numeric_types` → `cint`
+  → `get_valid_dict`). Menurut kontrak Karat seharusnya D-4 501 S-DOC-20, bukan nilai jenuh.
+- Saran: pakai `cint_str_big` di `cast.rs` (Int/Check) dan `load.rs:fix_numeric_types`, lalu petakan nilai di luar i64
+  ke D-4 S-DOC-20; minimal cantumkan kedua lokasi di "Sisa yang belum fail-closed" dan koreksi klaim K-M5-63 c.
+
+**VW-5** (butir W5a; usulan **minor**, area j, cakupan kecil). `set-config -p`: dict berkunci non-str beda urutan dan
+beda galat dari upstream, dan tidak tercantum di DEV-57.
+
+- Path: `crates/karat-cli/src/admin/literal.rs`, `crates/karat-cli/src/admin/config_cmd.rs`, `docs/deviations.md`.
+- Bukti:
+  - urutan: `{10:'a',9:'b'}` upstream `{"9":"b","10":"a"}` (urut numerik), Karat `{"10":"a","9":"b"}` (urut string);
+    `{2.5:1,10:2}` di upstream meletakkan "2.5" sebelum "10";
+  - galat: `{1: 2, 'a': 3}` dan `{True: 1, None: 2}` di upstream melempar TypeError dari `sort_keys` (exit 1, berkas
+    tidak berubah), sedangkan Karat menulis dan exit 0;
+  - lone surrogate `'\ud800'`: upstream menulisnya, Karat ValueError malformed exit 1.
+
+  DEV-57 hanya mencantumkan set/bytes/complex/> 4.300 digit. Kemungkinan pre-existing sejak S22.
+- Upstream: `installer._update_config_file` menulis `json.dumps(config, indent=1, sort_keys=True)` atas dict Python
+  asli; kunci campuran yang tak terbandingkan memberi TypeError, exit 1, dan berkas tidak berubah.
+- Saran: di `literal.rs` `dict()`, simpan tipe kunci asli lalu urutkan dengan aturan Python dan tolak campuran tak
+  terbandingkan dengan exit 1 sebelum menulis; atau tolak dict berkunci non-str sebagai fail-closed dan catat di DEV-57.
+
+**VW-6** (butir W6f; usulan **minor**, area h, cakupan kecil). Putusan memori M5d tidak memeriksa jumlah siklus;
+`BENCH_M5D_CYCLES=1` tetap memberi "ya".
+
+- Path: `scripts/bench_summary.py`, `scripts/bench.sh`, `docs/bench.md`.
+- Bukti: `bench_summary.py:238-266` (`m5d_cycle_invalid`, `mem_verdict`) hanya menilai `m5d_non2xx`. `bench.sh:134`
+  membolehkan `BENCH_M5D_CYCLES` di-override (minimal 1 siklus tetap jalan, :582). `bench.sh:353` menulis
+  `m5d_cycles` di baris gabungan `idle_s: 60 settle_s: 5 m5d_cycles: N port_b: ...`, sedangkan parser `env.txt`
+  membelah pada `: ` pertama per baris, jadi `m5d_cycles` tidak pernah terbaca. Dengan data gladi yang disalin,
+  `env.txt` `m5d_cycles: 1` dan catatan "sesudah 1 siklus ... (5/5 respons 2xx)" tetap memberi putusan M5d "ya", padahal
+  `docs/bench.md` mendefinisikan M5d sesudah 50 siklus. Pemicunya butuh override eksplisit (bawaan 50).
+- Upstream: bukan perilaku upstream, melainkan kontrak harness K-M5-77 G4E-6.
+- Saran: tulis `m5d_cycles` di baris `env.txt` tersendiri (atau parse baris gabungan), dan buat `m5d_cycle_invalid`
+  memberi alasan bila `m5d_cycles` tidak ada atau kurang dari 50. Tambah kasus self-test.
+
+### 6.4 Verdict skeptis dan koreksi
+
+Skeptis per lensa mengulang setiap temuan dari nol:
+
+- skeptis P: biner debug yang dibangun sendiri dari `git archive` HEAD `81da3b5`, Karat :19671 (`karat_m5v71`), dan OE
+  `v71` sebagai pembanding upstream;
+- skeptis W: salinan `target/ciopt/karat` di Karat :19672 (`karat_m5v72`), probe Rust karat-core HEAD dan `b35a611`, dan
+  Python 3.14.8 di container sekali pakai (`--rm --network none`, `timeout -s KILL` di dalam container).
+
+Keduanya tidak mengubah repo dan tidak membuat commit. Urutan tabel: major lebih dulu.
+
+| Temuan | Putusan | Koreksi dan bukti skeptis | Severity (usulan → akhir) | Area | Cakupan | Keamanan |
+| --- | --- | --- | --- | --- | --- | --- |
+| VP-1 | **CONFIRMED** | Mekanisme verifikator benar. Koreksi dan tambahan: (a) pemicunya lebih luas dari Notification/Webhook: sumber `GUARD_SQL` mana pun (`crates/karat-doc/src/guard.rs:25-34`: Notification, Webhook, Server Script DocType Event, Automation Flow, Assignment Rule, Milestone Tracker, Workflow, Flow Trigger) atas DocShare atau Notification Settings; bila baris self-share belum ada, Comment "Shared" dari `docshare.rs:163` (`after_insert`) ikut. (b) Dampak jalur `key` lebih tajam: kunci reset yang tertinggal BISA DIPAKAI ULANG. Begitu user punya sesi lagi, POST `update_password` dengan kunci yang sama mengganti sandi lagi dan menghapus sesinya (tetap 501). Tanpa sesi, pemakaian ulang tidak mengubah apa pun (commit berasal dari `delete_session` per sesi). Upstream memberi 410 "used before or is invalid" pada pemakaian kedua; jendelanya dibatasi `reset_password_link_expiry_duration` (fixture 1.200 dtk). (c) Klaim baris S-DOC-08 `docs/stubs.md` bagian "Sejak G4-fix-u" ("... `update_password` (simpan User, insert Version dan Activity Log, sebelum `clear_sessions`) ... jadi 501-nya tidak meninggalkan sandi berganti, sesi terhapus") tidak akurat untuk pemicu ini; diperbaiki bersama ADR 0003 "Perluasan K-M5-70". Uji `crates/karat-desk/tests/g4fixu_account_db.rs:g4fixu_update_password_pagar_s_doc_08_sebelum_commit` hanya memakai `Config::NotificationUser` dan `NotificationActivityLog`. Bukti: butir (1) DocShare `old_password` → 501, `__Auth` berubah, tabSessions 3 → 1, Activity Log 31 → 33, cookie j2 401, sandi lama 401 dan baru 200; (3) jalur `key` `user_perm2` → 501, `__Auth` berubah, sesi 2 → 0, kunci tetap; pemakaian ulang tanpa sesi 501 tanpa perubahan; sesudah login lagi (sesi 1) pemakaian ulang 501, `__Auth` berubah lagi, sesi 1 → 0, login dengan sandi kedua 200; (4) Notification Settings `user_nonotif` → 501, `__Auth` berubah, sesi 2 → 1, NS tetap 0; (2) Webhook tidak diulang (baris UNION yang sama di `guard.rs:27`). Kode: `account.rs:450-452` (precheck → `karat_auth::password::update_password` → `reset_user_data`), `account.rs:512-537`, `validate.rs:169/539`, `update.rs:82/151-168`. OE `v71`: `update_password` `old_password` 200 `{"message":"/desk"}`, sesi 2; jalur `key` 200, kunci dikosongkan, sesi 2 → 1 (`login_as`). Kelas sama dengan G4B-2 (major [K]); tidak ada DEV atau keputusan yang menerimanya | major → **major** | u | kecil | ya |
+| VP-2 | **CONFIRMED** | Butir (1)-(3) terulang persis. Butir (4) dikoreksi: di fixture `User.logout_all_sessions` sudah 1 untuk semua user, jadi `set_value` `{new_password, logout_all_sessions: 1}` saja tidak menghasilkan diff Version di kedua sisi (Karat 200 dengan sandi berganti; OE 200 tanpa Version baru) dan tidak ada D-4. D-4 sesudah commit baru muncul bila simpan yang sama juga mengubah field ber-track (mis. `bio`, atau `logout_all_sessions` yang tersimpan 0); dengan `bio`, seluruh UPDATE baris User ikut ter-commit (`bio`, `modified`). Kontrol verifikator "perubahan `user_type` tidak meng-commit" KELIRU (temuan samping VP-SK-1). Jalur simpan User punya tiga titik commit: `check_enable_disable` → `logout_user` (`validate.rs:537`); `set_new_password` → `_update_password` (`update.rs:314-316`); `user_type` berubah → `clear_sessions` (`update.rs:107`). Prapemeriksaan Version (bila `track_changes`), DocShare (user bukan standar; Comment "Shared" bila self-share belum ada), dan Notification Settings (bila toggle akan menyimpan) harus berjalan sebelum titik pertama; satu prapemeriksaan di awal `User.validate`, sebelum `check_enable_disable` dan dipakai bersama VP-1, menutup ketiganya. Bukti (Karat :19671): kontrol tanpa konfigurasi `enabled=0` 200, sesi 2 → 0, `enabled` 0, NS 0, Version +1 (sama dengan OE); (1) Version → 501, sesi 2 → 0, Activity Log 6 → 8, `enabled` dan NS tetap 1, cookie user 401; (2) DocShare → 501, sesi 2 → 0, Activity Log 10 → 12; (3) Notification Settings → 501, sesi 2 → 0, Activity Log 14 → 16; (4a) Version + `{new_password, logout_all_sessions: 1}` → 200 tanpa Version, sandi berganti (sama dengan OE); (4b) ditambah `bio` → 501, `__Auth` berubah, sesi 3 → 0, Activity Log 24 → 27, `bio` dan `modified` ter-commit, sandi lama 401 dan baru 200. OE `v71` dengan Notification yang sama: `enabled=0` 200 (sesi 0, `enabled` 0, NS 0, Version +1); varian `bio` 200, Version +1. ADR 0003:192-195 menyebut ketiga jalur J1 ini; tabel sapuan `handoff-g4fixu.md:41-61` tidak memuat jalur simpan User umum, dan `handoff-g3fixu.md:46` hanya D-4 email | major → **major** | u | sedang | ya |
+| VP-SK-1 | **temuan samping skeptis P** (dianggap CONFIRMED, bukti skeptis sendiri) | Simpan User yang mengganti `user_type` (mis. role berubah) dengan pagar S-DOC-08 atas Version: `on_update` `clear_sessions` meng-commit baris User dan Has Role (role baru), lalu D-4 Version 501. Bukti (Karat :19671, Notification atas Version disisipkan lewat SQL, Karat dinyalakan ulang; `user_website` tanpa role punya dua sesi): POST `frappe.client.set_value` User `user_website` `fieldname={"roles":[{"role":"Knowledge Base Editor"}]}` → 501 "Karat M1: simpan Version dengan Notification aktif". Dibaca dari koneksi lain (sudah ter-commit): tabSessions 2 → 0, Activity Log 2 → 4, `tabUser.user_type` Website User → System User, `tabHas Role` user itu 0 → 1, `tabUser.modified` berubah, Version tidak dibuat, cookie user 401. OE `v71` langkah sama: 200, Version +1, sesi 0, `user_type` System User. Penyebab: `update.rs:106-108` (`has_value_changed('user_type')` → `karat_auth::session::clear_sessions(force)` → `delete_session_hash` commit) jatuh sesudah `db_update` User beserta child, sedangkan `lifecycle.rs:527` `version::save_version` (pagar InternalInsert Version) jatuh sesudah `on_update`. Upstream `frappe/core/doctype/user/user.py:User.on_update` (341-380) → `clear_sessions(user, force=True)` (`frappe/sessions.py:delete_session`, commit `chain=True`), lalu `Document.run_post_save_methods` → `save_version` dan Notification; respons 200. Menurut ADR 0003 (J1 "`user_type` yang berubah", K-M5-52, diperluas K-M5-70), D-4 Karat harus sebelum commit pertama. Saran: satukan dengan VP-1 dan VP-2 (prapemeriksaan di awal `User.validate`), tambah uji DB yang mengubah role sehingga `user_type` berganti, dan baris sapuan di handoff-g4fixu | major (skeptis) → **major** | u | kecil | ya |
+| VW-1 | **CONFIRMED** | Beda terulang, dengan tiga koreksi. (1) Mekanisme: bukan mark dari cabang yang ditinggalkan backtrack. sre (`MAX_UNTIL`/`MIN_UNTIL`, cabang "not enough matches" untuk count < min) tidak memeriksa dan tidak mengisi `last_ptr`, sehingga iterasi wajib pertama `+`/`+?`/`{1,}` boleh kosong (hanya lookaround yang menangkap), lalu pengulangan berlanjut dari posisi yang sama dan tangkapannya tetap. Pengulangan RepeatEpsilon fancy-regex (penanda `(?=)`, cabang `Node::Repeat` `pyre.rs:1726-1755`) menghentikan iterasi wajib yang kosong lalu backtrack, jadi tangkapannya hilang. `*` (min 0) sama di kedua sisi (`(?:(?=(.))\|.)*$` `xa`: grup None, sub `/x//x/`); `+`, `+?`, `{1,}` beda; `{2,}`/`{3,}` sama di sampel. Kelasnya lebih luas dari lookahead: lookbehind `x(?:(?<=(x))\|.)+$` `xab` memberi `/y/x` di Python dan `/y/` di Karat; pola yang tampak wajar `app/(?:(?=([a-z]+))\|.)+$` `app/foo` memberi `/x/foo` vs `/x/`. Tanpa lookaround hanya span yang beda dan tidak terlihat di `re.sub` (`(?:(^)\|.)+$`). (2) Di `b35a611` ini BUKAN D-4 saat simpan: `check_redirect` `b35a611` (`pyre.rs:1470-1490`) hanya mem-parse; terjemahan Unsupported (probe karat-core `b35a611`), jadi simpan 200 lalu D-4 501 saat request untuk semua halaman web (radius G4A-1). Sekarang simpan 200 dan Location salah tanpa galat; tetap regresi dari fail-closed ke diam, dibawa `c1f1dec`. (3) Severity minor (preseden G4C-2: tulisan salah diam-diam untuk masukan eksotis), tanpa dampak keamanan atau ketersediaan, pola hanya dikonfigurasi admin; tetapi regresi gelombang 5 dengan perbaikan kecil, jadi wajib sebelum gladi ulang ke-2 (K-M5-83 (2)). Bukti: Python 3.14.8 `(?:(?=(.))\|.)+$` `xa` regs ((0,2),(0,1)), sub `/x/x`; probe HEAD spans [(0,2), None], sub `/x/`, `check_redirect` Ok; HTTP :19672 PUT `[{source:'(?:(?=(.))\|.)+', target:'/x/\\1'}]` 200, GET `/xa`, `/abc`, `/login` 301 `/x/` (upstream `/x/x`, `/x/a`, `/x/l`). Varian `(?:(?=(.)){2}\|.)+$` dan `((?=(.)){2}\|.)+$` juga beda. Tidak ada DEV; teks S-WWW-13 menyatakan grup di pengulangan tak terbatas yang bisa kosong ada di subset. Petunjuk: di `Node::Repeat` nullable, Unsupported bila min >= 1, batas atas tak hingga, dan ada grup di dalam `Node::Assert` di badan; atau tiru sre (`min` iterasi pertama tanpa cek epsilon, lalu `(?:(?=)X)*`); famili korpus lookaround-capture-in-plus termasuk lookbehind | major → **minor** (wajib sebelum gladi ulang ke-2) | j | kecil | tidak |
+| VW-2 | **CONFIRMED** | Mekanisme persis (`re/_compiler.py` di image oracle): `_compile_info` memanggil `_get_charset_prefix(pattern, flags)`, yang turun ke SUBPATTERN pertama dengan flag gabungan tetapi mengembalikan set IN mentah (CATEGORY_NOT_WORD); `_compile_info` lalu mengompilasi charset itu dengan flag global (UNICODE) menjadi UNI_NOT_WORD. SRE search memakai charset INFO untuk melewati posisi awal, match tidak. Cakupan sempit: kategori negasi (`\W`, `\S`, `\D`, juga di dalam `[...]`) di grup flag lokal `(?a:` yang menjadi elemen pertama pola (sesudah `strip('/ ')`), lebar minimum > 0, dan karakter non-ASCII di celah kelas. Tidak terpicu bila elemen pertama berupa pengulangan, BRANCH, atau prefix literal (`(?a:\W)+x$`, `(?a:\W)*x$`, `(?:(?a:\W)\|z)x$`, `a(?a:\W)x$` sama di kedua sisi). Kategori positif dan `(?u:` di bawah `(?a)` global aman (prefix-nya superset). Pre-existing: terjemahan `b35a611` memberi kecocokan yang sama. Bukti: Python `(?a:\W)x$` `éx` match, `re.sub` → `éx`, `re.search` → None; `(?a:[\W])x$`, `(?a:\S)x$` `\xa0x`, `(?a:\D)x$` `٣x` berpola sama; probe HEAD semuanya sub `/new`; HTTP :19672 GET `/%C3%A9x` 301 `/new`, `/-x` 301 `/new` (sama dengan upstream), `/login` 200. Sumber CPython `_get_charset_prefix` :481-523 dan `_compile_info` :525-575 dibaca di image oracle | minor → **minor** | j | kecil | tidak |
+| VW-3 | **CONFIRMED** | Perilaku (D-4 per path, lebih aman dari upstream) sah; yang keliru hanya teks, di tiga tempat: WARN `redirect.rs:197-201` ("semua halaman web selain /desk dan /api menjawab 501"), doc comment `redirect.rs:174-177` ("hanya bisa berasal dari data hasil migrasi"), dan kalimat K-M5-82 (g) E7 "D-4 hanya bisa dipicu data hasil migrasi". Ambang di biner HEAD: 18 `a` 404, 19 `a` 501 "batas eksekusi fancy-regex ... Max limit for backtracking count exceeded"; `/login`, `/`, `/me` normal; `/aaafoo` 301 `/x`. Koreksi atas klaim registri: baris S-WWW-13 SUDAH mencantumkan "`backtrack_limit` 1.000.000 terlampaui saat request" di sisa D-4, dan komentar STUB `redirect.rs:280-284` juga menyebut "batas backtrack saat request"; yang tidak akurat di baris itu hanya kalimat "Cakupan D-4", yang menyiratkan semua sisa ditolak saat simpan atau hanya dari baris migrasi. Kesimpulan K-M5-82 (g) (radius seluruh website hanya dari data migrasi, jangkar M7) tetap benar; hanya kata "hanya" yang terlalu luas. Bukti: HTTP :19672 PUT `[{source:'(a*)*foo', target:'/x'}]` 200; `/a{10}` 404 0,011 dtk, `/a{18}` 404 0,036 dtk, `/a{19}` 501 0,041 dtk, `/a{20}` dan `/a{25}` 501, `/login` 200, `/` 200, `/aaafoo` 301; `serve.log` satu baris WARN S-WWW-13 idx 1 "semua halaman web selain /desk dan /api menjawab 501 ..."; Python 3.14.8 `re.match(r'(a*)*foo$', 'a'*n)`: n=16 0,006 dtk, 18 0,025, 20 0,104, 22 0,43 (×4 per 2 karakter) | minor → **minor** | j | kecil | tidak |
+| VW-4 | **CONFIRMED** | Terulang, dan jangkauannya lebih luas: `frappe.desk.form.load.getdoc` dan `frappe.client.get_value` (filters=KT Single) juga memberi 9223372036854775807 untuk 25 dan 400 digit; 4.301 digit → 0 di semua jalur, sama dengan upstream. Upstream: `frappe/database/database.py:get_single_value` → `cast` → `cint` (`utils/data.py:1166-1192`, `int(s)` tepat) dan `frappe/model/document.py:3040 _fix_numeric_types` → `cint`; keduanya int besar tepat. Jalur simpan Karat benar (PUT 25 digit 501 "nilai Int di luar i64"), jadi masalah ini hanya terjangkau lewat teks tabSingles yang ditulis di luar validate Karat (migrasi atau SQL); severity minor tepat. Bertentangan dengan kalimat S-DOC-20 "teks sampai 4.300 digit di luar i64 tetap D-4", karena "Sisa yang belum fail-closed" tidak menyebut `cast.rs:30` dan `load.rs:313-314`. Kemungkinan juga mengenai nilai Property Setter Int (`cast.rs` dipakai `Meta.apply_property_setters`, `crates/karat-meta/src/loader.rs`); belum diuji. Bukti: DB `karat_m5v72`, UPDATE tabSingles lalu kunci Redis non-jobs `karat_m5v72` dibuang; Administrator N=25 dan 400: `get_single_value`, `/api/resource`, `/api/v2/document`, `getdoc`, dan `get_value` 9223372036854775807; N=4.301: 0 | minor → **minor** | j | kecil | tidak |
+| VW-5 | **CONFIRMED** | Terulang dan pre-existing sejak S22 (`json_key` `literal.rs:499-510` tidak berubah sejak `b35a611`; `e7c8eeb` hanya menambah cek nilai int). Beda tambahan: (1) kunci setara numerik tidak dilebur: `{1:1, True:2}` dan `{1:1, 1.0:2}` di upstream menjadi `{"1": 2}`, sedangkan Karat menulis dua kunci; (2) pada TypeError upstream meninggalkan berkas kosong `site_config.json.<pid>.tmp` (json.dumps melempar di dalam `with open(temp_file, "w")`, `installer.py:759-761`), config sendiri tidak berubah. Lone surrogate: Karat fail-closed (exit 1, tanpa tulisan), upstream exit 0 dan menulis; beda hasil, bukan tulisan diam. Hanya terjangkau lewat masukan operator di CLI. Bukti: biner HEAD dengan sites sementara di scratch, `karat --sites <tmp> --site s1 set-config -p -- k <lit>` untuk setiap literal di atas, dibandingkan dengan `ast.literal_eval` + `json.dumps(indent=1, sort_keys=True)` Python 3.14.8; DEV-57 (`docs/deviations.md:73`) hanya menyebut set/bytes/complex/> 4.300 digit | minor → **minor** | j | kecil | tidak |
+| VW-6 | **CONFIRMED** | Laten: run nyata `s25m5d-20261219T094739Z` memakai `m5d_cycles` 200 (≥ 50), jadi belum ada putusan salah di data yang ada. Pemicu butuh `BENCH_M5D_CYCLES` < 50; nilai 0 juga diterima (`bench.sh:136-138` hanya cek digit) dan tetap menjalankan 1 siklus (`bench.sh:577`). Parser `env.txt` `bench_summary.py:277` memakai `partition(": ")`, jadi baris gabungan `bench.sh:353` tidak pernah menghasilkan kunci `m5d_cycles`. Celah baru di kontrak yang sama, bukan regresi: lingkup G4E-6 hanya keabsahan non-2xx, sedangkan `docs/bench.md:351` mendefinisikan M5d sesudah 50 siklus. Hasil "ya" juga muncul di keluaran TSV, bukan hanya Markdown. Bukti: salinan `env.txt` dan `mem.tsv` run itu di scratch, `m5d_cycles: 200` → `1` dan catatan M5d "1 siklus ... (5/5 respons 2xx)", `m5d_non2xx` 0; `python3 -I scripts/bench_summary.py summary ...` → `out.md` M5d "ya" dan `out.tsv` kolom terakhir "ya" | minor → **minor** | h | kecil | tidak |
+
+Tambahan dari skeptis yang tidak berupa temuan baru:
+
+- **Skeptis P**: usulan perbaikan bersama untuk VP-1, VP-2, dan VP-SK-1, yaitu satu prapemeriksaan Version, DocShare,
+  dan Notification Settings di awal `User.validate`, sebelum titik commit pertama.
+- **Skeptis W**: 6 temuan, semuanya CONFIRMED dan tidak ada yang REFUTED. VW-1 diturunkan ke minor tetapi tetap wajib
+  diperbaiki sebelum gladi ulang ke-2.
+
+### 6.5 Rute
+
+Rute mengikuti aturan tetap K-M5-83 (bagian 6 pembuka). Severity yang dipakai adalah severity akhir dari bagian 6.4.
+Semua temuan berukuran kecil atau sedang, jadi tidak ada yang dirute ke M6/M7. Kepemilikan path diperiksa terhadap
+`docs/m5/owners.tsv` sesudah commit pencatat ini; baris baru diberi catatan "hunk" (K-M5-83, M5-D22 c).
+
+| Temuan | Severity akhir | Rute | Keputusan | Path dan kepemilikan | Catatan |
+| --- | --- | --- | --- | --- | --- |
+| VP-1 | major [K] | G4-fix-u, sebelum gladi ulang ke-2 | K-M5-84 | `account.rs` (`user_admin/*`), `user/update.rs` dan `user/validate.rs` (`user/*`), `guard.rs`, uji `g4fixu_*.rs`, `handoff-g4fixu.md`: milik G4-fix-u. Baru: hunk `crates/karat-doc/src/share.rs` dan `docshare.rs` (syarat self-share dan Comment "Shared" bila perlu); hunk `docs/adr/0003-stub-m1-melewati-m4.md` bagian "Perluasan K-M5-70" (pemilik berkas tetap S26, pengecualian `!` G4-fix-u untuk berkas itu dicabut); baris S-DOC-08 lewat hunk `docs/stubs.md` G4-fix-u yang sudah ada | Satu paket dengan VP-2 dan VP-SK-1. Jalur `key`: 501 tanpa perubahan juga untuk pemakaian ulang kunci |
+| VP-2 | major [K] | G4-fix-u, sebelum gladi ulang ke-2 | K-M5-84 | `user/validate.rs`, `user/update.rs`: milik G4-fix-u. Baru: hunk `crates/karat-doc/src/lifecycle.rs` (urutan prapemeriksaan terhadap `save_version`/`on_update` bila perlu); ADR 0003 dan `handoff-g4fixu.md` seperti VP-1 | Butir (4) memakai bentuk koreksi skeptis (field ber-track, mis. `bio`) |
+| VP-SK-1 | major [K] | G4-fix-u, sebelum gladi ulang ke-2 | K-M5-84 | `user/update.rs`, `user/validate.rs`: milik G4-fix-u; `lifecycle.rs` dan ADR 0003 seperti VP-2 | Temuan samping skeptis, diperlakukan sama (K-M5-83) |
+| VW-1 | minor (regresi gelombang 5) | G4-fix-j, sebelum gladi ulang ke-2 | K-M5-85 | `pyre.rs`, `pyre_regex.rs` (`pyre*`), `redirect.rs`, korpus `gen_redirect_regex_corpus.py`/`redirect_regex_corpus.jsonl`, hunk S-WWW-13 `docs/stubs.md`: milik G4-fix-j | Fail-closed (Unsupported saat simpan) atau tiru sre; famili korpus baru |
+| VW-2 | minor (pre-existing S23) | G4-fix-j, sebelum gladi ulang ke-2 | K-M5-85 | `pyre.rs`, `pyre_regex.rs`: milik G4-fix-j | Tiru `_compile_info` atau D-4 saat simpan untuk kelas sempit itu |
+| VW-3 | minor | G4-fix-j (teks kode dan stub); ORCH (K-M5-82 g) | K-M5-85 | `redirect.rs`, hunk S-WWW-13 `docs/stubs.md`: milik G4-fix-j; `docs/m5/decisions.md`: ORCH, diberi penanda "(diperhalus K-M5-85)" di commit pencatat ini | Kesimpulan K-M5-82 g tetap; hanya kata "hanya" |
+| VW-4 | minor | G4-fix-j, sebelum gladi ulang ke-2 | K-M5-86 | Baru: hunk `crates/karat-core/src/cast.rs`, `crates/karat-doc/src/load.rs`, `crates/karat-doc/src/defaults.rs` (pemanggil `fix_numeric_types` bila tanda tangannya berubah), `crates/karat-meta/src/loader.rs` (Property Setter Int bila perlu). Hunk S-DOC-20 `docs/stubs.md` dan uji `g4fixj_*.rs`: milik G4-fix-j | D-4 S-DOC-20 di luar i64 (bukan jenuh), atau teks jujur untuk residu jalur meta |
+| VW-5 | minor (pre-existing S22) | G4-fix-j, sebelum gladi ulang ke-2 | K-M5-87 | `literal.rs`, `config_cmd.rs` (`admin/*`), hunk DEV-57 `docs/deviations.md`, uji `admin.rs`/`g4fixj_*.rs`: milik G4-fix-j | Tiru urutan Python (≤ ±1 jam) atau fail-closed; DEV-57 diperluas |
+| VW-6 | minor (laten) | G4-fix-h, sebelum gladi ulang ke-2 dan bench resmi S26b | K-M5-88 | `scripts/bench_summary.py`, hunk `scripts/bench.sh`: milik G4-fix-h. `docs/bench.md` tetap milik S26 (diubah S26b hanya bila format `env.txt` yang terdokumentasi berubah) | Data nyata 200 siklus tetap sah |
+
+Urutan dan syarat (K-M5-89):
+
+- Ketiga lajur gelombang 5b aktif: G4-fix-u (K-M5-84), G4-fix-j (K-M5-82 d, K-M5-85..K-M5-87), dan G4-fix-h (K-M5-82 b
+  dan c, K-M5-88), paling banyak dua agen serentak (K-M5-47).
+- Gladi ulang ke-2 (K-M5-82 a) mulai sesudah ketiganya selesai. Perubahan kode, harness, atau skrip CI sesudahnya
+  memaksa gladi diulang (K-M5-67).
+- Pemeriksaan ulang perbaikan ini: bukti lajur (uji DB dan OE) ditambah butir periksa review-g4 bagian 4.4. B8 diperluas
+  dengan VP-1, VP-2, dan VP-SK-1 untuk agen gladi ulang ke-2 dan S26b.
+
+Catatan untuk S26b (laporan M5, tanpa lajur):
+
+- Butir checked yang membawa catatan:
+  - W2c: korpus markdown tanpa `vbscript:`/`data:` (tertutup korpus adversarial verifikasi);
+  - W6b: heuristik "tanpa-cache" pembersih cache oracle bila Redis oracle restart (tanpa bukti);
+  - P7: paritas antrean View Log baca-saja hanya dari kode, karena gunicorn OE meng-cache site config;
+  - P8: `boot.socketio_port` OE vs Karat sebagai beda lingkungan subset OE.
+- VW-2 adalah quirk CPython (`re.match` dan `re.sub`/`re.search` tidak sepakat untuk pola yang sama), bukan bug Frappe.
+  Boleh dicatat di laporan sebagai calon catatan upstream CPython, terpisah dari daftar calon laporan bug Frappe
+  (K-M5-65 f, K-M5-82 b).
+- `CLAUDE.md` (milik S26) menyebut keputusan sampai K-M5-81; sesudah catat ini menjadi K-M5-1..89.
+- ADR 0003 bagian "Perluasan K-M5-70" diubah G4-fix-u lewat hunk (K-M5-84); pemeriksaan akhir ADR 0003 tetap milik
+  S26b.
+
+### 6.6 Sentuhan oracle, lingkungan, dan pembersihan
+
+Sentuhan oracle hidup (dilaporkan agen). Tidak ada login, POST, OE di atas oracle hidup, skenario `write/`/reset,
+tulisan, atau dokumen `vp-*`/`e2e-`/`research-m5-` di oracle hidup:
+
+- **Verifikator P**: hanya baca, di bawah `oracle_lock_shared`, dengan GET lewat token API tanpa login atau sesi:
+  ±75 GET `frappe.desk.form.utils.get_next` (token `user_limited` dan `user_sysmgr`), 8 GET `frappe.client.get_value`
+  (token `user_limited`), dan SELECT di DB oracle untuk memeriksa jejak dan counter. Jejak di tabUser: `last_active`
+  `user_limited` 20 Des 10.46.03 dan `user_sysmgr` 10.15.53, `last_ip` terisi, `last_login` tetap NULL. Ini wajar
+  menurut prompt gelombang 5b: `reset-db --verify-only` boleh gagal sampai pemulihan pembuka gladi ulang ke-2, dan itu
+  bukan regresi. Counter tidak bergeser: tabSeries `'' 12`, `KT- 2`, `KT-SER-2026- 3`, `KTS- 7`; DNR `kt-rule-naming`
+  dan `kt4-dnr-*` 0.
+- **Skeptis P, verifikator W, skeptis W**: oracle hidup tidak disentuh sama sekali (tanpa HTTP ke :8020, tanpa query ke
+  DB oracle, tanpa Redis oracle, container `karat-oracle-*` tidak diubah). Image `karat-oracle:v16.63.1` hanya dipakai
+  untuk container sekali pakai `docker run --rm --network none ... timeout -s KILL <detik>` (Python `re`, `json`, `ast`,
+  `frappe.utils.markdown`/`cint`, dan pembacaan `re/_compiler.py`).
+
+OE dan Karat pribadi:
+
+- **Verifikator P**: OE `r61` (`karat_m5r61_oe`, :19761/19861/19961, slot `res-lock oe`) untuk semua tulisan berisiko;
+  diakhiri `oracle-sandbox.sh down --drop` dan slot dilepas. Satu pelanggaran: verifikator P sekali menjalankan
+  `redis-cli FLUSHALL` pada Redis privat OE `r61` (127.0.0.1:19861, container OE milik tahap itu). Tidak menyentuh Redis
+  Karat 6320, Redis bersama, maupun Redis oracle. OE langsung di-`down` lalu di-`serve` ulang supaya Redis bersih
+  sebelum run regresi kedua. Larangan `FLUSHALL` berlaku untuk semua Redis, termasuk Redis OE (K-M5-89).
+- **Skeptis P**: OE `v71` (`karat_m5v71_oe`, :19771/19871/19971, slot `res-lock oe`) dengan Notification
+  `e2e-vp2-ver`, `e2e-vp-docshare`, dan `e2e-vp-notification-settings`. Diakhiri `oracle-sandbox.sh down --drop` (DB,
+  user, dan `target/oe/v71` dihapus; slot dilepas).
+- **Verifikator W**: tanpa OE. MariaDB :3320 hanya untuk `karat_m5r62` dan DB sekali pakai `karat_m5r62_{p,a,b,c}`.
+  Semuanya di-DROP, bersama user `'karat_m5r62'@'%'`. Redis 6320 prefix `karat_m5r62`: 12 kunci dibuang, sisa 0. Proses
+  `karat serve` :19662 dan worker long dihentikan, sesi Administrator dan `user_sysmgr` logout 200, dan salinan biner
+  (`karat`, `karat-difftest`, `vwh`) di scratch dihapus.
+- **Skeptis W**: tanpa OE dan tanpa slot. `karat_m5v72` di-DROP bersama user `@'%'` (user `@'10.0.2.1'` tidak ada).
+  `var/sites-karat_m5v72` dihapus, Redis prefix `karat_m5v72` dikosongkan (3 kunci), proses dimatikan, dan sesi
+  logout.
+
+Pemeriksaan pencatat 20 Des ±11.06, tanpa DB, oracle, OE, atau port:
+
+- Tidak ada proses `karat serve`/`worker`/`schedule`, `karat-difftest`, `vwh`, atau Playwright.
+- Tidak ada container OE di `docker ps -a`, dan `target/oe/` kosong.
+- Tidak ada port 19xxx yang listen.
+- Semua slot `res-lock` bebas (`MemAvailable` 8.441 MiB, swap terpakai 8.537 MiB).
+- Disk bebas: `/` 11 GB, `/home` 39 GB, `/mnt/01DBBA1D2B3C1F60` 181 GB.
+- Jurnal `systemd-oomd` tidak bisa dibaca penuh tanpa grup `adm`; pesan yang terbaca sejak 01.40 kosong.
+- DB, user MariaDB, dan kunci Redis milik verifikator tidak diperiksa ulang (tahap ini tanpa DB). Yang tercatat adalah
+  laporan agen.
+
+Sisa pembersihan: keempat agen melaporkan `cleanup_done` false. Perintah `rm -rf` ditolak pemeriksa izin mode auto,
+dan agen tidak mencari jalan lain. Pencatat juga tidak mencoba menghapusnya (aturan mode auto yang sama). Yang tersisa
+adalah tindakan manual user (K-M5-89):
+
+| Sisa | Ukuran | Pemilik |
+| --- | --- | --- |
+| `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-P` (target build) | 5,5 GB | verifikator P |
+| `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-P-sk` (target build; tidak disebut di laporan skeptis P) | 1,8 GB | skeptis P |
+| `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-W` (target build) | 2,4 GB | verifikator W |
+| `/mnt/01DBBA1D2B3C1F60/karat-verify-g5-W-sk` (target probe, salinan biner `karat`, arsip karat-core `b35a611`) | 1,1 GB | skeptis W |
+| `var/sites-karat_m5r62` (di-gitignore; dua set backup fixture dari uji W4) | 816 KB | verifikator W |
+| Scratch `m5-verify-g5/` (`P` 2,3 MB, `P-skeptis` 160 KB, `W` 15 MB, `W-skeptis` 280 KB termasuk `sites/` sementara) | ±18 MB | keempat agen |
+
+Semua sisa di `/mnt` dan `/home`, bukan di disk root. Scratch `m5-verify-g5/` ada di disk root, tetapi kecil. Isinya
+hanya log, data perbandingan, dan skrip probe tanpa biner. Sebagian skrip probe memuat kredensial dev yang sudah
+tercatat di `CLAUDE.md`. Usulan: dihapus orchestrator atau user sesudah lajur gelombang 5b membaca skrip repro yang
+relevan (pola bagian 5).

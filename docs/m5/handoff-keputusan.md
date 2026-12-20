@@ -1091,3 +1091,22 @@ partial, [handoff-wave4.md](handoff-wave4.md) bagian 13) tanpa memutuskan ulang.
   lulus terhapus sendiri. `rm -rf` atas direktori kerja uji negatif ditolak izin agen 20 Des ±10.22; tidak dicarikan
   jalan lain dan dicatat di bagian 7. Berkas kunci `target/locks/{owners.tsv,commit-own-test.sh}.lock` dibiarkan sesuai
   pola.
+
+## 19. Progres ORCH catat verifikasi (20 Des 2026)
+
+Agen "ORCH catat verifikasi" (workflow `wf_16c9fdbc-076`, gelombang 5b) mulai ±11.05 WIB sebagai satu-satunya agen
+yang berjalan. Tahap ini tidak memakai jendela oracle, OE, DB, port, Redis, atau slot `res-lock`. Tugasnya mencatat
+hasil verifikasi adversarial K-M5-83 (lensa P dan W, masing-masing dengan skeptis) dan merutekannya menurut aturan tetap
+K-M5-83, tanpa keputusan di luar aturan itu.
+
+- [x] **1. Catatan verifikasi, rute, dan riwayat revisi** (commit pertama tahap ini):
+  - `review-g4.md` bagian baru 6 "Verifikasi perbaikan gelombang 5 (gelombang 5b, K-M5-83)", berpola bagian 1-5:
+    peran, waktu, HEAD, port, dan DB; daftar periksa 32 butir; temuan VP-1, VP-2, dan VW-1..VW-6; verdict skeptis
+    beserta koreksinya dan temuan samping VP-SK-1; rute; serta sentuhan oracle dan pembersihan. Bagian 1-5 tidak
+    berubah.
+  - `decisions.md` bagian baru "Rute verifikasi gelombang 5 (20 Des 2026)" dengan K-M5-84..K-M5-89. Penanda
+    "(diperluas/diperhalus/dilengkapi K-M5-8x)" ditambahkan di K-M5-69 G4B-2 (a), K-M5-70, K-M5-76 (a), K-M5-77 G4E-6,
+    dan K-M5-82 (d) serta (g). "Perubahan keputusan" mendapat satu entri.
+  - `plan.md`: entri riwayat revisi.
+- [ ] **2. `owners.tsv` dan kasus 9** (commit kedua tahap ini).
+- [ ] **3. Kesehatan.**

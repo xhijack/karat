@@ -295,6 +295,20 @@ Acceptance M5 yang dikejar (`SPEC.md:556-562`; definisi mesin di M5-D2, peta uji
   - **K-M5-83**: verifikasi adversarial dua lensa (P akun/Desk/keamanan, W website/core/CLI/harness) dengan skeptis,
     aturan rute tetap (blocker/major wajib, minor kecuali > 2 jam dan bukan keamanan, REFUTED dibuang), lajur menurut
     area; temuan di `review-g4.md` bagian 6 dan K-M5-84 dan seterusnya.
+- **20 Des 2026, rute verifikasi gelombang 5** (dicatat agen "ORCH catat verifikasi" di workflow `wf_16c9fdbc-076`;
+  temuan di [review-g4.md](review-g4.md) bagian 6, rute di `docs/m5/decisions.md` bagian "Rute verifikasi gelombang 5
+  (20 Des 2026)"). Isi dokumen di luar entri ini tidak berubah.
+  - Verifikasi K-M5-83: 32 butir dan 9 temuan CONFIRMED (0 blocker, 3 major keamanan, 6 minor); tidak ada yang ke M6/M7.
+  - **K-M5-84**: VP-1, VP-2, VP-SK-1 ke G4-fix-u. Prapemeriksaan tulisan sampingan simpan User (Version, DocShare,
+    Notification Settings) sebelum titik commit pertama (`logout_user`, `_update_password`, `clear_sessions` karena
+    `user_type` berubah, dan `reset_user_data`). Teks ADR 0003 "Perluasan K-M5-70" dan S-DOC-08 dikoreksi.
+  - **K-M5-85**: VW-1 (regresi), VW-2, VW-3 ke G4-fix-j (regex redirect, WARN batas backtrack); K-M5-82 (g)
+    diperhalus.
+  - **K-M5-86**: VW-4 jalur baca Single Int D-4 S-DOC-20 (G4-fix-j).
+  - **K-M5-87**: VW-5 `set-config -p` dict berkunci non-str dan DEV-57 (G4-fix-j).
+  - **K-M5-88**: VW-6 keabsahan siklus M5d (G4-fix-h).
+  - **K-M5-89**: ketiga lajur aktif sebelum gladi ulang ke-2, catatan S26b, larangan `FLUSHALL` berlaku juga untuk
+    Redis OE, dan sisa pembersihan manual.
 
 ## 0. Ringkasan
 
