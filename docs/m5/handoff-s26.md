@@ -101,3 +101,23 @@ Catatan untuk S26b:
   orchestrator.
 - `bash -n scripts/check-m5-docs.sh` tidak dipakai sebagai bukti: berkas itu
   sengaja berisi Python sesudah `exit` (sama dengan aslinya), jadi `bash -n` gagal oleh rancangan.
+
+## S26b (penutupan M5: bawaan M5, bench resmi, tiga run, commit stempel)
+
+Tahap S26b (gelombang 5b, sesudah gladi ulang G4 ke-2 LULUS `00c0ffe`; K-M5-66 butir 6, K-M5-82 a, K-M5-89 a),
+20 Desember 2026, mulai 15.10 WIB, satu-satunya agen yang berjalan. Port 19326 (proses kedua 19426), DB `karat_m5s26`;
+jendela eksklusif oracle dan pemulihan oracle seperti agen gerbang. Commit `-s S26` untuk path S26 dan `-s G5` untuk
+perbaikan integrasi kecil (baris owners `G5 *`). Selama `ci.sh full` berjalan catatan ditulis di scratch `m5-s26b/`
+dan di-commit sesudah run. Acuan: plan bagian 3.2 S26 dan bagian 11 "Prosedur" S26b, M5-D3, M5-D23 a/c, K-M5-60,
+K-M5-82..K-M5-89, handoff-wave4 bagian 11, 13, 14, review-g4 bagian 6.
+
+### Progres S26b
+
+| Butir | Status | Commit |
+| --- | --- | --- |
+| 1. Bawaan `KARAT_MILESTONE`/`KARAT_STUB_GATE` M5 (`scripts/ci.sh`), cabang mode laporan `@M5` dihapus (`e2e/scripts/run-tagged.sh`, batas H9 `@M5` `scripts/e2e-karat.sh`, uji runner), `check-m5-docs.sh` mode final terpasang (kerangka selalu GAGAL; override, `pembersih:oracle-cache`, `GAGAL batas-waktu`, `harus diulang`, `tidak-sah`) | kode selesai 15.20: `check-m5-docs.sh --self-test` 86/0 (77 -> 86; mutasi: tanpa pengecualian `NOT_RUN` 2 gagal, tanpa cek `pembersih:oracle-cache` 1 gagal, tanpa cek `batas-waktu` 1 gagal, kerangka diterima 4 gagal), `ci-e2e-report-test.sh` 130/0 (105 -> 130), `ci-parallel-test.sh` 260/0; `make check` dan `ci.sh rust` menyusul | (commit ini) |
+| 2. Bench resmi (build release `/mnt`, T1-T12, M1-M4, M5a-M5d, E-20) | belum | |
+| 3. Laporan pra-stempel, HEAD kode akhir dibekukan, jendela dan tiga run `ci.sh full` | belum | |
+| 4. Biaya (`cost.py`, perkiraan dan final) | belum | |
+| 5. Laporan final, commit stempel, `ci.sh rust` HEAD akhir, `check-m5-docs.sh --final` | belum | |
+| 6. Pembersihan | belum | |

@@ -10,10 +10,10 @@
 #                                               (CHECK_M5_DOCS_VERBOSE=1 mencetak keluaran setiap kasus)
 #
 # Mode (bawaan `auto`):
-#   kerangka     docs/m5/report.md belum ada (gladi G4, M5-D3): hanya pemeriksaan yang sudah bisa jalan (ADR 0003,
-#                upstream-map, CLAUDE.md butir M5, isian berformat); angka registri, gerbang registri M5 (aturan 6 dan
-#                7b), CHANGELOG M5, errata E-22, deps G8, notice ADR 0006, dan angka di CLAUDE.md hanya PERINGATAN.
-#                `--final` (dan `--mode` eksplisit selain kerangka) menolak mode ini: laporan wajib ada.
+#   kerangka     docs/m5/report.md belum ada. Dulu (gladi G4, M5-D3) mode ini menjalankan pemeriksaan yang sudah bisa
+#                jalan dengan sisanya PERINGATAN; sejak S26b (M5-D23 a: mode final terpasang, laporan sudah melewati
+#                status pra-stempel/final) mode ini SELALU GAGAL, juga lewat `--mode kerangka`: laporan wajib ada.
+#                Pemeriksaan lain tetap dijalankan supaya keluarannya lengkap (soft = peringatan seperti draf).
 #   draf         nilai baris `Status dokumen: draf` di laporan: isian `{{diisi S26b:<kategori>: ...}}` boleh tersisa;
 #                selisih angka registri/DEV, CHANGELOG, deps, notice, CLAUDE.md, dan putusan bench hanya PERINGATAN.
 #   pra-stempel  untuk tiga run penutupan S26b: hanya isian kategori `stempel` yang boleh tersisa; semua tegas.
@@ -23,7 +23,12 @@
 #                untuk setiap acceptance di scripts/ci-acceptance-map.tsv: jenis `spec` wajib punya baris `ok oracle`
 #                DAN `ok karat` bergerbang, jenis `log` wajib punya baris log (G4A-5, K-M5-78); baris
 #                `penjaga:tengah-malam` ada dan semuanya `ok` (override ditolak, K-M5-74; permintaan G4-fix-h); baris
-#                `rust:check-m5-docs` bukan kerangka dan LULUS), dan M5-D23 c dijalankan sungguhan (G4A-4, K-M5-78):
+#                `rust:check-m5-docs` bukan kerangka dan LULUS; S26b (K-M5-82 c, permintaan G4-fix-h): baris
+#                `penjaga:tengah-malam override`, `pembersih:oracle-cache override` (DIFFTEST_ORACLE_CACHE_CLEAR=0), dan
+#                `GAGAL batas-waktu` ditolak dengan pesan sendiri; run ber-`total harus diulang` (penjaga tengah malam
+#                menolak mulai) atau `total tidak-sah` (override) bukan run penutupan: ditolak bila distempel dan tidak
+#                dihitung saat memeriksa "berturut-turut" (run GAGAL tetap memutus urutan)), dan M5-D23 c dijalankan
+#                sungguhan (G4A-4, K-M5-78):
 #                `git diff --name-only <rev_ci> HEAD` di <root> (rev_ci leluhur HEAD) hanya menyentuh `docs/`,
 #                `CHANGELOG.md`, `CLAUDE.md`, dan sama persis dengan daftar path ber-backtick di butir
 #                `- \`git diff --name-only ...\`` bagian 13.
@@ -388,6 +393,17 @@ def check_stamp_diff(root, sec13, rev_ci, errors):
                       f"dengan git ({', '.join(changed) or '-'})")
 
 
+# S26b (K-M5-82, permintaan G4-fix-h): nilai baris `total` yang bukan run penutupan (scripts/ci.sh: penjaga tengah malam
+# menolak mulai atau bagian tahap tanpa kegagalan = `harus diulang`; override penjaga atau pembersih cache = `tidak-sah`).
+NOT_RUN = {"harus diulang": "penjaga tengah malam menolak mulai, K-M5-74",
+           "tidak-sah": "override KARAT_CI_MIDNIGHT_GUARD=off atau DIFFTEST_ORACLE_CACHE_CLEAR=0, K-M5-74/K-M5-82 c"}
+
+
+def run_total(run):
+    tot = [v for k, v, _ in run["rows"] if k == "total"]
+    return tot[-1] if tot else None
+
+
 def full_stages(ci_sh):
     m = re.search(r'\[ "\$\{stages\[\*\]\}" = full \] && stages=\(([^)]*)\)', ci_sh or "")
     return m.group(1).split() if m else None
@@ -433,7 +449,8 @@ def check_history(root, report, hist_path, errors):
     full_m5 = []
     for st in order:
         g = next((v for k, v, _ in runs[st]["rows"] if k == "gerbang"), None)
-        if g and g.split()[0] == "M5" and set(stages) <= set(g.split()[1:]):
+        # S26b (K-M5-82): run ber-`total harus diulang`/`tidak-sah` bukan run penutupan dan tidak memutus urutan.
+        if g and g.split()[0] == "M5" and set(stages) <= set(g.split()[1:]) and run_total(runs[st]) not in NOT_RUN:
             full_m5.append(st)
     revs = set()
     for s in stamps:
@@ -446,6 +463,8 @@ def check_history(root, report, hist_path, errors):
             errors.append(f"history.tsv {s}: bukan run full KARAT_MILESTONE=M5 (baris gerbang harus `M5 "
                           f"{' '.join(stages)}`)")
         tot = [(v, x) for k, v, x in run["rows"] if k == "total"]
+        if tot and tot[-1][0] in NOT_RUN:
+            errors.append(f"history.tsv {s}: total {tot[-1][0]} bukan run penutupan ({NOT_RUN[tot[-1][0]]})")
         if not tot or tot[-1][0] != "ok":
             errors.append(f"history.tsv {s}: tanpa baris `total ok`")
         else:
@@ -460,9 +479,18 @@ def check_history(root, report, hist_path, errors):
         if not guard:
             errors.append(f"history.tsv {s}: tanpa baris penjaga:tengah-malam (K-M5-74)")
         for v in guard:
-            if not v.startswith("ok"):
-                errors.append(f"history.tsv {s}: penjaga:tengah-malam bukan ok ({v}; override atau harus diulang "
-                              f"tidak sah untuk gerbang, K-M5-74)")
+            if v.startswith("override"):
+                errors.append(f"history.tsv {s}: penjaga:tengah-malam override ({v}): run tidak sah untuk gerbang "
+                              f"(KARAT_CI_MIDNIGHT_GUARD=off, K-M5-74)")
+            elif not v.startswith("ok"):
+                errors.append(f"history.tsv {s}: penjaga:tengah-malam bukan ok ({v}; harus diulang tidak sah untuk "
+                              f"gerbang, K-M5-74)")
+        for k, v, _ in run["rows"]:
+            if k == "pembersih:oracle-cache":
+                errors.append(f"history.tsv {s}: {k} {v}: run tidak sah untuk gerbang (DIFFTEST_ORACLE_CACHE_CLEAR=0, "
+                              f"pembersih cache worker oracle K-M5-74 dilewati; K-M5-82 c)")
+            elif "batas-waktu" in v and v.startswith("GAGAL"):
+                errors.append(f"history.tsv {s}: {k} {v} (tahap latar macet, K-M5-82 c)")
         docs = [v for k, v, _ in run["rows"] if k == "rust:check-m5-docs"]
         if not docs or any(v.startswith("kerangka") or not v.endswith("LULUS") for v in docs):
             errors.append(f"history.tsv {s}: baris rust:check-m5-docs harus ada, bukan kerangka, dan LULUS "
@@ -481,9 +509,10 @@ def check(root, mode_arg, hist_path):
     report = read(root, REPORT)
     declared = None
     if report is None:
+        # S26b (M5-D23 a): mode kerangka hanya untuk gladi G4 sebelum laporan ada; sesudah laporan melewati status
+        # pra-stempel/final (penutupan M5) laporan yang hilang adalah galat di semua mode.
         mode = "kerangka"
-        if mode_arg not in ("auto", "kerangka"):
-            errors.append(f"{REPORT} tidak ada: mode kerangka ditolak --mode {mode_arg}/--final (M5-D23 a)")
+        errors.append(f"{REPORT} tidak ada: mode kerangka ditolak sejak S26b (M5-D23 a; --mode {mode_arg})")
     else:
         m = re.search(r"^Status dokumen: (\S+)\s*$", report, re.M)
         declared = m.group(1) if m else None
@@ -871,28 +900,27 @@ def self_test(script):
     fin = dict(mode="final", sec13=SEC13_FINAL)
     tok_stubs = FAKE["docs/stubs.md"] + "| S-DOC-10 | a | b | c | D-4 | M5 (FR-DESK-7, `SPEC.md:355`) |\n"
     r7b_stubs = FAKE["docs/stubs.md"] + "| S-DOC-12 | a | b | c | D-4 | M6 (controller `SPEC.md:411-412`) |\n"
-    # kerangka
-    case("kerangka sah (tanpa laporan)", 0, report=False)
+    # kerangka: sejak S26b (M5-D23 a) laporan yang tidak ada selalu GAGAL, apa pun modenya.
+    case("kerangka (tanpa laporan) ditolak sejak S26b", 1, report=False)
+    case("kerangka ditolak --mode kerangka", 1, cli="kerangka", report=False)
     case("kerangka ditolak --final", 1, cli="final", report=False)
     case("kerangka ditolak --mode draf", 1, cli="draf", report=False)
-    case("kerangka: token M5 dan aturan 7b hanya peringatan", 0, report=False,
+    # Pemeriksaan yang dulu diuji di mode kerangka kini diuji di mode draf (laporan ada).
+    case("draf: token M5 dan aturan 7b hanya peringatan", 0,
          files={"docs/stubs.md": tok_stubs + "| S-DOC-12 | a | b | c | D-4 | M6 (`SPEC.md:411-412`) |\n"})
-    case("kerangka: CHANGELOG/E-22/deps/notice hilang hanya peringatan", 0, report=False, files={
+    case("draf: CHANGELOG/E-22/deps/notice hilang hanya peringatan", 0, files={
         "CHANGELOG.md": "# Changelog\n", "docs/spec-errata.md": "| E-21 | x |\n", "docs/deps.md": "# D\n",
         "THIRD_PARTY_NOTICES.md": "# N\n\npython-dateutil dan sqlparse masih menunggu S23.\n"})
-    case("kerangka: upstream-map tanpa path G8", 1, report=False,
-         files={"docs/upstream-map.md": "# Peta\n\n| `frappe/share.py` | x |\n"})
-    case("kerangka: ADR tanpa bagian K-M5-52", 1, report=False, files={
+    case("draf: upstream-map tanpa path G8", 1, files={"docs/upstream-map.md": "# Peta\n\n| `frappe/share.py` | x |\n"})
+    case("draf: ADR tanpa bagian K-M5-52", 1, files={
         "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
             "commit tengah (K-M5-52)", "commit tengah")})
-    case("kerangka: S-DOC-21 belum disetujui", 1, report=False, files={
+    case("draf: S-DOC-21 belum disetujui", 1, files={
         "docs/adr/0003-stub-m1-melewati-m4.md": FAKE["docs/adr/0003-stub-m1-melewati-m4.md"].replace(
             "Disetujui user 16 Des 2026", "Usulan U4 a, menunggu Gate 2")})
-    case("kerangka: CLAUDE.md tanpa butir M5", 1, report=False,
-         files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("- **M5**", "- M5")})
-    case("kerangka: tabel 7b tidak terbaca", 1, report=False, files={STUB_REGISTRY: "// kosong\n"})
-    case("kerangka: isian tanpa kategori", 1, report=False, files={"CHANGELOG.md": FAKE["CHANGELOG.md"] +
-                                                                    "{{diisi S26b nanti}}\n"})
+    case("draf: CLAUDE.md tanpa butir M5", 1, files={"CLAUDE.md": FAKE["CLAUDE.md"].replace("- **M5**", "- M5")})
+    case("draf: tabel 7b tidak terbaca", 1, files={STUB_REGISTRY: "// kosong\n"})
+    case("draf: isian tanpa kategori", 1, files={"CHANGELOG.md": FAKE["CHANGELOG.md"] + "{{diisi S26b nanti}}\n"})
     # draf
     case("draf sah", 0)
     case("draf dengan --mode kerangka ditolak", 1, cli="kerangka")
@@ -993,6 +1021,29 @@ def self_test(script):
          + hist_run(ST[2]), **fin)
     case("final: tanpa baris penjaga tengah malam", 1, files=final_files,
          hist=hist_run(ST[0]) + hist_run(ST[1], guard=()) + hist_run(ST[2]), **fin)
+    # S26b (K-M5-82 c, permintaan G4-fix-h): run tidak sah, harus diulang, dan batas waktu tahap latar
+    over_guard = ("override full (KARAT_CI_MIDNIGHT_GUARD=off; run tidak sah untuk gerbang)",)
+    case("final: penjaga override walau total ok", 1, files=final_files,
+         hist=hist_run(ST[0]) + hist_run(ST[1], guard=over_guard) + hist_run(ST[2]), **fin)
+    cache_row = [("pembersih:oracle-cache", "override DIFFTEST_ORACLE_CACHE_CLEAR=0 (pembersih cache worker oracle "
+                  "K-M5-74 dilewati; run tidak sah untuk gerbang)\t-")]
+    case("final: pembersih:oracle-cache override walau total ok", 1, files=final_files,
+         hist=hist_run(ST[0]) + hist_run(ST[1], extra_rows=cache_row) + hist_run(ST[2]), **fin)
+    case("final: total tidak-sah distempel", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        ST[1], extra_rows=cache_row, total="tidak-sah\t2900s") + hist_run(ST[2]), **fin)
+    case("final: total harus diulang distempel", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        ST[1], guard=("harus diulang full: x",), total="harus diulang\t0s") + hist_run(ST[2]), **fin)
+    case("final: GAGAL batas-waktu tahap latar walau total ok", 1, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        ST[1], extra_rows=[("latar:backup-rt", "GAGAL batas-waktu 712s (p95 x2)\t712s")]) + hist_run(ST[2]), **fin)
+    case("final: run harus diulang di antaranya tidak memutus", 0, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        "20261220T013000Z", guard=("harus diulang full: 23.30",), total="harus diulang\t0s", acc={n: [] for n in
+                                                                                                  range(1, 6)})
+         + hist_run(ST[1]) + hist_run(ST[2]), **fin)
+    case("final: run tidak-sah di antaranya tidak memutus", 0, files=final_files, hist=hist_run(ST[0]) + hist_run(
+        "20261220T013000Z", guard=over_guard, total="tidak-sah\t2800s") + hist_run(ST[1]) + hist_run(ST[2]), **fin)
+    case("final: run tanpa baris total di antaranya memutus", 1, files=final_files, hist=hist_run(ST[0]) + "".join(
+        l + "\n" for l in hist_run("20261220T013000Z").splitlines() if "\ttotal\t" not in l) + hist_run(ST[1])
+         + hist_run(ST[2]), **fin)
     # G4A-4 (K-M5-78, M5-D23 c): git diff --name-only sungguhan antara rev_ci dan HEAD
     lst = "`git diff --name-only <rev_ci>..HEAD`: `docs/m5/report.md`"
     case("final: commit kode sesudah rev_ci (G4A-4)", 1, files=final_files,

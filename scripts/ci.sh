@@ -68,8 +68,9 @@
 #   tahap); run_pair menjalankan satu tahap latar depan + N tahap latar belakang, log dan status terpisah.
 # - W7: difftest.sh menulis waktu pemulihan (DIFFTEST_TIMING_OUT) -> `difftest:restore-oracle`/`restore-karat`; ringkasan
 #   TSV juga untuk self-check ($logdir/difftest-self-summary.tsv) dan kunci tunggu job -> `difftest:jobs-wait`.
-# - M5-D3: spec `@M5` TARGET=karat dalam mode laporan selama gerbang < M5 (e2e/scripts/run-tagged.sh), dicatat
-#   `e2e-karat:m5 laporan rc=<n>`.
+# - M5-D3: spec `@M5` TARGET=karat dulu dalam mode laporan selama gerbang < M5 (e2e/scripts/run-tagged.sh, baris
+#   `e2e-karat:m5 laporan rc=<n>`). S26b (penutupan M5) menaikkan bawaan gerbang ke M5 dan menghapus cabang itu beserta
+#   batas log H9 `@M5` scripts/e2e-karat.sh: semua spec bergerbang di kedua target untuk semua KARAT_MILESTONE.
 # - Baris acceptance (data laporan M5 bagian 11): e2e-oracle/e2e-karat menulis laporan JSON Playwright
 #   (E2E_JSON_REPORT) dan tahap rust/backup-rt mencetak baris `acceptance:<n>`; acceptance_history memetakan keduanya
 #   lewat scripts/ci-acceptance-map.tsv ke baris `acceptance:<n> <ok|GAGAL|belum ada> <metrik>`. Baris `total` mencatat
@@ -142,13 +143,13 @@ stages=("$@")
 # O8 (S3b): rust-db (uji DB berat) berpasangan dengan difftest sesudah e2e-karat (pair_of).
 # O8 (S22): backup-rt (acceptance 5) berpasangan dengan difftest di antara e2e-karat dan rust-db (urutan pair_of).
 [ "${stages[*]}" = full ] && stages=(oracle rust e2e-oracle audit difftest e2e-karat backup-rt rust-db)
-# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M4 sejak
-# penutupan M4 (S18, H8, M4-D3, docs/m4/decisions.md K-G4-7; sebelumnya M3 sejak penutupan M3, K23
-# docs/m3/handoff-keputusan.md, dan M2 sejak plan M2-D14); naikkan saat acceptance milestone berikutnya menjadi
-# gerbang. Diekspor supaya scripts/e2e-karat.sh (H9) dan e2e/scripts/run-tagged.sh memakai gerbang yang sama:
-# keduanya punya bawaan sendiri, jadi tanpa ekspor H9 bisa berjalan dengan milestone lain (catatan Persiapan ORCH
-# sesudah G4).
-MILESTONE="${KARAT_MILESTONE:-M4}"
+# Milestone gerbang: skenario difftest di atasnya dilaporkan, tetapi tidak menentukan hasil tahap. Bawaan M5 sejak
+# penutupan M5 (S26b, docs/m5/plan.md M5-D3 dan bagian 3.2 S26; sebelumnya M4 sejak penutupan M4, S18, H8, M4-D3,
+# docs/m4/decisions.md K-G4-7; M3 sejak penutupan M3, K23 docs/m3/handoff-keputusan.md; M2 sejak plan M2-D14); naikkan
+# saat acceptance milestone berikutnya menjadi gerbang. Diekspor supaya scripts/e2e-karat.sh (H9) dan
+# e2e/scripts/run-tagged.sh memakai gerbang yang sama: keduanya punya bawaan sendiri, jadi tanpa ekspor H9 bisa
+# berjalan dengan milestone lain (catatan Persiapan ORCH sesudah G4).
+MILESTONE="${KARAT_MILESTONE:-M5}"
 export KARAT_MILESTONE="$MILESTONE"
 # Nomor milestone gerbang (M3 -> 3).
 milestone_num() { local m="${MILESTONE#M}"; [[ "$m" =~ ^[0-9]+$ ]] && echo "$m" || echo 0; }
@@ -875,7 +876,7 @@ stage_e2e-karat() {
   # run lama (review G1 B-7; diuji scripts/ci-e2e-report-test.sh).
   local rc=0 rep="${E2E_KARAT_LOG_DIR:-target/e2e-karat}/m4-report.txt" json
   json="$(cd "$logdir" && pwd)/e2e-karat.json"
-  rm -f "$rep" "$json" "${json%.json}.m5.json"
+  rm -f "$rep" "$json"
   ensure_karat_redis
   E2E_JSON_REPORT="$json" E2E_SUBMITTABLE="KT Submittable" scripts/e2e-karat.sh || rc=$?
   # G4A-5 (review G4, K-M5-77): tanpa laporan JSON Karat tidak ada baris acceptance 1, 2, 4 sisi Karat sama sekali.
@@ -888,17 +889,13 @@ stage_e2e-karat() {
     fi
   fi
   acceptance_history karat "$json" bergerbang || rc=1
-  acceptance_history karat "${json%.json}.m5.json" laporan
-  # H9 (ringkasan ditulis e2e-karat.sh dan run-tagged.sh). Cabang mode laporan `@M4` (`e2e-karat:m4`) dihapus S18:
-  # spec `@M4` selalu bergerbang. Di gerbang >= M4 ringkasan wajib ada dan menyatakan spec bergerbang serta H9 tegas;
-  # selain itu e2e-karat.sh atau run-tagged.sh berjalan dengan milestone lain (env tidak terwaris) dan tahap gagal.
+  # H9 (ringkasan ditulis e2e-karat.sh dan run-tagged.sh). Cabang mode laporan `@M4` (`e2e-karat:m4`) dihapus S18 dan
+  # cabang `@M5` (`e2e-karat:m5`) dihapus S26b (M5-D3): semua spec selalu bergerbang. Di gerbang >= M4 ringkasan wajib
+  # ada dan menyatakan spec bergerbang serta H9 tegas; selain itu e2e-karat.sh atau run-tagged.sh berjalan dengan
+  # milestone lain (env tidak terwaris) dan tahap gagal.
   if [ -s "$rep" ]; then
     cp "$rep" "$logdir/e2e-karat-m4-report.txt"
     history_line e2e-karat:h9 "$(summary_get "$rep" h9_mode) $(summary_get "$rep" h9_issues) isu"
-    # M5-D3: spec `@M5` TARGET=karat dalam mode laporan selama gerbang < M5 (run-tagged.sh).
-    if [ "$(summary_get "$rep" m5_mode)" = laporan ]; then
-      history_line e2e-karat:m5 "laporan rc=$(summary_get "$rep" m5_rc)"
-    fi
     if [ "$(milestone_num)" -ge 4 ]; then
       if [ "$(summary_get "$rep" mode)" != bergerbang ]; then
         echo "GAGAL: ringkasan e2e-karat mode '$(summary_get "$rep" mode)', bukan bergerbang (gerbang $MILESTONE)" >&2
